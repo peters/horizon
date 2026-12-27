@@ -1,6 +1,7 @@
 //! CLI parser and command handlers for `horizon home` (`SYNC-51`, screen `H4`).
 
 pub(crate) mod daemon;
+pub(crate) mod desktop;
 pub(crate) mod format;
 pub(crate) mod ipc;
 pub(crate) mod join;
@@ -48,7 +49,9 @@ usage: horizon [--config <path>] home [--no-service] [--port <port>]
        horizon [--config <path>] home restart --status
        horizon [--config <path>] home join <horizon://pair link> [--name <device-name>] [--replace]
        horizon [--config <path>] home join --home <host[:port]> --code <code> [--name <device-name>] [--replace]
-       horizon [--config <path>] home run [--port <port>]
+       horizon [--config <path>] home run [--port <port>] [--share-desktop <output>]
+
+Desktop sharing needs a foreground Linux terminal. All paired devices can view the entire named Wayland output.
 
 Network share proxy examples (default 127.0.0.1:8789):
        curl --socks5-hostname 127.0.0.1:8789 http://192.168.10.20/
@@ -65,6 +68,7 @@ pub(crate) enum HomeCommand {
         tailnet_ips: Option<Vec<IpAddr>>,
         device_name: Option<String>,
         dns_name: Option<String>,
+        share_desktop: Option<String>,
     },
     Code {
         view_and_approve: bool,
@@ -104,6 +108,7 @@ where
     let mut has_tailnet_ip_flag = false;
     let mut device_name: Option<String> = None;
     let mut dns_name: Option<String> = None;
+    let mut share_desktop = None;
     let mut revoke_target: Option<String> = None;
     let mut network_stop = false;
     let mut join = JoinParse::default();
@@ -130,6 +135,10 @@ where
                 let raw = next_non_flag_value(args, "--port")?;
                 let parsed: u16 = raw.parse().map_err(|_| format!("invalid --port '{raw}'"))?;
                 port = Some(parsed);
+            }
+            "--share-desktop" if subcommand.as_deref() == Some("run") && !no_service => {
+                let output = next_non_flag_value(args, "--share-desktop")?;
+                desktop::parse_output(&mut share_desktop, output)?;
             }
             "--tailnet-ip" if subcommand.as_deref() == Some("run") => {
                 let raw = next_non_flag_value(args, "--tailnet-ip")?;
@@ -174,6 +183,7 @@ where
             tailnet_ips: has_tailnet_ip_flag.then_some(tailnet_ips),
             device_name,
             dns_name,
+            share_desktop,
         }),
         Some("code") => Ok(HomeCommand::Code { view_and_approve }),
         Some("devices") => Ok(HomeCommand::Devices),
@@ -212,13 +222,19 @@ pub(crate) fn run_home_command(command: &HomeCommand, horizon_home: &HorizonHome
             tailnet_ips,
             device_name,
             dns_name,
+            share_desktop,
         } => execute_run(
             horizon_home,
             config_path,
-            *port,
-            tailnet_ips.clone(),
-            device_name.clone(),
-            dns_name.clone(),
+            HomeDaemonOptions {
+                port: *port,
+                tailnet_ips: tailnet_ips.clone(),
+                device_name: device_name.clone(),
+                dns_name: dns_name.clone(),
+                share_desktop: share_desktop.clone(),
+                install_signal_handlers: true,
+                ready_tx: None,
+            },
         ),
         HomeCommand::Code { view_and_approve } => execute_code(horizon_home, *view_and_approve),
         HomeCommand::Devices => execute_devices(horizon_home),
@@ -291,42 +307,27 @@ fn execute_start(
     Ok(())
 }
 
-fn execute_run(
-    horizon_home: &HorizonHome,
-    config_path: &Path,
-    port: u16,
-    tailnet_ips: Option<Vec<IpAddr>>,
-    device_name: Option<String>,
-    dns_name: Option<String>,
-) -> Result<(), String> {
+fn execute_run(horizon_home: &HorizonHome, config_path: &Path, options: HomeDaemonOptions) -> Result<(), String> {
+    if options.share_desktop.is_some() {
+        desktop::check_session()?;
+    }
     let abs_config_path = service::absolutize_path(config_path, "config path")?;
     let config = crate::load_config(&abs_config_path)?;
-    let exit = run_home_daemon(
-        horizon_home,
-        abs_config_path,
-        config,
-        HomeDaemonOptions {
-            port,
-            tailnet_ips,
-            device_name,
-            dns_name,
-            install_signal_handlers: true,
-            ready_tx: None,
-        },
-    )?;
+    let exit = run_home_daemon(horizon_home, abs_config_path, config, options)?;
     match exit {
         HomeDaemonExit::Stopped => Ok(()),
         HomeDaemonExit::Restart => Err(restart_in_place()),
     }
 }
 
-/// Replaces this process with a new `horizon home run` with the same
-/// arguments and environment. The process ID stays, so a `systemd --user`
+/// Replaces this process with a new `horizon home run` without the temporary
+/// desktop share. The process ID stays, so a `systemd --user`
 /// unit or a `LaunchAgent` keeps the home, and a new build at the same path
 /// starts. Returns only when the start fails.
 fn restart_in_place() -> String {
     let program = restart_program();
-    let error = Command::new(&program).args(std::env::args_os().skip(1)).exec();
+    let args = desktop::restart_args(std::env::args_os().skip(1));
+    let error = Command::new(&program).args(args).exec();
     format!("could not restart Horizon home with {}: {error}", program.display())
 }
 

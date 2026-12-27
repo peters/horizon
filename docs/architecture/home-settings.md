@@ -36,6 +36,13 @@ in the menu, on the page and at the save control.
 | Limited device, separate hub or peer without the capability | No Settings metadata | The operation is unavailable. No local save takes its place. |
 | New local agent on either computer | Values published on its own computer | Existing processes keep their environment. The named-secret feature adds nothing to a plain shell. |
 
+### Codec credit on the home page
+
+The [OpenH264 binary license](../licenses/openh264-binary.txt) requires the credit
+at the control for the codec. The **Use JPEG only** row in **Device streaming**
+shows “OpenH264 Video Codec provided by Cisco Systems, Inc.” in both switch
+positions. The text wraps with the description in a narrow window.
+
 ### Several paired homes
 
 An away device can save up to 32 homes. Each home has its own embedded hub.
@@ -201,6 +208,11 @@ store.
 | Require local administration on the home | No remote Settings writes | The owner cannot manage a headless home from the away window. |
 
 ## Verification
+
+Run `sync_home_settings_show_codec_credit_in_both_layouts_and_modes`
+and follow [HS-03](../testing/procedures/home-settings.md#63-hs-03--check-home-options).
+The complete credit must stay visible with either codec setting at both
+300 and 750 points. A redraw alone must send no settings change.
 
 Follow [HS-12](../testing/procedures/home-settings.md#612-hs-12--read-the-app-test-beside-a-conversation)
 and run the `sync_test_app_sidebar` cases. Opening the sidebar shows

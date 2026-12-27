@@ -423,6 +423,28 @@ address stays and the pairing is complete. A second pairing without an answer
 keeps the saved name. A second pairing with an answer takes the name that the
 home gives, because the settings do not record who chose the old name.
 
+#### Read-only output of a foreground home (SYNC-207)
+
+A home can show a local desktop without a VNC connection. Only an explicit
+`horizon home run --share-desktop OUTPUT` in a foreground Linux terminal
+selects a complete Wayland output. This option requires a compatible
+compositor such as Sway. All paired devices can see the output, including
+the pointer and other windows on that output. The workspace is a location
+on the board. It does not restrict who can see the image.
+
+The home adds one Device registration to the home catalog after startup.
+The panel ID is `desktop-stream-screen` and the title is **Shared desktop**.
+The home uses the active local workspace from the first catalog. It keeps
+that workspace when focus changes. It saves neither a local panel nor a
+setting. A service start or a planned restart does not select an output.
+
+[The native source](native-desktop.md) gets frames only on demand. It uses
+the Device relay from decision 9, with the usual codec policy. **View only**
+applies even for a device with **Full access**. A capture error, loss of
+the foreground terminal, an unavailable workspace or a panel ID conflict
+ends the share. A separate VNC panel keeps its own connection and access
+rules. The home never selects it automatically.
+
 ### 7. Opt-in panel file fetch with home-side checks
 
 An away device with the **Full access** role can fetch a PNG, JPEG, GIF, WebP,
@@ -5463,6 +5485,21 @@ Run `cargo nextest run -p horizon-core -p horizon-hub -- browser_quality_to_bitr
   high-BDP links;
   `ack_timeout_steps_down_immediately_and_clamps_within_protocol_bounds`
   verifies immediate timeout backoff and even dimension clamping.
+
+### One foreground desktop share (SYNC-207)
+
+Run `cargo nextest run -p horizon-ui -- sync_desktop_share` and the
+[native desktop procedure](../testing/procedures/native-desktop.md).
+A paired device must see one read-only Device in the same workspace after
+a change of focus. The local board must have no new panel. An existing
+panel with the same ID must prevent the share. A restart must remove the
+option and preserve the other arguments.
+
+The Linux test `sync_desktop_share_from_foreground_sway` needs a disposable
+Sway session. It uses a private home and a loopback hub. A device with
+**Full access** must receive a 640 × 360 JPEG from a 1920 × 1080 output.
+The mirror must refuse **Interact**. After a stop, the saved board must
+contain only the original command panel.
 
 ### Device relay wakeups, shared framebuffer dims, JPEG pacing, and VNC input translation
 

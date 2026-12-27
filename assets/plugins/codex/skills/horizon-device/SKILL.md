@@ -15,6 +15,20 @@ on a compatible compositor such as Sway. Use only a task-owned isolated
 desktop. See `docs/testing/procedures/desktop-capture.md`. This example
 prints counts and dimensions. It creates no `device_panel` viewer.
 
+### Shared desktop on Linux
+
+Only the local operator can select an output with
+`horizon home run --share-desktop OUTPUT` in a foreground terminal.
+A paired viewer can open **Shared desktop** in the initial workspace.
+The viewer sees the entire output, including other windows. The source
+is always read-only. No MCP operation can start it or select an output.
+Use only an isolated output and trusted devices for a test.
+See `docs/testing/procedures/native-desktop.md` in the source checkout.
+
+Keep the existing VNC panel as a separate fallback. Select it explicitly
+if the desktop is unavailable or if the operator needs input.
+Never open a different display automatically.
+
 ## Native VNC Device panel
 
 Observe interactive native tests live through a **Horizon native VNC Device

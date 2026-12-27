@@ -467,8 +467,10 @@ impl HorizonApp {
             return;
         }
         if let Some(home) = self.sync.home_service.clone() {
-            if let Some(cat) = self.next_sync_catalog() {
+            if let Some(cat) = self.next_home_catalog() {
                 if let Ok(svc) = home.try_lock() {
+                    // A previous deferred catalog must never bring back a removed panel.
+                    self.sync.home.pending_catalog = None;
                     svc.set_catalog(cat);
                 } else {
                     self.sync.home.pending_catalog = Some(cat);
@@ -479,6 +481,11 @@ impl HorizonApp {
         {
             pub_ref.set_catalog(cat);
         }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn next_home_catalog(&mut self) -> Option<SyncNodeCatalog> {
+        self.next_sync_catalog()
     }
 
     pub(in crate::app) fn next_sync_catalog(&mut self) -> Option<SyncNodeCatalog> {

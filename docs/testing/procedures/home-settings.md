@@ -153,15 +153,31 @@ that have no access to a service.
 
    Result: The footer shows **Saved** and the home name.
 
-2. Select a different frame rate in **Device streaming**.
+2. Open **Device streaming** under **Home**.
+
+   Result: The **Use JPEG only** row shows “OpenH264 Video Codec provided by Cisco Systems, Inc.”
+
+3. Make the Settings window narrower.
+
+   Result: The full credit stays visible. It does not cover the switch or **Frame rate limit**.
+
+4. Change **Use JPEG only** to the opposite position.
+
+   Result: The same credit stays visible. The footer shows **Saved**.
+
+5. Restore the initial switch position.
+
+   Result: The credit stays visible after the save.
+
+6. Select a different frame rate in **Device streaming**.
 
    Result: The banner tells you to restart the home service.
 
-3. Select **Reload**.
+7. Select **Reload**.
 
    Result: The new limit stays in the list.
 
-4. Examine **Agents** under **This device**.
+8. Examine **Agents** under **This device**.
 
    Result: The local option keeps its original value.
 

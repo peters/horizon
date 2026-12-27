@@ -89,6 +89,8 @@ pub use config::{
     SyncMode, SyncRole, TerminalConfig, WindowConfig, WorkspaceConfig, browser_host, browser_mcp_args,
     configure_browser_host, normalize_home_ws_url,
 };
+#[cfg(target_os = "linux")]
+pub use device::DesktopSource;
 pub use device::{
     DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInput, DeviceInputCommand,
     DeviceInputDispatcher, DeviceLiveFn, DevicePanelState, DeviceSessionBridge, DeviceViewTarget, SyncDeviceActionSink,

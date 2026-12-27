@@ -107,6 +107,7 @@ fn parse_home_args_accepts_subcommands_and_rejects_malformed_inputs() {
                 tailnet_ips: Some(vec!["100.64.0.10".parse::<IpAddr>().expect("ip")]),
                 device_name: Some("cloud-node".into()),
                 dns_name: Some("cloud-node.example.ts.net".into()),
+                share_desktop: None,
             },
             None
         ))

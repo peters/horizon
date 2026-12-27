@@ -284,7 +284,7 @@ fn streaming(ui: &mut Ui, mut options: HomeStreamingOptions) -> Option<Edit> {
             ui,
             "Use JPEG only",
             "Leave off to use H.264 when available. JPEG is limited to 15 fps.",
-            None,
+            Some("OpenH264 Video Codec provided by Cisco Systems, Inc."),
             40.,
             |ui| {
                 changed |= widgets::toggle_switch(ui, &mut options.jpeg_only, "Use JPEG only").changed();
@@ -562,6 +562,40 @@ mod tests {
         config.sync.mode = SyncMode::Home;
         assert!(HomePage::new(&config).name().is_none());
         assert!(HomePage::new(&Config::default()).name().is_none());
+    }
+
+    #[test]
+    fn sync_home_settings_show_codec_credit_in_both_layouts_and_modes() {
+        let ctx = egui::Context::default();
+        for width in [300., 750.] {
+            for jpeg_only in [false, true] {
+                let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 550.));
+                let raw = egui::RawInput {
+                    screen_rect: Some(viewport),
+                    ..Default::default()
+                };
+                let options = HomeStreamingOptions { jpeg_only, max_fps: 30 };
+                let out = ctx
+                    .run_ui(raw, |ui| assert!(streaming(ui, options).is_none()))
+                    .discard_textures();
+                for label in [
+                    "Use JPEG only",
+                    "OpenH264 Video Codec provided by Cisco Systems, Inc.",
+                    "Frame rate limit",
+                ] {
+                    assert!(
+                        out.shapes.iter().any(|shape| {
+                            let egui::Shape::Text(text) = &shape.shape else {
+                                return false;
+                            };
+                            let bounds = text.galley.rect.translate(text.pos.to_vec2());
+                            text.galley.text() == label && shape.clip_rect.intersect(viewport).contains_rect(bounds)
+                        }),
+                        "{label} at {width} points (JPEG only: {jpeg_only})"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

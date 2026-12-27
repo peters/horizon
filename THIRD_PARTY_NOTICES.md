@@ -1,8 +1,17 @@
 # Third-party notices
 
-Horizon includes the libraries and PDF assets listed below in the
-`horizon` binary. The user interface font notices live in
+This file lists libraries, optional downloads and PDF assets.
+The user interface font notices live in
 [crates/horizon-ui/assets/fonts/THIRD_PARTY_NOTICES.md](crates/horizon-ui/assets/fonts/THIRD_PARTY_NOTICES.md).
+
+## Optional OpenH264 binary
+
+OpenH264 Video Codec provided by Cisco Systems, Inc.
+
+Device Sync can download the verified library separately on demand.
+Set `sync.device_mirror.video_codec` to `jpeg` to disable video encoding
+on the home. See the [complete binary license](docs/licenses/openh264-binary.txt)
+and [the original notice](https://www.openh264.org/BINARY_LICENSE.txt).
 
 ## libjpeg-turbo 3.1.0
 
