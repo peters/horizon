@@ -142,6 +142,8 @@ pub(super) struct StalledScrollClamp {
 pub struct VirtualListState {
     slots: Vec<BlockSlot>,
     scratch_slots: Vec<BlockSlot>,
+    /// Index of the newest clear line in the synced document.
+    newest_clear: Option<usize>,
     synced_revision: Option<u64>,
     synced_history_generation: Option<u64>,
     staged_history: HistoryExtentInput,
@@ -184,6 +186,7 @@ impl Default for VirtualListState {
         Self {
             slots: Vec::new(),
             scratch_slots: Vec::new(),
+            newest_clear: None,
             synced_revision: None,
             synced_history_generation: None,
             staged_history: HistoryExtentInput::default(),
@@ -387,6 +390,13 @@ impl VirtualListState {
     #[must_use]
     pub fn slots(&self) -> &[BlockSlot] {
         &self.slots
+    }
+
+    /// Whether the block at `index` stands above the newest clear line, where the agent no
+    /// longer sees it.
+    #[must_use]
+    pub fn is_above_clear(&self, index: usize) -> bool {
+        self.newest_clear.is_some_and(|clear| index < clear)
     }
 
     #[cfg(test)]

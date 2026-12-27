@@ -663,6 +663,16 @@ pub fn muted_text(resolved_theme: ResolvedTheme) -> Color32 {
     theme::blend(theme::FG_DIM(), theme::FG_SOFT(), t)
 }
 
+/// Opacity of the messages above the newest clear line. The body text keeps a contrast of
+/// 4.5:1 or more with it, on the panel and in a person bubble.
+#[must_use]
+pub(super) const fn cleared_opacity(resolved_theme: ResolvedTheme) -> f32 {
+    match resolved_theme {
+        ResolvedTheme::Dark => 0.60,
+        ResolvedTheme::Light => 0.65,
+    }
+}
+
 /// Clamp `zoom` to a finite, supported range.
 #[must_use]
 pub fn clamp_zoom(zoom: f32) -> f32 {

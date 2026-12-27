@@ -178,7 +178,7 @@ impl Block {
     /// same words, and an older sync peer can send the label as an ordinary paragraph.
     #[must_use]
     pub fn is_clear_divider(&self) -> bool {
-        matches!(&self.body, BlockBody::Divider(label) if label == CONVERSATION_CLEARED_LABEL)
+        self.body.is_clear_divider()
     }
 }
 
@@ -207,6 +207,12 @@ impl BlockBody {
     #[must_use]
     pub fn is_divider(&self) -> bool {
         matches!(self, Self::Divider(_) | Self::QuestionsWaiting(_))
+    }
+
+    /// As [`Block::is_clear_divider`].
+    #[must_use]
+    pub fn is_clear_divider(&self) -> bool {
+        matches!(self, Self::Divider(label) if label == CONVERSATION_CLEARED_LABEL)
     }
 }
 

@@ -4,6 +4,7 @@ use std::ops::Range;
 use horizon_conversation::{AssetRef, BlockBody, BlockId, ConversationDocument};
 
 use super::super::cache::{LayoutInputs, hash_block_body_meta};
+use super::super::divider::newest_clear_index;
 use super::super::style::ConversationMetrics;
 use super::estimate::{estimate_block_height, height_after_change};
 use super::{AnchorRestoreMode, BlockSlot, ScrollAnchor, ScrollPin, VirtualListState};
@@ -152,6 +153,9 @@ impl VirtualListState {
             staged.loaded_rows,
             staged.effective_unloaded_rows(),
         );
+        if doc_changed {
+            self.newest_clear = newest_clear_index(&doc.blocks);
+        }
         self.synced_revision = Some(doc.revision);
         self.synced_history_generation = Some(staged.history_generation);
         self.synced_history = staged;

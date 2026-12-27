@@ -8,17 +8,18 @@ use horizon_core::TextPoint;
 use crate::theme;
 use crate::typeface::Weight;
 
-use super::blocks::{BlockRenderCtx, paint_screen_break, render_block};
+use super::blocks::{BlockRenderCtx, render_block};
 use super::cache::{
     CachedBlockLayout, LayoutCacheKey, LayoutInputs, LayoutKeyParams, STYLE_FLAG_EXPANDED, STYLE_FLAG_LANE_ROWS,
     STYLE_FLAG_SINGLE_LINE_ELIDE, TAG_BLOCK_LAYOUT, TAG_LOADING_ROW, hash_tagged_str, weight_style_bits,
 };
 use super::chrome::lookup_or_layout_status_galley;
+use super::divider::{dim_shapes_since, next_shape, paint_screen_break};
 use super::find::{FindPaint, ScrollbarFindMarks, paint_scrollbar_find_marks};
 use super::frame;
 use super::inline::GalleyPool;
 use super::selection;
-use super::style::{ConversationMetrics, muted_text};
+use super::style::{ConversationMetrics, cleared_opacity, muted_text};
 use super::top_status::{TopStatus, TopStatusInput, top_status};
 use super::unfound_guess::only_unfound_guesses;
 use super::virtual_list::ScrollAnchor;
@@ -386,6 +387,7 @@ impl ConversationView {
                     options.history_paging_supported && options.history_start.screen_break_before(&doc.blocks, idx);
                 allocate_block_gap(ui, full_w, target_slot_y, loading_layout, metrics, mark);
             }
+            let dim_from = self.virtual_list.is_above_clear(idx).then(|| next_shape(ui));
             let (col_rect, measured_h) = self.render_visible_block_slot(
                 ui,
                 block,
@@ -400,6 +402,9 @@ impl ConversationView {
                 actions,
                 find_paint.as_deref_mut(),
             );
+            if let Some(first) = dim_from {
+                dim_shapes_since(ui, first, cleared_opacity(theme::current_theme()));
+            }
             first_column_rect = first_column_rect.or(col_rect);
             let height_changed = self.virtual_list.record_slot_height(idx, measured_h);
             any_height_changed |= height_changed;

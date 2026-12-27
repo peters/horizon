@@ -85,6 +85,13 @@ fn sync_conversation_divider_renders_on_a_mirrored_panel() {
             .any(|t| t.pos.y < label.pos.y && t.galley.text().contains("Repeat the label")),
         "the turn above the line stays on the mirror"
     );
+    assert!(answer.opacity_factor < 0.9, "the mirror dims the text above the line");
+    assert!((label.opacity_factor - 1.0).abs() < f32::EPSILON);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.pos.y > label.pos.y && t.galley.text() == "The agent no longer sees the messages above")
+    );
 }
 
 #[test]
