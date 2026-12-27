@@ -13,9 +13,11 @@ use super::super::RenameEditAction;
 use super::super::util::short_session_id;
 use super::PanelChrome;
 use super::badges::paint_history_text;
-use super::context::{CONTEXT_FONT_SIZE, ContextChip, context_color};
+use super::context::{CONTEXT_FONT_SIZE, context_color};
 use super::head::{ACCENT_DOT_RADIUS, HeadLayout, SESSION_ID_GAP};
 use super::status::{paint_attention_status, paint_ssh_status};
+use super::title_slots::TitleSlots;
+use super::warning::warning_color;
 
 pub(in crate::app) const TITLE_FONT_SIZE: f32 = 13.5;
 const SESSION_ID_FONT_SIZE: f32 = 10.5;
@@ -33,7 +35,7 @@ pub(super) fn paint_titlebar_contents(
     chrome: &PanelChrome<'_>,
     layout: &HeadLayout,
     history_text: Option<&str>,
-    context: Option<(ContextChip<'_>, f32)>,
+    slots: TitleSlots,
     accent: Color32,
 ) {
     let boost = layout.head.boost;
@@ -63,7 +65,7 @@ pub(super) fn paint_titlebar_contents(
     }
 
     let after_title_x = painted_title_right + SESSION_ID_GAP * boost;
-    if layout.session_id_fits
+    if slots.session_id
         && let Some(session_id) = chrome.session_id
     {
         painter.text(
@@ -74,14 +76,20 @@ pub(super) fn paint_titlebar_contents(
             theme::FG_DIM(),
         );
     }
-    if let Some((chip, offset)) = context {
+    let readout = |offset: f32, text: &str, color: Color32| {
         painter.text(
             pos2(after_title_x + offset, row1_cy),
             Align2::LEFT_CENTER,
-            chip.text,
+            text,
             FontId::monospace(CONTEXT_FONT_SIZE * boost),
-            context_color(chip.cold),
+            color,
         );
+    };
+    if let (Some(offset), Some(chip)) = (slots.context, chrome.context) {
+        readout(offset, chip.text, context_color(chip.cold));
+    }
+    if let (Some(offset), Some(warning)) = (slots.warning, chrome.warning) {
+        readout(offset, warning, warning_color(theme::PANEL_BG_ALT()));
     }
 
     if let Some(rect) = layout.attention_rect {

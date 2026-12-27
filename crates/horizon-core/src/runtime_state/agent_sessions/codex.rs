@@ -580,6 +580,7 @@ fn query_codex_thread_row(stmt: &mut rusqlite::Statement<'_>, session_id: &str) 
             pull_request: pr,
             model_in_use: None,
             context_use: None,
+            compaction_pace: None,
         },
         rollout_path,
     })

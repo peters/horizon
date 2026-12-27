@@ -8,7 +8,11 @@ use git2::{Repository, RepositoryState, StatusOptions};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::context_use::{AgentContextUse, apply_context_record, line_may_hold_context};
+use super::compaction::{CompactionPace, CompactionTracker};
+use super::context_use::{
+    AgentContextUse, apply_codex_compaction, apply_context_record, line_may_hold_context,
+    oversized_line_is_codex_compaction,
+};
 use super::model_in_use::{AgentModelInUse, line_may_name_model, model_record};
 use crate::util::truncate_chars;
 
@@ -22,23 +26,25 @@ pub const MAX_PULL_REQUEST_NUMBER: u64 = 999_999_999;
 /// Unresolved branch and pull-request metadata from one structured source
 /// (`TurnLedger` or an agent session store), keeping the branch on which a pull
 /// request was recorded so branch switches do not show stale pull requests.
-/// A transcript also gives the model and the context use of the agent's last request.
+/// A transcript also gives the model and the context use of the agent's last request, and how often it compacts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RawSessionGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<(u64, Option<String>)>,
     pub model_in_use: Option<AgentModelInUse>,
     pub context_use: Option<AgentContextUse>,
+    pub compaction_pace: Option<CompactionPace>,
 }
 
 /// Sanitized Git branch and pull-request label (`PR #<n>`) for an agent panel,
-/// and the model and the context use of the agent's last request when its transcript gives them.
+/// and the model, the context use and the compaction pace of the agent when its transcript gives them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PanelGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<String>,
     pub model_in_use: Option<AgentModelInUse>,
     pub context_use: Option<AgentContextUse>,
+    pub compaction_pace: Option<CompactionPace>,
 }
 
 /// Cleans a Git branch name into a single-line display token without control
@@ -172,6 +178,7 @@ pub fn resolve_panel_git_facts(
         pull_request,
         model_in_use: session.model_in_use.clone(),
         context_use: session.context_use,
+        compaction_pace: session.compaction_pace,
     }
 }
 
@@ -203,6 +210,7 @@ pub(super) struct JsonlGitScanState {
     pub(super) last_scanned_bytes: u64,
     pub(super) skipping_oversized_line: bool,
     facts: RawSessionGitFacts,
+    compactions: CompactionTracker,
     brief: JsonlBriefState,
 }
 
@@ -429,9 +437,12 @@ fn inspect_oversized_jsonl_line(state: &mut JsonlGitScanState, head: &[u8], tail
     prefix[..first_len].copy_from_slice(&head[..first_len]);
     let rest_len = (OVERSIZED_LINE_PREFIX_BYTES - first_len).min(tail.len());
     prefix[first_len..first_len + rest_len].copy_from_slice(&tail[..rest_len]);
-    state
-        .brief
-        .apply_oversized_jsonl_prefix(&prefix[..first_len + rest_len]);
+    let prefix = &prefix[..first_len + rest_len];
+    if oversized_line_is_codex_compaction(prefix) {
+        apply_codex_compaction(&mut state.facts.context_use, &mut state.compactions);
+        state.facts.compaction_pace = state.compactions.pace();
+    }
+    state.brief.apply_oversized_jsonl_prefix(prefix);
 }
 
 fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
@@ -460,7 +471,8 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
             state.facts.model_in_use = Some(in_use);
         }
         if want_context {
-            apply_context_record(&mut state.facts.context_use, &val);
+            apply_context_record(&mut state.facts.context_use, &mut state.compactions, &val);
+            state.facts.compaction_pace = state.compactions.pace();
         }
     }
     if want_brief {
@@ -770,12 +782,14 @@ mod tests {
             pull_request: Some((142, Some("feat/old".into()))),
             model_in_use: None,
             context_use: None,
+            compaction_pace: None,
         };
         let session = RawSessionGitFacts {
             branch: Some("feat/new".into()),
             pull_request: Some((199, Some("feat/new".into()))),
             model_in_use: None,
             context_use: None,
+            compaction_pace: None,
         };
         for (active, expected_pr) in [
             ("feat/old", Some("PR #142")),
@@ -896,6 +910,7 @@ mod tests {
             pull_request: Some((142, Some("feat/x".into()))),
             model_in_use: None,
             context_use: None,
+            compaction_pace: None,
         };
         assert_eq!(scan_jsonl_git_facts(&tx, &mut state), Some(expected.clone()));
         assert_eq!((state.offset, state.last_scanned_bytes), (initial_len, initial_len));

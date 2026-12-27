@@ -4,8 +4,8 @@ use horizon_core::{PanelId, PanelKind};
 use super::super::HorizonApp;
 use super::super::panel_chrome::details::PreparedDetailsDrawer;
 use super::super::panel_chrome::{
-    COPIED_FEEDBACK_SECS, DetailsCollectInput, HeadLayout, PanelHead, collect_panel_details, paint_details_drawer,
-    prepare_details_drawer, show_details_tool, unix_now_ms,
+    COPIED_FEEDBACK_SECS, DetailsCollectInput, HeadLayout, PanelHead, agent_context_details, collect_panel_details,
+    paint_details_drawer, prepare_details_drawer, show_details_tool, unix_now_ms,
 };
 use super::{PanelSnapshot, PanelUiOutcome};
 
@@ -220,6 +220,11 @@ impl HorizonApp {
             history_size: ctx.snapshot.history_size,
             scrollback_limit: ctx.snapshot.scrollback_limit,
             context: context.as_deref(),
+            agent_context: self
+                .attention
+                .git_facts(&panel.local_id)
+                .map(agent_context_details)
+                .unwrap_or_default(),
         });
         Some(prepare_details_drawer(
             ui.painter(),

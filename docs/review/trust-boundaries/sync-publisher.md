@@ -572,12 +572,12 @@ untrusted text: the agent writes it, and its format can change with an update.
   `/model` command typed in the terminal shows only after the agent sends its
   next request.
 
-The same scan reads the context use of the last request of a Claude Code panel
+The same scan reads the context use of the last request of a Claude Code or Codex panel
 (`crates/horizon-core/src/agent_work/context_use.rs`), and the publisher puts
 it in `PanelSummary.agent_context_tokens` and `agent_cache_expires_at_ms`
 (`SYNC-151`).
 
-- **Two numbers, no text.** The home sends a token count and a time. It sends
+- **Two numbers, no text.** The home sends a token count and a time, or no time for Codex. It sends
   no text of the transcript.
 - **The values are bounded twice.** `sanitize_agent_context`
   (`crates/horizon-sync-protocol/src/agent_context.rs`) clears a size of `0`

@@ -864,7 +864,10 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   of the agent's last request, for example `231k`, in `FG_DIM`; the size and
   the word `cold`, for example `231k cold`, in `PALETTE_YELLOW` when the prompt
   cache lifetime of that request ended; the readout drops before the session
-  id when the two do not fit), one unified attention or SSH status element, and a 28 x 28 close button (`FG_DIM` 9 x 9 cross, `BTN_CLOSE`
+  id when the two do not fit), at most one warning word group of an agent panel
+  in the same type and in `PALETTE_YELLOW` after one more 10 px gap (for example
+  `compacts often`; it drops last of the three, and the other two also drop
+  when the title would have less than 140 px), one unified attention or SSH status element, and a 28 x 28 close button (`FG_DIM` 9 x 9 cross, `BTN_CLOSE`
   with a `blend(PANEL_BG_ALT, FG, 0.08)` radius 6 fill on hover). When row 2
   exists, a single 1 px pixel-snapped `BORDER_SUBTLE` hairline separates row 1
   and row 2 inside the row padding. Row 2 holds word-only `Conversation` and
@@ -908,7 +911,10 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   (on Linux) Cast. When space runs out, History drops first, Find drops next,
   Text size drops after that, Cast drops after that, and the Details glyph
   drops last while status and close stay visible. While the drawer is open, the
-  tool uses `ACCENT`.
+  tool uses `ACCENT`. In the drawer, the value of a pair that warns uses
+  `PALETTE_YELLOW` Medium. The note that explains a warning stands on its own
+  row after the pairs: an Inter 12.5 Semibold `PALETTE_YELLOW` title above an
+  Inter 12.5 `FG_SOFT` text that wraps.
 - Conversation find bar: docked edge to edge inside the 1 px panel outline
   flush below the panel head (or below the why strip when present), sharing the
   why strip's band geometry and aligning the search well left edge with the

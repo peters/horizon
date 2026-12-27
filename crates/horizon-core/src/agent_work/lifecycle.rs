@@ -272,6 +272,7 @@ impl SessionFactsCache {
                 || facts.pull_request.is_some()
                 || facts.model_in_use.is_some()
                 || facts.context_use.is_some()
+                || facts.compaction_pace.is_some()
             {
                 git_facts.insert(target.local_id.clone(), facts);
             }
@@ -323,6 +324,9 @@ impl SessionFactsCache {
             }
             if scanned.facts.context_use.is_none() {
                 scanned.facts.context_use = from_store.facts.context_use;
+            }
+            if scanned.facts.compaction_pace.is_none() {
+                scanned.facts.compaction_pace = from_store.facts.compaction_pace;
             }
             if scanned.brief.is_empty() {
                 scanned.brief = from_store.brief;
@@ -1183,6 +1187,7 @@ mod tests {
             pull_request: pr.map(str::to_owned),
             model_in_use: None,
             context_use: None,
+            compaction_pace: None,
         };
         let targets = vec![
             mk_target("p-claude", PanelKind::Claude, Some(repo_dir.clone()), claude_sid),

@@ -373,10 +373,17 @@ untrusted input.
   with a sum of 0, or above `MAX_CONTEXT_TOKENS` (`100_000_000`), gives no
   value, and a record with `isSidechain` set is not read. A `compact_boundary`
   record replaces the value with its `compactMetadata.postTokens` and no cache
-  time, or removes the value when that count is absent. Horizon keeps the two
-  numbers in memory only, formats them itself (`231k`, `231k cold`) and draws
-  them in egui in the panel head and the Details drawer; no text of the record
-  is shown or stored. In the same scan,
+  time, or removes the value when that count is absent. For Codex, the value is
+  `last_token_usage.input_tokens` of the newest `token_count` event with the
+  same maximum and no cache time, and a `compacted` record removes it. A
+  `compacted` record is often longer than 64 KiB; its type is then read from
+  the first 4 KiB. `CompactionTracker`
+  (`crates/horizon-core/src/agent_work/compaction.rs`) counts the requests
+  between two compactions. It keeps at most five cycles of three numbers and
+  the identity of the last request, which it only compares. Horizon keeps
+  these values in memory only, formats the numbers itself (`231k`,
+  `231k cold`, `every 10 requests`) and draws them in egui in the panel head
+  and the Details drawer; no text of the record is shown or stored. In the same scan,
   `SessionFactsCache` also tracks pending in-memory `PromptDetail` (`detail`,
   `tool`, `harmless`) entries by tool call ID (`PendingPromptCalls`, capped at
   `64` identified entries plus one legacy id-less slot). It removes each call
@@ -622,7 +629,8 @@ untrusted input.
   turn of the panel open.
 - **The context readout is an estimate from the transcript.** A program that
   can write the transcript of a session can make the readout show a wrong size
-  or a wrong cache state; the two numbers change no behavior. An `assistant`
+  or a wrong cache state, and can show or hide the `compacts often` warning;
+  the numbers change no behavior. An `assistant`
   record above `MAX_JSONL_LINE_BYTES` is not read, so the readout then shows
   the request before it. The end of the cache lifetime comes from the time
   that Claude Code wrote and the lifetime that it asked for: Horizon does not

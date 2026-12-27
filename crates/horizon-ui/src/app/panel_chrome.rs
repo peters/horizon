@@ -10,9 +10,11 @@ pub(super) mod head;
 pub(super) mod mirror;
 mod status;
 pub(super) mod text_size;
+mod title_slots;
 mod titlebar;
 pub(super) mod tool;
 pub(super) mod view_toggle;
+mod warning;
 
 pub(super) use context::{ContextChip, ContextReadout, context_readouts, unix_now_ms};
 pub(super) use details::{
@@ -33,7 +35,9 @@ pub(super) use mirror::{
     UPLOAD_MAX_TEXT_WIDTH,
 };
 pub(super) use text_size::{OpenTextSizeMenu, TextSizeLabelWidthCache, TextSizeToolInput, show_text_size_tool};
+use title_slots::layout_title_slots;
 pub(super) use titlebar::{TITLE_FONT_SIZE, panel_title_content_rect, show_inline_rename_editor};
+pub(super) use warning::{agent_context_details, agent_warning};
 // The Cast tool is the only user outside this module, and it exists on Linux only.
 #[cfg(target_os = "linux")]
 pub(super) use tool::head_tool_hover_fill;
@@ -49,7 +53,6 @@ pub(super) use view_toggle::{ViewToggleGalleyCache, ViewToggleRects, layout_view
 use super::util::short_session_id;
 use badges::{HISTORY_FONT_SIZE, format_history_text};
 use context::CONTEXT_FONT_SIZE;
-use head::SESSION_ID_GAP;
 use status::ssh_status_label;
 
 #[derive(Clone, Copy)]
@@ -71,6 +74,8 @@ pub(super) struct PanelChrome<'a> {
     pub session_id: Option<&'a str>,
     /// Context readout of an agent panel; painted after the session id when both fit.
     pub context: Option<ContextChip<'a>>,
+    /// The warning of an agent panel; it stays when the session id and the context readout do not fit.
+    pub warning: Option<&'static str>,
     /// Right edge of the row-2 view tabs (or `0.0` when there is no row 2).
     pub row2_tabs_right: f32,
     /// Full width of the row-2 Text size tool when Conversation view is active.
@@ -200,19 +205,18 @@ pub(super) fn paint_panel_chrome(
             .ceil()
     });
 
-    let context_width = chrome.context.map(|chip| {
+    let readout_width = |text: &str| {
         painter
             .layout_no_wrap(
-                chip.text.to_owned(),
+                text.to_owned(),
                 FontId::monospace(CONTEXT_FONT_SIZE * boost),
                 theme::FG_DIM(),
             )
             .size()
             .x
             .ceil()
-    });
-
-    let (layout, context_fits) = layout_with_context(
+    };
+    let (layout, slots) = layout_title_slots(
         chrome.head,
         HeadLayoutInput {
             has_workspace_accent: chrome.workspace_accent.is_some(),
@@ -227,12 +231,9 @@ pub(super) fn paint_panel_chrome(
             mirror: chrome.mirror,
             static_widths,
         },
-        context_width,
+        chrome.context.map(|chip| readout_width(chip.text)),
+        chrome.warning.map(readout_width),
     );
-    let context = chrome
-        .context
-        .filter(|_| context_fits)
-        .map(|chip| (chip, session_id_width.map_or(0.0, |id| id + SESSION_ID_GAP * boost)));
 
     // 1. Body fill (flat PANEL_BG, radius 10).
     painter.rect_filled(
@@ -264,33 +265,9 @@ pub(super) fn paint_panel_chrome(
     }
 
     // 5. Row-1 contents (accent dot, title, session id, status, tools, close).
-    titlebar::paint_titlebar_contents(ui, &painter, chrome, &layout, history_text.as_deref(), context, accent);
+    titlebar::paint_titlebar_contents(ui, &painter, chrome, &layout, history_text.as_deref(), slots, accent);
 
     layout
-}
-
-/// Lays out the head with the context readout after the session id, or after the title when the panel shows no
-/// session id. When the readout does not fit, the head is the same as in a panel without a readout, so the
-/// session id stays alone. Returns the layout and whether the readout fits.
-fn layout_with_context(head: PanelHead, input: HeadLayoutInput, context_width: Option<f32>) -> (HeadLayout, bool) {
-    if let Some(context) = context_width {
-        // The readout takes the place after the title together with the session id, or alone when the panel
-        // shows no session id, as a mirrored panel does.
-        let slot = input
-            .session_id_width
-            .map_or(context, |id| id + SESSION_ID_GAP * head.boost + context);
-        let layout = HeadLayout::compute(
-            head,
-            HeadLayoutInput {
-                session_id_width: Some(slot),
-                ..input
-            },
-        );
-        if layout.session_id_fits {
-            return (layout, true);
-        }
-    }
-    (HeadLayout::compute(head, input), false)
 }
 
 #[cfg(test)]
@@ -299,66 +276,7 @@ mod tests {
     use horizon_core::PanelKind;
 
     use super::titlebar::panel_title_color;
-    use super::{
-        HeadLayout, HeadLayoutInput, PANEL_CORNER_RADIUS, PanelHead, SESSION_ID_GAP, StaticLabelWidths,
-        head_corner_radius, layout_with_context, panel_border_stroke, panel_chrome_accent,
-    };
-
-    fn layout_for(width: f32, session_id_width: Option<f32>, context_width: Option<f32>) -> (HeadLayout, bool) {
-        use egui::{Pos2, Rect, Vec2};
-
-        let panel = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(width, 400.0));
-        layout_with_context(
-            PanelHead::for_rect(panel, true),
-            HeadLayoutInput {
-                has_workspace_accent: true,
-                attention: horizon_core::Attention::Done,
-                ssh_label_width: None,
-                session_id_width,
-                history_width: Some(50.0),
-                text_size_full_width: None,
-                show_find: false,
-                show_cast: cfg!(target_os = "linux"),
-                row2_tabs_right: 0.0,
-                mirror: None,
-                static_widths: StaticLabelWidths::approx_default(),
-            },
-            context_width,
-        )
-    }
-
-    #[test]
-    fn context_readout_follows_the_session_id_and_yields_to_it_in_a_narrow_head() {
-        let id = Some(54.0);
-        let (plain, plain_fits) = layout_for(600.0, id, None);
-        assert!(plain.session_id_fits && !plain_fits);
-        let (wide, wide_fits) = layout_for(600.0, id, Some(60.0));
-        assert!(wide.session_id_fits && wide_fits);
-        assert!((plain.title_max_right - wide.title_max_right - (SESSION_ID_GAP + 60.0)).abs() <= f32::EPSILON);
-
-        // Too narrow for both: the head is the same as without a readout.
-        let narrow_width = (150_u16..600)
-            .map(f32::from)
-            .find(|width| layout_for(*width, id, None).0.session_id_fits)
-            .expect("a width where the session id fits");
-        let (narrow, narrow_fits) = layout_for(narrow_width, id, Some(60.0));
-        assert!(narrow.session_id_fits && !narrow_fits);
-        assert!((narrow.title_max_right - layout_for(narrow_width, id, None).0.title_max_right).abs() <= f32::EPSILON);
-    }
-
-    #[test]
-    fn context_readout_stands_after_the_title_in_a_head_with_no_session_id() {
-        let (bare, bare_fits) = layout_for(600.0, None, None);
-        assert!(!bare.session_id_fits && !bare_fits);
-        let (with_readout, fits) = layout_for(600.0, None, Some(60.0));
-        assert!(fits);
-        assert!((bare.title_max_right - with_readout.title_max_right - (SESSION_ID_GAP + 60.0)).abs() <= f32::EPSILON);
-
-        // Too narrow for the readout: the head is the same as without it.
-        let (narrow, narrow_fits) = layout_for(150.0, None, Some(60.0));
-        assert!(!narrow_fits);
-        assert!((narrow.title_max_right - layout_for(150.0, None, None).0.title_max_right).abs() <= f32::EPSILON);
-    }
+    use super::{PANEL_CORNER_RADIUS, head_corner_radius, panel_border_stroke, panel_chrome_accent};
 
     #[test]
     fn focused_panel_border_is_stronger_than_unfocused() {
@@ -433,6 +351,7 @@ mod tests {
                                 ssh_status_attempt,
                                 session_id: None,
                                 context: None,
+                                warning: None,
                                 row2_tabs_right: 0.0,
                                 text_size_full_width: None,
                                 show_find: false,
