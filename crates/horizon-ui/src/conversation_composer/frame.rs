@@ -560,7 +560,7 @@ fn record_action_row_geometry(
         None
     };
     state.last_send_button_rect = row_result.send_button_rect;
-    state.note_clear_button(ui, row_result.clear.map(|(_, rect)| rect));
+    state.note_clear_button(row_result.clear.map(|(_, rect)| rect));
     if let Some((clicked, rect)) = row_result.tray_count {
         state.note_tray_control(clicked, rect);
     }

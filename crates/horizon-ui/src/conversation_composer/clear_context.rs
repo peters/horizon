@@ -132,13 +132,8 @@ impl ComposerWidgetState {
         }
     }
 
-    pub(super) fn note_clear_button(&mut self, ui: &Ui, rect: Option<Rect>) {
+    pub(super) const fn note_clear_button(&mut self, rect: Option<Rect>) {
         self.clear_context.button_rect = rect;
-        #[cfg(test)]
-        {
-            self.clear_context.screen.button = rect.map(|rect| to_window(ui, rect));
-        }
-        let _ = ui;
     }
 
     /// A click on the button. The card gets the keyboard, and the field keeps its height behind it.
@@ -250,7 +245,7 @@ pub(super) fn show_clear_card(
 ) {
     #[cfg(test)]
     {
-        let button = state.clear_context.screen.button;
+        let button = state.clear_context.button_rect.map(|rect| to_window(ui, rect));
         state.clear_context.screen = CardScreen {
             button,
             composer: Some(to_window(ui, composer_frame_rect)),

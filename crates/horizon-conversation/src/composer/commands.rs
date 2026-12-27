@@ -8,7 +8,7 @@
 //!   - `/help`, `/status`: Claude Code public documentation (`https://code.claude.com/docs/en/slash-commands`).
 //!   - `/model`, `/effort`: Claude Code public documentation and `horizon-core::sync::agent_model_switch`.
 //!   - `/rc`: recorded in real Claude Code fixtures `c17-input-draft.txt` and `c17-notices.txt`.
-//!   - `/clear`: Claude Code public documentation, and its rows in the tests of the reader. Only
+//!   - `/clear`: recorded in the real Claude Code fixtures `claude-2-1-358-clear-menu-*.txt`. Only
 //!     [`clear_command_for_agent`] gives it, so the popup list does not offer it.
 //! - `Codex`:
 //!   - `/model`: `OpenAI` Codex CLI public documentation (`https://developers.openai.com/codex/cli/slash-commands`)
