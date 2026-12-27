@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
+applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
 ---
 
 # Trust boundary of synced VNC device panels
@@ -12,6 +12,11 @@ the off-UI-thread exporter and
 decoder live in `crates/horizon-core/src/sync/device.rs`, and the mirrored
 panel handle lives in `crates/horizon-core/src/device/sync_mirror.rs`.
 The module boundary notes live in `docs/architecture/maintainability.md`.
+
+The H.264 scaler checks the packed source length before it uses the
+output buffer. It rejects empty dimensions and enlargement. Keep the
+output, row and byte offsets private to each stream. A change between
+RGB and RGBA must invalidate the byte offsets.
 
 ## Untrusted: device frames, watch demands, desktop names, and device actions
 

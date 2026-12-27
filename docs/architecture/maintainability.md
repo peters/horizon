@@ -366,6 +366,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `sync/device.rs` owns `SyncDeviceHandle`, `DeviceFrameExporter`,
   header-checked `decode_device_frame_rgb`, `dispatch_device_action`, and
   `DeviceWatchTarget` clamping for on-demand VNC device frame sync.
+  `sync/device_video/encoder/scaler.rs` owns the H.264 filter and the
+  buffers for each stream. Browser and device frames use the same filter.
   `sync/pairing_link.rs` owns `PairingLink` and `parse_pairing_input` for
   `horizon://pair` links and short pairing codes.
   `sync/away_pair.rs` owns the away pairing steps (request checks, code

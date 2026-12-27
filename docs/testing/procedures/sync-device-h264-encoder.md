@@ -68,6 +68,11 @@ library is absent or a watcher does not support H.264.
    rising `key_frame_epoch` and at least every 90 frames, bumps `stream_id` on size
    changes, and never emits a frame above `524_288` bytes.
 
+2. Use [BRENC-01, steps 2 and 3](sync-browser-h264-encoder.md) for the shared H.264 filter.
+
+   Result: The RGBA bytes match the reference at each size, including a
+   reduction from 3840 × 2160 to 320 × 180.
+
 ### 5.3 `DEVENC-03`: Settings validation, protocol FPS caps, and CPU budget
 
 1. Run the settings, protocol, and budget tests:

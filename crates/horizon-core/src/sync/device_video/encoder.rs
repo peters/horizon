@@ -1,5 +1,5 @@
-#[cfg(test)]
-use std::borrow::Cow;
+mod scaler;
+
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,7 @@ use openh264::encoder::{
 };
 use openh264::formats::{RgbSliceU8, RgbaSliceU8, YUVBuffer};
 
+use self::scaler::Scaler;
 use super::DeviceVideoError;
 use super::library::{current_target_library, load_verified_api};
 
@@ -166,117 +167,6 @@ pub fn even_bounded_dimensions(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -
     let even_w = (raw_w & !1).max(2);
     let even_h = (raw_h & !1).max(2);
     Some((even_w, even_h))
-}
-
-/// Precomputed horizontal bilinear tap for zero-allocation downscaling.
-#[derive(Clone, Copy, Debug)]
-struct ScaleTap {
-    off0: usize,
-    off1: usize,
-    w0: u32,
-    w1: u32,
-}
-
-/// Downscale packed pixel buffers (`BPP` bytes per pixel) into a reusable destination buffer
-/// using 8-bit fixed-point bilinear filtering and a precomputed horizontal tap table to avoid
-/// per-pixel divisions and per-frame heap allocations while keeping small text crisp.
-fn scale_pixels_into<const BPP: usize>(
-    src_dims: (u32, u32),
-    pixels: &[u8],
-    dst_dims: (u32, u32),
-    x_map_dims: &mut (u32, u32),
-    x_map: &mut Vec<ScaleTap>,
-    out: &mut Vec<u8>,
-) {
-    let (sw, sh, dw, dh) = (
-        src_dims.0 as usize,
-        src_dims.1 as usize,
-        dst_dims.0 as usize,
-        dst_dims.1 as usize,
-    );
-    let out_len = dw.saturating_mul(dh).saturating_mul(BPP);
-    if out.len() != out_len {
-        out.resize(out_len, 0);
-    }
-    if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
-        return;
-    }
-    let src_row_bytes = sw.saturating_mul(BPP);
-    let Some(expected_src) = src_row_bytes.checked_mul(sh) else {
-        return;
-    };
-    if pixels.len() < expected_src {
-        return;
-    }
-    if *x_map_dims != (src_dims.0, dst_dims.0) || x_map.len() != dw {
-        x_map.clear();
-        x_map.reserve(dw);
-        let max_sx = sw.saturating_sub(1);
-        for x in 0..dw {
-            let num = (2 * x + 1).saturating_mul(sw).saturating_sub(dw);
-            let pos_fp = (num * 128) / dw;
-            let sx0 = (pos_fp >> 8).min(max_sx);
-            let sx1 = (sx0 + 1).min(max_sx);
-            #[allow(clippy::cast_possible_truncation)]
-            let w1 = if sx0 == sx1 { 0 } else { (pos_fp & 0xFF) as u32 };
-            x_map.push(ScaleTap {
-                off0: sx0 * BPP,
-                off1: sx1 * BPP,
-                w0: 256 - w1,
-                w1,
-            });
-        }
-        *x_map_dims = (src_dims.0, dst_dims.0);
-    }
-    let dst_row_bytes = dw * BPP;
-    let max_sy = sh.saturating_sub(1);
-    for (y, dst_row) in out.chunks_exact_mut(dst_row_bytes).enumerate() {
-        let num = (2 * y + 1).saturating_mul(sh).saturating_sub(dh);
-        let pos_fp = (num * 128) / dh;
-        let sy0 = (pos_fp >> 8).min(max_sy);
-        let sy1 = (sy0 + 1).min(max_sy);
-        #[allow(clippy::cast_possible_truncation)]
-        let wy1 = if sy0 == sy1 { 0 } else { (pos_fp & 0xFF) as u32 };
-        let wy0 = 256 - wy1;
-        let row0 = &pixels[sy0 * src_row_bytes..][..src_row_bytes];
-        let row1 = &pixels[sy1 * src_row_bytes..][..src_row_bytes];
-        for (dst_px, tap) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(x_map.iter()) {
-            let p00 = &row0[tap.off0..tap.off0 + BPP];
-            let p01 = &row0[tap.off1..tap.off1 + BPP];
-            let p10 = &row1[tap.off0..tap.off0 + BPP];
-            let p11 = &row1[tap.off1..tap.off1 + BPP];
-            for ch in 0..BPP {
-                let top = u32::from(p00[ch]) * tap.w0 + u32::from(p01[ch]) * tap.w1;
-                let bot = u32::from(p10[ch]) * tap.w0 + u32::from(p11[ch]) * tap.w1;
-                #[allow(clippy::cast_possible_truncation)]
-                {
-                    dst_px[ch] = ((top * wy0 + bot * wy1 + 32_768) >> 16) as u8;
-                }
-            }
-        }
-    }
-}
-
-/// Downscale packed pixel buffers (`BPP` bytes per pixel) to `(dst_w, dst_h)` using
-/// 8-bit fixed-point bilinear filtering when dimensions differ, or borrow without copying when unchanged.
-#[cfg(test)]
-#[must_use]
-fn scale_pixels_for_h264<const BPP: usize>(src_dims: (u32, u32), pixels: &[u8], dst_dims: (u32, u32)) -> Cow<'_, [u8]> {
-    if src_dims == dst_dims {
-        return Cow::Borrowed(pixels);
-    }
-    let mut x_map_dims = (0, 0);
-    let mut x_map = Vec::new();
-    let mut out = Vec::new();
-    scale_pixels_into::<BPP>(src_dims, pixels, dst_dims, &mut x_map_dims, &mut x_map, &mut out);
-    Cow::Owned(out)
-}
-
-/// Downscale RGB pixels to `(dst_w, dst_h)` using 8-bit fixed-point bilinear filtering when dimensions differ.
-#[cfg(test)]
-#[must_use]
-pub fn scale_rgb_for_h264(src_dims: (u32, u32), rgb: &[u8], dst_dims: (u32, u32)) -> Cow<'_, [u8]> {
-    scale_pixels_for_h264::<3>(src_dims, rgb, dst_dims)
 }
 
 /// Real `OpenH264` encoder factory that re-verifies the pinned SHA-256 on every load.
@@ -472,9 +362,7 @@ pub(crate) struct H264PanelStream {
     degraded_since: Option<Instant>,
     stream_id: u64,
     frames_since_key_frame: u32,
-    scale_buf: Vec<u8>,
-    scale_x_map: Vec<ScaleTap>,
-    scale_x_dims: (u32, u32),
+    scaler: Scaler,
 }
 
 /// Build a graduated retry ladder for an oversized H.264 access unit:
@@ -629,41 +517,18 @@ impl H264PanelStream {
         dst_dims: (u32, u32),
         must_key: bool,
     ) -> Result<EncodedH264Frame, DeviceVideoError> {
+        let source = request.fb_dims;
+        let pixels = match request.layout {
+            H264PixelLayout::Rgba => self.scaler.scale_pixels_into::<4>(source, request.pixels, dst_dims),
+            H264PixelLayout::Rgb => self.scaler.scale_pixels_into::<3>(source, request.pixels, dst_dims),
+        }
+        .ok_or(DeviceVideoError::InvalidGeometry {
+            width: source.0,
+            height: source.1,
+        })?;
         match request.layout {
-            H264PixelLayout::Rgba => {
-                if request.fb_dims == dst_dims {
-                    return self
-                        .encoder
-                        .encode_rgba(request.pixels, dst_dims.0, dst_dims.1, must_key);
-                }
-                scale_pixels_into::<4>(
-                    request.fb_dims,
-                    request.pixels,
-                    dst_dims,
-                    &mut self.scale_x_dims,
-                    &mut self.scale_x_map,
-                    &mut self.scale_buf,
-                );
-                self.encoder
-                    .encode_rgba(&self.scale_buf, dst_dims.0, dst_dims.1, must_key)
-            }
-            H264PixelLayout::Rgb => {
-                if request.fb_dims == dst_dims {
-                    return self
-                        .encoder
-                        .encode_rgb(request.pixels, dst_dims.0, dst_dims.1, must_key);
-                }
-                scale_pixels_into::<3>(
-                    request.fb_dims,
-                    request.pixels,
-                    dst_dims,
-                    &mut self.scale_x_dims,
-                    &mut self.scale_x_map,
-                    &mut self.scale_buf,
-                );
-                self.encoder
-                    .encode_rgb(&self.scale_buf, dst_dims.0, dst_dims.1, must_key)
-            }
+            H264PixelLayout::Rgba => self.encoder.encode_rgba(pixels, dst_dims.0, dst_dims.1, must_key),
+            H264PixelLayout::Rgb => self.encoder.encode_rgb(pixels, dst_dims.0, dst_dims.1, must_key),
         }
     }
 
@@ -683,9 +548,7 @@ impl H264PanelStream {
             degraded_since,
             stream_id: *next_stream_id,
             frames_since_key_frame: 0,
-            scale_buf: Vec::new(),
-            scale_x_map: Vec::new(),
-            scale_x_dims: (0, 0),
+            scaler: Scaler::default(),
         })
     }
 
@@ -855,15 +718,14 @@ mod tests {
     #[test]
     fn scale_rgb_for_h264_borrows_unchanged_and_scales_when_needed() {
         let rgb = vec![10u8, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120];
-        let borrowed = scale_rgb_for_h264((2, 2), &rgb, (2, 2));
-        assert!(matches!(borrowed, Cow::Borrowed(_)));
-        assert_eq!(borrowed.as_ref(), rgb.as_slice());
+        let mut scaler = Scaler::default();
+        let borrowed = scaler.scale_pixels_into::<3>((2, 2), &rgb, (2, 2)).unwrap();
+        assert!(std::ptr::eq(borrowed, rgb.as_slice()));
 
         let large = vec![42u8; 4 * 2 * 3];
-        let scaled = scale_rgb_for_h264((4, 2), &large, (2, 2));
-        assert!(matches!(scaled, Cow::Owned(_)));
-        assert_eq!(scaled.len(), 2 * 2 * 3);
-        assert!(scaled.iter().all(|&b| b == 42));
+        let resized = scaler.scale_pixels_into::<3>((4, 2), &large, (2, 2)).unwrap();
+        assert_eq!(resized.len(), 2 * 2 * 3);
+        assert!(resized.iter().all(|&b| b == 42));
 
         // 2:1 horizontal downscale blends adjacent black/white pixels (bilinear) instead of dropping thin strokes.
         let mut stripe = vec![0u8; 4 * 2 * 3];
@@ -873,7 +735,7 @@ mod tests {
                 stripe[off..off + 3].copy_from_slice(&[200, 200, 200]);
             }
         }
-        let filtered = scale_rgb_for_h264((4, 2), &stripe, (2, 2));
+        let filtered = scaler.scale_pixels_into::<3>((4, 2), &stripe, (2, 2)).unwrap();
         assert!(
             filtered.iter().all(|&b| (98..=102).contains(&b)),
             "bilinear downscale must blend alternating strokes rather than aliasing: {filtered:?}"
@@ -888,7 +750,7 @@ mod tests {
                 rgba_stripe[off..off + 4].copy_from_slice(&[v, v, v, 255]);
             }
         }
-        let rgba_scaled = scale_pixels_for_h264::<4>((4, 4), &rgba_stripe, (2, 2));
+        let rgba_scaled = scaler.scale_pixels_into::<4>((4, 4), &rgba_stripe, (2, 2)).unwrap();
         assert_eq!(rgba_scaled.len(), 2 * 2 * 4);
         for px in rgba_scaled.as_chunks::<4>().0 {
             assert!((118..=122).contains(&px[0]), "unexpected RGBA bilinear luma: {px:?}");

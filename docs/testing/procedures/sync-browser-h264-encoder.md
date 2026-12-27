@@ -63,11 +63,31 @@ unavailable, and falls back to JPEG after three consecutive encode failures.
    bitrate (`350` to `1,250` kbit/s), clamps below `30` (`300` kbit/s) and above `85`
    (`1,250` kbit/s), is monotonic over `0..=100`, stays at or above
    `MIN_H264_BITRATE_BPS`, and stays at or below `quality_to_bitrate_bps`.
-   `scale_rgb_for_h264` borrows unchanged buffers without a copy and scales mismatched
+   `Scaler::scale_pixels_into` borrows the source at the same size and scales other
    sizes. With the shipped `BROWSER_VIDEO_ADVERTISED = true`, default config, and a
    ready library, `Hello` includes `browser-video-v1`; with `video_codec = jpeg`, a
    non-ready library, or the kill switch set to `false`, `Hello` omits
    `browser-video-v1`.
+
+2. Compare the shared RGB and RGBA filter with the four-sample reference.
+
+   ```bash
+   cargo test -p horizon-core --lib sync::device_video::encoder::scaler
+   ```
+
+   Result: Each byte matches for odd sizes, small sizes and changes of pixel
+   layout. A short source cannot return pixels from an earlier frame.
+
+3. For a performance comparison, run the release test on an idle CPU.
+
+   ```bash
+   cargo test --release -p horizon-core --lib benchmark_h264_scaling -- --ignored --nocapture
+   ```
+
+   Result: Each size gives identical bytes before the timer starts.
+   The test alternates the order of the two filters. It prints the median
+   time per frame from nine samples. The test excludes capture, video
+   compression and transport. Record the CPU and the results for both layouts.
 
 ### 6.2 `BRENC-02`: Browser exporter H.264 state machine, byte cap, and JPEG fallback
 
