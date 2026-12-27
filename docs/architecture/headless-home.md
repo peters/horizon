@@ -142,7 +142,8 @@ the process group of the recorder `script`, but the program has its own group.
   `ctl.sock` that it sees has the mode `0600`. Boundary cases: a `ctl.new` that
   a crash left does not stop a start, and of four homes that start at the same
   time, one answers and the others get `AlreadyRunning`.
-- `home_status_formats_health_and_read_only_ipc_preserves_active_pairing_code`
+- `home_status_formats_health_and_omits_optional_fields_when_absent`,
+  `home_status_read_only_ipc_reports_health_and_preserves_active_pairing_code`,
   and `status_response_round_trips_optional_health_and_preserves_legacy_compatibility`
   cover `horizon home status` over `ctl.sock`, optional `HomeStatusView.health`
   wire compatibility, and preservation of an active pairing code across status

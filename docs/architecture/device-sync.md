@@ -5641,10 +5641,13 @@ Run `cargo nextest run -p horizon-sync-protocol --test home_health_v2`,
   check live host reads, threshold rules, format helpers, and end-to-end
   `SyncHomeService` to `SyncSubscriber` delivery.
   `home_health_card_renders_all_rows_without_clipping_in_dark_and_light_themes`,
-  `healthy_home_health_stays_calm_while_busy_and_overloaded_surface_warnings`,
+  `healthy_home_health_stays_calm_on_home_and_away_chips`,
+  `strained_home_health_surfaces_warning_and_yields_to_restart_or_missed_ping`,
   `home_popover_shows_home_health_omits_when_absent_and_pins_stop_footer_on_short_windows`,
-  `away_and_advanced_popovers_display_live_home_health_toggle_wakes_and_omit_when_older_or_offline`,
-  and `home_status_formats_health_and_read_only_ipc_preserves_active_pairing_code`
+  `away_and_advanced_popovers_display_live_home_health_and_omit_when_older_or_offline`,
+  `sync_health_wakes_allocates_only_on_closed_and_open_transitions`,
+  `home_status_formats_health_and_omits_optional_fields_when_absent`, and
+  `home_status_read_only_ipc_reports_health_and_preserves_active_pairing_code`
   check dark and light contrast, 364 pt card fit, short-window Home footer
   pinning, calm versus strained toolbar chips, popover wake toggling, and
   read-only `horizon home status` CLI output.
