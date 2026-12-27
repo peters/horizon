@@ -15,22 +15,23 @@ use super::TerminalDimensions;
 /// row with text fits.
 ///
 /// Nothing changes in the alternate screen, which has no history, and in a terminal with no text below its cursor.
-pub(super) fn resize_keeping_rows<T>(term: &mut Term<T>, size: TerminalDimensions) {
-    let mut leaving = rows_to_leave(term, size.rows);
-    if leaving > 0 && size.cols < term.columns() {
-        if wraps_move_enough(term, size, leaving) {
+pub(super) fn resize_keeping_rows<T, S: Dimensions>(term: &mut Term<T>, size: S) {
+    let (new_rows, cols) = (size.screen_lines(), size.columns());
+    let mut leaving = rows_to_leave(term, new_rows);
+    if leaving > 0 && cols < term.columns() {
+        if wraps_move_enough(term, new_rows, cols, leaving) {
             term.resize(size);
             return;
         }
         // The wraps move rows out at the top too, so they come first, and only the other rows follow.
         let rows = term.screen_lines();
         let wrapped = (0..rows)
-            .find(|out| *out >= wraps(term, *out..rows, size.cols))
+            .find(|out| *out >= wraps(term, *out..rows, cols))
             .unwrap_or(rows);
-        term.resize(TerminalDimensions { rows, cols: size.cols });
+        term.resize(TerminalDimensions { rows, cols });
         leaving = leaving.saturating_sub(wrapped);
     }
-    lower(term, size.rows, leaving);
+    lower(term, new_rows, leaving);
     term.resize(size);
 }
 
@@ -48,10 +49,10 @@ fn rows_to_leave<T>(term: &Term<T>, rows: usize) -> usize {
     last.map_or(0, |last| (last + 2).saturating_sub(rows).min(old - rows).min(cursor))
 }
 
-/// Whether the terminal alone already moves `leaving` rows out, with the wraps of the narrower size.
-fn wraps_move_enough<T>(term: &Term<T>, size: TerminalDimensions, leaving: usize) -> bool {
-    let top = (cursor_row(term) + 1).saturating_sub(size.rows);
-    top + wraps(term, top..top + size.rows, size.cols) >= leaving
+/// Whether the terminal alone already moves `leaving` rows out, with the wraps of `rows` rows of `cols` columns.
+fn wraps_move_enough<T>(term: &Term<T>, rows: usize, cols: usize, leaving: usize) -> bool {
+    let top = (cursor_row(term) + 1).saturating_sub(rows);
+    top + wraps(term, top..top + rows, cols) >= leaving
 }
 
 /// The number of rows that the lines in `rows` of the screen get more in a terminal of `cols` columns.

@@ -147,7 +147,7 @@ fn sync_an_away_device_has_the_rows_of_its_home_at_each_size() {
 }
 
 /// The text of each block that the Conversation view shows.
-fn conversation(terminal: &Terminal) -> String {
+pub(super) fn conversation(terminal: &Terminal) -> String {
     let worker = ConversationWorker::new();
     let mut source = ConversationSource::new(PanelId(9_337), PanelKind::Claude);
     source.update_at(terminal, &worker, true, true, Instant::now());

@@ -37,12 +37,25 @@ const RECORDINGS: [Recording; 2] = [
     },
 ];
 
+/// The first text on the screen at the start is `MESSAGE`.
+const DRAG: Recording = Recording {
+    name: "a person drags the panel three rows lower and back",
+    bytes: include_bytes!("recordings/drag-120.pty"),
+    sizes: &[
+        (0, 33, 120),
+        (10_603, 32, 120),
+        (13_339, 31, 120),
+        (15_962, 30, 120),
+        (18_574, 31, 120),
+        (21_197, 32, 120),
+        (23_933, 33, 120),
+    ],
+};
+const MESSAGE: &str = "\u{276f} tell me note one";
+
 impl Recording {
-    /// The lost and the doubled rows of the answer before each new size and at the end.
-    fn replay(&self, how: Resize) -> Vec<(usize, usize)> {
-        let answer: Vec<String> = (1..=60)
-            .map(|row| format!("  - row {row:03} of the long note"))
-            .collect();
+    /// The rows of the terminal before each new size and at the end.
+    fn replay(&self, how: Resize) -> Vec<Vec<String>> {
         let (_, rows, cols) = self.sizes[0];
         let mut terminal = plain(rows, cols);
         let ends = self.sizes[1..].iter().map(|size| size.0).chain([self.bytes.len()]);
@@ -52,12 +65,20 @@ impl Recording {
             .map(|((start, rows, cols), end)| {
                 how.apply(&mut terminal, *rows, *cols);
                 terminal.feed_static_bytes(&self.bytes[*start..end]);
-                let shown: Vec<String> = all_rows(&terminal)
-                    .iter()
-                    .map(|row| row.replace('\u{25cf}', " "))
-                    .collect();
-                lost_and_doubled(&shown, &answer)
+                all_rows(&terminal)
             })
+            .collect()
+    }
+
+    /// The lost and the doubled rows of the long answer in each part of `replay`.
+    fn answer(&self, how: Resize) -> Vec<(usize, usize)> {
+        let answer: Vec<String> = (1..=60)
+            .map(|row| format!("  - row {row:03} of the long note"))
+            .collect();
+        let plain = |rows: &Vec<String>| rows.iter().map(|row| row.replace('\u{25cf}', " ")).collect::<Vec<_>>();
+        self.replay(how)
+            .iter()
+            .map(|rows| lost_and_doubled(&plain(rows), &answer))
             .collect()
     }
 }
@@ -66,7 +87,7 @@ impl Recording {
 fn a_real_answer_stays_whole_at_each_size() {
     for recording in &RECORDINGS {
         let whole = vec![(0, 0); recording.sizes.len()];
-        assert_eq!(recording.replay(Resize::Keeping), whole, "{}", recording.name);
+        assert_eq!(recording.answer(Resize::Keeping), whole, "{}", recording.name);
     }
 }
 
@@ -74,7 +95,7 @@ fn a_real_answer_stays_whole_at_each_size() {
 #[test]
 fn the_library_alone_loses_rows_of_each_recording() {
     for recording in &RECORDINGS {
-        let lost: Vec<usize> = recording.replay(Resize::Library).iter().map(|step| step.0).collect();
+        let lost: Vec<usize> = recording.answer(Resize::Library).iter().map(|step| step.0).collect();
         assert_eq!(
             lost.last(),
             Some(&(2 * (recording.sizes.len() / 2))),
@@ -82,4 +103,21 @@ fn the_library_alone_loses_rows_of_each_recording() {
             recording.name
         );
     }
+}
+
+#[test]
+fn a_real_drag_keeps_each_row_and_the_message_of_the_person() {
+    let steps = DRAG.replay(Resize::Keeping);
+    assert!(steps[0].iter().any(|row| row == MESSAGE), "{:?}", steps[0]);
+    for step in &steps {
+        assert_eq!(step, &steps[0], "{}", DRAG.name);
+    }
+}
+
+#[test]
+fn the_library_alone_loses_the_message_in_a_real_drag() {
+    let steps = DRAG.replay(Resize::Library);
+    let last = steps.last().expect("the end");
+    assert!(steps[0].iter().any(|row| row == MESSAGE));
+    assert!(!last.iter().any(|row| row == MESSAGE), "{last:?}");
 }

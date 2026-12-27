@@ -1,5 +1,6 @@
 //! The parts that the tests of a lower terminal share.
 
+mod drag;
 mod readers;
 mod recordings;
 mod rule;

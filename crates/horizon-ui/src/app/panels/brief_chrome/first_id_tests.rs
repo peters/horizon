@@ -17,7 +17,7 @@ use crate::test_egui::DiscardTextures;
 
 /// More than the smallest grid of an agent panel, so the row of the buttons takes terminal rows.
 const ROWS: u16 = 36;
-/// The rows above the 18 rows of the history and the menu.
+/// The rows above the history and the menu in a terminal of [`ROWS`] rows.
 const EARLIER_ROWS: usize = 18;
 const TICK: Duration = Duration::from_millis(16);
 /// A program draws its menu again some time after the size changed.
@@ -31,6 +31,16 @@ enum Late {
     Zoom,
     /// Other terminals used the time that a frame has for new sizes.
     Budget,
+}
+
+/// What a lower terminal does with an open menu until the program draws it again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Menu {
+    /// The menu stays complete, and the program draws the same last rows, as Codex does.
+    Stays,
+    /// The cursor is in the first row, so no row can leave at the top. The terminal cuts the last rows of the menu, and
+    /// the program draws other rows above it.
+    IsCut,
 }
 
 /// One panel in a window that draws it, with the steps of a frame in the order of the application.
@@ -47,6 +57,7 @@ struct Window {
     late: Option<Late>,
     /// A slow computer does not reach the limit of the wait.
     limit_is_ahead: bool,
+    menu: Menu,
 }
 
 impl Window {
@@ -68,11 +79,17 @@ impl Window {
             draws: true,
             late: None,
             limit_is_ahead: true,
+            menu: Menu::Stays,
         }
     }
 
     fn new() -> Self {
+        Self::with_menu(Menu::Stays)
+    }
+
+    fn with_menu(menu: Menu) -> Self {
         let mut window = Self::with(add_still_panel);
+        window.menu = menu;
         for height in (600..900_u16).step_by(4) {
             window.app.board.panel_mut(window.id).expect("panel").layout.size = [1200.0, f32::from(height)];
             window.frame();
@@ -92,10 +109,14 @@ impl Window {
         self.terminal().rows()
     }
 
-    /// The cursor stays above the last rows of the menu, so fewer terminal rows cut the menu.
+    /// The menu ends at the bottom.
     fn draw(&self, title: &str, rows: &str) {
-        let earlier = "earlier work\n".repeat(EARLIER_ROWS);
-        let text = format!("\x1b[2J\x1b[3J\x1b[H\x1b]0;{title}\x07{earlier}{rows}\x1b[5A").replace('\n', "\r\n");
+        let (fewer, cursor) = match self.menu {
+            Menu::Stays => (ROWS.saturating_sub(self.rows()), "\x1b[5A"),
+            Menu::IsCut => (0, "\x1b[H"),
+        };
+        let earlier = "earlier work\n".repeat(EARLIER_ROWS - usize::from(fewer));
+        let text = format!("\x1b[2J\x1b[3J\x1b[H\x1b]0;{title}\x07{earlier}{rows}{cursor}").replace('\n', "\r\n");
         self.terminal().feed_static_bytes(text.as_bytes());
     }
 
@@ -213,8 +234,30 @@ impl Window {
             }
             if redraw.is_some_and(|due| Instant::now() >= due) {
                 redraw = None;
-                self.draw(WAITS, &format!("{CUT_HISTORY}{MENU}"));
+                let history = match self.menu {
+                    Menu::Stays => HISTORY,
+                    Menu::IsCut => CUT_HISTORY,
+                };
+                self.draw(WAITS, &format!("{history}{MENU}"));
             }
+        }
+    }
+
+    fn run_for(&mut self, time: Duration) {
+        let end = Instant::now() + time;
+        while Instant::now() < end {
+            self.frame();
+        }
+    }
+
+    /// Runs until the request has buttons. The program draws nothing in this time.
+    fn until_button(&mut self) -> String {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            if let Some(button) = self.frame() {
+                return button;
+            }
+            assert!(Instant::now() < end, "the request has no buttons");
         }
     }
 }
@@ -251,9 +294,9 @@ fn add_program(app: &mut HorizonApp, workspace: WorkspaceId, dir: &Path) -> Pane
     app.board.create_panel(options, workspace).expect("panel")
 }
 
-#[test]
-fn sync_title_permission_first_id_is_the_only_one_of_a_drawn_panel() {
-    let mut window = Window::new();
+/// A new panel with a request whose row of buttons made the terminal three rows lower.
+fn lower_window(menu: Menu) -> Window {
+    let mut window = Window::with_menu(menu);
     window.draw(WAITS, &format!("{HISTORY}{MENU}"));
     let end = Instant::now() + PATIENCE;
     while window.rows() == ROWS {
@@ -265,10 +308,46 @@ fn sync_title_permission_first_id_is_the_only_one_of_a_drawn_panel() {
         ROWS - 3,
         "the redraw of the program is for three rows less"
     );
+    window
+}
+
+#[test]
+fn sync_title_permission_first_id_is_the_only_one_of_a_drawn_panel() {
+    let mut window = lower_window(Menu::Stays);
+    let button = window.until_button();
+    window.run_after_resize(Duration::from_secs(2));
+    assert_eq!(window.button(), Some(button), "an equal drawing keeps the request");
+    assert_eq!(window.published, window.button());
+    assert_eq!(window.seen.len(), 1, "{:?}", window.seen);
+}
+
+#[test]
+fn sync_title_permission_first_id_is_the_only_one_when_the_menu_is_cut_until_the_redraw() {
+    let mut window = lower_window(Menu::IsCut);
+    window.run_for(REDRAW_TAKES);
+    assert!(window.button().is_none(), "a cut menu has no buttons");
     window.run_after_resize(Duration::from_secs(2));
     assert!(window.button().is_some(), "the request has no buttons");
     assert_eq!(window.published, window.button());
     assert_eq!(window.seen.len(), 1, "{:?}", window.seen);
+}
+
+/// A menu that is about as high as the terminal gets other rows at a new size.
+#[test]
+fn sync_title_permission_first_id_ends_when_the_drawing_at_the_new_size_has_other_text() {
+    let mut window = Window::new();
+    window.open();
+    let first = window.until_button();
+    assert_eq!(window.rows(), ROWS - 3);
+    window.draw(WAITS, &format!("{CUT_HISTORY}{MENU}"));
+    let end = Instant::now() + PATIENCE;
+    while window.button().is_none_or(|button| button == first) {
+        assert!(Instant::now() < end, "the new drawing has no buttons");
+        window.frame();
+    }
+    window.run_for(Duration::from_millis(500));
+    assert_eq!(window.published, window.button());
+    assert_eq!(window.seen.len(), 2, "{:?}", window.seen);
 }
 
 #[test]
@@ -340,7 +419,13 @@ fn sync_title_permission_first_id_waits_for_the_size_changes_of_other_terminals(
 }
 
 fn first_id_waits_for(late: Late) {
-    let mut window = Window::new();
+    for menu in [Menu::Stays, Menu::IsCut] {
+        first_id_waits_with(late, menu);
+    }
+}
+
+fn first_id_waits_with(late: Late, menu: Menu) {
+    let mut window = Window::with_menu(menu);
     window.late = Some(late);
     window.open();
     for _ in 0..20 {
@@ -432,35 +517,39 @@ fn sync_title_permission_first_id_of_a_request_that_closes_early_never_goes_out(
 
 #[test]
 fn sync_title_permission_first_id_belongs_to_one_request() {
-    let mut window = Window::new();
-    for count in 1..=2 {
-        window.open();
-        window.run_after_resize(Duration::from_secs(2));
-        assert!(window.button().is_some());
-        assert_eq!(window.seen.len(), count, "{:?}", window.seen);
-        window.draw("Badge", "• Ran echo badge\n  └ badge\n\n› ");
-        let end = Instant::now() + PATIENCE;
-        while window.has_row() || window.rows() != ROWS {
-            assert!(Instant::now() < end, "the first request stays");
-            window.frame();
+    for menu in [Menu::Stays, Menu::IsCut] {
+        let mut window = Window::with_menu(menu);
+        for count in 1..=2 {
+            window.open();
+            window.run_after_resize(Duration::from_secs(2));
+            assert!(window.button().is_some());
+            assert_eq!(window.seen.len(), count, "{:?}", window.seen);
+            window.draw("Badge", "• Ran echo badge\n  └ badge\n\n› ");
+            let end = Instant::now() + PATIENCE;
+            while window.has_row() || window.rows() != ROWS {
+                assert!(Instant::now() < end, "the first request stays");
+                window.frame();
+            }
         }
     }
 }
 
 #[test]
 fn sync_title_permission_first_id_ends_with_a_later_size_change() {
-    let mut window = Window::new();
-    window.open();
-    window.run_after_resize(Duration::from_secs(2));
-    let first = window.button().expect("buttons");
-    window.app.board.panel_mut(window.id).expect("panel").layout.size[1] += 60.0;
-    let rows = window.rows();
-    window.frame();
-    assert!(window.rows() > rows);
-    window.run_after_resize(Duration::from_secs(2));
-    let second = window.button().expect("buttons at the new size");
-    assert_ne!(first, second);
-    assert_eq!(window.published, Some(second));
+    for menu in [Menu::Stays, Menu::IsCut] {
+        let mut window = Window::with_menu(menu);
+        window.open();
+        window.run_after_resize(Duration::from_secs(2));
+        let first = window.button().expect("buttons");
+        window.app.board.panel_mut(window.id).expect("panel").layout.size[1] += 60.0;
+        let rows = window.rows();
+        window.frame();
+        assert!(window.rows() > rows);
+        window.run_after_resize(Duration::from_secs(2));
+        let second = window.button().expect("buttons at the new size");
+        assert_ne!(first, second);
+        assert_eq!(window.published, Some(second));
+    }
 }
 
 /// The menu of another command.
@@ -470,36 +559,40 @@ fn next_menu() -> String {
 
 #[test]
 fn sync_title_permission_first_id_goes_out_with_its_proof_when_the_row_has_its_place() {
-    let mut window = Window::new();
-    let first = window.open();
-    window.run_after_resize(Duration::from_secs(1));
-    window.draw(WAITS, &format!("{CUT_HISTORY}{}", next_menu()));
-    let end = Instant::now() + PATIENCE;
-    while window.seen.len() < 2 || window.proved().is_none() {
-        assert!(Instant::now() < end, "the next menu has no buttons");
-        assert_eq!(window.frame(), window.proved(), "no frame has a proof without buttons");
+    for menu in [Menu::Stays, Menu::IsCut] {
+        let mut window = Window::with_menu(menu);
+        let first = window.open();
+        window.run_after_resize(Duration::from_secs(1));
+        window.draw(WAITS, &format!("{CUT_HISTORY}{}", next_menu()));
+        let end = Instant::now() + PATIENCE;
+        while window.seen.len() < 2 || window.proved().is_none() {
+            assert!(Instant::now() < end, "the next menu has no buttons");
+            assert_eq!(window.frame(), window.proved(), "no frame has a proof without buttons");
+        }
+        assert!(!window.seen.contains(&first), "the size changed after this proof");
     }
-    assert!(!window.seen.contains(&first), "the size changed after this proof");
 }
 
 #[test]
 fn sync_title_permission_first_id_waits_for_a_late_size_change_also_when_the_row_has_its_place() {
-    let mut window = Window::new();
-    window.open();
-    window.run_after_resize(Duration::from_secs(1));
-    let first = window.button().expect("buttons");
-    let rows = window.rows();
-    window.late = Some(Late::Zoom);
-    window.app.board.panel_mut(window.id).expect("panel").layout.size[1] += 60.0;
-    window.frame();
-    window.draw(WAITS, &format!("{CUT_HISTORY}{}", next_menu()));
-    let end = Instant::now() + PATIENCE;
-    while window.proved().is_none_or(|proved| proved == first) {
-        assert!(Instant::now() < end, "the next menu has no proof");
+    for menu in [Menu::Stays, Menu::IsCut] {
+        let mut window = Window::with_menu(menu);
+        window.open();
+        window.run_after_resize(Duration::from_secs(1));
+        let first = window.button().expect("buttons");
+        let rows = window.rows();
+        window.late = Some(Late::Zoom);
+        window.app.board.panel_mut(window.id).expect("panel").layout.size[1] += 60.0;
         window.frame();
+        window.draw(WAITS, &format!("{CUT_HISTORY}{}", next_menu()));
+        let end = Instant::now() + PATIENCE;
+        while window.proved().is_none_or(|proved| proved == first) {
+            assert!(Instant::now() < end, "the next menu has no proof");
+            window.frame();
+        }
+        assert!(window.button().is_none() && window.frame().is_none());
+        assert_eq!((window.rows(), window.seen.len()), (rows, 1));
     }
-    assert!(window.button().is_none() && window.frame().is_none());
-    assert_eq!((window.rows(), window.seen.len()), (rows, 1));
 }
 
 #[test]
