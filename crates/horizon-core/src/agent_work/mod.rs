@@ -8,6 +8,7 @@ mod compaction;
 mod context_use;
 mod discovery;
 mod hook_input;
+mod instructions;
 mod ledger;
 mod lifecycle;
 mod model_in_use;
@@ -36,6 +37,7 @@ pub use lifecycle::{
 };
 pub(crate) use lifecycle::{WorkLaunch, WorkOwner, valid_observed_session_id};
 
+pub use instructions::InstructionUse;
 pub use ledger::{BlockedCause, BlockedKind, HookEvent, RestingTurn, TurnLedger, WaitNotification};
 pub use model_in_use::AgentModelInUse;
 pub use policy::{AskReason, RestartDecision, RestartEvidence, ResumePolicy, SuspendRecord};

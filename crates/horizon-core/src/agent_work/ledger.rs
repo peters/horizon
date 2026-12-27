@@ -389,6 +389,7 @@ impl TurnLedger {
             model_in_use: None,
             context_use: None,
             compaction_pace: None,
+            instructions: None,
         }
     }
 
