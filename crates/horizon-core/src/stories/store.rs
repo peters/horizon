@@ -312,6 +312,7 @@ impl StoryStore {
             &update.session_id,
             update.observed_ms,
         )?;
+        absorb_stories(&tx, &update.absorb_stories, &update.story_id)?;
         tx.execute(
             "INSERT INTO story_sessions (story_id, agent, session_id, panel, first_ms, last_ms, ended_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL)
@@ -363,6 +364,18 @@ fn end_other_story_sessions(
              WHERE story_id = ?2 AND panel = ?3 AND agent = ?4 AND session_id = ?5 AND ended_ms IS NULL",
             params![ended_ms, old_story_id, panel, agent, session_id],
         )?;
+    }
+    Ok(())
+}
+
+/// Moves the session rows of each absorbed story, so the session keeps its start time, and deletes the story.
+fn absorb_stories(tx: &Transaction<'_>, absorbed: &[String], into: &str) -> Result<(), StoryStoreError> {
+    for story_id in absorbed {
+        tx.execute(
+            "UPDATE OR IGNORE story_sessions SET story_id = ?1 WHERE story_id = ?2",
+            params![into, story_id],
+        )?;
+        tx.execute("DELETE FROM stories WHERE id = ?1", params![story_id])?;
     }
     Ok(())
 }

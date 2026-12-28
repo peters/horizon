@@ -716,3 +716,67 @@ fn slug_change_ends_earlier_story_row_and_returning_reopens_it() {
     let after_gamma: Vec<Option<String>> = store.recent(10).expect("recent").into_iter().map(|s| s.slug).collect();
     assert_eq!(after_gamma, vec![Some("gamma".to_owned()), Some("beta".to_owned())]);
 }
+
+/// After a clear, the ask of the new session comes first and the agent names its lane later in the turn.
+#[test]
+fn an_ask_before_the_lane_of_a_new_session_leaves_one_story() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("stories.sqlite");
+    let mut store = StoryStore::open(&path).expect("open");
+    let observe = |store: &mut StoryStore, panel: &str, session: &str, ask: &str, slug: Option<&str>, now_ms: i64| {
+        let lane = slug.map(|slug| make_lane(slug, AgentLaneState::Working, "Build alpha"));
+        let facts = make_facts(
+            panel,
+            "claude",
+            session,
+            "/example/board",
+            Some(make_why(ask, ask, lane)),
+            now_ms,
+        );
+        store.record_panel_observed(&facts).expect("record")
+    };
+
+    observe(&mut store, "panel-1", "sess-1", "First ask", Some("alpha"), 1_000);
+    observe(&mut store, "panel-2", "sess-9", "Ask of another panel", None, 1_500);
+    observe(&mut store, "panel-1", "sess-2", "Ask after the clear", None, 5_000);
+    assert_eq!(store.recent(10).expect("recent").len(), 3, "the lane is not known yet");
+
+    assert!(observe(
+        &mut store,
+        "panel-1",
+        "sess-2",
+        "Ask after the clear",
+        Some("alpha"),
+        9_000
+    ));
+
+    let stories = store.recent(10).expect("recent");
+    assert_eq!(stories.len(), 2, "the early story went into the continued story");
+    let alpha = stories
+        .iter()
+        .find(|story| story.slug.as_deref() == Some("alpha"))
+        .expect("alpha");
+    assert_eq!(alpha.words, "First ask");
+    assert_eq!(alpha.newest_words, "Ask after the clear");
+    let mut rows: Vec<(&str, i64, Option<i64>)> = alpha
+        .sessions
+        .iter()
+        .map(|row| (row.session_id.as_str(), row.first_ms, row.ended_ms))
+        .collect();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        vec![("sess-1", 1_000, Some(9_000)), ("sess-2", 5_000, None)],
+        "the new session keeps the time of its ask"
+    );
+    assert!(stories.iter().any(|story| story.words == "Ask of another panel"));
+
+    assert!(!observe(
+        &mut store,
+        "panel-1",
+        "sess-2",
+        "Ask after the clear",
+        Some("alpha"),
+        10_000
+    ));
+}

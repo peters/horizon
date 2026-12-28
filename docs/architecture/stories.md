@@ -79,7 +79,11 @@ function that maps known stories and new panel facts:
 5. When a panel has a story with the same slug and the session ID changes
    (clear, restart or resume), Horizon updates that same story, adds a new
    session row and sets `ended_ms` on the earlier live session row of that
-   panel.
+   panel. The ask of the new session usually comes before its lane, so rule 1
+   has then made a story without a slug for it. That early story goes into the
+   continued story in the same transaction: its session row moves and keeps its
+   start time, its newest ask becomes `newest_words`, and its own row is
+   deleted. Only a story without a slug and without another session goes in.
 6. The same slug in a different panel never joins. A slug is free text, so a
    wrong join is worse than two stories.
 7. A gone lane or an empty `AgentWhy` changes nothing and does not end a story.
@@ -158,3 +162,4 @@ cargo nextest run -p horizon-ui --test background_work_guard
 | STR-10 | A full bounded channel marks the panel without a UI wait and persists its newest value; normal exit stops after the bounded timeout when the writer blocks. | `stories::tests::worker::full_channel_marks_panel_and_loses_no_last_value`, `stories::tests::worker::full_channel_drops_an_unsent_end_when_the_panel_is_observed_again`, `stories::tests::worker::exit_flush_respects_timeout_limit` |
 | STR-11 | A story survives panel close and a store restart; a replaced board ends the live session rows of its panels; a replaced session ends exactly one time before the first ask of the next session, and opens again when it comes back; an away device records nothing and creates no `stories.sqlite`; a non-home desktop does not run `poll_home_mode` or start any conversation read. | `stories::tests::store::story_survives_closed_panel_and_new_start_of_store`, `app::stories::tests::desktop_home_records_story_session_end_and_survives_panel_close`, `app::stories::tests::replacing_the_board_ends_the_live_sessions_of_its_panels`, `app::stories::tests::a_replaced_session_ends_one_time_before_the_first_ask_of_the_next_session`, `app::stories::tests::away_device_records_nothing_and_creates_no_stories_file`, `app::stories::tests::non_home_desktop_does_not_run_home_why_pass_or_start_conversation_read` |
 | STR-12 | No story text appears in `tracing` logs across writes, eviction and recovery; worker registration passes the `BackgroundWork` source guard. | `stories::tests::worker::no_story_text_appears_in_tracing_logs`, `background_work_guard` |
+| STR-13 | After a clear, a restart or a resume, an ask that comes before the lane leaves exactly one story. The session row keeps the time of the ask. A story of another session or panel does not change. | `stories::tests::store::an_ask_before_the_lane_of_a_new_session_leaves_one_story`, `stories::tests::identity::rule_5_takes_the_early_story_of_the_new_session_and_no_other` |

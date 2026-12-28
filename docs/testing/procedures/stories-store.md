@@ -74,6 +74,8 @@ touch `<horizon home>/stories.sqlite`. No step starts a network service.
    - A slug change in the same session ends the earlier story row. When the
      session returns to the earlier slug, that row reopens and the active story
      row ends.
+   - After a clear, an ask that comes before the lane leaves one story. The
+     session row keeps the time of the ask.
    - Eviction above the cap deletes oldest finished stories without a live
      session first, then oldest unfinished stories without a live session, and
      never deletes a story with a live session.

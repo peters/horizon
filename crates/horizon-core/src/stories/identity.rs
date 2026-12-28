@@ -82,6 +82,10 @@ pub struct StoryUpdate {
     /// Other stories in the same session whose live session row must end at
     /// `observed_ms` because the session switched back to this story (rule 3).
     pub end_other_stories: Vec<String>,
+    /// Stories of this session that started before its lane named this story
+    /// (rule 5). They have no slug and no other session. Their session row
+    /// moves to this story, and they go in the same transaction.
+    pub absorb_stories: Vec<String>,
 }
 
 struct CleanLane {
@@ -114,7 +118,8 @@ struct CleanContext<'a> {
 ///    time; the old story stays as it was.
 /// 5. The panel has a story with this slug and the session id changed:
 ///    the same story with a new session row, and earlier live rows on that
-///    panel get `ended_ms`.
+///    panel get `ended_ms`. When the ask of the new session came before its
+///    lane, the story without a slug that the ask made goes into this story.
 /// 6. The same slug in a different panel never joins.
 /// 7. A lane that is gone, or an empty `AgentWhy`, changes nothing.
 #[must_use]
@@ -166,7 +171,7 @@ fn decide_with_lane(panel_stories: &[&Story], lane: &CleanLane, ctx: CleanContex
             && story.slug.as_deref() == Some(lane.slug.as_str())
     })) {
         let end_other_stories = live_other_story_ids(panel_stories, Some(&existing.id), &ctx);
-        return build_update(existing, Some(lane), ctx, end_other_stories);
+        return build_update(existing, Some(lane), ctx, end_other_stories, &[]);
     }
 
     // Rule 5: same panel + same slug, different session (clear, restart, resume).
@@ -176,8 +181,14 @@ fn decide_with_lane(panel_stories: &[&Story], lane: &CleanLane, ctx: CleanContex
             .copied()
             .filter(|story| story.slug.as_deref() == Some(lane.slug.as_str())),
     ) {
-        let end_other_stories = live_other_story_ids(panel_stories, Some(&existing.id), &ctx);
-        return build_update(existing, Some(lane), ctx, end_other_stories);
+        let early: Vec<&Story> = panel_stories
+            .iter()
+            .copied()
+            .filter(|story| is_early_story(story, &ctx))
+            .collect();
+        let mut end_other_stories = live_other_story_ids(panel_stories, Some(&existing.id), &ctx);
+        end_other_stories.retain(|id| early.iter().all(|story| story.id != *id));
+        return build_update(existing, Some(lane), ctx, end_other_stories, &early);
     }
 
     // Rule 2: same session has a story without a slug; its first lane arrives.
@@ -188,7 +199,7 @@ fn decide_with_lane(panel_stories: &[&Story], lane: &CleanLane, ctx: CleanContex
             .filter(|story| story_has_session(story, &ctx.panel, &ctx.agent, &ctx.session_id) && story.slug.is_none()),
     ) {
         let end_other_stories = live_other_story_ids(panel_stories, Some(&existing.id), &ctx);
-        return build_update(existing, Some(lane), ctx, end_other_stories);
+        return build_update(existing, Some(lane), ctx, end_other_stories, &[]);
     }
 
     // Rule 4 (slug changed in this session) vs first story with a lane.
@@ -234,7 +245,7 @@ fn decide_without_lane(panel_stories: &[&Story], ctx: CleanContext<'_>) -> Story
             .filter(|story| story_has_session(story, &ctx.panel, &ctx.agent, &ctx.session_id) && story.slug.is_none()),
     ) {
         let end_other_stories = live_other_story_ids(panel_stories, Some(&existing.id), &ctx);
-        return build_update(existing, None, ctx, end_other_stories);
+        return build_update(existing, None, ctx, end_other_stories, &[]);
     }
 
     // Brand-new slugless story from the session's ask.
@@ -296,6 +307,7 @@ fn build_update(
     lane: Option<&CleanLane>,
     ctx: CleanContext<'_>,
     end_other_stories: Vec<String>,
+    absorbed: &[&Story],
 ) -> StoryDecision {
     let (words, words_cut) = if existing.words.is_empty() {
         let seed = if ctx.first_ask.is_empty() {
@@ -314,6 +326,8 @@ fn build_update(
 
     let (newest_words, newest_words_cut) = if !ctx.newest_ask.is_empty() {
         cut_chars(ctx.newest_ask, MAX_STORY_WORDS_CHARS)
+    } else if let Some(early) = pick_newest(absorbed.iter().copied()) {
+        (early.newest_words.clone(), early.newest_words_cut)
     } else if existing.newest_words.is_empty() && !ctx.first_ask.is_empty() {
         cut_chars(ctx.first_ask, MAX_STORY_WORDS_CHARS)
     } else {
@@ -361,7 +375,12 @@ fn build_update(
         || existing.plan != plan
         || existing.finished_ms != finished_ms;
 
-    if !content_changed && has_live_current_session && end_earlier_sessions.is_empty() && end_other_stories.is_empty() {
+    if !content_changed
+        && has_live_current_session
+        && end_earlier_sessions.is_empty()
+        && end_other_stories.is_empty()
+        && absorbed.is_empty()
+    {
         return StoryDecision::NoChange;
     }
 
@@ -393,7 +412,18 @@ fn build_update(
         panel: ctx.panel,
         end_earlier_sessions,
         end_other_stories,
+        absorb_stories: absorbed.iter().map(|story| story.id.clone()).collect(),
     })
+}
+
+/// A story that the ask of this session made before its lane came: no slug, and no other session.
+fn is_early_story(story: &Story, ctx: &CleanContext<'_>) -> bool {
+    story.slug.is_none()
+        && !story.sessions.is_empty()
+        && story
+            .sessions
+            .iter()
+            .all(|s| s.panel == ctx.panel && s.agent == ctx.agent && s.session_id == ctx.session_id)
 }
 
 fn live_other_story_ids(panel_stories: &[&Story], keep_story_id: Option<&str>, ctx: &CleanContext<'_>) -> Vec<String> {

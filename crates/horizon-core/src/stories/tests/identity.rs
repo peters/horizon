@@ -648,3 +648,35 @@ fn returning_to_earlier_slug_ends_active_story_and_reopens_earlier_row() {
     assert_eq!(update.observed_ms, 3_000);
     assert_eq!(update.end_other_stories, vec!["s-beta".to_owned()]);
 }
+
+#[test]
+fn rule_5_takes_the_early_story_of_the_new_session_and_no_other() {
+    let story = |id: &str, slug: Option<&str>, session: &str, words: &str| {
+        sample_story(id, slug, "panel-1", "claude", session, StoryState::Working, words)
+    };
+    let known = [
+        story("s-alpha", Some("alpha"), "sess-1", "First ask"),
+        story("s-early", None, "sess-2", "Ask after the clear"),
+        story("s-old", None, "sess-0", "Ask of an old session"),
+    ];
+    let lane = make_lane("alpha", AgentLaneState::Working, "Build alpha");
+    // The lane can come in an observation that has no ask.
+    for ask in ["Ask after the clear", ""] {
+        let facts = make_facts(
+            "panel-1",
+            "claude",
+            "sess-2",
+            "/example/board",
+            Some(make_why(ask, ask, Some(lane.clone()))),
+            9_000,
+        );
+        let StoryDecision::Update(update) = decide_story(&known, &facts) else {
+            panic!("expected an update of alpha");
+        };
+        assert_eq!(update.story_id, "s-alpha");
+        assert_eq!(update.words, "First ask");
+        assert_eq!(update.newest_words, "Ask after the clear");
+        assert_eq!(update.absorb_stories, vec!["s-early".to_owned()]);
+        assert!(update.end_other_stories.is_empty());
+    }
+}
