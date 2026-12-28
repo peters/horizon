@@ -60,7 +60,11 @@ restrict the active application. Do not share an unattended computer.
 Use a child process to keep native capture outside the Rust process.
 On GNOME Wayland, the session portal returns one monitor and a private
 PipeWire connection. For control, require both pointer and keyboard.
-The adapter does not use a saved selection or an automatic fallback.
+On macOS 15.2 or later, use the system display picker and ScreenCaptureKit.
+Control also requires Accessibility access and a local confirmation.
+For composed text, release the remote modifiers, send the text and
+restore the modifiers. Keep physical shortcuts as separate key events.
+Neither adapter uses a saved selection or an automatic fallback.
 
 Limit a frame to 3840 × 2160 RGBA pixels. Send the latest complete frame
 at the requested rate, at most 60 frames per second. At zero demand, clear
@@ -91,6 +95,10 @@ Run the [GNOME adapter tests](../../crates/horizon-desktop-host/platform/linux/V
 Shift with A and Alt with @ must each produce one character.
 An old pointer position must not cause a click or stop the session.
 
+
+Run the [macOS adapter tests](../../crates/horizon-desktop-host/platform/macos/VERIFY.md).
+Shift with A and Option with @ must each produce one character.
+The test must restore the modifiers without a second press of a held arrow key.
 
 Run the [native desktop procedure](../testing/procedures/native-desktop.md).
 The protocol test uses a real loopback hub, a synthetic frame and a full

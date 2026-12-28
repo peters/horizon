@@ -53,7 +53,8 @@ and the local handle for each action.
 ## Attended host and native adapters
 
 The local terminal and the installed executables are trusted. Use an
-absolute interpreter path in isolated mode on Linux.
+absolute interpreter path in isolated mode on Linux. On macOS keep the
+companion beside the host in a directory that only its owner can write.
 The host accepts only the expected consent mode. Check the frame header,
 dimensions, length and pause count before publishing pixels. A process
 failure ends the share. Never log the input, the pixels or a pairing code.

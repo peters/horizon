@@ -1,7 +1,7 @@
 ---
 procedure: attended-desktop
 feature: One selected desktop with optional control
-platforms: [linux]
+platforms: [linux, macos]
 cost: none
 destructive: no
 secrets: temporary viewer code
@@ -17,7 +17,7 @@ access, picture updates and the release of held input.
 
 ## 2. Applicability
 
-Use the source build on GNOME Wayland.
+Use the source build on GNOME Wayland or macOS 15.2 or later.
 Use a Sync viewer with support for Device panels and the desktop grant.
 This procedure does not enable unattended access or a login screen.
 
@@ -34,6 +34,9 @@ personal desktop to perform the test. Do not send a code in a report.
 
 Use the [build tools](../../agents/build.md). On GNOME, use the
 [adapter requirements and tests](../../../crates/horizon-desktop-host/platform/linux/VERIFY.md).
+On macOS, install the command line tools for the system SDK. For control,
+use a disposable machine with Accessibility access for the helper.
+If the system requests screen recording access, use only the test account.
 
 ## 5. Setup
 
@@ -44,8 +47,15 @@ Use the [build tools](../../agents/build.md). On GNOME, use the
    cargo build --locked -p horizon-desktop-host
    ```
 
-2. Run `target/debug/horizon-desktop-host --help`.
-3. Prepare a test document, a second display with a different color and
+2. On macOS, build the local companion in the same private directory.
+
+   ```sh
+   bash crates/horizon-desktop-host/platform/macos/test.sh
+   bash crates/horizon-desktop-host/platform/macos/build.sh target/debug
+   ```
+
+3. Run `target/debug/horizon-desktop-host --help`.
+4. Prepare a test document, a second display with a different color and
    a test viewer on loopback. Keep the terminal in the foreground.
 
 ## 6. Tasks
@@ -73,7 +83,8 @@ Use the [build tools](../../agents/build.md). On GNOME, use the
    > **CAUTION:** Use only a test account. The viewer can operate this
    > account. Do not give the code to another person.
 
-2. Run the command again. Enable **Allow Remote Interaction**. Select the test display.
+2. Run the command again. On macOS, choose **Allow control**. On GNOME,
+   enable **Allow Remote Interaction**. Select the test display.
 3. Pair a viewer. Open the Device. Check that input is off at first.
 4. Enable interaction. Click each corner, type text, drag and scroll.
    Check the positions on both normal and high density displays.
