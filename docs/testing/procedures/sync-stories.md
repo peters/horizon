@@ -1,6 +1,6 @@
 ---
 procedure: sync-stories
-feature: Device Sync story list wire contract and hub relay (stories-v1)
+feature: Device Sync story list wire contract, hub relay and home publisher (stories-v1)
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -12,24 +12,30 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that the `stories-v1` wire contract accepts only valid
-story list messages, that `Welcome` accepts up to 64 capabilities while `Hello`
-stays at 32, and that the hub relays story list requests in RAM only with its
-role, capability, timeout and rate limits.
+This procedure proves three behaviors of `stories-v1`:
+
+- The wire contract accepts only valid story list messages and raises `Welcome`
+  to 64 capabilities while `Hello` stays at 32.
+- The hub relays story list requests in RAM only with its role, capability,
+  timeout and rate limits.
+- The home publisher answers `StoryListRequest` from an in-memory `StoryFeed`
+  across two home processes, keeps closed panel stories after a restart, fits
+  200 largest stories in under 50 ms and protects log privacy.
 
 ## 2. Applicability
 
 - Candidate: any build that changes `stories-v1` in
-  `crates/horizon-sync-protocol/` or `crates/horizon-hub/`.
+  `crates/horizon-sync-protocol/`, `crates/horizon-hub/`,
+  `crates/horizon-core/` or `crates/horizon-ui/`.
 - Platforms: Linux and macOS, automated checks only.
-- This procedure does not test: a home publisher or a desktop view. No home
-  advertises `stories-v1` in this change, so requests from an away device
-  receive `UNAVAILABLE`.
+- This procedure does not test: a desktop UI view or an MCP tool. Horizon
+  desktop has no view for `stories-v1` yet.
 
 ## 3. Safety
 
-This procedure runs automated tests only. The tests use synthetic data and a
-temporary loopback hub. They do not connect to a real tailnet or real home.
+This procedure runs automated tests only. The tests use synthetic data, a
+temporary SQLite file and a temporary loopback hub. They do not connect to a
+real tailnet or a real home.
 
 ## 4. Equipment and preconditions
 
@@ -66,7 +72,7 @@ temporary loopback hub. They do not connect to a real tailnet or real home.
    - A reply above 768 KiB is refused, the largest fitted reply fits one frame,
      and eviction drops oldest finished rows, then oldest non-live rows, and
      shortens live rows without removing them.
-   - A fitted reply stays within 768 KiB after the hub puts back the longest
+   - A fitted reply stays within 768 KiB when the hub puts back the longest
      `request_id` (`u64::MAX`).
 
 ### 6.2 STORIES-02: Hub relay, capability negotiation and log privacy
@@ -102,6 +108,69 @@ temporary loopback hub. They do not connect to a real tailnet or real home.
    receives the exact `Welcome` bytes of earlier builds, while a peer with
    `stories-v1` receives `direct-desktop-v1`, `github-references-v1` and
    `stories-v1` together.
+
+### 6.3 STORIES-03: Home feed, snapshot mapping, live facts and 50 ms budget
+
+1. Run the home stories unit and service tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- stories
+   ```
+
+   Result: All unit tests pass. They prove these results:
+
+   - `StorySnapshot` maps `place` to the last path segment, maps `OPENED` and
+     `LINKED` pull requests with piece keys, keeps piece kind unspecified and
+     `film` empty, marks unknown token totals with `known = false`, clears
+     `panel_id` on ended agents, sends an unspecified state for a pull request
+     that no GitHub list named, takes `has_picture` from the newest list, lets
+     live board `NeedsYou` override stored
+     lane state, enforces protocol list limits and starts each process at a
+     distinct 63-bit revision.
+   - The stories worker builds zero snapshots while no reader holds the feed,
+     builds the initial snapshot on the first request after `Loading`, reports
+     `Off` for a newer schema version, rate-limits rebuilds to once per second,
+     keeps `revision` unchanged when content does not change and writes zero
+     SQLite rows for `LivePanels`.
+   - `StoriesNodeService` answers `Loading`, `Off`, `None`, `Ready` and
+     `unchanged`, fits 200 largest-size stories in under 50 ms and logs only
+     operation, status, counts and encoded byte size.
+
+2. Run the UI live-facts and background work guard tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-ui -- stories
+   cargo nextest run --locked -p horizon-ui --test background_work_guard
+   ```
+
+   Result: All tests pass. They prove that an unchanged board sends zero
+   `LivePanels` updates, changes throttle to at most once each second across
+   all panels, live `NeedsYou` and loose panels reach `StoryFeed`, and no raw
+   wall-clock timer or raw thread spawn bypasses `BackgroundWork`.
+
+### 6.4 STORIES-04: End-to-end hub, publisher and restart of the home
+
+1. Run the end-to-end `stories-v1` integration test:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core --test sync stories
+   ```
+
+   Result: The test passes. It uses synthetic stories. It starts two homes one
+   after the other in the test process, and proves these results:
+
+   - A peer with `stories-v1` receives `OK` with the story row, last-segment
+     `place`, live `NEEDS_YOU` state, live context tokens and loose open agent.
+   - A repeat request with matching `known_revision` returns `unchanged = true`
+     with empty rows and empty loose agents.
+   - After the panel closes and a second home starts with the same
+     `stories.sqlite`, the first request returns `LOADING`, the retry returns
+     `OK` with a different `revision`, and the closed panel's story stays with
+     an empty `panel_id`.
+   - An old peer without `stories-v1` stays within 32 `Welcome` capabilities
+     and receives `UNAVAILABLE` for a story list request.
+   - A publisher without a `StoryFeed` does not advertise `stories-v1` and
+     requests receive `UNAVAILABLE`.
 
 ## 7. Pass criteria
 

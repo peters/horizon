@@ -48,7 +48,7 @@ fn sync_direct_desktop_negotiates_full_publisher_within_capability_limits() {
         device_video: true,
         browser_video: true,
     };
-    let hello = node_hello_capabilities(video, true);
+    let hello = node_hello_capabilities(video, true, false);
     assert!(hello.len() <= MAX_CAPABILITIES);
     assert!(hello.iter().any(|c| c == CAPABILITY_GITHUB_REFERENCES_V1));
     let (_socket, welcome) = connect_node_ws(&config, "", video).unwrap();

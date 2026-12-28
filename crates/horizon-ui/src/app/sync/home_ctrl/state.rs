@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use horizon_core::stories::StoryPullRequestSink;
+use horizon_core::stories::{StoryFeed, StoryPullRequestSink};
 use horizon_core::sync::{
     AgentModelReader, DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HomePairedDevice, HomePairingCode,
     HomeTailnetDiscovery, HomeTailscaleStatus, PairingQrMatrix, SHORT_PAIRING_CODE_CHARS, SyncDeviceRole,
@@ -184,6 +184,7 @@ pub(in crate::app::sync) struct HomeUiState {
     pub(super) recover_gen: Option<u64>,
     pub start_overrides: HomeStartOverrides,
     pub story_pull_requests: Option<StoryPullRequestSink>,
+    pub story_feed: Option<StoryFeed>,
     #[cfg(test)]
     health_override: TestHealthOverride,
 }
@@ -379,12 +380,14 @@ impl HomeUiState {
     pub(super) fn reset_after_stop(&mut self) {
         let start_overrides = self.start_overrides.clone();
         let story_pull_requests = self.story_pull_requests.clone();
+        let story_feed = self.story_feed.clone();
         #[cfg(test)]
         let health_override = self.health_override;
         *self = Self {
             selected_role: SyncDeviceRole::Full,
             start_overrides,
             story_pull_requests,
+            story_feed,
             #[cfg(test)]
             health_override,
             ..Self::default()
@@ -433,6 +436,7 @@ pub(in crate::app::sync) enum HomeWorkerOp {
         explicit_setup: bool,
         overrides: HomeStartOverrides,
         story_pull_requests: Option<StoryPullRequestSink>,
+        story_feed: Option<StoryFeed>,
     },
     CreateCode {
         generation: u64,

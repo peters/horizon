@@ -1,20 +1,27 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/stories.rs,crates/horizon-hub/src/repo_clone/pull_requests.rs"
+applyTo: "crates/horizon-sync-protocol/src/stories.rs,crates/horizon-sync-protocol/src/stories/fit.rs,crates/horizon-hub/src/repo_clone/pull_requests.rs,crates/horizon-core/src/stories/feed.rs,crates/horizon-core/src/stories/snapshot.rs,crates/horizon-core/src/sync/stories_node.rs,crates/horizon-ui/src/app/stories/live.rs"
 ---
 
 # Trust boundary of the story list
 
 An away device with the **Full access** role can ask a home for its story list
 (`stories-v1`). The decisions are in
-[the Device Sync ADR](../../architecture/device-sync.md), section 56. The
-contract rows are `SYNC-225`, `SYNC-226` and `SYNC-227`.
+[the Device Sync ADR](../../architecture/device-sync.md), section 56, and
+[the stories store ADR](../../architecture/stories.md). The contract rows are
+`SYNC-225`, `SYNC-226`, `SYNC-227` and `SYNC-228`.
+
+Before `SYNC-228`, stories stayed only in `<horizon home>/stories.sqlite` on
+the home workstation and never crossed Device Sync. Starting with `SYNC-228`, a
+home with an attached `StoryFeed` sends sanitized wire snapshots of up to `200`
+recent stories and `64` loose open agent panels to authenticated **Full
+access** away devices that declare `stories-v1`.
 
 ## Untrusted input
 
 - Each field of a `StoryListRequest` from an away device.
 - Each field of a `StoryListReply` from a home, at the hub and at the away
   device.
-- Story titles, user words, plan steps, piece summaries, pull request titles,
+- Story titles, user words, plan steps, piece titles, pull request titles,
   helper names and place labels. These strings come from agent transcripts,
   terminal output or GitHub and can contain control characters, ANSI escape
   sequences, direction controls or instructions for an agent.
@@ -64,10 +71,34 @@ contract rows are `SYNC-225`, `SYNC-226` and `SYNC-227`.
 - The hub keeps story replies in memory only, writes nothing to SQLite and
   never writes story text or folder names to its log.
 
+## Guarantees of the home
+
+- A home declares `stories-v1` in `Hello` only when `SyncPublisherConfig` has a
+  `StoryFeed`. Without a feed, requests receive `UNAVAILABLE`.
+- Only the single stories worker thread reads `stories.sqlite` and writes
+  `StoryFeed`. `StoriesNodeService` serves requests from an in-memory
+  `Arc<StorySnapshot>` and never opens files or starts `gh` calls.
+- What leaves the home: at most `200` recent sanitized `StoryRow` entries
+  (title, words, newest words, state, plan steps, finished pieces, joined pull
+  request summaries, agent sessions, live context tokens, model, effort,
+  helpers, token totals and last-segment `place`) plus up to `64` loose open
+  agent panels (`panel_id`, sanitized name, agent kind and activity time).
+- Full working folder paths never leave the home (`place` keeps only the last
+  path segment through `sanitize_story_place`).
+- Live panel facts stay in memory only and never write to `stories.sqlite`.
+- While no publisher holds a `StoryFeedReader`, the worker builds no snapshots.
+- When `stories.sqlite` is disabled (for example a newer schema version or
+  unreadable disk), the feed transitions to `Off` and the home replies
+  `UNAVAILABLE`.
+- Home logs for `stories-v1` record only operation, status, flags, row/loose
+  counts and encoded byte size. They never log titles, words, folder paths or
+  panel names.
+
 ## Not guaranteed
 
-- That any home currently advertises `stories-v1`. Until a home implements the
-  publisher side (`SYNC-228`), requests receive `UNAVAILABLE`.
+- Redaction of secrets that the person typed into an agent prompt. Those words
+  are persisted in `stories.sqlite` and leave the home in `StoryRow.words` and
+  `StoryRow.newest_words` to paired **Full access** away devices.
 - That story titles, words, step texts or helper names are safe instructions.
   Show them as plain text only and never execute them or pass them as command
   arguments.

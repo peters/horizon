@@ -11,12 +11,15 @@ use std::time::Instant;
 use horizon_core::agent_work::sync_why::{AgentLaneStep, AgentWhy};
 use horizon_core::agent_work::{SessionPullRequests, TokenTotals};
 use horizon_core::stories::{
-    PanelStoryFacts, SESSION_WORK_TOKEN_INTERVAL, STORY_EXIT_FLUSH_TIMEOUT, SessionWorkFacts, StoryEvent,
+    PanelStoryFacts, SESSION_WORK_TOKEN_INTERVAL, STORY_EXIT_FLUSH_TIMEOUT, SessionWorkFacts, StoryEvent, StoryFeed,
     StoryPullRequestSink, StoryRecorder, story_agent_kind,
 };
 use horizon_core::{BackgroundWork, HorizonHome, PanelKind, PeriodicGate, SyncMode, current_unix_millis};
 
+use self::live::LivePanelsCache;
 use super::HorizonApp;
+
+mod live;
 
 #[derive(Clone, Debug, PartialEq)]
 struct CachedPanelStory {
@@ -66,6 +69,7 @@ pub(in crate::app) struct StoriesController {
     recorder: StoryRecorder,
     cached: HashMap<String, CachedPanelStory>,
     work_cached: HashMap<String, CachedSessionWork>,
+    live: LivePanelsCache,
 }
 
 impl StoriesController {
@@ -78,6 +82,7 @@ impl StoriesController {
             work,
             cached: HashMap::new(),
             work_cached: HashMap::new(),
+            live: LivePanelsCache::default(),
         }
     }
 
@@ -88,14 +93,24 @@ impl StoriesController {
         self.recorder.pull_request_sink()
     }
 
+    /// Cheaply cloneable feed handed to the home publisher for `stories-v1`.
+    #[must_use]
+    pub(in crate::app) fn feed(&self) -> StoryFeed {
+        self.recorder.feed()
+    }
+
     /// Ends the live sessions of every panel of the board that is replaced and
     /// clears the per-board UI cache. The stories stay in `stories.sqlite`, and
     /// a panel that comes back reopens its session row.
     pub(in crate::app) fn reset_board(&mut self) {
         let ended_ms = current_unix_millis();
         self.work_cached.clear();
+        self.live.reset();
         for (panel, _) in self.cached.drain() {
             self.recorder.send(StoryEvent::PanelClosed { panel, ended_ms });
+        }
+        if self.recorder.is_started() {
+            self.recorder.send(StoryEvent::LivePanels(Vec::new()));
         }
     }
 
@@ -106,8 +121,14 @@ impl StoriesController {
 
     #[cfg(test)]
     #[must_use]
-    pub(in crate::app) const fn is_worker_started(&self) -> bool {
+    pub(in crate::app) fn is_worker_started(&self) -> bool {
         self.recorder.is_started()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(in crate::app) const fn live_panels_send_count(&self) -> u64 {
+        self.live.send_count()
     }
 }
 
@@ -125,6 +146,12 @@ impl HorizonApp {
     #[must_use]
     pub(crate) fn story_pull_request_sink(&self) -> StoryPullRequestSink {
         self.stories.pull_request_sink()
+    }
+
+    /// Cheaply cloneable story feed handed to the home publisher for `stories-v1`.
+    #[must_use]
+    pub(crate) fn story_feed(&self) -> StoryFeed {
+        self.stories.feed()
     }
 
     /// Records changed panel stories, session work facts, and departures from
@@ -173,6 +200,7 @@ impl HorizonApp {
         self.stories
             .work_cached
             .retain(|local_id, _| live_ids.contains(local_id));
+        self.record_live_panels_if_due(now);
     }
 
     /// Records any story change for one panel after a turn-ledger update.

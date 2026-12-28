@@ -4577,7 +4577,7 @@ about one item: a repository and a number, a commit ID or a workflow run.
 file, a release or a settings page has no lookup. A device shows its address.
 Horizon desktop does not use this capability yet.
 
-### 56. Story list wire contract and capability list length (`SYNC-225`..`SYNC-227`)
+### 56. Story list wire contract, home publisher and capability list length (`SYNC-225`..`SYNC-228`)
 
 An away device needs a read-only list of stories from a home workstation, with
 their words, plan steps, finished pieces, attached pull requests, agent
@@ -4621,11 +4621,23 @@ so optional capabilities had to give way for a peer with many capabilities.
   fourth `Exchange` table (`stories`) with the admission, role, capability,
   10-second timeout, replacement and rate rules of `github-references-v1`, and
   writes nothing to SQLite or to logs except operation, status and sizes.
+- A home declares `stories-v1` in `Hello` only when `SyncPublisherConfig` holds
+  a `StoryFeed`. `StoriesNodeService`
+  (`crates/horizon-core/src/sync/stories_node.rs`) answers `StoryListRequest`
+  directly from `StoryFeedReader` in memory without opening `stories.sqlite` or
+  needing a `poll` loop: `Loading` returns `LOADING` and wakes the stories
+  worker, `Off` returns `UNAVAILABLE`, and `Ready` returns `OK` with
+  `home_now_ms` set to the answer time, `unchanged = true` without rows when
+  `known_revision` matches, or rows fitted through `fit_story_list_reply`. The
+  stories worker is the only writer to `StoryFeed`, builds snapshots at most
+  once each second from `StoryStore::recent(200)` plus in-memory
+  `LivePanelFacts` only while a reader exists, and uses a per-process 63-bit
+  random base plus a monotonic counter for `revision`. See
+  [the stories store ADR](stories.md) for feed and mapping details.
 
 **Limits.** Fields `127` to `130` stay free for direct desktop work, and fields
-`133` to `136` stay reserved for story actions and films. In this first change
-no home names `stories-v1`, so each request from an away device receives
-`UNAVAILABLE` until the home publisher adds support (`SYNC-228`).
+`133` to `136` stay reserved for story actions and films. Horizon desktop has
+no view and no MCP tool for the story list yet.
 
 ## Consequences
 

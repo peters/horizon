@@ -1,6 +1,8 @@
+mod feed;
 mod identity;
 mod migration;
 mod pieces;
+mod snapshot;
 mod store;
 mod work;
 mod worker;
@@ -90,6 +92,7 @@ pub(super) fn sample_story(
             first_ms: 1_000,
             last_ms: 1_000,
             ended_ms: None,
+            tokens: None,
         }],
         pull_requests: Vec::new(),
         pieces: Vec::new(),

@@ -2,11 +2,11 @@ use crate::agent_work::{PullRequestSource, RepositoryName, SessionPullRequest, T
 
 use super::super::{
     ExistingStoryPr, KnownPullRequest, LINKED_PR_MAX_AGE_MS, MAX_STORY_PIECES, PrClaim, PrJoinDecision,
-    ReconcilePiecesInput, STEP_PR_MAX_AGE_MS, SessionStorySpan, SessionTokenState, StepStartRecord, StoryPiece,
-    StoryPieceKind, StoryPullRequest, StoryPullRequestState, StoryStep, StoryStepMark, StoryTokens,
-    advance_session_tokens, decide_pr_join, has_repository, normalize_step_key, pick_step_for_pr, pick_story_for_pr,
-    rebase_reopened_session_tokens, reconcile_story_steps_and_pieces, select_evicted_story_prs, session_row_tokens,
-    story_tokens_from_sessions,
+    PullRequestPresentFacts, ReconcilePiecesInput, STEP_PR_MAX_AGE_MS, SessionStorySpan, SessionTokenState,
+    StepStartRecord, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StoryStep, StoryStepMark,
+    StoryTokens, advance_session_tokens, decide_pr_join, has_repository, normalize_step_key, pick_step_for_pr,
+    pick_story_for_pr, rebase_reopened_session_tokens, reconcile_story_steps_and_pieces, select_evicted_story_prs,
+    session_row_tokens, story_tokens_from_sessions,
 };
 
 fn tok(input: u64, cache_write: u64, cache_read: u64, output: u64) -> TokenTotals {
@@ -28,6 +28,7 @@ fn known_pr(repo: &str, number: u64, created_ms: Option<i64>, state: StoryPullRe
         created_ms,
         updated_ms: created_ms,
         finished_ms: (state.is_finished()).then_some(created_ms.unwrap_or(0) + 100),
+        present: PullRequestPresentFacts::default(),
     }
 }
 

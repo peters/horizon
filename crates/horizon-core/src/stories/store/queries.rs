@@ -8,10 +8,11 @@ use crate::agent_work::TokenTotals;
 
 use super::super::model::{
     Story, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession, StoryState, StoryStep,
-    StoryStoreError, parse_pull_request_source,
+    StoryStoreError, StoryTokens, parse_pull_request_source,
 };
 use super::super::pieces::{
-    ExistingStoryPr, SessionStorySpan, SessionTokenState, StepStartRecord, story_tokens_from_sessions,
+    ExistingStoryPr, SessionStorySpan, SessionTokenState, StepStartRecord, session_row_tokens,
+    story_tokens_from_sessions,
 };
 
 /// One `story_sessions` row together with its persisted token tracking state.
@@ -220,6 +221,10 @@ fn attach_recent_sessions(
             continue;
         };
         let tokens = decode_session_token_state(row, 7)?;
+        let row_tokens = session_row_tokens(&tokens).map(|totals| StoryTokens {
+            totals,
+            complete: tokens.complete,
+        });
         session_tokens[idx].push(tokens);
         stories[idx].sessions.push(StorySession {
             story_id,
@@ -229,6 +234,7 @@ fn attach_recent_sessions(
             first_ms: row.get(4)?,
             last_ms: row.get(5)?,
             ended_ms: row.get(6)?,
+            tokens: row_tokens,
         });
     }
     for (idx, token_rows) in session_tokens.iter().enumerate() {
@@ -331,6 +337,7 @@ pub(super) fn load_panel_stories(conn: &Connection, panel: &str) -> Result<Vec<S
                 first_ms: row.get(4)?,
                 last_ms: row.get(5)?,
                 ended_ms: row.get(6)?,
+                tokens: None,
             });
         }
     }

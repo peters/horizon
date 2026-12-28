@@ -35,6 +35,7 @@ mod publisher;
 mod pull_requests_node;
 mod repo_clone_client;
 mod repo_clone_node;
+mod stories_node;
 mod subscriber;
 mod ws_poll;
 
@@ -340,6 +341,7 @@ pub struct SyncPublisherConfig {
     pub client_version: String,
     pub panel_file_client_lookup: Option<PanelFileClientLookup>,
     pub story_pull_requests: Option<crate::stories::StoryPullRequestSink>,
+    pub story_feed: Option<crate::stories::StoryFeed>,
 }
 
 impl fmt::Debug for SyncPublisherConfig {
@@ -382,6 +384,7 @@ impl SyncPublisherConfig {
             client_version: horizon_client_version(),
             panel_file_client_lookup: None,
             story_pull_requests: None,
+            story_feed: None,
         }
     }
 
@@ -825,8 +828,12 @@ impl Drop for SyncPublisher {
     }
 }
 
-pub(crate) fn node_hello_capabilities(video: device_video::VideoCapabilities, conversation_sync: bool) -> Vec<String> {
-    capabilities::node_hello_capabilities(video, conversation_sync)
+pub(crate) fn node_hello_capabilities(
+    video: device_video::VideoCapabilities,
+    conversation_sync: bool,
+    stories: bool,
+) -> Vec<String> {
+    capabilities::node_hello_capabilities(video, conversation_sync, stories)
 }
 
 fn expired_board_action_status(device_id: String, input_seq: u64) -> InputStatus {
@@ -906,6 +913,7 @@ mod tests {
                 browser_video: browser::can_advertise_browser_video(cfg, true, browser::BROWSER_VIDEO_ADVERTISED),
             },
             false,
+            false,
         );
         assert!(shipped_caps.iter().any(|c| c == CAPABILITY_DEVICE_VIDEO_V1));
         assert!(shipped_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
@@ -934,6 +942,7 @@ mod tests {
                 browser_video: browser::can_advertise_browser_video(cfg, true, false),
             },
             false,
+            false,
         );
         assert!(disabled_caps.iter().any(|c| c == CAPABILITY_DEVICE_VIDEO_V1));
         assert!(!disabled_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
@@ -943,6 +952,7 @@ mod tests {
                 device_video: true,
                 browser_video: true,
             },
+            true,
             true,
         );
         assert!(enabled_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));

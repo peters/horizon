@@ -14,8 +14,8 @@ use crate::{BackgroundWork, WorkSource};
 
 use super::super::worker::{WorkerState, handle_worker_event};
 use super::super::{
-    KnownPullRequest, MAX_CACHED_WORK_PANELS, PullRequestListSlot, STORY_EXIT_FLUSH_TIMEOUT, SessionWorkFacts,
-    StoryEvent, StoryPullRequestState, StoryRecorder, StoryStore,
+    KnownPullRequest, MAX_CACHED_WORK_PANELS, PullRequestListSlot, PullRequestPresentFacts, STORY_EXIT_FLUSH_TIMEOUT,
+    SessionWorkFacts, StoryEvent, StoryPullRequestState, StoryRecorder, StoryStore,
 };
 use super::{make_facts, make_lane, make_step, make_why};
 
@@ -234,6 +234,7 @@ fn full_channel_never_loses_pull_request_slot_update() {
         created_ms: Some(1_050),
         updated_ms: Some(1_150),
         finished_ms: None,
+        present: PullRequestPresentFacts::default(),
     }]);
     sink.publish(vec![KnownPullRequest {
         repository: RepositoryName::parse("example/board").expect("repo"),
@@ -244,6 +245,7 @@ fn full_channel_never_loses_pull_request_slot_update() {
         created_ms: Some(1_050),
         updated_ms: Some(1_300),
         finished_ms: Some(1_300),
+        present: PullRequestPresentFacts::default(),
     }]);
 
     drop(release_tx);
@@ -483,6 +485,7 @@ fn run_canary_story_events(path: &std::path::Path) {
         created_ms: Some(1_020),
         updated_ms: Some(1_200),
         finished_ms: Some(1_200),
+        present: PullRequestPresentFacts::default(),
     }]);
     handle_worker_event(path, 1, &slot, &mut state, &StoryEvent::PullRequestsUpdated);
     handle_worker_event(

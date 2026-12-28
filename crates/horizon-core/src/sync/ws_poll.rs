@@ -241,7 +241,7 @@ pub(crate) fn connect_node_ws(
     (hello.protocol_version, hello.role, hello.color_idx) = (PROTOCOL_VERSION, DeviceRole::Full as i32, cfg.color_idx);
     (hello.device_id, hello.node_id, hello.known_store_id) = (cfg.device_id.clone(), cfg.node_id.clone(), known.into());
     hello.display_name = if clean.is_empty() { cfg.node_id.clone() } else { clean };
-    hello.capabilities = node_hello_capabilities(video_caps, cfg.enable_conversation_sync);
+    hello.capabilities = node_hello_capabilities(video_caps, cfg.enable_conversation_sync, cfg.story_feed.is_some());
     (hello.client_software, hello.client_version) = (cfg.client_software.clone(), cfg.client_version.clone());
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let (welcome, _) = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;

@@ -10,9 +10,11 @@ the plan and the result. A story is one task that the person asked for. A
 Device Sync home must keep each story after the panel, the session and the
 process end, so a later message can send recent stories to an away device.
 
-This change stores stories on the home. No UI element shows stories yet. The
-automated test procedure lives at
-[stories-store.md](../testing/procedures/stories-store.md).
+This change stores stories on the home and answers read-only `stories-v1` list
+requests (`SYNC-228`) over Device Sync. No desktop UI view shows stories yet.
+The automated test procedures live at
+[stories-store.md](../testing/procedures/stories-store.md) and
+[sync-stories.md](../testing/procedures/sync-stories.md).
 
 ## Decision
 
@@ -214,8 +216,57 @@ map onto stories:
   never story words, titles, slugs, folders, plans, wait text, branch names or
   repository names.
 - **Read API.** `StoryStore::recent(limit)` returns stories with their linked
-  sessions, joined pull requests, finished pieces and token totals ordered by
-  newest change first, using a fixed set of 4 SQLite queries.
+  sessions (including per-session token totals), joined pull requests, finished
+  pieces and token totals ordered by newest change first, using a fixed set of
+  4 SQLite queries.
+
+### In-memory feed, live facts and home publisher (`SYNC-228`)
+
+- **Single writer feed.** `StoryFeed` in
+  `crates/horizon-core/src/stories/feed.rs` holds `StoryFeedState` (`Loading`,
+  `Off`, or `Ready(Arc<StorySnapshot>)`). The stories worker is the only
+  writer. `StoriesNodeService` in `crates/horizon-core/src/sync/stories_node.rs`
+  holds a `StoryFeedReader` and clones the `Arc<StorySnapshot>` in memory
+  without opening `stories.sqlite` or waiting on disk I/O.
+- **No reader, no snapshot.** While no `StoryFeedReader` is active (no home
+  publishes), the worker builds no snapshot. Dropping the last reader resets
+  `Ready` back to `Loading` while keeping `Off`. When a home starts and the
+  first `StoryListRequest` arrives in `Loading`, `StoriesNodeService` answers
+  `LOADING` and wakes the worker to build the initial snapshot.
+- **Rate limit and revision.** The worker builds snapshots through
+  `build_story_snapshot_content` in
+  `crates/horizon-core/src/stories/snapshot.rs` from
+  `StoryStore::recent(MAX_STORY_ROWS)` plus in-memory `LivePanelFacts`, passing
+  every row through `sanitize_story_row` with bounds imported from
+  `horizon-sync-protocol`. Rebuilds run at most once each second through
+  `PeriodicGate` after a write or live-fact change. `RevisionCounter` starts
+  each process at a random 63-bit value plus a monotonic counter and advances
+  only when wire snapshot content changes, so `last_ms`-only updates and clock
+  ticks do not change `revision`.
+- **Live facts in memory only.** `crates/horizon-ui/src/app/stories/live.rs`
+  reads attention state, context tokens, model, effort, helpers and loose open
+  agent panels from already-populated board and attention caches (no new file
+  reads, no per-frame scan across all panels) and sends
+  `StoryEvent::LivePanels` only when a value changed and at most once each
+  second for all panels together. Live facts stay in worker memory and never
+  write to `stories.sqlite` because they change faster than durable story state
+  and have no meaning after a process stops.
+- **Wire mapping and capability gating.** A home declares `stories-v1` in
+  `Hello` only when `SyncPublisherConfig.story_feed` is present. `place` sends
+  only `sanitize_story_place(&story.folder)` (last path segment). A live agent
+  with board attention `NeedsYou` sets the row state to `NEEDS_YOU` even when
+  its lane says `working`. An open agent keeps its `panel_id`, an ended agent
+  carries an empty `panel_id`, unknown token totals set `known = false`, and
+  `StoriesNodeService` logs only operation, status, counts and encoded byte
+  size.
+- **Pull request facts.** The state of a pull request comes from
+  `stories.sqlite`. Checks, review, merge state, summary and `has_picture` come
+  from the newest GitHub list that the home has in memory, because they are only
+  correct for the present time. The story list starts no `gh` call. A pull
+  request that no list named has an unspecified state on the wire. The home does
+  not send "open" for it, because a pull request that is older than the list can
+  be merged. A list that changes only one of these facts gives a new revision
+  and no SQLite write.
 
 ### Limits
 
@@ -230,10 +281,12 @@ map onto stories:
 ## Verification
 
 Follow [the stories store test procedure](../testing/procedures/stories-store.md)
+and [the Device Sync story list test procedure](../testing/procedures/sync-stories.md)
 on Linux or macOS (no external service or credential is needed):
 
 ```bash
 cargo nextest run -p horizon-core -- stories
+cargo nextest run -p horizon-core --test sync stories
 cargo nextest run -p horizon-ui -- stories
 cargo nextest run -p horizon-ui --test background_work_guard
 ```
@@ -259,3 +312,8 @@ cargo nextest run -p horizon-ui --test background_work_guard
 | STR-17 | Store enforces case-insensitive PR primary keys, 64-PR and 64-piece bounds, 200-character titles, `ON DELETE CASCADE`, a finished piece that stays when the cap removes its pull request, zero writes on equal work or PR list events, `updated_ms` rules and fixed 4-query `recent` loads. | `stories::tests::work::store_joins_prs_tokens_and_pieces_and_enforces_case_insensitive_pk_and_bounds`, `stories::tests::work::a_pull_request_that_the_cap_removed_keeps_its_piece`, `stories::tests::work::equal_work_and_pr_list_events_write_nothing_and_updated_ms_rules`, `stories::tests::work::recent_loads_stories_with_fixed_number_of_queries` |
 | STR-18 | `PullRequestListSlot` applies newest-wins semantics; `PullRequestsNodeService` queries `createdAt` and publishes loaded rows to the slot; full channels lose no PR list update and worker replays cached `SessionWorkFacts` (bounded to 256 panels) after `PanelObserved`. | `stories::tests::work::pull_request_list_slot_newest_wins_and_take_if_newer`, `sync::pull_requests_node::tests::gh_process::sync_pull_requests_node_publishes_loaded_rows_with_created_ms_to_story_slot`, `stories::tests::worker::full_channel_never_loses_pull_request_slot_update`, `stories::tests::worker::worker_caches_session_work_before_story_and_bounds_to_256_panels` |
 | STR-19 | UI pass sends `SessionWork` after `PanelObserved` with main and helper tokens, sends immediately on PR or plan change, throttles token-only updates to once in 60 seconds per panel and sends nothing on an unchanged board. | `app::stories::tests::session_work_sends_after_panel_observed_with_helpers_and_throttles_token_only_changes` |
+| STR-20 | Pure snapshot mapping sets `place` to the last path segment, maps `OPENED`/`LINKED` PRs and piece `pr_keys`, leaves piece `kind` unspecified and `film` empty, sets `tokens.known = false` when absent, clears `panel_id` on ended agents, overrides lane state with live board `NeedsYou`, respects protocol list bounds, and derives distinct 63-bit start revisions per process. | `stories::tests::snapshot::snapshot_maps_full_story_place_prs_pieces_tokens_live_facts_and_loose_agents`, `stories::tests::snapshot::live_needs_you_overrides_working_lane_state_but_ended_agent_does_not`, `stories::tests::snapshot::snapshot_respects_protocol_list_bounds_without_rejecting_story`, `stories::tests::snapshot::revision_counter_uses_distinct_63_bit_start_values_per_process_and_never_zero` |
+| STR-21 | Worker builds zero snapshots with no reader, builds on the first request after `Loading`, transitions newer-schema stores to `Off`, rate-limits rebuilds to once per second, keeps `revision` stable on unchanged content, keeps live facts in RAM only, and starts a restarted process at a new revision while keeping closed panel stories. | `stories::tests::feed::no_reader_builds_no_snapshot_and_first_request_builds_one`, `stories::tests::feed::off_store_publishes_off_state_on_newer_schema_version`, `stories::tests::feed::snapshot_rate_limits_to_once_per_second_and_unchanged_content_keeps_revision`, `stories::tests::feed::restart_gives_different_revision_and_keeps_closed_panel_story` |
+| STR-22 | `StoriesNodeService` answers `None`/`Off` with `UNAVAILABLE`, `Loading` with `LOADING` plus a wake, `Ready` with `OK` and `home_now_ms`, matching `known_revision` with `unchanged = true`, fits 200 largest-size stories in under 50 ms, and logs only operation, status, counts and encoded size. | `sync::stories_node::tests::sync_stories_node_handles_none_loading_off_ready_and_unchanged`, `sync::stories_node::tests::sync_stories_node_fits_200_largest_stories_within_50ms_budget`, `sync::stories_node::tests::sync_stories_node_logs_only_operation_status_counts_and_size` |
+| STR-23 | UI live-facts pass sends zero `LivePanels` updates on an unchanged board, throttles changes to at most once each second across all panels, and populates `StoryFeed` with live `NeedsYou` state, context tokens, model, effort, helpers and loose agents. | `app::stories::tests::live_panels_sends_zero_on_unchanged_board_throttles_to_one_second_and_populates_feed` |
+| STR-24 | End-to-end hub, publisher and `StoriesNodeService` serve `stories-v1` only when a feed is present, return `LOADING`, `OK` and `unchanged`, keep closed panel stories across a home restart with a new revision, and keep old peers without `stories-v1` within 32 capabilities with `UNAVAILABLE`. | `sync::stories::sync_stories_end_to_end_through_hub_publisher_and_service`, `sync::capabilities::tests::node_hello_capabilities_retains_every_baseline_and_optional_token` |

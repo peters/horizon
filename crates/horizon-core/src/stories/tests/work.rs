@@ -3,7 +3,7 @@ use crate::agent_work::{PullRequestSource, RepositoryName, SessionPullRequests, 
 
 use super::super::{
     KnownPullRequest, MAX_STORY_PIECE_TITLE_CHARS, MAX_STORY_PIECES, MAX_STORY_PULL_REQUESTS, PullRequestListSlot,
-    SessionWorkFacts, StoryPieceKind, StoryPullRequestState, StoryStore,
+    PullRequestPresentFacts, SessionWorkFacts, StoryPieceKind, StoryPullRequestState, StoryStore,
 };
 use super::{make_facts, make_lane, make_step, make_why};
 
@@ -17,6 +17,7 @@ fn known_pr(repo: &str, number: u64, title: &str, state: StoryPullRequestState, 
         created_ms: Some(created),
         updated_ms: Some(created + 50),
         finished_ms: state.is_finished().then_some(created + 100),
+        present: PullRequestPresentFacts::default(),
     }
 }
 
