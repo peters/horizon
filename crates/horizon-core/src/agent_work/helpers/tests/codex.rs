@@ -85,7 +85,9 @@ fn codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db() {
     assert_eq!(opens.load(Ordering::Relaxed), 1);
     assert_eq!(first.running_count(), 1);
     assert_eq!(first.ended_count, 1);
-    assert_eq!(first.ended_tokens.total(), 400_000);
+    // The database count can hold the tokens of the parent, so the helper count is not known.
+    assert!(first.ended_tokens.is_zero());
+    assert!(first.rows.iter().all(|row| row.tokens.is_none()));
     assert_eq!(first.rows[0].id, "child-live");
     assert_eq!(first.rows[0].name, "Buildcheck");
     assert_eq!(first.rows[0].kind, "worker");
@@ -111,7 +113,6 @@ fn codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db() {
         if step * 3 + 2 > 10 {
             assert_eq!(later.running_count(), 0);
             assert_eq!(later.ended_count, 2);
-            assert_eq!(later.ended_tokens.total(), 525_000);
         }
     }
     assert_eq!(opens.load(Ordering::Relaxed), 1);

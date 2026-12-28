@@ -10,7 +10,6 @@ use rusqlite::{Connection, params};
 
 use crate::local_store::{codex_db_path_in, open_read_only_sqlite};
 
-use super::super::tokens::TokenTotals;
 use super::scan::{FileStamp, MAX_SUBAGENT_DIR_DEPTH, MAX_SUBAGENT_FILES, current_uid, is_same_user};
 use super::{
     HelperState, SessionHelper, SessionHelpers, build_session_helpers, pick_helper_name, sanitize_helper_model,
@@ -28,7 +27,6 @@ struct CachedCodexHelperRow {
     model: Option<String>,
     started_at_ms: Option<u64>,
     last_activity_ms: u64,
-    tokens: Option<TokenTotals>,
 }
 
 #[derive(Clone, Debug)]
@@ -108,7 +106,9 @@ impl CodexHelpersCache {
                         state: classify_codex_helper(ctx.parent_lives, row.last_activity_ms, ctx.now_ms),
                         started_at_ms: row.started_at_ms,
                         last_activity_ms: row.last_activity_ms,
-                        tokens: row.tokens,
+                        // `threads.tokens_used` starts with the tokens of the parent when Codex copies the
+                        // parent conversation into the helper, so it is not the use of the helper.
+                        tokens: None,
                     })
                     .collect();
                 Some(build_session_helpers(helpers, *complete))
@@ -192,7 +192,7 @@ fn load_codex_helpers(
             JOIN descendants d ON e.parent_thread_id = d.child_id \
             WHERE d.depth < ?2 AND e.child_thread_id != ?1 \
         ) \
-        SELECT DISTINCT t.id, {nick}, {role}, {model}, {tokens}, {updated}, {created} \
+        SELECT DISTINCT t.id, {nick}, {role}, {model}, {updated}, {created} \
         FROM descendants d \
         JOIN threads t ON t.id = d.child_id \
         ORDER BY {updated} DESC \
@@ -200,7 +200,6 @@ fn load_codex_helpers(
         nick = col("agent_nickname"),
         role = col("agent_role"),
         model = col("model"),
-        tokens = col("tokens_used"),
         updated = updated_expr,
         created = created_expr,
     );
@@ -249,21 +248,13 @@ fn decode_codex_helper_row(row: &rusqlite::Row<'_>, seen: &mut HashSet<String>) 
         .get::<_, String>(3)
         .ok()
         .and_then(|value| sanitize_helper_model(&value));
-    let tokens = row
-        .get::<_, i64>(4)
-        .ok()
-        .and_then(|value| u64::try_from(value).ok())
-        .map(|input| TokenTotals {
-            input,
-            ..TokenTotals::ZERO
-        });
     let last_activity_ms = row
-        .get::<_, i64>(5)
+        .get::<_, i64>(4)
         .ok()
         .and_then(|value| u64::try_from(value).ok())
         .unwrap_or(0);
     let started_at_ms = row
-        .get::<_, i64>(6)
+        .get::<_, i64>(5)
         .ok()
         .and_then(|value| u64::try_from(value).ok())
         .filter(|value| *value > 0);
@@ -278,7 +269,6 @@ fn decode_codex_helper_row(row: &rusqlite::Row<'_>, seen: &mut HashSet<String>) 
         model,
         started_at_ms,
         last_activity_ms,
-        tokens,
     })
 }
 

@@ -38,8 +38,10 @@ agent kinds, such as Antigravity, do not expose helper records.
    `status` column stays `open` on most old rows, so Horizon ignores it. A
    Codex helper is `Running` when the parent session lives and `updated_at_ms`
    is in the last 10 minutes, and `Ended` otherwise.
-   Codex keeps one token count for each thread, without its parts. Horizon puts
-   it in `input`, so only the total is correct for a Codex helper.
+   Horizon does not show tokens for a Codex helper. Codex can copy the
+   conversation of the parent into a helper, and then `threads.tokens_used`
+   starts with the tokens of the parent. That count is too large, so the tokens
+   of a Codex helper are not known.
 5. **Sanitize untrusted helper names and bound output rows.** For Claude Code,
    Horizon picks `name`, else `description`, else `agentType`, else the file
    ID. For Codex, Horizon picks `agent_nickname`, else `agent_role`, else the
@@ -89,7 +91,7 @@ agent kinds, such as Antigravity, do not expose helper records.
 | Frequent activity of a helper | The readout changes one time in each step of 15 seconds. | `frequent_activity_of_a_helper_changes_the_readout_only_once_in_each_step` |
 | Many polls without file change | Subsequent polls open zero files. | `many_polls_without_a_change_open_no_file`, `folder_listing_respects_10_second_interval` |
 | Row order and 64-row cap | Active rows first, then 20 newest ended, capped at 64; `ended_count` and `ended_tokens` include all ended rows. | `rows_keep_running_unknown_then_20_newest_ended_and_cap_at_64` |
-| Codex database query, `updated_at_ms`, and cache | `status` is ignored; 10-minute window and parent liveness decide state; unchanged DB is not re-opened. | `codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db` |
+| Codex database query, `updated_at_ms`, and cache | `status` is ignored; 10-minute window and parent liveness decide state; tokens are not known; unchanged DB is not re-opened. | `codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db` |
 | Codex database without `thread_spawn_edges` | Returns `None` ("not known"), never zero. | `codex_database_without_spawn_edges_table_returns_not_known` |
 | Antigravity and other agent kinds | Returns `None` ("not known"), never zero. | `antigravity_and_other_agents_report_not_known_never_zero`, `session_facts_cache_resolves_open_panels_and_omits_unsupported_kinds` |
 | Details drawer formatting and rendering | Shows **Helpers** with active counts, names, ages, ended count, and `1.2M` tokens only when a session has helpers. | `running_unknown_and_ended_helpers_format_names_ages_and_tokens`, `details_drawer_shows_helpers_part_only_when_session_has_helpers`, [`SHP-01` to `SHP-04`](../testing/procedures/session-helpers.md) |
