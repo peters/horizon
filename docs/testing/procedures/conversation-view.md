@@ -4742,14 +4742,18 @@ board for the run before and the run after.
      the text field of **Conversation**. Then send one from an away device.
      Result: each message goes to Codex one time. No message stays in the input
      box of the terminal.
-  6. Type `Read the list` in **Terminal**, but do not press `Enter`. Send a
-     message from **Conversation** and from the away device.
+  6. While Codex works, type `Read the list` in **Terminal**, but do not press
+     `Enter`. Look at **Conversation**.
+     Result: the hint row is not on the screen, and the row with `Persistent` is
+     the last row. The chat has no part of the working row, the draft or the
+     status line. The text field has the **Stop** button.
+  7. Send a message from **Conversation** and from the away device.
      Result: Horizon sends nothing and shows that the input field of the terminal
      is not empty. **Terminal** has only `Read the list`.
-  7. Remove the text. Press `Ctrl+R` in **Terminal** and type one letter. Send a
+  8. Remove the text. Press `Ctrl+R` in **Terminal** and type one letter. Send a
      message from the away device.
      Result: Horizon sends nothing. The search stays open. Press `Escape`.
-  8. Make the panel 60 and 45 columns wide. Do steps 4 to 7 again at each width.
+  9. Make the panel 60 and 45 columns wide. Do steps 4 to 8 again at each width.
      Result: the results are the same.
 
 - **CV-190** Check the text above a tall Agy form (`CONV-190`).
