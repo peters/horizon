@@ -491,66 +491,78 @@ fn session_without_subagents_folder_returns_empty_complete() {
     assert_eq!(helpers.ended_count, 0);
 }
 
+/// An answer of a helper with `pad` extra bytes on its line.
+fn padded_answer(request: &str, pad: usize) -> String {
+    let record = json!({
+        "type": "assistant",
+        "requestId": request,
+        "message": {
+            "stop_reason": "end_turn",
+            "content": [{ "type": "text", "text": "x".repeat(pad) }],
+            "usage": { "input_tokens": 100, "output_tokens": 50 }
+        }
+    });
+    format!("{record}\n")
+}
+
+fn scan_ctx_with_budget(now: Instant, session_scan_budget: u64) -> ClaudeScanContext<'static> {
+    ClaudeScanContext {
+        session_scan_budget,
+        ..scan_ctx(1_796_904_000_000, now, true)
+    }
+}
+
 #[test]
 fn multi_pass_budget_continues_from_offset_and_sets_complete_only_when_all_read() {
     let dir = tempfile::tempdir().expect("tempdir");
     let subagents = dir.path().join("sess-budget/subagents");
     fs::create_dir_all(&subagents).expect("dir");
-    let path = subagents.join("agent-big.jsonl");
-    let mut text = String::new();
-    for i in 0..8u64 {
-        text.push_str(&assistant_line(
-            Some(&format!("req-{i}")),
-            None,
-            Some("end_turn"),
-            TokenTotals {
-                input: 100,
-                cache_write: 0,
-                cache_read: 0,
-                output: 50,
-            },
-        ));
-    }
-    fs::write(&path, &text).expect("write");
+    let text: String = (0..8).map(|i| padded_answer(&format!("req-{i}"), 20_000)).collect();
+    fs::write(subagents.join("agent-big.jsonl"), text).expect("write");
 
-    let now_ms = 1_796_904_000_000u64;
     let t0 = Instant::now();
     let mut state = ClaudeSessionState::default();
-    let small_budget = (text.len() as u64) / 3;
-
-    let pass1 = state.resolve_dir(
-        &subagents,
-        ClaudeScanContext {
-            expected_uid: current_uid(),
-            parent_lives: true,
-            now_ms,
-            now: t0,
-            session_scan_budget: small_budget,
-            open_count: None,
-        },
-    );
+    let pass1 = state.resolve_dir(&subagents, scan_ctx_with_budget(t0, 70_000));
     assert!(!pass1.complete);
+    assert!(
+        pass1.is_empty(),
+        "a transcript that is not read to its end has no known state"
+    );
 
-    let mut final_res = pass1;
-    for step in 1..10 {
-        final_res = state.resolve_dir(
-            &subagents,
-            ClaudeScanContext {
-                expected_uid: current_uid(),
-                parent_lives: true,
-                now_ms,
-                now: t0 + Duration::from_millis(step * 500),
-                session_scan_budget: small_budget,
-                open_count: None,
-            },
-        );
-        if final_res.complete {
-            break;
-        }
+    let mut passes = 1;
+    let mut last = pass1;
+    while !last.complete && passes < 10 {
+        last = state.resolve_dir(&subagents, scan_ctx_with_budget(t0, 70_000));
+        passes += 1;
     }
-    assert!(final_res.complete);
-    assert_eq!(final_res.ended_count, 1);
-    assert_eq!(final_res.ended_tokens.total(), 8 * 150);
+    assert!(last.complete);
+    assert!(passes >= 3, "each pass reads at most its budget");
+    assert_eq!(last.ended_count, 1);
+    assert_eq!(last.ended_tokens.total(), 8 * 150);
+}
+
+#[test]
+fn a_small_rest_of_the_budget_never_skips_a_normal_line() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let subagents = dir.path().join("sess-rest/subagents");
+    fs::create_dir_all(&subagents).expect("dir");
+    for helper in ["a", "b"] {
+        let text: String = (0..2)
+            .map(|i| padded_answer(&format!("{helper}-{i}"), 40_000))
+            .collect();
+        fs::write(subagents.join(format!("agent-{helper}.jsonl")), text).expect("write");
+    }
+
+    let t0 = Instant::now();
+    let mut state = ClaudeSessionState::default();
+    let first = state.resolve_dir(&subagents, scan_ctx_with_budget(t0, 100_000));
+    assert!(!first.complete);
+    assert_eq!(first.ended_count, 1);
+
+    let second = state.resolve_dir(&subagents, scan_ctx_with_budget(t0, 100_000));
+    assert!(second.complete);
+    assert_eq!(second.ended_count, 2);
+    assert_eq!(second.ended_tokens.total(), 4 * 150);
 }
 
 #[test]

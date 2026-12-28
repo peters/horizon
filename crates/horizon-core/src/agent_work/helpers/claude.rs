@@ -125,6 +125,10 @@ impl ClaudeSessionState {
             if !caught_up {
                 all_caught_up = false;
             }
+            // The start of a transcript does not tell whether the helper gave its answer later in the file.
+            if !scan_state.read_to_end {
+                continue;
+            }
 
             let meta_cache = self.metas.entry(entry.meta_path.clone()).or_default();
             #[cfg(test)]

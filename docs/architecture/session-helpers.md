@@ -38,6 +38,8 @@ agent kinds, such as Antigravity, do not expose helper records.
    `status` column stays `open` on most old rows, so Horizon ignores it. A
    Codex helper is `Running` when the parent session lives and `updated_at_ms`
    is in the last 10 minutes, and `Ended` otherwise.
+   Codex keeps one token count for each thread, without its parts. Horizon puts
+   it in `input`, so only the total is correct for a Codex helper.
 5. **Sanitize untrusted helper names and bound output rows.** For Claude Code,
    Horizon picks `name`, else `description`, else `agentType`, else the file
    ID. For Codex, Horizon picks `agent_nickname`, else `agent_role`, else the
@@ -53,12 +55,16 @@ agent kinds, such as Antigravity, do not expose helper records.
    same user only. It reads from the last byte offset up to 16 MiB per session
    in one pass, reuses the 64 KiB line limit and `requestId` or `message.id`
    deduplication rules, and sets `complete` to `false` until all bytes are
-   read or when limits truncate discovery. Unchanged files and unchanged Codex
+   read or when limits truncate discovery. A pass with less than one full line
+   of budget left does not start on the next file, because it would cut a
+   normal line. A helper has no row until its file is read to the end one time,
+   because the start of a file does not show a later answer. Unchanged files and unchanged Codex
    databases are not opened again. A shrunk or replaced file resets to byte 0.
    Nothing writes to disk, and no helper text enters a field except the name.
 7. **Draw a cached model in the desktop Details drawer.** `AttentionState`
-   builds `HelpersReadout` only when worker helper facts change. Frames with a
-   closed drawer do no work. When a session has helpers, the drawer shows one
+   builds `HelpersReadout` only when worker helper facts change. The activity
+   time in it has steps of 15 seconds, so a busy helper does not ask for a frame
+   on each write. Frames with a closed drawer do no work. When a session has helpers, the drawer shows one
    **Helpers** part with active counts (such as `2 run now`), active names and
    ages (such as `no sign for 2 h`), ended counts (such as `18 ended`), and
    compact tokens (such as `1.2M`).
@@ -78,7 +84,9 @@ agent kinds, such as Antigravity, do not expose helper records.
 | Symbolic links | Symlinked files, metadata, and directories are ignored. | `symbolic_links_are_ignored_for_files_meta_and_directories` |
 | File that shrinks | Offset and sums reset and scan starts again from byte 0. | `file_that_shrinks_or_is_replaced_starts_again_from_zero` |
 | Session without a `subagents/` folder | Returns empty `SessionHelpers` with `complete` equal to `true`. | `session_without_subagents_folder_returns_empty_complete` |
-| Per-pass scan budget | Returns `complete` equal to `false` until subsequent passes reach end of file. | `multi_pass_budget_continues_from_offset_and_sets_complete_only_when_all_read` |
+| Per-pass scan budget | Returns `complete` equal to `false` and no row for the helper until a pass reaches the end of its file. | `multi_pass_budget_continues_from_offset_and_sets_complete_only_when_all_read` |
+| Small rest of the scan budget | A normal line is not cut and not skipped; the next pass reads it. | `a_small_rest_of_the_budget_never_skips_a_normal_line` |
+| Frequent activity of a helper | The readout changes one time in each step of 15 seconds. | `frequent_activity_of_a_helper_changes_the_readout_only_once_in_each_step` |
 | Many polls without file change | Subsequent polls open zero files. | `many_polls_without_a_change_open_no_file`, `folder_listing_respects_10_second_interval` |
 | Row order and 64-row cap | Active rows first, then 20 newest ended, capped at 64; `ended_count` and `ended_tokens` include all ended rows. | `rows_keep_running_unknown_then_20_newest_ended_and_cap_at_64` |
 | Codex database query, `updated_at_ms`, and cache | `status` is ignored; 10-minute window and parent liveness decide state; unchanged DB is not re-opened. | `codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db` |

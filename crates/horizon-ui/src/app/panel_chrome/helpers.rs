@@ -14,6 +14,9 @@ use super::details::DetailsPair;
 /// Maximum running or unknown helper lines rendered inside the Details drawer.
 const MAX_DRAWER_ACTIVE_HELPERS: usize = 8;
 
+/// Step of the shown activity time. A helper writes many times each second, and each new value asks for a frame.
+const ACTIVITY_STEP_MS: u64 = 15_000;
+
 /// Explanation tooltip on the `Helpers` section of the Details drawer.
 pub(in crate::app) const HELPERS_DETAILS_TOOLTIP: &str =
     "Subagents started by this session, with their live state, last activity, and token totals.";
@@ -87,7 +90,7 @@ impl HelpersReadout {
                     name: row.name.clone(),
                     tokens_text,
                     state: row.state,
-                    last_activity_ms: row.last_activity_ms,
+                    last_activity_ms: row.last_activity_ms - row.last_activity_ms % ACTIVITY_STEP_MS,
                 });
             }
         }
@@ -214,6 +217,20 @@ mod tests {
              Run tests · less than 1 min ago\n\
              Old worker · 180k · no sign for 2 h"
         );
+    }
+
+    #[test]
+    fn frequent_activity_of_a_helper_changes_the_readout_only_once_in_each_step() {
+        let readout = |age_ms| {
+            HelpersReadout::from_session_helpers(&SessionHelpers {
+                rows: vec![helper("a1", "Check parser", HelperState::Running, age_ms, None)],
+                ended_count: 0,
+                ended_tokens: TokenTotals::ZERO,
+                complete: true,
+            })
+        };
+        assert_eq!(readout(14_500), readout(500));
+        assert_ne!(readout(15_500), readout(500));
     }
 
     #[test]

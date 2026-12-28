@@ -321,6 +321,8 @@ pub(super) enum TranscriptWorkState {
 pub(super) struct HelperFileScanState {
     file_id: Option<FileIdentity>,
     caught_up_stamp: Option<FileStamp>,
+    /// Whether a scan reached the end of this file one time, so that its state and sums are facts.
+    pub(super) read_to_end: bool,
     pub(super) offset: u64,
     skipping_oversized_line: bool,
     pub(super) work_state: TranscriptWorkState,
@@ -400,7 +402,8 @@ impl HelperFileScanState {
         if self.file_id == Some(pre_stamp.file_id) && self.caught_up_stamp == Some(pre_stamp) {
             return Some(true);
         }
-        if *remaining_budget == 0 {
+        // Less than one full line of budget would cut a normal line, and the scan would skip it as too long.
+        if *remaining_budget <= u64::try_from(line_budget).unwrap_or(u64::MAX) {
             if let Some(mtime_ms) = pre_stamp.modified.and_then(system_time_to_ms) {
                 self.last_activity_ms = mtime_ms;
             }
@@ -430,6 +433,7 @@ impl HelperFileScanState {
         let (scanned_bytes, reached_eof) = scan_helper_lines(&mut file, self, budget, line_budget);
         *remaining_budget = remaining_budget.saturating_sub(scanned_bytes);
         self.caught_up_stamp = reached_eof.then_some(opened_stamp);
+        self.read_to_end |= reached_eof;
         Some(reached_eof)
     }
 }
