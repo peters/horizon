@@ -9,6 +9,7 @@
 mod brief_source;
 mod marks;
 mod screen;
+mod sent_pictures;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
@@ -465,6 +466,7 @@ impl HorizonApp {
             }
         }
         if let Some(result) = latest {
+            self.apply_sent_pictures(&result.sent_pictures, ctx);
             if self
                 .board
                 .apply_polled_agent_sessions(&result.sessions, &result.foreign_claude_sessions)

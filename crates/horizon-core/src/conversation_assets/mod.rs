@@ -28,8 +28,9 @@ mod tests;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use horizon_conversation::AssetRef;
+use horizon_conversation::{AssetRef, SentPictures};
 use thiserror::Error;
 
 use crate::picture::{MAX_PICTURE_FILE_BYTES, PreviewPicture};
@@ -118,6 +119,8 @@ pub struct PanelConversationAssetSource {
     pub panel_upload: Option<PanelUploadScope>,
     /// Places that the panel file preview of this panel serves, for pictures only.
     pub places: Option<PanelPlaceScope>,
+    /// The sent messages of the session log. They name the pictures of `[Image #n]` and give no access.
+    pub sent_pictures: Option<Arc<SentPictures>>,
 }
 
 /// Known non-credential artifact, image-cache, and scratch subdirectories for
@@ -208,6 +211,7 @@ impl PanelConversationAssetSource {
             agent_output_dirs: Vec::new(),
             panel_upload: None,
             places: None,
+            sent_pictures: None,
         }
     }
 
@@ -221,6 +225,7 @@ impl PanelConversationAssetSource {
             agent_output_dirs: Vec::new(),
             panel_upload: None,
             places: None,
+            sent_pictures: None,
         }
     }
 
@@ -291,9 +296,13 @@ impl PanelConversationAssetSource {
         if panel.transient || panel.terminal().is_some_and(crate::Terminal::is_synced_mirror) {
             return Self::disallowed();
         }
-        Self::local(panel.launch_cwd.clone(), panel.attached_files().to_vec())
+        let source = Self::local(panel.launch_cwd.clone(), panel.attached_files().to_vec())
             .with_agent_output_dirs(default_agent_output_dirs(panel.kind))
-            .with_panel_upload(panel_upload)
+            .with_panel_upload(panel_upload);
+        Self {
+            sent_pictures: panel.sent_pictures().cloned(),
+            ..source
+        }
     }
 
     /// Build [`ConversationAssetRoots`] for `doc` from this panel source.

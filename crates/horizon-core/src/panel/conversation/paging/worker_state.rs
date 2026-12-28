@@ -13,7 +13,7 @@ use std::sync::Arc;
 use horizon_conversation::reader::{ReaderLimits, TerminalLine, TerminalLines};
 use horizon_conversation::{
     AgentKind, ConversationDocument, HistoryPage, LineRange, MAX_HISTORY_PAGE_LINES, MAX_LOADED_HISTORY_PAGES,
-    PagedDocument, check_page_join, parse_tail_history_page,
+    PagedDocument, SentPictures, check_page_join, parse_tail_history_page,
 };
 
 use super::super::extract::ExtractedTerminalLines;
@@ -97,6 +97,7 @@ pub(crate) struct PanelPagedState {
     last_change_reason: Option<HistoryGenerationChangeReason>,
     pub(super) last_keep_range: Option<LineRange>,
     pub(super) reply_cut: bool,
+    sent_pictures: Option<Arc<SentPictures>>,
     #[cfg(test)]
     op_hook: Option<WorkerThreadOpHook>,
 }
@@ -145,6 +146,7 @@ impl PanelPagedState {
             last_change_reason: None,
             last_keep_range: None,
             reply_cut: false,
+            sent_pictures: None,
             #[cfg(test)]
             op_hook: None,
         }
@@ -195,6 +197,7 @@ impl PanelPagedState {
         let prev_history_doc = self.last_snapshot.as_ref().map(|s| Arc::clone(&s.document));
         let prev_tail_revision = self.tail_revision;
 
+        self.sent_pictures = extracted.sent_pictures;
         self.raw_tail_hist_start_hrow = extracted.tail_hist_start_hrow;
         self.min_surviving_hrow = extracted.min_surviving_hrow;
         self.total_hist_rows_pushed = extracted.total_hist_rows_pushed;
@@ -752,6 +755,9 @@ impl PanelPagedState {
         }
         self.record_op("compose_document");
         let mut composed = self.paged_doc.to_document();
+        if let Some(sent) = &self.sent_pictures {
+            sent.add_to(&mut composed);
+        }
         // I3: never invent a synthetic revision number; keep the live tail's revision.
         composed.revision = self.tail_revision.max(1);
         Arc::new(composed)

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::term::cell::{Flags as CellFlags, Hyperlink};
 use alacritty_terminal::vte::ansi::Color;
+use horizon_conversation::SentPictures;
 use horizon_conversation::reader::{CellAttributes, ReaderLimits, TerminalCell, TerminalLine, TerminalLines};
 
 use super::grid_copy::{RawGridCopy, copy_bounded_grid_from_term};
@@ -83,6 +84,7 @@ pub(crate) struct ExtractedTerminalLines {
     pub(crate) tail_hist_start_hrow: u64,
     pub(crate) total_hist_rows_pushed: u64,
     pub(crate) min_surviving_hrow: u64,
+    pub(crate) sent_pictures: Option<Arc<SentPictures>>,
 }
 
 impl ExtractedTerminalLines {
@@ -109,6 +111,8 @@ pub struct GridSnapshot {
     pub(crate) tail_hist_start_hrow: u64,
     pub(super) history_rows: Vec<Arc<CachedRow>>,
     pub(super) screen_rows: Vec<CachedRow>,
+    /// The sent messages of the session log, which name the pictures of `[Image #n]`.
+    pub(super) sent_pictures: Option<Arc<SentPictures>>,
 }
 
 impl GridSnapshot {
@@ -137,6 +141,7 @@ impl GridSnapshot {
             tail_hist_start_hrow: 0,
             history_rows: Vec::new(),
             screen_rows: Vec::new(),
+            sent_pictures: None,
         }
     }
 
@@ -158,6 +163,7 @@ impl GridSnapshot {
             tail_hist_start_hrow: total_hist_rows_pushed,
             history_rows: Vec::new(),
             screen_rows: Vec::new(),
+            sent_pictures: None,
         }
     }
 
@@ -206,6 +212,7 @@ impl GridSnapshot {
                 tail_hist_start_hrow: self.tail_hist_start_hrow,
                 total_hist_rows_pushed: self.total_hist_rows_pushed,
                 min_surviving_hrow: self.min_surviving_hrow,
+                sent_pictures: self.sent_pictures,
             };
         }
 
@@ -255,6 +262,7 @@ impl GridSnapshot {
             tail_hist_start_hrow: self.tail_hist_start_hrow,
             total_hist_rows_pushed: self.total_hist_rows_pushed,
             min_surviving_hrow: self.min_surviving_hrow,
+            sent_pictures: self.sent_pictures,
         }
     }
 }

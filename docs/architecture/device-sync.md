@@ -3223,11 +3223,11 @@ home can take one placeholder for the other. The Enter then sends the two texts.
 The same is possible for a picture that the agent reads for more than 10 seconds.
 The mirror of a desktop still sends two inputs.
 
-Codex shows a sent message with pictures without the paths of the pictures. So the
-conversation has `[Image #1] [Image #2]` and no picture cards for a message of only
-pictures. This is the same for one picture. An older reader also made such a message a
-part of the reply above it, for one picture too. The reader now gives it to the person
-(`CONV-73`).
+Claude Code and Codex show a sent picture as `[Image #1]`, without its path. An older
+home thus gave no picture card. The home now takes the path from the session log of the
+agent ([Pictures of sent messages](conversation-view.md#pictures-of-sent-messages)). An
+older reader also made a Codex message of only pictures a part of the reply above it.
+The reader now gives it to the person (`CONV-73`).
 
 With a model that takes no pictures, Codex keeps the paths as text in its input field.
 This is the exact text, so the message goes out with its Enter. The model then gets the

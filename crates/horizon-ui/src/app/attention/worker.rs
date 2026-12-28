@@ -3,8 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 
+use horizon_conversation::SentPictures;
 use horizon_core::PanelId;
 use horizon_core::agent_work::{
     AgentBrief, PanelGitFacts, PanelMark, PromptDetail, ReconciledPanelSession, SessionFactsCache, SessionHelpers,
@@ -51,6 +53,7 @@ pub(super) struct AttentionResult {
     pub briefs: HashMap<String, AgentBrief>,
     pub prompt_details: HashMap<String, PromptDetail>,
     pub helpers: HashMap<String, SessionHelpers>,
+    pub sent_pictures: HashMap<String, Arc<SentPictures>>,
 }
 
 pub(super) struct AttentionWorker {
@@ -187,6 +190,7 @@ struct WorkerCache {
     briefs: HashMap<String, AgentBrief>,
     prompt_details: HashMap<String, PromptDetail>,
     helpers: HashMap<String, SessionHelpers>,
+    sent_pictures: HashMap<String, Arc<SentPictures>>,
 }
 
 /// Reads the mark of each panel that this worker has not read yet. A mark that
@@ -250,7 +254,8 @@ fn poll_watched(
         || resolved.git_facts != cache.git_facts
         || resolved.briefs != cache.briefs
         || resolved.prompt_details != cache.prompt_details
-        || resolved.helpers != cache.helpers;
+        || resolved.helpers != cache.helpers
+        || resolved.sent_pictures != cache.sent_pictures;
     cache.ledgers.clear();
     for (local_id, record) in poll.raw_records {
         cache.ledgers.insert(local_id, record);
@@ -261,6 +266,7 @@ fn poll_watched(
     cache.briefs.clone_from(&resolved.briefs);
     cache.prompt_details.clone_from(&resolved.prompt_details);
     cache.helpers.clone_from(&resolved.helpers);
+    cache.sent_pictures.clone_from(&resolved.sent_pictures);
     if differed || force_reply {
         if reads
             .send(AttentionResult {
@@ -274,6 +280,7 @@ fn poll_watched(
                 briefs: resolved.briefs,
                 prompt_details: resolved.prompt_details,
                 helpers: resolved.helpers,
+                sent_pictures: resolved.sent_pictures,
             })
             .is_err()
         {

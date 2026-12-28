@@ -568,7 +568,7 @@ fn apply_tool_result_blocks(state: &mut JsonlBriefState, content: Option<&Value>
     }
 }
 
-fn extract_claude_user_text(val: &Value) -> Option<String> {
+pub(super) fn extract_claude_user_text(val: &Value) -> Option<String> {
     let content = val.get("message")?.get("content")?;
     extract_content_text(content)
 }

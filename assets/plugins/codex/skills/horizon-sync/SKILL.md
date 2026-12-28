@@ -461,6 +461,12 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   connection. A client with picture support can request its preview if
   the panel still has the attachment or its own upload. This gives
   no file download. An older home can leave the picture unavailable.
+  Claude Code and Codex show a sent picture as `[Image #1]`, without its path.
+  The home finds the file in the session log of the agent and shows the picture
+  below the text. A message that keeps only its text comes from an older home,
+  from an agent on another computer, was sent while Claude Code worked, or is
+  one of several equal messages. The home then shows no picture, because it
+  cannot prove which one is correct.
 - **Each away device pairs with the home itself.** The address is the MagicDNS
   name of the home and the port of `horizon home` (`8787` by default). Do not
   give an away device the address of a separate `horizon-hub` service.

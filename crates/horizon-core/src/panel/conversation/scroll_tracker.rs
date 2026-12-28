@@ -19,6 +19,7 @@ use super::anchors::{
 };
 use super::extract::{CONVERSATION_MAX_SNAPSHOT_ROWS, CONVERSATION_PARSE_WINDOW, GridSnapshot, SnapshotRun};
 use super::grid_copy::{CopyMode, FullWindowReason, RawGridCopy, row_is_wrapped, trimmed_row_end};
+use super::sent_cards::TrackedPictures;
 
 /// Immutable cached representation of one scrollback or screen row so
 /// steady-state snapshots only copy newly scrolled rows and the live screen
@@ -131,6 +132,7 @@ pub struct ConversationScrollTracker {
     total_hist_rows_pushed: u64,
     /// Transition classification of the most recent snapshot update.
     last_transition: TrackerTransition,
+    pub(super) pictures: TrackedPictures,
     #[cfg(test)]
     parse_window_override: Option<usize>,
 }
@@ -140,7 +142,9 @@ impl ConversationScrollTracker {
     pub fn reset(&mut self) {
         #[cfg(test)]
         let parse_window_override = self.parse_window_override;
+        let pictures = std::mem::take(&mut self.pictures);
         *self = Self::default();
+        self.pictures = pictures;
         #[cfg(test)]
         {
             self.parse_window_override = parse_window_override;
@@ -214,6 +218,12 @@ impl ConversationScrollTracker {
     /// Apply a [`RawGridCopy`] captured under the terminal lock and build the
     /// final [`GridSnapshot`] completely outside the lock.
     pub(super) fn finish_snapshot(&mut self, raw: RawGridCopy) -> GridSnapshot {
+        let mut snapshot = self.read_copy(raw);
+        snapshot.sent_pictures = self.pictures.take_for_snapshot();
+        snapshot
+    }
+
+    fn read_copy(&mut self, raw: RawGridCopy) -> GridSnapshot {
         self.last_lock_rows_read = raw.rows_read;
 
         match raw.mode {
@@ -711,6 +721,7 @@ impl ConversationScrollTracker {
             tail_hist_start_hrow,
             history_rows,
             screen_rows: final_screen_rows,
+            sent_pictures: None,
         }
     }
 

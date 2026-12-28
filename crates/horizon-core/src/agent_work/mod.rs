@@ -19,6 +19,7 @@ mod policy;
 mod prompt_detail;
 mod prompt_harmless;
 mod repository;
+mod sent_pictures;
 mod session_pull_requests;
 mod session_tokens;
 mod startup;

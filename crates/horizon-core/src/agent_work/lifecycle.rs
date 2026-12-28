@@ -4,6 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use horizon_conversation::SentPictures;
+
 use crate::horizon_home::HorizonHome;
 use crate::panel::current_unix_millis;
 use crate::runtime_state::{AgentSessionCatalog, LiveClaudePanelProbe};
@@ -64,6 +66,7 @@ pub struct ResolvedSessionFacts {
     pub briefs: HashMap<String, AgentBrief>,
     pub prompt_details: HashMap<String, PromptDetail>,
     pub helpers: HashMap<String, SessionHelpers>,
+    pub sent_pictures: HashMap<String, Arc<SentPictures>>,
 }
 
 /// Worker-side cache of transcript and session-store Git metadata keyed by file
@@ -140,6 +143,7 @@ impl SessionFactsCache {
                 };
                 let mut brief = AgentBrief::default();
                 let mut prompt_detail = None;
+                let mut sent_pictures = None;
                 if let Some(rollout) = rollout_path.as_deref()
                     && let Some(rollout_scanned) = self.read_cached_jsonl(rollout, preferred_prompt_id)
                 {
@@ -158,11 +162,13 @@ impl SessionFactsCache {
                     facts.pull_requests = merged_prs;
                     brief = rollout_scanned.brief;
                     prompt_detail = rollout_scanned.prompt_detail;
+                    sent_pictures = rollout_scanned.sent_pictures;
                 }
                 ScannedSessionFacts {
                     facts,
                     brief,
                     prompt_detail,
+                    sent_pictures,
                 }
             }
             _ => ScannedSessionFacts::default(),
@@ -252,6 +258,7 @@ impl SessionFactsCache {
             briefs: HashMap::with_capacity(targets.len()),
             prompt_details: HashMap::with_capacity(targets.len()),
             helpers: HashMap::with_capacity(targets.len()),
+            sent_pictures: HashMap::new(),
         };
         let mut active_claude: Vec<PathBuf> = Vec::new();
         let mut active_codex: HashSet<&str> = HashSet::new();
@@ -314,6 +321,9 @@ impl SessionFactsCache {
                 now,
             }) {
                 resolved.helpers.insert(target.local_id.clone(), session_helpers);
+            }
+            if let Some(sent) = scanned.sent_pictures {
+                resolved.sent_pictures.insert(target.local_id.clone(), sent);
             }
         }
         let active_claude_refs: HashSet<&Path> = active_claude.iter().map(PathBuf::as_path).collect();
@@ -388,6 +398,7 @@ impl SessionFactsCache {
             if scanned.prompt_detail.is_none() {
                 scanned.prompt_detail = from_store.prompt_detail;
             }
+            scanned.sent_pictures = scanned.sent_pictures.or(from_store.sent_pictures);
         }
         if !matches!(kind, PanelKind::Claude | PanelKind::Codex) {
             scanned.facts.tokens = None;

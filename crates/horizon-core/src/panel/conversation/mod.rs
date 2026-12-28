@@ -31,6 +31,7 @@ mod reading_position;
 mod retention;
 mod screen_read;
 mod scroll_tracker;
+mod sent_cards;
 mod source;
 pub mod stop_guard;
 pub mod stop_recovery;
@@ -47,9 +48,10 @@ pub(crate) use self::grid_copy::row_is_wrapped;
 pub(crate) use self::scroll_tracker::row_content_hash;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
-use horizon_conversation::{AgentKind, LineRange};
+use horizon_conversation::{AgentKind, LineRange, SentPictures};
 use serde::{Deserialize, Serialize};
 
 use super::{Panel, PanelKind};
@@ -333,6 +335,17 @@ impl Panel {
     #[must_use]
     pub const fn attached_files_version(&self) -> u64 {
         self.conversation.attached_files_version()
+    }
+
+    /// Set the messages with pictures that the session log of the agent holds. Returns `true` if they changed.
+    pub fn set_sent_pictures(&mut self, sent: Option<&Arc<SentPictures>>) -> bool {
+        self.conversation.set_sent_pictures(sent)
+    }
+
+    /// The messages of [`Self::set_sent_pictures`].
+    #[must_use]
+    pub const fn sent_pictures(&self) -> Option<&Arc<SentPictures>> {
+        self.conversation.sent_pictures()
     }
 }
 

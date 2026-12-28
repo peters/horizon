@@ -216,22 +216,22 @@ pub(super) fn inspect_oversized_jsonl_prefix(prefix: &[u8]) -> OversizedLineActi
     }
 }
 
-enum JsonPrefixValue<'a> {
+pub(super) enum JsonPrefixValue<'a> {
     Str(&'a str),
     Bool(bool),
 }
 
-struct JsonPrefixScanner<'a> {
+pub(super) struct JsonPrefixScanner<'a> {
     bytes: &'a [u8],
     pos: usize,
 }
 
 impl<'a> JsonPrefixScanner<'a> {
-    const fn new(bytes: &'a [u8]) -> Self {
+    pub(super) const fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, pos: 0 }
     }
 
-    fn next_pair(&mut self) -> Option<(&'a str, JsonPrefixValue<'a>)> {
+    pub(super) fn next_pair(&mut self) -> Option<(&'a str, JsonPrefixValue<'a>)> {
         while self.pos < self.bytes.len() {
             self.skip_non_string();
             if self.pos >= self.bytes.len() {
