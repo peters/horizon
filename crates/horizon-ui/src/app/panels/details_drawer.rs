@@ -202,11 +202,16 @@ impl HorizonApp {
                 .remote_state(ctx.panel_id)
                 .and_then(|remote| remote.context.as_ref())
         };
+        let now_ms = unix_now_ms();
         let context = self
             .attention
             .context_readout(&panel.local_id)
             .or_else(mirrored_context)
-            .map(|readout| readout.details_value(unix_now_ms()));
+            .map(|readout| readout.details_value(now_ms));
+        let helpers = self
+            .attention
+            .helpers_readout(&panel.local_id)
+            .map(|readout| readout.details_pair(now_ms));
         let pairs = collect_panel_details(&DetailsCollectInput {
             title: title.as_ref(),
             kind: panel.kind,
@@ -225,6 +230,7 @@ impl HorizonApp {
                 .git_facts(&panel.local_id)
                 .map(agent_context_details)
                 .unwrap_or_default(),
+            helpers,
         });
         Some(prepare_details_drawer(
             ui.painter(),

@@ -7,6 +7,7 @@ mod badges;
 mod context;
 pub(super) mod details;
 pub(super) mod head;
+mod helpers;
 pub(super) mod mirror;
 mod status;
 pub(super) mod text_size;
@@ -30,6 +31,7 @@ pub(super) use head::{
 };
 #[cfg(test)]
 pub(super) use head::{ROW1_HEIGHT, ROW2_HEIGHT};
+pub(super) use helpers::{HelpersReadout, helpers_readouts};
 pub(super) use mirror::{
     LINKED_MAX_TEXT_WIDTH, MirrorHeadInput, MirrorHeadLayout, MirrorItemSlot, ORIGIN_MAX_TEXT_WIDTH,
     UPLOAD_MAX_TEXT_WIDTH,
