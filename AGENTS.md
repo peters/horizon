@@ -20,7 +20,7 @@
 Companions of `horizon`:
 
 - Uses: `company` (shared maintenance procedures); `finter-kunnskap` (horizon-finter skill); `review` (shared PR review workflow (claude-review.yml)).
-- Used by: `anpr.classification` (Horizon browser_* / device_panel MCP tools); `nativesdk` (Horizon browser_* / device_panel MCP tools); `vagpass.se` (Horizon browser_* / device_panel MCP tools); `youpark.mobile.native` (Horizon browser_* / device_panel MCP tools); `youpark.no` (Horizon browser_* / device_panel MCP tools); `youpayv2` (Horizon browser_* / device_panel MCP tools).
+- Used by: `anpr.classification` (Horizon browser_* / device_panel MCP tools); `finter_ansible` (manual managed desktop worker and operator profile); `nativesdk` (Horizon browser_* / device_panel MCP tools); `vagpass.se` (Horizon browser_* / device_panel MCP tools); `youpark.mobile.native` (Horizon browser_* / device_panel MCP tools); `youpark.no` (Horizon browser_* / device_panel MCP tools); `youpayv2` (Horizon browser_* / device_panel MCP tools).
 
 When you change a contract shared with a companion (API, package, model files, fixtures, deploy order), check that repo too and update `../company/docs/products.json` if the link itself changes.
 <!-- company-products:end -->
