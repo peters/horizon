@@ -51,7 +51,7 @@ impl ControlPreference {
 }
 
 impl Adapter {
-    pub(super) fn start(access: &super::Access) -> io::Result<(Self, ChildStdin, ChildStdout)> {
+    pub(super) fn start(access: &super::Access, video: bool) -> io::Result<(Self, ChildStdin, ChildStdout)> {
         #[cfg(target_os = "linux")]
         let mut cmd = linux_host();
         #[cfg(target_os = "macos")]
@@ -62,6 +62,9 @@ impl Adapter {
         if let super::Access::Managed(session) = access {
             // The desktop identity and bus come from the seat, never from an SSH environment.
             cmd.env_clear().args(["--managed", session.operator()]);
+        }
+        if video {
+            cmd.arg("--video");
         }
         if access.control() {
             cmd.arg("--control");

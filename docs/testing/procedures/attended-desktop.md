@@ -277,7 +277,33 @@ Use the synthetic tests. They do not need a display grant.
 3. Run `cargo test --locked -p horizon-desktop-host` again.
 
    The standard I/O worker still sends JPEG. View access refuses input.
-   The tests do not save a new permission or open a network listener.
+   The tests save no permission and listen only on loopback.
+
+### 6.6 HOST-06 — Check the direct worker
+
+Use a private test checkout. These tests use loopback and synthetic
+input. They need no display access or change to the network policy.
+
+1. Run `cargo nextest run --locked -p horizon-desktop-host`.
+   Check `authenticated_viewer_gets_media_and_input_directly_while_ssh_carries_only_authority`.
+   A silent connection and an incorrect proof must not take the grant.
+   The accepted viewer gets a JPEG and an H.264 picture. A click
+   before the first acknowledgment has no effect. After the acknowledgment,
+   the source gets one press and one release. Close the connection.
+   The authorization pipe has only grant replies.
+2. Check `jpeg_only_viewer_cannot_send_input_and_the_next_viewer_can_select_video`.
+   A view grant can select JPEG. A click ends that grant. The next
+   viewer gets video only after the previous pause marker.
+   A late format change must end the connection.
+3. Check `slow_viewer_has_a_bounded_window_and_rate_recovers_below_the_request`.
+   Four pictures fill the window. A late acknowledgment reduces the
+   rate. A prompt acknowledgment permits recovery. A stopped reader
+   loses its grant.
+4. Check `direct_endpoint_excludes_tunnel_service_and_other_interfaces`.
+   A service address and a LAN address must fail the address check.
+   Run HOST-05 again. Check the JPEG-only test on each platform.
+   Check the source before and after the test. No display grant,
+   service or listener stays on the machine.
 
 ## 7. Pass criteria
 

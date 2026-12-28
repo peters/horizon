@@ -4,6 +4,11 @@ import Foundation
 
 private final class FakeCapture: CaptureDriver {
     var requests: [Int] = []
+    var jpegOnly = false
+
+    func setJPEGOnly(_ enabled: Bool) {
+        jpegOnly = enabled
+    }
     var acknowledgements = 0
     var pending: (() -> Void)?
 
@@ -27,6 +32,18 @@ private final class FakeCapture: CaptureDriver {
 
 private func commands() {
     precondition(Command("rate 60") == .rate(60))
+    precondition(Command("format jpeg") == .jpegOnly(true))
+    precondition(Command("format video") == .jpegOnly(false))
+    precondition(Command("format h265") == nil)
+    let driver = FakeCapture()
+    let session = Session(driver: driver, controls: nil)
+    session.receive(.jpegOnly(true))
+    session.receive(.rate(30))
+    session.receive(.jpegOnly(false))
+    precondition(driver.jpegOnly)
+    session.receive(.rate(0))
+    session.receive(.jpegOnly(false))
+    precondition(!driver.jpegOnly)
     precondition(Command("pointer 1 4 65") == .pointer(1, 4, 65))
     precondition(Command("scroll 0 0 -32 32") == .scroll(0, 0, -32, 32))
     precondition(Command("key 65293 1") == .key(0xff0d, true))

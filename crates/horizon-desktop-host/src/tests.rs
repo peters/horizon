@@ -8,7 +8,23 @@ fn args(line: &str) -> Option<Mode> {
 }
 
 #[test]
-fn explicit_stdio_only() {
+fn explicit_desktop_modes_only() {
+    assert_eq!(args("--direct"), Some(Mode::Direct { control: false }));
+    assert_eq!(args("--direct --control"), Some(Mode::Direct { control: true }));
+    #[cfg(target_os = "linux")]
+    assert_eq!(args("--managed-direct-session"), Some(Mode::ManagedDirect));
+    #[cfg(not(target_os = "linux"))]
+    assert_eq!(args("--managed-direct-session"), None);
+    for command in [
+        "--direct --stdio",
+        "--direct --video",
+        "--direct --listen",
+        "--direct --control --control",
+        "--managed-direct-session --control",
+        "--managed-session --direct",
+    ] {
+        assert_eq!(args(command), None);
+    }
     assert_eq!(args("--stdio"), Some(Mode::Stdio { control: false }));
     assert_eq!(args("--stdio --control"), Some(Mode::Stdio { control: true }));
     assert_eq!(args("--help"), Some(Mode::Help));

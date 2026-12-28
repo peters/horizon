@@ -227,10 +227,11 @@ The guard applies the claim with three rules.
   raw-spawn hits must agree with `G2_CLASSIFIED`, which also gives each site
   its class (`Ticketed`, `PanelOutput`, or `NotWindow`). The registry file
   `background_work.rs` must agree with `REGISTRY_SPAWN_SITES`.
-  The JPEG worker of `horizon-desktop-host` has class `NotWindow`.
+  The capture worker of `horizon-desktop-host` has class `NotWindow`.
+  Both transport modes use the same worker.
   It runs in a separate foreground process. It sends no result or
   repaint request to a Horizon window. The guard counts two hits at
-  `run`, one builder and one spawn.
+  `start_capture`, one builder and one spawn.
   The panel calls `AttendedDesktop::start` once for a new desktop.
   Its SSH worker has class `PanelOutput` and two hits. Only the worker
   waits for SSH or decodes images. Closing the panel cancels the worker.

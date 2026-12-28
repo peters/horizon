@@ -97,6 +97,21 @@ A disconnect or a lock ends sharing. Request a new session to retry.
 A new share is visible to authorized viewers of the current Home.
 Never publish private host names, session codes or screen contents.
 
+### Direct desktop worker
+
+A direct viewer needs an authenticated controller and
+`horizon-desktop-host --direct`. An approved managed service on Linux
+can use `--managed-direct-session`. The control channel issues temporary
+grants. A separate pinned TLS connection carries pictures and input.
+Use one eligible Tailscale IPv4 address and TCP port 33589. Selection
+and control checks still apply. The viewer can request JPEG on this
+same connection when it has no H.264 decoder.
+
+Do not start the helper interactively or forward a proof. Never change
+an access rule, start a service or send images through the Home when
+the direct connection fails. Use HOST-06 in
+`docs/testing/procedures/attended-desktop.md` for the isolated tests.
+
 ### Attended desktop worker
 
 `horizon-desktop-host --stdio` runs only behind an authenticated client.

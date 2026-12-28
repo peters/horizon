@@ -135,7 +135,7 @@ pub(crate) fn separate_audit_channel() -> bool {
         .all(|fd| (fd.st_dev, fd.st_ino) != (audit.st_dev, audit.st_ino))
 }
 
-pub(crate) fn serve() -> io::Result<()> {
+pub(crate) fn serve(direct: bool) -> io::Result<()> {
     let request = Request::from_connection(&io::stdin(), &io::stdout()).map_err(|_| {
         eprintln!("managed-desktop event=invalid-channel");
         denied()
@@ -145,7 +145,7 @@ pub(crate) fn serve() -> io::Result<()> {
         denied()
     })?;
     request.audit("authorized");
-    let result = super::run(&mut super::Access::Managed(session));
+    let result = super::run(&mut super::Access::Managed(session), direct);
     request.audit(if result.is_ok() { "closed" } else { "terminated" });
     result
 }

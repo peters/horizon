@@ -3,6 +3,7 @@
 
 mod adapter;
 mod bridge;
+mod direct;
 #[cfg(target_os = "linux")]
 mod managed;
 mod pipe;
@@ -25,7 +26,9 @@ use pipe::{Status, Writer};
 const SESSION_LIMIT: Duration = Duration::from_hours(1);
 const CONSENT_LIMIT: Duration = Duration::from_mins(2);
 const USAGE: &str = "Usage: horizon-desktop-host --stdio [--control]\n\
-    Share one locally selected display over standard I/O for at most one hour.\n\
+    Or: horizon-desktop-host --direct [--control]\n\
+    --direct keeps only viewer authorization on standard I/O.\n\
+    Share one locally selected display for at most one hour.\n\
     --control also requests local permission for pointer and keyboard input.";
 
 fn print_usage() {
@@ -37,7 +40,8 @@ fn print_usage() {
          Usage: horizon-desktop-host --forget-control\n\
          Stop remembering control permission and forget the saved grant.\n\
          For administered installations only, --managed-session needs a system socket,\n\
-         and --managed-relay needs a restricted SSH account."
+         and --managed-relay needs a restricted SSH account.\n\
+         Use --managed-direct-session only on an authorized local service socket."
     );
 }
 
@@ -47,10 +51,15 @@ enum Mode {
     Stdio {
         control: bool,
     },
+    Direct {
+        control: bool,
+    },
     #[cfg(target_os = "linux")]
     Preference(adapter::ControlPreference),
     #[cfg(target_os = "linux")]
     ManagedSession,
+    #[cfg(target_os = "linux")]
+    ManagedDirect,
     #[cfg(target_os = "linux")]
     ManagedRelay,
 }
@@ -58,12 +67,16 @@ enum Mode {
 fn parse(args: &[OsString]) -> Option<Mode> {
     match args {
         [help] if help == "-h" || help == "--help" => Some(Mode::Help),
+        [mode] if mode == "--direct" => Some(Mode::Direct { control: false }),
+        [mode, grant] if mode == "--direct" && grant == "--control" => Some(Mode::Direct { control: true }),
         [mode] if mode == "--stdio" => Some(Mode::Stdio { control: false }),
         [mode, grant] if mode == "--stdio" && grant == "--control" => Some(Mode::Stdio { control: true }),
         #[cfg(target_os = "linux")]
         [flag] if flag == "--remember-control" => Some(Mode::Preference(adapter::ControlPreference::Remember)),
         #[cfg(target_os = "linux")]
         [flag] if flag == "--forget-control" => Some(Mode::Preference(adapter::ControlPreference::Forget)),
+        #[cfg(target_os = "linux")]
+        [flag] if flag == "--managed-direct-session" => Some(Mode::ManagedDirect),
         #[cfg(target_os = "linux")]
         [flag] if flag == "--managed-session" => Some(Mode::ManagedSession),
         #[cfg(target_os = "linux")]
@@ -96,7 +109,20 @@ impl Access {
     }
 }
 
-fn run(access: &mut Access) -> io::Result<()> {
+fn start_capture(
+    source: &Arc<Bridge>,
+    stopped: &Arc<AtomicBool>,
+    frames: std::process::ChildStdout,
+    output: impl bridge::Output + Send + 'static,
+) -> io::Result<std::thread::JoinHandle<io::Result<()>>> {
+    let source = Arc::clone(source);
+    let cancel = Arc::clone(stopped);
+    std::thread::Builder::new()
+        .name("desktop-source".into())
+        .spawn(move || source.stream(BufReader::new(frames), &output, &cancel))
+}
+
+fn run(access: &mut Access, direct: bool) -> io::Result<()> {
     let input = io::stdin();
     let output = io::stdout();
     if !pipe::is_transport(&input)? || !pipe::is_transport(&output)? {
@@ -111,18 +137,15 @@ fn run(access: &mut Access) -> io::Result<()> {
         return Ok(());
     }
 
+    if direct {
+        return direct::run(access, &stopped);
+    }
     let start = Instant::now();
     let viewer = Writer::new(output, Duration::from_secs(10))?;
-    let (mut picker, commands, frames) = adapter::Adapter::start(access)?;
+    let (mut picker, commands, frames) = adapter::Adapter::start(access, false)?;
     let native = Writer::new(commands, Duration::from_millis(500))?;
     let bridge = Arc::new(Bridge::for_access(access));
-    let worker = {
-        let source = Arc::clone(&bridge);
-        let cancel = Arc::clone(&stopped);
-        std::thread::Builder::new()
-            .name("desktop-jpeg".into())
-            .spawn(move || source.stream(BufReader::new(frames), &viewer, &cancel))?
-    };
+    let worker = start_capture(&bridge, &stopped, frames, viewer)?;
 
     let result = (|| {
         let mut line = Vec::new();
@@ -159,14 +182,15 @@ fn run(access: &mut Access) -> io::Result<()> {
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let result = match parse(&args) {
-        Some(Mode::Stdio { control }) => run(&mut Access::Attended(control)),
+        Some(Mode::Stdio { control }) => run(&mut Access::Attended(control), false),
+        Some(Mode::Direct { control }) => run(&mut Access::Attended(control), true),
         #[cfg(target_os = "linux")]
-        Some(Mode::ManagedSession) => {
+        Some(mode @ (Mode::ManagedSession | Mode::ManagedDirect)) => {
             // Even the generic error path writes to stderr. Fail silently if it reaches the peer.
             if !managed::separate_audit_channel() {
                 return ExitCode::FAILURE;
             }
-            managed::serve()
+            managed::serve(mode == Mode::ManagedDirect)
         }
         #[cfg(target_os = "linux")]
         Some(Mode::ManagedRelay) => managed::relay::relay(),

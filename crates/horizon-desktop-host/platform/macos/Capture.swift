@@ -36,6 +36,10 @@ final class Capture: NSObject, CaptureDriver, SCStreamDelegate, SCStreamOutput {
         frames.ready(control: control)
     }
 
+    func setJPEGOnly(_ enabled: Bool) {
+        frames.jpegOnly = enabled
+    }
+
     func paused(_ count: Int) {
         frames.paused(count)
     }

@@ -1,4 +1,4 @@
-//! One command reader and one encoder. No frame queue between the picker and SSH.
+//! One command reader and one encoder. Preserve the order of pictures and pause markers.
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, BufRead};
 use std::os::fd::AsFd;
@@ -10,6 +10,41 @@ use std::time::{Duration, Instant};
 
 use crate::pipe::Writer;
 use crate::protocol::{self, Command, Event};
+
+pub(crate) trait Output {
+    fn ready(&self, header: &[u8], stopped: &AtomicBool) -> io::Result<()>;
+    fn paused(&self, stopped: &AtomicBool) -> io::Result<()>;
+    fn picture(&self, frame: Picture<'_>, stopped: &AtomicBool) -> io::Result<()>;
+}
+
+pub(crate) struct Picture<'a> {
+    pub width: usize,
+    pub height: usize,
+    pub data: &'a [u8],
+    pub video: bool,
+}
+
+impl<T: AsFd> Output for Writer<T> {
+    fn ready(&self, header: &[u8], stopped: &AtomicBool) -> io::Result<()> {
+        self.send(header, stopped)
+    }
+    fn paused(&self, stopped: &AtomicBool) -> io::Result<()> {
+        self.send(b"PAUSED\n", stopped)
+    }
+    fn picture(&self, frame: Picture<'_>, stopped: &AtomicBool) -> io::Result<()> {
+        let Picture {
+            width,
+            height,
+            data,
+            video,
+        } = frame;
+        if video {
+            return Err(io::Error::other("unexpected video from image adapter"));
+        }
+        self.send(format!("JPEG {width} {height} {}\n", data.len()).as_bytes(), stopped)?;
+        self.send(data, stopped)
+    }
+}
 
 const HOLD_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -82,7 +117,7 @@ impl State {
 }
 
 pub struct Bridge {
-    control: bool,
+    pub(crate) control: bool,
     #[cfg(target_os = "linux")]
     managed: bool,
     state: Mutex<State>,
@@ -107,6 +142,14 @@ impl Bridge {
                 ..Self::new(session.control())
             },
         }
+    }
+
+    pub(crate) fn direct_profile(&self) -> &'static str {
+        #[cfg(target_os = "linux")]
+        if self.managed {
+            return "managed-direct-v1";
+        }
+        "direct-v1"
     }
 
     fn state(&self) -> io::Result<MutexGuard<'_, State>> {
@@ -140,11 +183,8 @@ impl Bridge {
                 if cmd == Command::Stop {
                     return Ok(false);
                 }
-                let forward = self.state()?.command(cmd, self.control, Instant::now())?;
-                if forward {
-                    line.push(byte);
-                    native.send(line, stopped)?;
-                }
+                line.push(byte);
+                self.forward(cmd, line, native, stopped)?;
                 line.clear();
             } else if line.len() < protocol::COMMAND_LIMIT {
                 line.push(byte);
@@ -155,7 +195,20 @@ impl Bridge {
         Ok(true)
     }
 
-    pub fn stream(&self, mut reader: impl BufRead, viewer: &Writer<impl AsFd>, stopped: &AtomicBool) -> io::Result<()> {
+    pub fn forward(
+        &self,
+        command: Command,
+        line: &[u8],
+        native: &Writer<impl AsFd>,
+        stopped: &AtomicBool,
+    ) -> io::Result<()> {
+        if self.state()?.command(command, self.control, Instant::now())? {
+            native.send(line, stopped)?;
+        }
+        Ok(())
+    }
+
+    pub fn stream(&self, mut reader: impl BufRead, viewer: &impl Output, stopped: &AtomicBool) -> io::Result<()> {
         let ready = protocol::handshake(&mut reader, self.control)?;
         // A managed client must never accept an attended worker, or vice versa.
         #[cfg(target_os = "linux")]
@@ -166,7 +219,7 @@ impl Bridge {
         };
         let mut encoder = protocol::compressor()?;
         self.state()?.ready = true;
-        viewer.send(ready, stopped)?;
+        viewer.ready(ready, stopped)?;
         let mut pixels = Vec::new();
         let mut delivered_size = None;
         while !stopped.load(Ordering::Acquire) {
@@ -181,7 +234,23 @@ impl Bridge {
                         .pop_front()
                         .ok_or_else(|| io::Error::other("unexpected pause"))?;
                     if external {
-                        viewer.send(b"PAUSED\n", stopped)?;
+                        viewer.paused(stopped)?;
+                    }
+                }
+                Event::Video { width, height, data } => {
+                    delivered_size = None;
+                    if self.state()?.active() {
+                        viewer.picture(
+                            Picture {
+                                width,
+                                height,
+                                data: &data,
+                                video: true,
+                            },
+                            stopped,
+                        )?;
+                        let mut state = self.state()?;
+                        state.delivered = state.active();
                     }
                 }
                 Event::Frame {
@@ -198,9 +267,15 @@ impl Bridge {
                     }
                     // Finish any in-flight JPEG before its PAUSED marker. Only this thread can
                     // consume markers, so a concurrent pause always invalidates this frame.
-                    let header = format!("JPEG {width} {height} {}\n", jpeg.len());
-                    viewer.send(header.as_bytes(), stopped)?;
-                    viewer.send(&jpeg, stopped)?;
+                    viewer.picture(
+                        Picture {
+                            width,
+                            height,
+                            data: &jpeg,
+                            video: false,
+                        },
+                        stopped,
+                    )?;
                     delivered_size = Some((width, height));
                     let mut state = self.state()?;
                     state.delivered = state.active();

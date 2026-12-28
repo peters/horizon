@@ -5,7 +5,7 @@ use horizon_desktop::{MAX_FPS, MAX_HEIGHT, MAX_WIDTH};
 use turbojpeg::{Compressor, Image, OwnedBuf, PixelFormat, Subsamp};
 
 pub const COMMAND_LIMIT: usize = 5 + 4096 * 2;
-const MAX_JPEG: usize = 16 * 1024 * 1024;
+pub const MAX_JPEG: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -17,7 +17,14 @@ pub enum Command {
     Stop,
 }
 
+pub const MAX_ACCESS_UNIT: usize = 512 * 1024;
+
 pub enum Event {
+    Video {
+        width: usize,
+        height: usize,
+        data: Vec<u8>,
+    },
     Frame {
         width: usize,
         height: usize,
@@ -102,12 +109,34 @@ pub fn read_event(reader: &mut impl BufRead, pixels: &mut Vec<u8>) -> io::Result
         return Ok(Event::Paused);
     }
     let mut fields = header.split(' ');
-    if fields.next() != Some("FRAME") {
-        return Err(invalid());
-    }
+    let video = match fields.next() {
+        Some("FRAME") => false,
+        Some("H264") => true,
+        _ => return Err(invalid()),
+    };
     let width = decimal(fields.next().ok_or_else(invalid)?)?;
     let height = decimal(fields.next().ok_or_else(invalid)?)?;
-    if fields.next().is_some() || !(1..=MAX_WIDTH).contains(&width) || !(1..=MAX_HEIGHT).contains(&height) {
+    if !(1..=MAX_WIDTH).contains(&width) || !(1..=MAX_HEIGHT).contains(&height) {
+        return Err(invalid());
+    }
+    if video {
+        let length = decimal(fields.next().ok_or_else(invalid)?)? as usize;
+        if fields.next().is_some() || !(1..=MAX_ACCESS_UNIT).contains(&length) || (width | height) & 1 != 0 {
+            return Err(invalid());
+        }
+        let mut data = vec![0; length];
+        reader.read_exact(&mut data)?;
+        if !data.starts_with(&[0, 0, 1]) && !data.starts_with(&[0, 0, 0, 1]) {
+            return Err(invalid());
+        }
+        pixels.clear();
+        return Ok(Event::Video {
+            width: width as usize,
+            height: height as usize,
+            data,
+        });
+    }
+    if fields.next().is_some() {
         return Err(invalid());
     }
     let len = (width * height * 4) as usize;

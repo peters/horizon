@@ -586,6 +586,17 @@ class CaptureTest(unittest.TestCase):
         for bad in (b"", headers, delta, headers + delta, idr, idr + headers):
             self.assertFalse(host.complete_picture(bad, True))
 
+    def test_jpeg_only_watcher_never_starts_an_encoder(self):
+        with patch.object(host, "VideoEncoder", side_effect=AssertionError("unexpected encoder")):
+            self.video_session(b"FRAME", jpeg_only=True)
+        capture = host.Capture(-1, None, None, video=True)
+        capture.set_rate(30)
+        with self.assertRaises(ValueError):
+            capture.select_codec(True)
+        capture.set_rate(0)
+        capture.select_codec(False)
+        self.assertFalse(capture.jpeg_only)
+
     def test_video_fallback_keeps_the_same_display_geometry(self):
         with patch.object(host, "VIDEO_ENCODERS", ()):
             self.video_session(b"FRAME")
@@ -620,7 +631,7 @@ class CaptureTest(unittest.TestCase):
             finally:
                 encoder.close()
 
-    def video_session(self, codec):
+    def video_session(self, codec, jpeg_only=False):
         def fixture():
             return host.Gst.parse_launch(
                 "videotestsrc is-live=true pattern=ball ! video/x-raw,width=2048,height=512,framerate=30/1 ! "
@@ -655,6 +666,7 @@ class CaptureTest(unittest.TestCase):
         reader, writer = os.pipe()
         os.set_blocking(writer, False)
         capture = host.Capture(writer, fixture, self.fail, video=True)
+        capture.select_codec(jpeg_only)
         worker = threading.Thread(target=capture.run, args=(False,), daemon=True)
         worker.start()
         deadline = time.monotonic() + 5

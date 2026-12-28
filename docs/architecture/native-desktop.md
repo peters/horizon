@@ -151,6 +151,74 @@ On failure, start a new sequence or send the raw frame for JPEG at
 the same size. Keep the same permission, display and pause rules.
 The option has no effect on access, storage or the network route.
 
+### Grant a direct desktop connection
+
+A whole picture over SSH and a second encoding at the Home add delay
+to each click. In `--direct` mode, keep only the lifetime of the share
+and the right to open one connection on the authenticated SSH channel.
+Send the pictures and the input directly between the viewer and the worker.
+A lock, a local stop or loss of the SSH channel still ends the share.
+Keep the existing selection, policy, control and time limits. The worker
+cannot change the firewall, install a service or unlock a desktop.
+
+The attended command is `horizon-desktop-host --direct [--control]`.
+The Linux managed service uses `--managed-direct-session` on its approved
+local socket. The restricted SSH command and the policy do not change.
+Do not start a second worker or use the image transport if a check fails.
+
+#### Authorization channel
+
+Use ASCII lines with LF. After selection, require `READY direct-v1 MODE`
+or `READY managed-direct-v1 MODE`. MODE is `view` or `control`. A viewer
+can request a lower permission. Use these commands for one viewer.
+
+- `OPEN ID MODE DIGEST` requests one temporary listener. ID is a nonzero
+  unsigned 64-bit decimal number. DIGEST is 64 hex digits. It is the
+  SHA-256 digest of a random 32-byte proof that the viewer keeps.
+- `OFFER ID IPV4 MODE PIN` gives the numeric tunnel address and the
+  SHA-256 digest of the DER leaf certificate in hex. A failure gives
+  `UNAVAILABLE ID`. A second viewer cannot replace the first.
+- Send `RENEW ID` every three seconds. Require `RENEWED ID`. Stop after
+  12 seconds without renewal. Use `CLOSE ID` to end the grant.
+  `CLOSED ID` ends it. Discard a message for an old ID.
+
+Use only one assigned tunnel address on `tailscale0` on Linux or a
+numbered `utun` interface on macOS. Require a canonical IPv4 address
+in `100.64.0.0/10`. Exclude the network and broadcast addresses,
+`100.100.0.0/24`, `100.100.100.0/24` and `100.115.92.0/23`.
+Fail if the address is absent or ambiguous. Bind only this address
+on TCP port 33589. Check the source range too.
+
+#### Viewer channel
+
+Use a fresh certificate and TLS 1.3 without session tickets. The viewer
+checks the pin before it sends its proof. The first 32 application bytes
+are the proof. A failed check gives no data. Admit one correct proof
+within nine seconds. Limit pending handshakes to four and each handshake
+to three seconds. Close the listener and all other connections on success.
+
+The worker sends `READY MODE`. A viewer without a video decoder must
+send `format jpeg` once before the first rate. Send `rate N` to start
+or change the rate, from 1 to 60 pictures per second. Send `rate 0` to
+pause. The worker releases input and sends `PAUSED` after all old
+pictures. Keep this boundary even if the viewer changes. Use `stop`
+to end a grant. A new viewer must use a new proof.
+
+A picture starts with `H264 WIDTH HEIGHT LENGTH SEQ` or
+`JPEG WIDTH HEIGHT LENGTH SEQ` and LF. Read exactly LENGTH bytes.
+Use the limits in [Encode a picture at the source](#encode-a-picture-at-the-source).
+SEQ starts at 1 and increases by one, also across pauses. Send `ack SEQ`
+after each decode, in order. Limit the window to four pictures. Stop
+after four seconds without the oldest acknowledgment. Reduce the source
+rate when a reply takes 180 ms or more. Increase the rate up to the
+request when replies take less than 90 ms. Wait at least 500 ms between
+adjustments. Never skip a dependent video picture.
+
+Use the same bounded pointer, scroll, key and text commands as for the
+local adapter. Input needs a control grant and an acknowledged picture
+from the current watch. A view grant refuses input. A late acknowledgment
+from before a pause cannot enable input.
+
 ### Remember control on GNOME Wayland
 
 A person who often shares the same monitor can let the GNOME portal
@@ -297,6 +365,12 @@ Close the managed desktop with its conversation, even if a panel
 has moved. Never store the route or restore a managed session.
 
 ## Verification
+
+Run [HOST-06](../testing/procedures/attended-desktop.md#66-host-06--check-the-direct-worker).
+The loopback viewer receives a picture and sends a click. Only grant
+commands and replies use the authorization channel. An incorrect proof,
+a second viewer and a click from a view grant fail. A stalled viewer
+loses its grant. A new viewer cannot receive the previous picture.
 
 Run [HOST-05](../testing/procedures/attended-desktop.md#65-host-05--check-encoding-on-the-source).
 A fresh decoder must get a complete first picture after resume.

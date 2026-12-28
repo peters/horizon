@@ -29,6 +29,7 @@ final class Frames {
     private var generation: UInt64 = 0
     private let size: Geometry
     private let encoder: VideoEncoder?
+    var jpegOnly = false
     private let delivered: () -> Void
     private let failed: () -> Void
 
@@ -69,8 +70,9 @@ final class Frames {
               CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA else { return failed() }
         writing = true
         let current = generation
+        let codec = jpegOnly ? nil : encoder
         queue.async {
-            let video = self.encoder?.encode(image)
+            let video = codec?.encode(image)
             guard let bytes = video ?? rgba(image, for: self.size) else {
                 DispatchQueue.main.async { self.failed() }
                 return
