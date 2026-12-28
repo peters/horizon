@@ -201,7 +201,7 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 | freeze | Copy a candidate to a task-owned directory and record its hash. |
 | bind | Make a host path available at a path inside the fixture. |
 | pin | Record a host key, a commit or an image digest as the only accepted value. A client then refuses a different value. |
-| revoke | Remove the access that a credential gives at the provider or at the worker. |
+| revoke | Remove the access that a credential gives at the provider or at the worker. On an away device, the button **Remove** revokes another away device. |
 | refresh | Exchange a refresh token for a new token chain at GitHub. |
 | forward | Connect a port on the worker to a device through the Local Network Bridge. |
 

@@ -111,7 +111,10 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
    **Local** row, **Add a home**, **Use this computer as a home**, **HOME
    HEALTH** (when the online home publishes home health), the compact
    **CONNECTION TO `<HOME>`** section with its sparkline and **2m** / **15m**
-   switch, the row of this device, and **Unpair**. The toolbar shows no separate
+   switch, the row **Other devices** (only with **Full access**, and only when
+   the home has other away devices; see `SETUP-13` in
+   [the setup procedure](device-sync-setup.md)), the row of this device, and
+   **Unpair**. The toolbar shows no separate
    board switch, and the frame-rate reading stands at the left, after the
    tagline.
 

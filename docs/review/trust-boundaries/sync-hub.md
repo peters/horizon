@@ -16,7 +16,7 @@ production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/repo_clone/outbound.rs`,
 `crates/horizon-hub/src/repo_clone/pull_requests.rs`,
 `crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
-`crates/horizon-hub/src/self_revoke.rs`,
+`crates/horizon-hub/src/self_revoke.rs`, `crates/horizon-hub/src/paired_devices.rs`,
 `crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`,
 `crates/horizon-hub/src/session/connection.rs`,
 `crates/horizon-hub/src/session/input_status.rs`,
@@ -164,6 +164,18 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `HubHandle::revoke_device`), sends `DeviceSelfRevokeResult` (field `71`), and
   closes every session of that `device_id`. A second request or a request after
   a home revoke closes cleanly with no side effect.
+- **Only a Full access away device lists or removes other away devices.**
+  `PairedDevicesRequest` (field `127`) is untrusted input. `dispatch` in
+  `crates/horizon-hub/src/paired_devices.rs` reads the caller only from the
+  authenticated `SessionSlot`. It ends the session when the role is not
+  `DeviceRole::Full`, the session has a node, the device has a node publish
+  grant, the session did not negotiate `paired-devices-v1`, or the request ID is
+  not higher than the last one. The list leaves out each device with a node
+  grant and `HOME_LOCAL_DEVICE_ID`, and it holds no token, digest or address. A
+  removal needs a listed device ID and the pairing time from the list, checked
+  under the hub lock that also covers `revoke_device_locked`. The caller cannot
+  name itself. A session gets 8 answers in one second, then `BUSY` without a
+  list.
 - **A peer that does not read cannot hold a session or fill the memory.** The
   peer decides when it reads, so each write of a session can wait
   ([decision 26](../../architecture/device-sync.md#26-back-pressure-in-a-session-of-the-hub-sync-179)).
@@ -658,6 +670,9 @@ Every network-share frame from an away device, every byte from the remote networ
   becomes `PanelFileOutcome::Refused` with an empty `media_type`) and stays
   the same in all chunks, and that the first bytes of chunk 0 agree with that
   media type. The home node owns path, panel-output, and file-content policy.
+- **A Full access away device can remove each other away device.** This is not
+  a new right: the role can type `horizon home revoke` in a terminal of the
+  home. A person who loses a device with this role must revoke it at once.
 - **An offline away device or an older home cannot complete self-revoke.**
   An away device that is offline cannot send `DeviceSelfRevoke`, so the home
   keeps that device active until **Revoke** or `horizon home revoke`. An older

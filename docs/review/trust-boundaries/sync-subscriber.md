@@ -33,6 +33,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/subscriber/dead_link.rs`,
 `crates/horizon-core/src/sync/subscriber/folder_list.rs`,
 `crates/horizon-core/src/sync/subscriber/node_health.rs`,
+`crates/horizon-core/src/sync/subscriber/paired_devices.rs`,
 `crates/horizon-core/src/sync/subscriber/panel_files.rs`,
 `crates/horizon-core/src/sync/subscriber/question_answer.rs`,
 `crates/horizon-core/src/sync/subscriber/simulated_link.rs`,
@@ -388,6 +389,16 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   variant, replies with `PanelFileChunkAck` for 1-in-flight pacing, drops
   buffers when the handle drops or the socket disconnects, and writes zero file
   bytes to `SyncSubscriberCache`.
+- **A removal of another away device needs a listed pairing and one click for each send (`SYNC-235`).**
+  `remove_paired_device` (`crates/horizon-core/src/sync/subscriber/paired_devices.rs`)
+  sends only a device ID and a pairing time that the last `PairedDevicesReply`
+  of this connection holds, and never this device. One removal is open at a
+  time. A disconnect drops the list, the open request and a removal that did not
+  go out, so no removal goes to another home or after a new connection. The
+  client accepts a reply only for its newest request. It ignores an older reply,
+  and a reply that it did not ask for ends the connection. Names from the home
+  are only display text. The popover asks for a confirmation before each removal
+  (`crates/horizon-ui/src/app/sync/ui/popover/connected_away/paired_devices.rs`).
 - **Away folder list requests validate every untrusted reply, enforce limits, and never touch the local filesystem (`SYNC-138`).**
   `SyncSubscriber` declares `CAPABILITY_FOLDER_LIST_V1` in `Hello` and records
   it from `Welcome.capabilities` (`supports_folder_list`).

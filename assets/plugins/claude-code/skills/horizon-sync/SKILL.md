@@ -1196,8 +1196,14 @@ its pairing is a key to the home.
 - If a device is lost, do these steps at once, after the person names the
   device:
   1. Ask the person to remove the device in the Tailscale admin console.
-  2. Run `horizon home revoke <device>` on the home.
+  2. Run `horizon home revoke <device>` on the home. Or, on another away
+     device with **Full access**, the person clicks the Sync control, opens
+     **Other devices**, and clicks **Remove** in the row of the device.
   3. Remove the SSH key of the device from each computer that trusts it.
+- **Other devices** needs a home of a version that has the list. The row does
+  not show on a **View & approve** device, or when the home has no other paired
+  device. A removal ends the open sessions of the device at once and deletes
+  nothing on the device.
 - A revoked device comes back only with a new pairing code from the home. The
   home then pairs the same device ID again and gives it the role of that
   code. Do not give a new code for a lost device.

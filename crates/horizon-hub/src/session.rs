@@ -104,6 +104,7 @@ pub(crate) struct SessionSlot {
     waker: Arc<mio::Waker>,
     pub(crate) settings: crate::home_settings::SettingsSlot,
     pub(crate) push_target: crate::push_target::PushTargetSlot,
+    pub(crate) paired_devices: crate::paired_devices::PairedDevicesSlot,
 }
 
 impl SessionSlot {
@@ -144,6 +145,7 @@ impl SessionSlot {
             bulk: BulkTurns::default(),
             settings: crate::home_settings::SettingsSlot::new(Arc::clone(&waker)),
             push_target: crate::push_target::PushTargetSlot::new(Arc::clone(&waker)),
+            paired_devices: crate::paired_devices::PairedDevicesSlot::default(),
             waker,
         }
     }
@@ -283,6 +285,7 @@ fn register_session(
     slot.client_run = client_run;
     crate::home_settings::negotiate(&mut slot, &mut caps, st.config.home_settings.is_some());
     crate::push_target::negotiate(&mut slot, &mut caps, st.config.push_target.is_some());
+    crate::paired_devices::negotiate(&mut slot, &mut caps);
     client_info::log_connected(&slot);
     slot.push_control(EnvelopePayload::Welcome(Welcome {
         protocol_version: PROTOCOL_VERSION,
@@ -402,6 +405,11 @@ fn handle_inbound_binary(shared: &Arc<SharedHub>, conn_id: u64, bytes: &[u8]) ->
                 &mut st,
                 conn_id,
                 crate::push_target::PushTargetRequest::Command(request),
+            ));
+        }
+        if let EnvelopePayload::PairedDevicesRequest(request) = payload {
+            return go_on_if(crate::paired_devices::dispatch(
+                shared, &mut st, conn_id, &request, now_ms,
             ));
         }
         if matches!(payload, EnvelopePayload::DeviceSelfRevoke(_)) {

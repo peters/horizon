@@ -72,7 +72,7 @@ pub(super) fn render_dismissed_mirrors_row(ui: &mut Ui, rows: &[DismissedMirrorR
     }
 }
 
-fn paint_count_pill(ui: &mut Ui, count: usize) -> bool {
+pub(super) fn paint_count_pill(ui: &mut Ui, count: usize) -> bool {
     let label = count.to_string();
     let font = FontId::proportional(10.5);
     let text_w = ui
@@ -95,7 +95,7 @@ fn paint_count_pill(ui: &mut Ui, count: usize) -> bool {
 }
 
 /// A chevron that points right on a closed list and down on an open list.
-fn paint_fold_mark(ui: &Ui, rect: Rect, open: bool, hovered: bool) {
+pub(super) fn paint_fold_mark(ui: &Ui, rect: Rect, open: bool, hovered: bool) {
     let c = rect.center();
     let stroke = Stroke::new(1.4, if hovered { theme::FG() } else { theme::FG_DIM() });
     let (a, tip, b) = if open {

@@ -1,4 +1,5 @@
 mod compact;
+mod paired_devices;
 mod terminal_links;
 
 #[cfg(unix)]

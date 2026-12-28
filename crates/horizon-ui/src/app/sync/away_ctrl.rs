@@ -73,6 +73,8 @@ pub(in crate::app::sync) struct AwayUiController {
     pub pending_pair: Option<PendingAwayPair>,
     pub(super) confirmation: Option<PairingConfirmation>,
     pub confirm_start_local_home: bool,
+    /// The device ID and the pairing time of the device that the person wants to remove from the home.
+    pub confirm_remove_device: Option<(String, u64)>,
     #[cfg(test)]
     injected_homes: Option<Vec<DiscoveredHome>>,
 }
@@ -212,6 +214,7 @@ impl AwayUiController {
 
     pub fn stop_popover_polls(&mut self) {
         self.confirm_start_local_home = false;
+        self.confirm_remove_device = None;
         self.draft.reviewing_link = false;
         if !self.draft.pairing_input.is_empty() {
             self.draft.pairing_input = Zeroizing::new(String::new());

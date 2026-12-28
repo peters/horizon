@@ -21,6 +21,7 @@ mod frame_relay;
 mod home_settings;
 mod network_share;
 mod node_health;
+mod paired_devices;
 mod panel_file;
 mod probe;
 mod push_target;

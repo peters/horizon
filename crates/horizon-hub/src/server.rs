@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -281,29 +281,7 @@ impl HubHandle {
     /// # Errors
     /// Returns [`HubError`] on SQLite failure.
     pub fn devices(&self) -> Result<Vec<HubDeviceStatus>> {
-        let st = self.shared.lock();
-        let online_ids: HashSet<&str> = st
-            .sessions
-            .values()
-            .filter(|s| !s.disconnect.load(Ordering::Acquire))
-            .map(|s| s.device_id.as_str())
-            .collect();
-        let mut out = Vec::new();
-        for d in st.store.list_devices()? {
-            if d.revoked_at_ms.is_none() {
-                let online = online_ids.contains(d.device_id.as_str());
-                out.push(HubDeviceStatus {
-                    device_id: d.device_id,
-                    display_name: d.display_name,
-                    role: d.role,
-                    node_id: d.node_id,
-                    online,
-                    created_at_ms: d.created_at_ms,
-                    last_seen_ms: d.last_seen_ms,
-                });
-            }
-        }
-        Ok(out)
+        crate::paired_devices::active_devices(&self.shared.lock())
     }
 
     /// # Errors
