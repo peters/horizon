@@ -3,6 +3,8 @@ mod attended;
 mod desktop;
 mod frame_slot;
 mod sync_mirror;
+mod viewer;
+pub(crate) use viewer::{DirectOffer, DirectViewer};
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;

@@ -65,6 +65,7 @@ pub(crate) fn sub_hello_capabilities(browser_video: bool, conversation_sync: boo
         CAPABILITY_BROWSER_FRAMES_V1.into(),
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
         CAPABILITY_DEVICE_FRAMES_V1.into(),
+        horizon_sync_protocol::CAPABILITY_DIRECT_DESKTOP_V1.into(),
         CAPABILITY_FOLDER_LIST_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
         CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
@@ -169,6 +170,10 @@ mod tests {
     #[test]
     fn sub_hello_capabilities_declares_conversation_files_with_conversation() {
         let off = sub_hello_capabilities(true, false);
+        assert!(
+            off.iter()
+                .any(|cap| cap == horizon_sync_protocol::CAPABILITY_DIRECT_DESKTOP_V1)
+        );
         assert!(!off.iter().any(|cap| cap == CAPABILITY_CONVERSATION_FILES_V1));
         assert!(!off.iter().any(|cap| cap == CAPABILITY_CONVERSATION_HISTORY_V1));
 
