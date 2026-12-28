@@ -48,7 +48,9 @@ use crate::repo_clone::{
     sanitize_repo_clone_probe_request, sanitize_repo_clone_start, sanitize_repo_search_reply,
     sanitize_repo_search_request,
 };
-use crate::stories::{sanitize_story_list_reply, sanitize_story_list_request};
+use crate::stories::{
+    sanitize_story_action_reply, sanitize_story_action_request, sanitize_story_list_reply, sanitize_story_list_request,
+};
 use crate::story_films::{sanitize_story_film_reply, sanitize_story_film_request};
 use crate::{
     AgentUpdateWait, Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello,
@@ -466,6 +468,10 @@ fn sanitize_github_payload(payload: EnvelopePayload) -> VResult<EnvelopePayload>
         }
         EnvelopePayload::StoryListRequest(m) => EnvelopePayload::StoryListRequest(sanitize_story_list_request(m)?),
         EnvelopePayload::StoryListReply(m) => EnvelopePayload::StoryListReply(sanitize_story_list_reply(m)?),
+        EnvelopePayload::StoryActionRequest(m) => {
+            EnvelopePayload::StoryActionRequest(sanitize_story_action_request(m)?)
+        }
+        EnvelopePayload::StoryActionReply(m) => EnvelopePayload::StoryActionReply(sanitize_story_action_reply(m)?),
         EnvelopePayload::StoryFilmRequest(m) => EnvelopePayload::StoryFilmRequest(sanitize_story_film_request(m)?),
         EnvelopePayload::StoryFilmReply(m) => EnvelopePayload::StoryFilmReply(sanitize_story_film_reply(m)?),
         other => sanitize_push_target_payload(other)?,
@@ -494,6 +500,26 @@ fn sanitize_push_target_payload(payload: EnvelopePayload) -> VResult<EnvelopePay
     })
 }
 
+/// Splits a capability list for [`Hello`]: the first [`MAX_CAPABILITIES`] names stay in
+/// `capabilities` and any remaining names go to `more_capabilities`.
+#[must_use]
+pub fn split_hello_capabilities(mut capabilities: Vec<String>) -> (Vec<String>, Vec<String>) {
+    if capabilities.len() <= MAX_CAPABILITIES {
+        return (capabilities, Vec::new());
+    }
+    let more = capabilities.split_off(MAX_CAPABILITIES);
+    (capabilities, more)
+}
+
+/// Iterates over every capability declared in `hello` (`capabilities` followed by `more_capabilities`).
+pub fn hello_capabilities(hello: &Hello) -> impl Iterator<Item = &str> {
+    hello
+        .capabilities
+        .iter()
+        .chain(hello.more_capabilities.iter())
+        .map(String::as_str)
+}
+
 /// # Errors
 /// Returns [`ProtocolValidationError`] if version, IDs, role, or capabilities are invalid.
 pub fn validate_and_sanitize_hello(mut hello: Hello) -> Result<Hello, ProtocolValidationError> {
@@ -503,6 +529,16 @@ pub fn validate_and_sanitize_hello(mut hello: Hello) -> Result<Hello, ProtocolVa
         MAX_CAPABILITIES,
         "hello.capability",
     )?;
+    check_count(hello.more_capabilities.len(), MAX_CAPABILITIES, "hello.more_capability")?;
+    // A repeat inside `capabilities` was always accepted, so an older device can have one.
+    let mut seen: HashSet<&str> = hello.capabilities.iter().map(String::as_str).collect();
+    for cap in &hello.more_capabilities {
+        validate_sync_id(cap, "hello.more_capability")?;
+        ensure(
+            seen.insert(cap.as_str()),
+            VErr::IdentityConflict("hello.more_capability"),
+        )?;
+    }
     validate_sync_id(&hello.device_id, "hello.device_id")?;
     let role = DeviceRole::try_from(hello.role).unwrap_or(DeviceRole::Unspecified);
     let role_ok = role != DeviceRole::Unspecified && (hello.node_id.is_empty() || role == DeviceRole::Full);

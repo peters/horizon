@@ -3,10 +3,12 @@
 //! Device Sync homes.
 //!
 //! Stories live in `<horizon home>/stories.sqlite` (mode `0600`, WAL,
-//! `user_version = 2`) and survive panel closure, session end, and process
+//! `user_version = 3`) and survive panel closure, session end, and process
 //! restarts. One worker thread registered in [`crate::BackgroundWork`] owns
 //! all writes so the UI thread never blocks on disk.
 
+pub mod action_bridge;
+pub mod actions;
 pub mod feed;
 pub mod film_cache;
 pub mod film_media;
@@ -19,7 +21,22 @@ pub mod snapshot;
 pub mod store;
 pub mod work;
 pub mod worker;
+mod worker_actions;
 mod worker_state;
+
+pub use action_bridge::{
+    IncomingStoryAction, LoosePanelInfo, NoteCommit, StoryActionHandle, StoryActionWake, StoryUiJob, StoryUiOutcome,
+};
+pub use horizon_sync_protocol::StoryActionStatus;
+
+pub use actions::{
+    ACTION_RESULT_TTL_MS, ActionDispatch, ActionResultMemory, FAST_SPEED_KINDS, FolderGrantTracker, MAX_ACTION_RESULTS,
+    MAX_NOTE_CHARS, MAX_NOTE_META_LINES, NOTE_NOT_SENT_WAITS, NOTE_TIMEOUT_MS, NoteBeforeYou, NoteInput,
+    NotePieceTarget, ResolvedAgentSettings, START_RATE_HOUR_MAX, START_RATE_HOUR_MS, START_RATE_MINUTE_MAX,
+    START_RATE_MINUTE_MS, StartRateLimiter, StoredStorySettings, StoryActionCachedResult, StoryAgentPreset,
+    StoryNoteRecord, StoryNoteState, build_story_note, resolve_allowed_folder, validate_and_resolve_settings,
+    validate_settings_update,
+};
 
 pub use feed::{
     FilmKeyMap, LIVE_PANELS_INTERVAL, RevisionCounter, STORY_SNAPSHOT_INTERVAL, StoryFeed, StoryFeedReader,

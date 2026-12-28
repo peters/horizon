@@ -8,6 +8,7 @@ use crate::PanelKind;
 use crate::agent_work::sync_why::{AgentLaneMark, AgentLaneState, AgentWhy};
 use crate::agent_work::{HelperState, PullRequestSource, TokenTotals};
 
+use super::actions::{StoredStorySettings, StoryNoteRecord};
 use super::work::SessionWorkFacts;
 
 /// Maximum UTF-8 characters retained for a story title.
@@ -336,6 +337,7 @@ pub struct StorySession {
     pub last_ms: i64,
     pub ended_ms: Option<i64>,
     pub tokens: Option<StoryTokens>,
+    pub lane_slug: Option<String>,
 }
 
 impl StorySession {
@@ -369,6 +371,8 @@ pub struct Story {
     pub pull_requests: Vec<StoryPullRequest>,
     pub pieces: Vec<StoryPiece>,
     pub tokens: Option<StoryTokens>,
+    pub settings: Option<StoredStorySettings>,
+    pub notes: Vec<StoryNoteRecord>,
 }
 
 /// Current observed facts of one agent panel on the home board.

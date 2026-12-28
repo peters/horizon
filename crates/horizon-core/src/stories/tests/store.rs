@@ -132,15 +132,15 @@ fn bounds_cut_text_at_character_boundaries_and_set_cut_flags() {
 fn newer_schema_version_is_never_opened_for_writing_or_deleted() {
     let temp = tempfile::tempdir().expect("tempdir");
     let path = temp.path().join("stories.sqlite");
-    let future_version = SCHEMA_VERSION + 1;
+    let newer_version = SCHEMA_VERSION + 1;
     {
-        let conn = Connection::open(&path).expect("create future db");
+        let conn = Connection::open(&path).expect("create newer db");
         conn.execute_batch(&format!(
             "CREATE TABLE future_stories (id TEXT PRIMARY KEY) STRICT;
              INSERT INTO future_stories (id) VALUES ('keep-me');
-             PRAGMA user_version = {future_version};"
+             PRAGMA user_version = {newer_version};"
         ))
-        .expect("init future version");
+        .expect("init newer");
     }
     let before_bytes = fs::read(&path).expect("read before");
 
@@ -152,7 +152,7 @@ fn newer_schema_version_is_never_opened_for_writing_or_deleted() {
         StoryStoreError::NewerSchemaVersion {
             found,
             supported: SCHEMA_VERSION
-        } if found == future_version
+        } if found == newer_version
     ));
     assert!(path.exists(), "newer database must never be deleted");
     assert_eq!(fs::read(&path).expect("read after"), before_bytes);

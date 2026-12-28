@@ -25,5 +25,6 @@ pub(super) fn is_ram_only_node_payload(payload: &EnvelopePayload) -> bool {
             | EnvelopePayload::GithubReferenceReply(_)
             | EnvelopePayload::StoryListReply(_)
             | EnvelopePayload::StoryFilmReply(_)
+            | EnvelopePayload::StoryActionReply(_)
     )
 }

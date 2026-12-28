@@ -1364,13 +1364,23 @@ request names, on a worker thread, with at most three calls at a time.
 Read `docs/review/trust-boundaries/sync-pull-requests.md` for the guarantees
 and the limits.
 
-## Story list on the home (`stories-v1`)
+## Story list and story actions on the home (`stories-v1`, `story-actions-v1`)
 
 `crates/horizon-core/src/sync/stories_node.rs` answers `StoryListRequest` in
-memory from `StoryFeedReader`, without opening `stories.sqlite` or running `gh`
-calls. The home advertises `stories-v1` in `Hello` only when `story_feed` is
-configured. Read `docs/review/trust-boundaries/sync-stories.md` for what leaves
-the home, the bounds and the log privacy rules.
+memory from `StoryFeedReader` and forwards validated `StoryActionRequest`
+messages through `StoryActionHandle` to `horizon-stories` without opening
+`stories.sqlite`, calling `canonicalize`, or running `gh` calls on the
+publisher thread. `FolderGrantTracker` tracks raw per-connection
+`folder-list-v1` grants without filesystem calls and removes them when their
+connection ends; `horizon-stories` canonicalizes only the single requested
+folder against its text-matched grant. `StoryNoteDeliverer`
+(`crates/horizon-core/src/sync/publisher/panel_input/story_note.rs`) delivers
+persisted initial notes strictly as PTY input under `SYNC-183` and
+`plan_composer_submit_rule` checks, committing `waiting -> sent` before writing
+Enter. The home advertises `stories-v1` and `story-actions-v1` last in `Hello`
+only when `story_feed` is configured. Read
+`docs/review/trust-boundaries/sync-stories.md` for what leaves the home, the
+bounds, what is new beyond `CreatePanelAction`, and the log privacy rules.
 
 ## Conversation older history serving (`conversation-history-v1`)
 

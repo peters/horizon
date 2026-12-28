@@ -1,6 +1,6 @@
 ---
 procedure: sync-stories
-feature: Device Sync story list wire contract, hub relay and home publisher (stories-v1)
+feature: Device Sync story list and story actions wire contract, hub relay, home publisher and note delivery (stories-v1)
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -12,15 +12,23 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves three behaviors of `stories-v1`:
+This procedure proves five behaviors of `stories-v1`:
 
-- The wire contract accepts only valid story list messages and raises `Welcome`
-  to 64 capabilities while `Hello` stays at 32.
-- The hub relays story list requests in RAM only with its role, capability,
-  timeout and rate limits.
+- The wire contract accepts only valid story list and story action messages and
+  raises `Welcome` to 64 capabilities while `Hello` stays at 32.
+- The hub relays story list and story action requests in RAM only with its
+  role, capability, timeout, validation and rate limits, and never resends an
+  action on home reconnect.
 - The home publisher answers `StoryListRequest` from an in-memory `StoryFeed`
   across two home processes, keeps closed panel stories after a restart, fits
   200 largest stories in under 50 ms and protects log privacy.
+- Pure home rules validate agent presets, catalog models and efforts, canonical
+  folder allowlists, bounded initial notes, 256/1-day result memory, start rate
+  limits and the schema 3 to 4 migration.
+- `StoryNoteDeliverer` delivers initial notes strictly as PTY input under
+  `SYNC-183` checks (waiting for trust-folder prompts, committing `SENT` before
+  Enter, resuming after restart, timing out to `NOT_SENT`), and the UI caller
+  opens panels through the shared `CreatePanelAction` path.
 
 ## 2. Applicability
 
@@ -171,6 +179,109 @@ real tailnet or a real home.
      and receives `UNAVAILABLE` for a story list request.
    - A publisher without a `StoryFeed` does not advertise `stories-v1` and
      requests receive `UNAVAILABLE`.
+
+### 6.5 STORIES-05: Action wire contract, `Hello.more_capabilities` and hub relay (`SYNC-227`, `SYNC-229`)
+
+1. Run the protocol and hub story tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-sync-protocol --test stories_v1
+   cargo nextest run --locked -p horizon-hub --test stories_relay
+   cargo nextest run --locked -p horizon-hub --lib sync_hello_forty_capabilities
+   ```
+
+   Result: All protocol and hub tests pass. They prove these results:
+
+   - Fields `133` and `134`, `StoryActionStatus`, `StoryAgentNote` (with
+     unknown values mapping to `NONE`) and `Hello.more_capabilities` (field
+     `13`) encode, split, validate and decode cleanly, and an older peer
+     decoding without field `13` still receives a valid first list of 32 names.
+   - A 40-capability `Hello` round-trips through a real hub handshake with all
+     40 names known to the hub.
+   - Bad `action_id` length, empty or oversized `words`, and `runpod_usd` above
+     1,000 return `INVALID` before hub rate counting or relay.
+   - `story-actions-v1` requires both `stories-v1` and `story-actions-v1` on
+     the device and home (`UNAVAILABLE` when missing), non-`Full` roles receive
+     `ROLE_DENIED`, wrong-direction frames close with `policy_violation`, and
+     disconnected homes do not receive resent actions after reconnect.
+
+### 6.6 STORIES-06: Schema 3 to 4 migration, pure action rules and model arguments (`SYNC-230`, `SYNC-232`)
+
+1. Run the pure rules, migration and argument builder tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- stories::tests::actions
+   cargo nextest run --locked -p horizon-core -- stories::tests::migration
+   cargo nextest run --locked -p horizon-core -- stories::tests::snapshot
+   cargo nextest run --locked -p horizon-core -- agent_model_args
+   ```
+
+   Result: All tests pass. They prove these results:
+
+   - A real schema 3 database upgrades to schema 4 and keeps all rows. A step
+     with an SQL error leaves the database at schema 3.
+   - `apply_agent_model_args` builds exact model and effort argument lists for
+     Claude, Codex and Agy and replaces preset model flags without changing
+     permission flags.
+   - Settings validation refuses missing agent presets (`AGENT_MISSING`),
+     catalog-absent models, mismatched efforts, `FAST` speed and excess
+     `runpod_usd` (`INVALID`).
+   - `FolderGrantTracker` stores raw paths without filesystem calls and removes
+     them when a connection ends; `resolve_allowed_folder` rejects unnamed
+     paths, outside folders and escaping symlinks (`BAD_FOLDER`).
+   - Note builder keeps all lines of the person's sanitized words (up to 2,000
+     characters, never cut by a line limit) followed by at most 7 metadata
+     lines within 4,000 characters, applies the switch table, cut mark and
+     sanitization of escape characters, bracketed-paste ends and leading `-`.
+   - `hand_over` saves `newest_words` (with `newest_words_cut`) so words stay
+     in the story even after `NOT_SENT`.
+   - `build_loose_agents` omits panels with attention `Exited` while each story
+     row keeps the state of its lane.
+   - Result memory retains 256 entries for 1 day, deduplicates concurrent equal
+     requests and enforces per-device start rate limits (6/min, 30/hr).
+
+### 6.7 STORIES-07: Initial note delivery and restart recovery (`SYNC-231`)
+
+1. Run the note delivery tests against live agent screens:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- story_note
+   ```
+
+   Result: All 3 tests pass. They prove these results:
+
+   - While a trust-folder prompt is open, the note waits and writes zero bytes;
+     once the agent waits with an empty field, the paste goes out, field proof
+     completes, `waiting -> sent` commits and clears `note_text` before Enter,
+     and the note never sends twice.
+   - A home restart between `start` and note delivery reloads the persisted
+     waiting note and delivers it once.
+   - After 3 minutes (`NOTE_TIMEOUT_MS`), on an unreadable agent, or when Enter
+     did not go out after the commit, the home
+     marks `note = NOT_SENT` and sets story `waits` to
+     `"Open the agent and send the note"`.
+
+### 6.8 STORIES-08: End-to-end story actions and shared UI panel creation (`SYNC-230`, `SYNC-232`)
+
+1. Run the end-to-end action test and UI caller tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core --test sync stories
+   cargo nextest run --locked -p horizon-ui -- stories
+   cargo nextest run --locked -p horizon-ui --test background_work_guard
+   ```
+
+   Result: All tests pass. They prove these results:
+
+   - End-to-end requests through hub, publisher and stories worker exercise
+     every status (`OK`, `LOADING`, `NOT_FOUND`, `AGENT_MISSING`, `BAD_FOLDER`,
+     `ROLE_DENIED`, `UNAVAILABLE`, `INVALID`), `folder-list-v1` grants,
+     concurrent deduplication, repeat after lost answer, `settings`,
+     `make_from_panel`, `hand_over`, and home restart recovery.
+   - The UI caller opens panels through the shared `CreatePanelAction` path
+     with replaced model flags and preserved permission flags, keeps failed
+     starts with `waits`, and promotes loose panels using panel name and newest
+     ask.
 
 ## 7. Pass criteria
 

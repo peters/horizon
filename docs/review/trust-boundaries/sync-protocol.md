@@ -759,14 +759,21 @@ decodes `WireCodecError::EmptyEnvelope`. Read
 `docs/review/trust-boundaries/sync-pull-requests.md` for the guarantees and
 the limits.
 
-## Story list (`stories-v1`)
+## Story list and story actions (`stories-v1`, `story-actions-v1`)
 
-`crates/horizon-sync-protocol/src/stories.rs` bounds `StoryListRequest` (field
-`131`) and `StoryListReply` (field `132`) up to `768 KiB`, `200` rows and `64`
-loose agents, cleans multi-line words and single-line labels, strips full
-folder paths from `place` and maps unknown row enums to unspecified. An older
-peer decodes `WireCodecError::EmptyEnvelope`. Read
-`docs/review/trust-boundaries/sync-stories.md` for the guarantees and limits.
+`crates/horizon-sync-protocol/src/stories.rs` and
+`crates/horizon-sync-protocol/src/stories/actions.rs` bound `StoryListRequest`
+(field `131`), `StoryListReply` (field `132`) up to `768 KiB`, `200` rows and
+`64` loose agents, `StoryActionRequest` (field `133`) and `StoryActionReply`
+(field `134`). `Hello.more_capabilities` (field `13`) carries at most `32`
+additional capability names with the same identifier rules and no duplicate
+across both lists. Action validation enforces exact 16-byte `action_id`, 1 to
+2,000 sanitized multi-line `words` characters, `runpod_usd` from 0 to 1,000,
+cleans single-line labels, strips full folder paths from `place`, and maps
+unknown row and `StoryAgentNote` enums to unspecified or `NONE`. An older peer
+decodes `WireCodecError::EmptyEnvelope` and ignores `Hello.more_capabilities`.
+Read `docs/review/trust-boundaries/sync-stories.md` for the guarantees and
+limits.
 
 ## Conversation resume (`conversation-resume-v1`)
 

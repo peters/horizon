@@ -341,9 +341,19 @@ pub struct SyncPublisherConfig {
     pub client_software: String,
     pub client_version: String,
     pub panel_file_client_lookup: Option<PanelFileClientLookup>,
+    pub folder_list_session_lookup: Option<RelaySessionLookup>,
+    pub story_action_session_lookup: Option<RelaySessionLookup>,
+    pub session_active_lookup: Option<SessionActiveLookup>,
     pub story_pull_requests: Option<crate::stories::StoryPullRequestSink>,
     pub story_feed: Option<crate::stories::StoryFeed>,
+    pub story_actions: Option<crate::stories::StoryActionHandle>,
 }
+
+/// Callback returning the `(connection_id, device_id)` of an active hub relay.
+pub type RelaySessionLookup = Arc<dyn Fn(u64) -> Option<(u64, String)> + Send + Sync>;
+
+/// Callback returning whether a hub `connection_id` is still active.
+pub type SessionActiveLookup = Arc<dyn Fn(u64) -> bool + Send + Sync>;
 
 impl fmt::Debug for SyncPublisherConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -384,8 +394,12 @@ impl SyncPublisherConfig {
             client_software: CLIENT_SOFTWARE_DESKTOP.into(),
             client_version: horizon_client_version(),
             panel_file_client_lookup: None,
+            folder_list_session_lookup: None,
+            story_action_session_lookup: None,
+            session_active_lookup: None,
             story_pull_requests: None,
             story_feed: None,
+            story_actions: None,
         }
     }
 

@@ -57,6 +57,7 @@ fn sample_row(id: &str, title: &str, state: StoryState, updated_ms: u64, is_live
                 ..StoryTokens::default()
             }),
             helpers: Vec::new(),
+            note: 0,
         }],
         tokens: Some(StoryTokens {
             known: false,
@@ -154,6 +155,7 @@ fn max_size_agents(idx: usize, is_live: bool, updated_ms: u64) -> Vec<StoryAgent
                 complete: true,
             }),
             helpers: if a == 0 { helpers.clone() } else { Vec::new() },
+            note: 0,
         })
         .collect()
 }
@@ -386,4 +388,45 @@ fn sync_stories_node_logs_only_operation_status_counts_and_size() {
             }
         }
     }
+}
+
+#[test]
+fn sync_stories_node_drops_folder_grants_when_connection_ends() {
+    use horizon_sync_protocol::{FolderEntry, FolderListOutcome, FolderListReply};
+
+    let mut svc = StoriesNodeService::new(None);
+    let reply = FolderListReply {
+        node_id: "node-home".into(),
+        request_id: 11,
+        outcome: FolderListOutcome::Ok as i32,
+        path: "/example/work".into(),
+        parent: "/example".into(),
+        entries: vec![FolderEntry {
+            name: "board".into(),
+            is_git_repo: true,
+        }],
+        truncated: false,
+        recent: Vec::new(),
+        home: "/example".into(),
+    };
+
+    // Unknown connection (`None`) records no grants.
+    svc.record_folder_list_request(11, None);
+    svc.record_folder_list_reply(&reply, |_| true);
+    assert!(!svc.has_folder_grants_for(0));
+
+    // Active connection 42 gets its raw grants without filesystem access.
+    svc.record_folder_list_request(11, Some(42));
+    svc.record_folder_list_reply(&reply, |cid| cid == 42);
+    assert!(svc.has_folder_grants_for(42));
+
+    // When connection 42 ends, a subsequent reply prunes its grants.
+    let reply2 = FolderListReply {
+        request_id: 12,
+        ..reply
+    };
+    svc.record_folder_list_request(12, Some(99));
+    svc.record_folder_list_reply(&reply2, |cid| cid == 99);
+    assert!(!svc.has_folder_grants_for(42));
+    assert!(svc.has_folder_grants_for(99));
 }

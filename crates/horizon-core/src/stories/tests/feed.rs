@@ -34,11 +34,13 @@ fn no_reader_builds_no_snapshot_and_first_request_builds_one() {
     let slot = PullRequestListSlot::new();
     let bg = BackgroundWork::new();
     let (feed, writer) = StoryFeed::channel(std::sync::Arc::new(|| {}));
+    let actions = super::super::StoryActionHandle::noop_for_test();
     let ctx = WorkerContext {
         path: &path,
         max_stories: 100,
         pr_slot: &slot,
         feed_writer: &writer,
+        actions: &actions,
         background: &bg,
     };
     let mut state = WorkerState::with_revisions(RevisionCounter::from_seed(10_000));
@@ -135,11 +137,13 @@ fn snapshot_rate_limits_to_once_per_second_and_unchanged_content_keeps_revision(
     let slot = PullRequestListSlot::new();
     let bg = BackgroundWork::new();
     let (feed, writer) = StoryFeed::channel(std::sync::Arc::new(|| {}));
+    let actions = super::super::StoryActionHandle::noop_for_test();
     let ctx = WorkerContext {
         path: &path,
         max_stories: 100,
         pr_slot: &slot,
         feed_writer: &writer,
+        actions: &actions,
         background: &bg,
     };
     let mut state = WorkerState::with_revisions(RevisionCounter::from_seed(1_000));
@@ -281,11 +285,13 @@ fn a_picture_that_arrives_later_gives_a_new_revision_without_a_store_write() {
     let slot = PullRequestListSlot::new();
     let bg = BackgroundWork::new();
     let (feed, writer) = StoryFeed::channel(std::sync::Arc::new(|| {}));
+    let actions = super::super::StoryActionHandle::noop_for_test();
     let ctx = WorkerContext {
         path: &path,
         max_stories: 100,
         pr_slot: &slot,
         feed_writer: &writer,
+        actions: &actions,
         background: &bg,
     };
     let mut state = WorkerState::with_revisions(RevisionCounter::from_seed(1_000));

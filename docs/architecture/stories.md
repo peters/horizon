@@ -10,9 +10,10 @@ the plan and the result. A story is one task that the person asked for. A
 Device Sync home must keep each story after the panel, the session and the
 process end, so a later message can send recent stories to an away device.
 
-This change stores stories on the home and answers read-only `stories-v1` list
-requests (`SYNC-228`) over Device Sync. No desktop UI view shows stories yet.
-The automated test procedures live at
+This change stores stories on the home, answers `stories-v1` list requests
+(`SYNC-228`), and executes `story-actions-v1` actions (`SYNC-229`..`SYNC-232`)
+over Device Sync. No desktop UI view shows stories yet. The automated test
+procedures live at
 [stories-store.md](../testing/procedures/stories-store.md) and
 [sync-stories.md](../testing/procedures/sync-stories.md).
 
@@ -41,6 +42,9 @@ metadata in `crates/horizon-core/src/stories/` and
   finished stories keep film and still-picture presence after restarts or after
   a pull request leaves the 14-day GitHub list. A GitHub list that knows more
   (`yes` or `no`) replaces the stored value.
+  The step from schema 3 to 4 (`apply_actions_migration`) adds
+  `stories.settings`, `story_sessions.lane_slug`, `story_notes` and
+  `story_action_results`.
 - **Damaged file.** If `stories.sqlite` is corrupt or does not match a known
   schema version, Horizon moves the database and its journal files one time to
   `stories.sqlite.damaged-<unix seconds>` and starts an empty store at the
@@ -52,21 +56,26 @@ metadata in `crates/horizon-core/src/stories/` and
   (`ended_ms = NULL`) and does not change story text or story timestamps.
 - **Tables and identifier.** Table `stories` holds `id`, `title`, `words`,
   `newest_words`, `words_cut`, `newest_words_cut`, `slug`, `folder`, `state`,
-  `next`, `waits`, `plan`, `created_ms`, `updated_ms` and `finished_ms`. Table
-  `story_sessions` holds `story_id`, `agent`, `session_id`, `panel`,
-  `first_ms`, `last_ms`, `ended_ms`, token counters (`base_*`, `newest_*`,
-  `sum_*` with suffixes `input`, `cache_write`, `cache_read`, `output`) and
-  `tokens_complete`. Table `story_prs` holds `story_id`, `repository`
-  (`COLLATE NOCASE`), `number`, `source`, `step_key`, `first_ms`, `title`,
-  `branch`, `state`, `created_ms`, `updated_ms`, `finished_ms`, `has_film` and
-  `has_picture`, with primary key `(repository, number)`. Table `story_pieces`
-  holds `id`, `story_id`,
-  `kind` (`step` or `pull_request`), `step_key`, `repository`, `number`,
-  `title`, `finished_ms`, `tokens_*`, `tokens_known` and `position`. Table
-  `story_steps` holds `story_id`, `step_key`, `started_ms` and `started_*`
-  token columns. All child tables use `ON DELETE CASCADE`. Column `plan` stores
-  the steps and marks as JSON. Each story `id` and piece `id` is 32 random
-  lowercase hexadecimal characters made by the home.
+  `next`, `waits`, `plan`, `created_ms`, `updated_ms`, `finished_ms` and
+  `settings` (JSON). Table `story_sessions` holds `story_id`, `agent`,
+  `session_id`, `panel`, `first_ms`, `last_ms`, `ended_ms`, token counters
+  (`base_*`, `newest_*`, `sum_*` with suffixes `input`, `cache_write`,
+  `cache_read`, `output`), `tokens_complete` and `lane_slug`. Table `story_prs`
+  holds `story_id`, `repository` (`COLLATE NOCASE`), `number`, `source`,
+  `step_key`, `first_ms`, `title`, `branch`, `state`, `created_ms`,
+  `updated_ms`, `finished_ms`, `has_film` and `has_picture`, with primary key
+  `(repository, number)`.
+  Table `story_pieces` holds `id`, `story_id`, `kind` (`step` or
+  `pull_request`), `step_key`, `repository`, `number`, `title`, `finished_ms`,
+  `tokens_*`, `tokens_known` and `position`. Table `story_steps` holds
+  `story_id`, `step_key`, `started_ms` and `started_*` token columns. Table
+  `story_notes` holds `panel`, `story_id`, `agent`, `state` (`waiting`, `sent`,
+  `not_sent`), `note_text`, `queued_ms` and `updated_ms`. Table
+  `story_action_results` holds `action_id` (16-byte BLOB primary key), `status`,
+  `story_id`, `panel_id` and `created_ms`. All child tables with `story_id` use
+  `ON DELETE CASCADE`. Column `plan` stores the steps and marks as JSON. Each
+  story `id` and piece `id` is 32 random lowercase hexadecimal characters made
+  by the home.
 
 ### Bounds and eviction
 
@@ -115,10 +124,22 @@ function that maps known stories and new panel facts:
    continued story in the same transaction: its session row moves and keeps its
    start time and its token counters, its pull requests and pieces move too,
    its newest ask becomes `newest_words`, and its own row is deleted. Only a
-   story without a slug and without another session goes in.
+   story without a slug and without another session goes in. A slug that an
+   earlier session of the panel recorded (rule 8) counts as well, and the
+   story then keeps its own slug.
 6. The same slug in a different panel never joins. A slug is free text, so a
    wrong join is worse than two stories.
 7. A gone lane or an empty `AgentWhy` changes nothing and does not end a story.
+8. **Action-started panels.** A panel opened by `start` or `hand_over` links to
+   its story through `story_notes` before its first session ID arrives. The
+   first ask and first lane of that new session join that story by its session,
+   even when the lane slug differs from `stories.slug`. The session row records
+   that slug in `story_sessions.lane_slug` so earlier panels keep matching
+   `stories.slug` while a later slug change in the new session still splits
+   under rule 4. The link is for the first work of the panel only. When a
+   session of the panel has a recorded slug, a later session joins by its slug
+   (rule 5) or not at all. New work after a clear thus does not go into the
+   old story.
 
 Title uses the lane title when present, else the first non-empty line of
 `words`. State uses the lane state (`needs_you`, `working`, `waits`, `parked`,
@@ -223,9 +244,9 @@ map onto stories:
   never story words, titles, slugs, folders, plans, wait text, branch names or
   repository names.
 - **Read API.** `StoryStore::recent(limit)` returns stories with their linked
-  sessions (including per-session token totals), joined pull requests, finished
-  pieces and token totals ordered by newest change first, using a fixed set of
-  4 SQLite queries.
+  sessions (including per-session token totals and `lane_slug`), joined pull
+  requests, finished pieces, stored settings, queued note states and token
+  totals ordered by newest change first, using a fixed set of 5 SQLite queries.
 
 ### In-memory feed, live facts and home publisher (`SYNC-228`)
 
@@ -258,14 +279,16 @@ map onto stories:
   second for all panels together. Live facts stay in worker memory and never
   write to `stories.sqlite` because they change faster than durable story state
   and have no meaning after a process stops.
-- **Wire mapping and capability gating.** A home declares `stories-v1` in
-  `Hello` only when `SyncPublisherConfig.story_feed` is present. `place` sends
-  only `sanitize_story_place(&story.folder)` (last path segment). A live agent
-  with board attention `NeedsYou` sets the row state to `NEEDS_YOU` even when
-  its lane says `working`. An open agent keeps its `panel_id`, an ended agent
-  carries an empty `panel_id`, unknown token totals set `known = false`, and
-  `StoriesNodeService` logs only operation, status, counts and encoded byte
-  size.
+- **Wire mapping and capability gating.** A home declares `stories-v1`,
+  `story-films-v1` and `story-actions-v1` last in `Hello` only when `SyncPublisherConfig.story_feed`
+  is present (splitting names above 32 into `Hello.more_capabilities`). `place`
+  sends only `sanitize_story_place(&story.folder)` (last path segment). A live
+  agent with board attention `NeedsYou` sets the row state to `NEEDS_YOU` even
+  when its lane says `working`. An open agent keeps its `panel_id`, an ended
+  agent carries an empty `panel_id`, panels with attention `Exited` are omitted
+  from `loose` while each story row keeps the state of its lane, unknown token
+  totals set `known = false`, and `StoriesNodeService` logs only operation,
+  status, counts and encoded byte size.
 - **Pull request facts.** The state, moving-picture presence (`has_film`) and
   still-picture presence (`has_picture`) of a pull request live in
   `stories.sqlite`. Checks, review, merge state, summary and fresh media flags
@@ -324,9 +347,13 @@ cargo nextest run -p horizon-ui --test background_work_guard
 | STR-17 | Store enforces case-insensitive PR primary keys, 64-PR and 64-piece bounds, 200-character titles, `ON DELETE CASCADE`, a finished piece that stays when the cap removes its pull request, zero writes on equal work or PR list events, `updated_ms` rules and fixed 4-query `recent` loads. | `stories::tests::work::store_joins_prs_tokens_and_pieces_and_enforces_case_insensitive_pk_and_bounds`, `stories::tests::work::a_pull_request_that_the_cap_removed_keeps_its_piece`, `stories::tests::work::equal_work_and_pr_list_events_write_nothing_and_updated_ms_rules`, `stories::tests::work::recent_loads_stories_with_fixed_number_of_queries` |
 | STR-18 | `PullRequestListSlot` applies newest-wins semantics; `PullRequestsNodeService` queries `createdAt` and publishes loaded rows to the slot; full channels lose no PR list update and worker replays cached `SessionWorkFacts` (bounded to 256 panels) after `PanelObserved`. | `stories::tests::work::pull_request_list_slot_newest_wins_and_take_if_newer`, `sync::pull_requests_node::tests::gh_process::sync_pull_requests_node_publishes_loaded_rows_with_created_ms_to_story_slot`, `stories::tests::worker::full_channel_never_loses_pull_request_slot_update`, `stories::tests::worker::worker_caches_session_work_before_story_and_bounds_to_256_panels` |
 | STR-19 | UI pass sends `SessionWork` after `PanelObserved` with main and helper tokens, sends immediately on PR or plan change, throttles token-only updates to once in 60 seconds per panel and sends nothing on an unchanged board. | `app::stories::tests::session_work_sends_after_panel_observed_with_helpers_and_throttles_token_only_changes` |
-| STR-20 | Pure snapshot mapping sets `place` to the last path segment, maps `OPENED`/`LINKED` PRs and piece `pr_keys`, leaves piece `kind` unspecified and `film` empty, sets `tokens.known = false` when absent, clears `panel_id` on ended agents, overrides lane state with live board `NeedsYou`, respects protocol list bounds, and derives distinct 63-bit start revisions per process. | `stories::tests::snapshot::snapshot_maps_full_story_place_prs_pieces_tokens_live_facts_and_loose_agents`, `stories::tests::snapshot::live_needs_you_overrides_working_lane_state_but_ended_agent_does_not`, `stories::tests::snapshot::snapshot_respects_protocol_list_bounds_without_rejecting_story`, `stories::tests::snapshot::revision_counter_uses_distinct_63_bit_start_values_per_process_and_never_zero` |
+| STR-20 | Pure snapshot mapping sets `place` to the last path segment, maps `OPENED`/`LINKED` PRs and piece `pr_keys`, leaves piece `kind` unspecified and `film` empty, sets `tokens.known = false` when absent, clears `panel_id` on ended agents, omits `Exited` panels from `loose` while keeping each story row's lane state, overrides lane state with live board `NeedsYou`, respects protocol list bounds, and derives distinct 63-bit start revisions per process. | `stories::tests::snapshot::snapshot_maps_full_story_place_prs_pieces_tokens_live_facts_and_loose_agents`, `stories::tests::snapshot::live_needs_you_overrides_working_lane_state_but_ended_agent_does_not`, `stories::tests::snapshot::exited_panels_are_omitted_from_loose_agents_and_story_keeps_lane_state`, `stories::tests::snapshot::snapshot_respects_protocol_list_bounds_without_rejecting_story`, `stories::tests::snapshot::revision_counter_uses_distinct_63_bit_start_values_per_process_and_never_zero` |
 | STR-21 | Worker builds zero snapshots with no reader, builds on the first request after `Loading`, transitions newer-schema stores to `Off`, rate-limits rebuilds to once per second, keeps `revision` stable on unchanged content, keeps live facts in RAM only, and starts a restarted process at a new revision while keeping closed panel stories. | `stories::tests::feed::no_reader_builds_no_snapshot_and_first_request_builds_one`, `stories::tests::feed::off_store_publishes_off_state_on_newer_schema_version`, `stories::tests::feed::snapshot_rate_limits_to_once_per_second_and_unchanged_content_keeps_revision`, `stories::tests::feed::restart_gives_different_revision_and_keeps_closed_panel_story` |
 | STR-22 | `StoriesNodeService` answers `None`/`Off` with `UNAVAILABLE`, `Loading` with `LOADING` plus a wake, `Ready` with `OK` and `home_now_ms`, matching `known_revision` with `unchanged = true`, fits 200 largest-size stories in under 50 ms, and logs only operation, status, counts and encoded size. | `sync::stories_node::tests::sync_stories_node_handles_none_loading_off_ready_and_unchanged`, `sync::stories_node::tests::sync_stories_node_fits_200_largest_stories_within_50ms_budget`, `sync::stories_node::tests::sync_stories_node_logs_only_operation_status_counts_and_size` |
 | STR-23 | UI live-facts pass sends zero `LivePanels` updates on an unchanged board, throttles changes to at most once each second across all panels, and populates `StoryFeed` with live `NeedsYou` state, context tokens, model, effort, helpers and loose agents. | `app::stories::tests::live_panels_sends_zero_on_unchanged_board_throttles_to_one_second_and_populates_feed` |
 | STR-24 | End-to-end hub, publisher and `StoriesNodeService` serve `stories-v1` only when a feed is present, return `LOADING`, `OK` and `unchanged`, keep closed panel stories across a home restart with a new revision, and keep old peers without `stories-v1` within 32 capabilities with `UNAVAILABLE`. | `sync::stories::sync_stories_end_to_end_through_hub_publisher_and_service`, `sync::capabilities::tests::node_hello_capabilities_retains_every_baseline_and_optional_token` |
 | STR-25 | Schema 2 to 3 migration step (`migrate_add_pr_media_presence`) adds `has_film` and `has_picture` (`unknown`, `no`, `yes`) to `story_prs`, rolls back cleanly on error, merges newer GitHub list facts without erasing known values with `unknown`, populates `StoryPiece.film` with process-local random 16-byte keys, and falls back to stored `has_picture` when the list does not hold the pull request. | `stories::tests::migration::migration_step_adds_pr_media_presence_and_list_replaces_when_it_knows_more`, `stories::tests::snapshot::snapshot_fills_piece_film_key_and_falls_back_to_store_media_presence` |
+| STR-26 | Pure action rules check presets, catalog models and efforts, `NORMAL` speed, `runpod_usd`, raw folder grant tracking with worker-thread canonicalization and connection expiry, note formatting (all user word lines up to 2,000 chars plus at most 7 metadata lines within 4,000 chars, switches, sanitization), 256/1-day action result memory, concurrent deduplication, per-device start rate limits (6/min, 30/hr), and `apply_agent_model_args` argument replacement. | `agent_model_args::tests::*`, `stories::tests::actions::*`, `sync::stories_node::tests::sync_stories_node_drops_folder_grants_when_connection_ends` |
+| STR-27 | Rule 8 joins the first ask and first lane of `start` and `hand_over` panels to their story even with a different slug; `hand_over` stores `newest_words` (with `newest_words_cut`) so words stay after `NOT_SENT`; `StorySnapshot` populates `StoryRow.settings` and `StoryAgent.note`. After a session of the panel named its work, a later session with other work gets its own story, and a session with the recorded slug stays. `make_from_panel` answers `NOT_FOUND` for a panel that has a live session or a note in any state (`waiting`, `sent`, `not_sent`), because that panel belongs to the story that opened it. | `stories::tests::actions::make_from_panel_refuses_a_panel_that_a_story_action_opened_in_every_note_state`, `stories::tests::actions::rule_8_joins_first_lane_of_action_and_hand_over_sessions_even_with_other_slug`, `stories::tests::identity::rule_8_takes_only_the_first_work_of_the_panel`, `stories::tests::identity::rule_5_joins_the_recorded_slug_of_an_earlier_session_and_keeps_the_slug_of_the_story`, `stories::tests::actions::store_actions_persist_settings_notes_once_waits_results_and_rule_8_identity` |
+| STR-28 | `StoryNoteDeliverer` waits through trust-folder prompts, commits `SENT` and clears `note_text` before writing Enter, resumes persisted waiting notes across home restart, asks again when the stories worker is busy, and marks `NOT_SENT` with `waits` on timeout, on an unreadable agent, and when Enter did not go out after the commit; end-to-end hub, publisher and UI caller handle all action statuses and shared panel creation. | `story_note::*`, `stories::tests::actions::a_sent_note_without_its_enter_becomes_not_sent_in_both_orders`, `sync::stories::sync_stories_actions_end_to_end_statuses_dedup_rate_and_restart`, `app::stories::tests::story_action_start_opens_panel_replaces_model_args_and_preserves_permission_flags`, `app::stories::tests::story_action_failed_open_keeps_story_waits_and_make_from_panel_uses_panel_name_and_newest_ask` |
+| STR-29 | Schema 3 to 4 migration step (`apply_actions_migration`) preserves all rows and the film and picture presence of schema 3, adds `settings`, `lane_slug`, `story_notes` and `story_action_results`, and rolls back cleanly on error. | `stories::tests::migration::migration_from_real_schema_v3_to_v4_preserves_all_rows_and_rolls_back_on_error` |

@@ -16,9 +16,10 @@ use horizon_sync_protocol::{
     CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
     CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
     CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1,
-    CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, CAPABILITY_STORIES_V1, CAPABILITY_STORY_FILMS_V1,
-    CLIENT_INFO_UNKNOWN, DeviceRole, Hello, MAX_CAPABILITIES, MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES,
-    MAX_WELCOME_CAPABILITIES, has_conversation_files_capabilities, sanitize_client_info_for_log,
+    CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, CAPABILITY_STORIES_V1, CAPABILITY_STORY_ACTIONS_V1,
+    CAPABILITY_STORY_FILMS_V1, CLIENT_INFO_UNKNOWN, DeviceRole, Hello, MAX_CAPABILITIES, MAX_CLIENT_SOFTWARE_BYTES,
+    MAX_CLIENT_VERSION_BYTES, MAX_WELCOME_CAPABILITIES, has_conversation_files_capabilities, hello_capabilities,
+    sanitize_client_info_for_log,
 };
 
 use super::SessionSlot;
@@ -63,7 +64,7 @@ pub(super) fn negotiate_capabilities(
     if dev.role == DeviceRole::Full && !dev.node_id.is_empty() {
         caps.push(CAPABILITY_NODE_PUBLISH_GRANT_V1.into());
     }
-    let mut peer_caps: HashSet<String> = hello.capabilities.iter().cloned().collect();
+    let mut peer_caps: HashSet<String> = hello_capabilities(hello).map(str::to_owned).collect();
     if node_opt.is_some() || hello.known_store_id != store_id {
         peer_caps.remove(CAPABILITY_INPUT_STATUS_RECONCILE_V1);
     } else if peer_caps.contains(CAPABILITY_INPUT_STATUS_RECONCILE_V1) {
@@ -104,6 +105,9 @@ pub(super) fn negotiate_capabilities(
         if peer_caps.contains(CAPABILITY_STORY_FILMS_V1) && caps.len() < welcome_limit {
             caps.push(CAPABILITY_STORY_FILMS_V1.into());
         }
+        if peer_caps.contains(CAPABILITY_STORY_ACTIONS_V1) && caps.len() < welcome_limit {
+            caps.push(CAPABILITY_STORY_ACTIONS_V1.into());
+        }
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(override_caps) = welcome_override {
@@ -117,6 +121,9 @@ pub(super) fn negotiate_capabilities(
     }
     if !caps.iter().any(|c| c == CAPABILITY_STORY_FILMS_V1) {
         peer_caps.remove(CAPABILITY_STORY_FILMS_V1);
+    }
+    if !caps.iter().any(|c| c == CAPABILITY_STORY_ACTIONS_V1) {
+        peer_caps.remove(CAPABILITY_STORY_ACTIONS_V1);
     }
     (caps, peer_caps)
 }
@@ -278,9 +285,11 @@ mod tests {
         assert!(expanded.iter().any(|c| c == CAPABILITY_GITHUB_REFERENCES_V1));
         assert!(expanded.iter().any(|c| c == CAPABILITY_STORIES_V1));
         assert!(expanded.iter().any(|c| c == CAPABILITY_STORY_FILMS_V1));
+        assert!(!expanded.iter().any(|c| c == CAPABILITY_STORY_ACTIONS_V1));
         assert!(expanded_peer.contains(CAPABILITY_DIRECT_DESKTOP_V1));
         assert!(expanded_peer.contains(CAPABILITY_STORIES_V1));
         assert!(expanded_peer.contains(CAPABILITY_STORY_FILMS_V1));
+        assert!(!expanded_peer.contains(CAPABILITY_STORY_ACTIONS_V1));
 
         // A peer that names `story-films-v1` without `stories-v1` never gets `story-films-v1`.
         let (films_only, films_only_peer) = negotiate_capabilities(
@@ -295,6 +304,23 @@ mod tests {
         );
         assert!(!films_only.iter().any(|c| c == CAPABILITY_STORY_FILMS_V1));
         assert!(!films_only_peer.contains(CAPABILITY_STORY_FILMS_V1));
+
+        // `story-actions-v1` without `stories-v1` is not advertised and is removed from the peer set.
+        let actions_only = Hello {
+            capabilities: vec![CAPABILITY_STORY_ACTIONS_V1.into()],
+            ..Default::default()
+        };
+        let (ao_welcome, ao_peer) = negotiate_capabilities(&full_away_device(), &actions_only, "store-1", None, None);
+        assert!(!ao_welcome.iter().any(|c| c == CAPABILITY_STORY_ACTIONS_V1));
+        assert!(!ao_peer.contains(CAPABILITY_STORY_ACTIONS_V1));
+
+        // Naming both `stories-v1` and `story-actions-v1` (even via `more_capabilities`) enables both within 64.
+        with_stories.more_capabilities.push(CAPABILITY_STORY_ACTIONS_V1.into());
+        let (with_actions, with_actions_peer) = negotiate_capabilities(&hub_node, &with_stories, "store-1", None, None);
+        assert!(with_actions.len() <= MAX_WELCOME_CAPABILITIES);
+        assert!(with_actions.iter().any(|c| c == CAPABILITY_STORIES_V1));
+        assert!(with_actions.iter().any(|c| c == CAPABILITY_STORY_ACTIONS_V1));
+        assert!(with_actions_peer.contains(CAPABILITY_STORY_ACTIONS_V1));
     }
 
     #[test]
@@ -357,5 +383,82 @@ mod tests {
             horizon_sync_protocol::encode_envelope(&actual_welcome).expect("encode actual"),
             horizon_sync_protocol::encode_envelope(&expected_welcome).expect("encode expected"),
         );
+    }
+
+    #[test]
+    fn sync_hello_forty_capabilities_round_trip_through_real_handshake() {
+        use std::collections::HashSet;
+        use std::time::Duration;
+
+        use horizon_sync_protocol::{
+            EnvelopePayload, PROTOCOL_VERSION, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
+            split_hello_capabilities,
+        };
+        use tungstenite::Message;
+
+        let tmp = tempfile::TempDir::new().expect("tmp");
+        let cfg = crate::HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+        let hub = crate::start_hub(&cfg).expect("hub");
+        let token = hub.with_store(|s| {
+            s.issue_device("dev-40", "Dev 40", DeviceRole::Full, "node-40", crate::unix_now_ms())
+                .expect("issue")
+                .bearer_token
+                .to_string()
+        });
+        let req = crate::build_bearer_ws_request(&format!("ws://{}/sync", hub.local_addr()), &token).expect("req");
+        let (mut ws, _) = tungstenite::connect(req).expect("connect");
+
+        let mut all_40: Vec<String> = (0..38).map(|i| format!("custom-cap-{i:02}")).collect();
+        all_40.push(CAPABILITY_STORIES_V1.into());
+        all_40.push(CAPABILITY_STORY_ACTIONS_V1.into());
+        assert_eq!(all_40.len(), 40);
+        let (first, more) = split_hello_capabilities(all_40.clone());
+        assert_eq!(first.len(), MAX_CAPABILITIES);
+        assert_eq!(more.len(), 8);
+
+        let hello = Hello {
+            protocol_version: PROTOCOL_VERSION,
+            device_id: "dev-40".into(),
+            node_id: "node-40".into(),
+            display_name: "Home 40".into(),
+            role: DeviceRole::Full as i32,
+            capabilities: first,
+            more_capabilities: more,
+            ..Default::default()
+        };
+        let bytes = encode_envelope(&SyncEnvelope {
+            payload: Some(EnvelopePayload::Hello(hello)),
+        })
+        .expect("encode");
+        ws.send(Message::Binary(bytes.into())).expect("send");
+
+        let welcome = loop {
+            let Message::Binary(data) = ws.read().expect("read") else {
+                continue;
+            };
+            let env = decode_and_sanitize_envelope(&data).expect("decode");
+            if let Some(EnvelopePayload::Welcome(w)) = env.payload {
+                break w;
+            }
+        };
+        assert!(welcome.capabilities.iter().any(|c| c == CAPABILITY_STORIES_V1));
+        assert!(welcome.capabilities.iter().any(|c| c == CAPABILITY_STORY_ACTIONS_V1));
+
+        let known: HashSet<String> = {
+            let st = hub.shared().lock();
+            st.sessions
+                .values()
+                .find(|s| s.device_id == "dev-40")
+                .expect("session registered")
+                .capabilities
+                .clone()
+        };
+        assert_eq!(known.len(), 40);
+        for cap in &all_40 {
+            assert!(known.contains(cap), "hub missed capability {cap}");
+        }
+
+        let _ = ws.close(None);
+        let _ = hub.stop_with_timeout(Duration::from_secs(2));
     }
 }

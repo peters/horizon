@@ -9,10 +9,12 @@ use horizon_sync_protocol::{
     CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_GITHUB_REFERENCES_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1,
     CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
     CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PULL_REQUESTS_V1,
-    CAPABILITY_REPO_CLONE_V1, CAPABILITY_STORIES_V1, DeviceRole, EnvelopePayload, Hello, MAX_CAPABILITIES,
-    MAX_WELCOME_CAPABILITIES, PROTOCOL_VERSION, PanelKind, Ping, Pong, PullRequestListReply, PullRequestListRequest,
-    PullRequestListStatus, StoryAgent, StoryListReply, StoryListRequest, StoryListStatus, StoryRow, StoryState,
-    SyncEnvelope, Welcome, decode_and_sanitize_envelope, encode_envelope, story_list_error_reply,
+    CAPABILITY_REPO_CLONE_V1, CAPABILITY_STORIES_V1, CAPABILITY_STORY_ACTIONS_V1, DeviceRole, EnvelopePayload, Hello,
+    MAX_CAPABILITIES, MAX_WELCOME_CAPABILITIES, PROTOCOL_VERSION, PanelKind, Ping, Pong, PullRequestListReply,
+    PullRequestListRequest, PullRequestListStatus, StoryActionKind, StoryActionReply, StoryActionRequest,
+    StoryActionStart, StoryActionStatus, StoryAgent, StoryListReply, StoryListRequest, StoryListStatus, StoryRow,
+    StorySettings, StoryState, SyncEnvelope, Welcome, decode_and_sanitize_envelope, encode_envelope,
+    split_hello_capabilities, story_list_error_reply,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -37,6 +39,42 @@ impl Fixture {
         Self { hub, addr, tmp }
     }
 
+    fn connect_token(
+        &self,
+        token: &str,
+        dev: &str,
+        node: &str,
+        role: DeviceRole,
+        capabilities: &[&str],
+        known_store_id: &str,
+    ) -> (ClientWs, Welcome) {
+        let req = build_bearer_ws_request(&format!("ws://{}/sync", self.addr), token).expect("req");
+        let (mut ws, _) = tungstenite::connect(req).expect("connect");
+        if let MaybeTlsStream::Plain(s) = ws.get_ref() {
+            s.set_read_timeout(Some(Duration::from_millis(20)))
+                .expect("read timeout");
+        }
+        let all_caps: Vec<String> = ["line_log_v2"].iter().chain(capabilities).map(|&c| c.into()).collect();
+        let (first_caps, more_caps) = split_hello_capabilities(all_caps);
+        let hello = Hello {
+            protocol_version: PROTOCOL_VERSION,
+            device_id: dev.into(),
+            node_id: node.into(),
+            display_name: dev.into(),
+            role: role as i32,
+            capabilities: first_caps,
+            more_capabilities: more_caps,
+            known_store_id: known_store_id.into(),
+            ..Default::default()
+        };
+        send(&mut ws, EnvelopePayload::Hello(hello));
+        let welcome = recv(&mut ws, |p| match p {
+            EnvelopePayload::Welcome(w) => Some(w),
+            _ => None,
+        });
+        (ws, welcome)
+    }
+
     fn connect_with(
         &self,
         dev: &str,
@@ -51,28 +89,7 @@ impl Fixture {
                 .bearer_token
                 .to_string()
         });
-        let req = build_bearer_ws_request(&format!("ws://{}/sync", self.addr), &token).expect("req");
-        let (mut ws, _) = tungstenite::connect(req).expect("connect");
-        if let MaybeTlsStream::Plain(s) = ws.get_ref() {
-            s.set_read_timeout(Some(Duration::from_millis(20)))
-                .expect("read timeout");
-        }
-        let hello = Hello {
-            protocol_version: PROTOCOL_VERSION,
-            device_id: dev.into(),
-            node_id: node.into(),
-            display_name: dev.into(),
-            role: role as i32,
-            capabilities: ["line_log_v2"].iter().chain(capabilities).map(|&c| c.into()).collect(),
-            known_store_id: known_store_id.into(),
-            ..Default::default()
-        };
-        send(&mut ws, EnvelopePayload::Hello(hello));
-        let welcome = recv(&mut ws, |p| match p {
-            EnvelopePayload::Welcome(w) => Some(w),
-            _ => None,
-        });
-        (ws, welcome)
+        self.connect_token(&token, dev, node, role, capabilities, known_store_id)
     }
 
     fn join(&self, dev: &str, node: &str, role: DeviceRole, capability: &str) -> ClientWs {
@@ -88,6 +105,19 @@ impl Fixture {
     fn away(&self, dev: &str) -> ClientWs {
         let (ws, welcome) = self.connect_with(dev, "", DeviceRole::Full, &[CAPABILITY_STORIES_V1], "");
         assert!(welcome.capabilities.iter().any(|c| c == CAPABILITY_STORIES_V1));
+        ws
+    }
+
+    fn away_with_actions(&self, dev: &str) -> ClientWs {
+        let (ws, welcome) = self.connect_with(
+            dev,
+            "",
+            DeviceRole::Full,
+            &[CAPABILITY_STORIES_V1, CAPABILITY_STORY_ACTIONS_V1],
+            "",
+        );
+        assert!(welcome.capabilities.iter().any(|c| c == CAPABILITY_STORIES_V1));
+        assert!(welcome.capabilities.iter().any(|c| c == CAPABILITY_STORY_ACTIONS_V1));
         ws
     }
 }
@@ -475,4 +505,236 @@ fn sync_stories_hub_logs_no_folder_or_story_text() {
     assert!(!logs.contains("SecretTitleMarker99"));
     assert!(!logs.contains("PrivateWordsMarker99"));
     assert!(!logs.contains("SecretFolderMarker99"));
+}
+
+fn send_action(ws: &mut ClientWs, node_id: &str, request_id: u64, action_id: Vec<u8>, words: &str, runpod_usd: u32) {
+    send(
+        ws,
+        EnvelopePayload::StoryActionRequest(StoryActionRequest {
+            node_id: node_id.into(),
+            request_id,
+            action_id,
+            action: Some(StoryActionKind::Start(StoryActionStart {
+                words: words.into(),
+                workspace_id: String::new(),
+                cwd: "/example/board".into(),
+                settings: Some(StorySettings {
+                    agent: PanelKind::Claude as i32,
+                    runpod_usd,
+                    ..Default::default()
+                }),
+            })),
+        }),
+    );
+}
+
+fn recv_action_req(ws: &mut ClientWs) -> StoryActionRequest {
+    recv(ws, |payload| match payload {
+        EnvelopePayload::StoryActionRequest(req) => Some(req),
+        _ => None,
+    })
+}
+
+fn recv_action_reply(ws: &mut ClientWs) -> StoryActionReply {
+    recv(ws, |payload| match payload {
+        EnvelopePayload::StoryActionReply(reply) => Some(reply),
+        _ => None,
+    })
+}
+
+fn assert_invalid_and_denied_actions(home: &mut ClientWs, away: &mut ClientWs, viewer: &mut ClientWs, id_a: &[u8]) {
+    // INVALID requests are refused before the relay; home receives nothing.
+    send_action(away, NODE, 1, vec![0x11_u8; 8], "hello", 0);
+    let inv_len = recv_action_reply(away);
+    assert_eq!(inv_len.status, StoryActionStatus::Invalid as i32);
+    assert!(inv_len.action_id.is_empty());
+
+    send_action(away, NODE, 2, id_a.to_vec(), "", 0);
+    let inv_words = recv_action_reply(away);
+    assert_eq!(inv_words.status, StoryActionStatus::Invalid as i32);
+    assert_eq!(inv_words.action_id, id_a);
+
+    send_action(away, NODE, 3, id_a.to_vec(), "hello", 1_001);
+    let inv_usd = recv_action_reply(away);
+    assert_eq!(inv_usd.status, StoryActionStatus::Invalid as i32);
+    assert_no_request(home);
+
+    // View & approve gets ROLE_DENIED; home receives nothing.
+    send_action(viewer, NODE, 4, id_a.to_vec(), "hello", 0);
+    let denied = recv_action_reply(viewer);
+    assert_eq!(denied.status, StoryActionStatus::RoleDenied as i32);
+    assert_eq!(denied.action_id, id_a);
+    assert_no_request(home);
+}
+
+#[test]
+fn sync_stories_hub_relays_actions_checks_invalid_before_relay_and_never_resends() {
+    let fx = Fixture::start(|_| {});
+    let home_token = fx.hub.with_store(|s| {
+        s.issue_device("dev-node", "dev-node", DeviceRole::Full, NODE, unix_now_ms())
+            .expect("issue")
+            .bearer_token
+            .to_string()
+    });
+    let (mut home, home_welcome) = fx.connect_token(
+        &home_token,
+        "dev-node",
+        NODE,
+        DeviceRole::Full,
+        &[CAPABILITY_STORIES_V1, CAPABILITY_STORY_ACTIONS_V1],
+        "",
+    );
+    assert!(
+        home_welcome
+            .capabilities
+            .iter()
+            .any(|c| c == CAPABILITY_STORY_ACTIONS_V1)
+    );
+    let mut away_a = fx.away_with_actions("away-act-a");
+    let mut away_b = fx.away_with_actions("away-act-b");
+    let (mut viewer, _) = fx.connect_with(
+        "viewer-act",
+        "",
+        DeviceRole::ViewAndApprove,
+        &[CAPABILITY_STORIES_V1, CAPABILITY_STORY_ACTIONS_V1],
+        "",
+    );
+
+    let id_a = vec![0x11_u8; 16];
+    let id_b = vec![0x22_u8; 16];
+    assert_invalid_and_denied_actions(&mut home, &mut away_a, &mut viewer, &id_a);
+
+    // Two devices with the same request_id each get their own reply, and HubHandle exposes session lookup.
+    let store = rusqlite::Connection::open(fx.tmp.path().join("hub.sqlite")).expect("open sqlite");
+    let data_version = || -> i64 {
+        store
+            .query_row("PRAGMA data_version", [], |row| row.get(0))
+            .expect("data_version")
+    };
+    let before_writes = data_version();
+    send_action(&mut away_a, NODE, 7, id_a.clone(), "Task A", 10);
+    send_action(&mut away_b, NODE, 7, id_b.clone(), "Task B", 20);
+    let req_1 = recv_action_req(&mut home);
+    let req_2 = recv_action_req(&mut home);
+    assert_ne!(req_1.request_id, req_2.request_id);
+    let sess_1 = fx.hub.story_action_relay_session(req_1.request_id);
+    let sess_2 = fx.hub.story_action_relay_session(req_2.request_id);
+    assert!(sess_1.is_some() && sess_2.is_some());
+    assert_ne!(sess_1, sess_2);
+
+    for req in [req_1, req_2] {
+        let label = if req.action_id == id_a { "a" } else { "b" };
+        send(
+            &mut home,
+            EnvelopePayload::StoryActionReply(StoryActionReply {
+                node_id: NODE.into(),
+                request_id: req.request_id,
+                action_id: req.action_id,
+                status: StoryActionStatus::Ok as i32,
+                story_id: format!("story-{label}"),
+                panel_id: format!("panel-{label}"),
+            }),
+        );
+    }
+    let rep_a = recv_action_reply(&mut away_a);
+    let rep_b = recv_action_reply(&mut away_b);
+    assert_eq!(
+        (rep_a.request_id, rep_a.story_id.as_str(), rep_a.panel_id.as_str()),
+        (7, "story-a", "panel-a")
+    );
+    assert_eq!(
+        (rep_b.request_id, rep_b.story_id.as_str(), rep_b.panel_id.as_str()),
+        (7, "story-b", "panel-b")
+    );
+    assert_eq!(data_version(), before_writes, "actions stay in RAM only");
+
+    // If the home disconnects mid-action, the device receives UNAVAILABLE and a reconnected home never receives it again.
+    send_action(&mut away_a, NODE, 8, id_a.clone(), "Dropped action", 0);
+    let _in_flight = recv_action_req(&mut home);
+    let _ = home.close(None);
+    drop(home);
+    let dropped = recv_action_reply(&mut away_a);
+    assert_eq!(dropped.request_id, 8);
+    assert_eq!(dropped.status, StoryActionStatus::Unavailable as i32);
+    assert_eq!(dropped.action_id, id_a);
+
+    let (mut home_reconnected, _) = fx.connect_token(
+        &home_token,
+        "dev-node",
+        NODE,
+        DeviceRole::Full,
+        &[CAPABILITY_STORIES_V1, CAPABILITY_STORY_ACTIONS_V1],
+        "",
+    );
+    assert_no_request(&mut home_reconnected);
+}
+
+#[test]
+fn sync_stories_hub_gates_actions_on_story_actions_v1_capability() {
+    let fx = Fixture::start(|_| {});
+    // A home with only `stories-v1` (like an earlier home without actions) still answers story lists,
+    // while `StoryActionRequest` from an action-capable away device receives UNAVAILABLE.
+    let mut stories_only_home = fx.home();
+    let mut away_actions = fx.away_with_actions("away-act");
+    let id = vec![0x44_u8; 16];
+
+    send_action(&mut away_actions, NODE, 1, id.clone(), "Try action", 0);
+    let no_home_cap = recv_action_reply(&mut away_actions);
+    assert_eq!(no_home_cap.status, StoryActionStatus::Unavailable as i32);
+    assert_eq!(no_home_cap.action_id, id);
+    assert_no_request(&mut stories_only_home);
+
+    // An away device that names `story-actions-v1` WITHOUT `stories-v1` does not receive it in Welcome
+    // and gets UNAVAILABLE even when the home supports both.
+    let (mut actions_home, _) = fx.connect_with(
+        "dev-node-2",
+        "node-2",
+        DeviceRole::Full,
+        &[CAPABILITY_STORIES_V1, CAPABILITY_STORY_ACTIONS_V1],
+        "",
+    );
+    let (mut actions_only_away, ao_welcome) = fx.connect_with(
+        "away-actions-only",
+        "",
+        DeviceRole::Full,
+        &[CAPABILITY_STORY_ACTIONS_V1],
+        "",
+    );
+    assert!(!ao_welcome.capabilities.iter().any(|c| c == CAPABILITY_STORY_ACTIONS_V1));
+    send_action(&mut actions_only_away, "node-2", 2, id.clone(), "Missing stories-v1", 0);
+    let missing_stories = recv_action_reply(&mut actions_only_away);
+    assert_eq!(missing_stories.status, StoryActionStatus::Unavailable as i32);
+    assert_no_request(&mut actions_home);
+
+    // An away device with only `stories-v1` (no `story-actions-v1`) receives UNAVAILABLE.
+    let mut stories_only_away = fx.away("away-stories-only");
+    send_action(&mut stories_only_away, "node-2", 3, id, "Missing actions cap", 0);
+    let missing_actions = recv_action_reply(&mut stories_only_away);
+    assert_eq!(missing_actions.status, StoryActionStatus::Unavailable as i32);
+    assert_no_request(&mut actions_home);
+}
+
+#[test]
+fn sync_stories_hub_rejects_wrong_direction_actions() {
+    let fx = Fixture::start(|_| {});
+    let mut home = fx.home();
+    let mut away = fx.away("away-dir-act");
+
+    // Node sending StoryActionRequest -> policy_violation.
+    send_action(&mut home, NODE, 1, vec![0x33_u8; 16], "illegal", 0);
+    assert_policy_violation(&mut home);
+
+    // Away sending StoryActionReply -> policy_violation.
+    send(
+        &mut away,
+        EnvelopePayload::StoryActionReply(StoryActionReply {
+            node_id: NODE.into(),
+            request_id: 1,
+            action_id: vec![0x33_u8; 16],
+            status: StoryActionStatus::Ok as i32,
+            story_id: "s".into(),
+            panel_id: "p".into(),
+        }),
+    );
+    assert_policy_violation(&mut away);
 }

@@ -4678,8 +4678,8 @@ so optional capabilities had to give way for a peer with many capabilities.
   random base plus a monotonic counter for `revision`. See
   [the stories store ADR](stories.md) for feed and mapping details.
 
-**Limits.** Fields `127` to `130` stay free for direct desktop work, and fields
-`133` and `134` stay reserved for story actions. Horizon desktop has no view
+**Limits.** Fields `129` and `130` stay free for direct desktop work. Fields
+`133` to `136` carry story actions and story films. Horizon desktop has no view
 and no MCP tool for the story list yet.
 
 ### 57. Moving pictures of finished story pieces (`SYNC-233`, `SYNC-234`)
@@ -4781,6 +4781,87 @@ change of `PROTOCOL_VERSION`.
 **Limits.** Horizon has no video transcoder; a GIF above `10 MiB` returns
 `TOO_LARGE` and the device keeps the still picture. Two-face films and desktop
 UI playback are out of scope for this change.
+
+### 58. Story actions, initial note delivery and action result memory (`SYNC-229`..`SYNC-232`)
+
+Starting or handing over a story from an away device previously required many
+separate steps: picking a workspace and folder, opening a panel, switching the
+model and effort, and sending the initial words. That sequence must run as one
+atomic request with one reply, without passing user text on a command line or
+duplicating starts after a lost reply.
+
+**Decision.** Under capability `story-actions-v1`, protocol version 2 adds
+`StoryActionRequest` (field `133`), `StoryActionReply` (field `134`),
+`StoryActionStatus`, and `StoryAgentNote` (field `11` on `StoryAgent`), plus
+`Hello.more_capabilities` (field `13`) for capability names above the first 32.
+
+- **Protocol and hub (`SYNC-227`, `SYNC-229`).** `Hello.more_capabilities`
+  carries at most 32 additional capability names with the same identifier rules
+  and no duplicate across both lists; `split_hello_capabilities` and
+  `hello_capabilities` handle splitting and reading, and a home puts story
+  names last so an older hub that ignores field `13` still accepts the first 32
+  names. The hub advertises `story-actions-v1` in `Welcome` only when `Hello`
+  names both `stories-v1` and `story-actions-v1` within the 64-name limit.
+  `validate_story_action_request` checks an exact 16-byte `action_id`, 1 to
+  2,000 sanitized multi-line `words` characters, `runpod_usd` in `0..=1_000`,
+  and valid IDs, paths and model, effort and speed tokens. The hub rejects home
+  requests with `policy_violation`, refuses invalid requests with `INVALID`
+  before rate counting or relay, and routes all valid requests through the
+  shared `relay_request::<StoryAction>` path in RAM only (zero SQLite writes),
+  enforcing **Full access** (`ROLE_DENIED`) and `story-actions-v1` on both
+  peers (`UNAVAILABLE`), without resending an action when the home reconnects.
+- **Home validation and panel launch (`SYNC-230`).** `StoriesNodeService`
+  packages each request with active catalog folders, the text-matched raw
+  `folder-list-v1` grant for that active connection (`FolderGrantTracker` does
+  zero filesystem calls and drops grants when a connection ends), and the
+  current `AgentModelCache` snapshot, then forwards it non-blocking through
+  `StoryActionHandle` to `horizon-stories`. Pure rules in
+  `crates/horizon-core/src/stories/actions/` enforce preset presence
+  (`AGENT_MISSING`), catalog model and effort membership (`INVALID`), `NORMAL`
+  speed (`FAST` gives `INVALID` while `FAST_SPEED_KINDS` is empty), and
+  worker-thread canonical path equality for the single requested `cwd` against
+  its text-matched grant (`BAD_FOLDER` when no grant names the path or a
+  symlink escapes). `apply_agent_model_args` beside `agent_auto_mode.rs`
+  replaces preset model and effort flags as an argument list without altering
+  permission flags. The UI caller in
+  `crates/horizon-ui/src/app/stories/actions.rs` opens panels through the
+  shared `open_requested_panel_with_options` / `create_panel_with_options` path
+  of `CreatePanelAction`. `start` persists the story with `words` before
+  opening the panel and keeps it with `waits` on open failure; `hand_over`
+  stores its words in `newest_words` (with `newest_words_cut`) when accepted,
+  keeps earlier agents running and links the new panel through Rule 8;
+  `settings` updates stored preferences without messaging running agents;
+  `make_from_panel` creates a story from a loose panel's name and newest ask.
+  It answers `NOT_FOUND` for a panel that has a live session or a note in any
+  state, so one panel never belongs to two stories.
+- **Initial note delivery (`SYNC-231`).** `build_story_note` keeps all lines of
+  the sanitized user words (up to 2,000 characters, never cut by a line limit)
+  followed by at most 7 single-line metadata lines from stored story metadata
+  and a fixed switch table, within 4,000 characters total. `story_notes`
+  persists the note until `SENT`. `StoryNoteDeliverer` runs on
+  `horizon-sync-pub` (also during offline backoff) and delivers the note
+  strictly as PTY input using `SYNC-183` and `plan_composer_submit_rule`: it
+  waits until the agent is `WaitingForInput` with an empty drawn field and no
+  open trust-folder prompt, permission prompt, question or overlay, verifies
+  the live field proof after paste, commits `waiting -> sent` and clears
+  `note_text` in `stories.sqlite` before writing Enter, and marks `NOT_SENT`
+  with `waits = "Open the agent and send the note"` after 3 minutes
+  (`NOTE_TIMEOUT_MS`), panel exit or an unreadable agent. The same happens
+  when the commit fails or has no answer in 2 seconds, and when Enter does not
+  go out after the commit, for example because the person typed a key. The
+  store then takes `sent` back to `not_sent`. A full worker queue is not a
+  failure: the publisher asks again until the field limit.
+- **Idempotency and rate limits (`SYNC-232`).** `ActionResultMemory` and
+  `story_action_results` retain the last 256 `action_id` results for 1 day
+  across restarts; concurrent equal requests run once and share the reply.
+  `StartRateLimiter` limits each device to 6 starts per minute and 30 per hour
+  (`UNAVAILABLE` above).
+
+**Limits.** Only `NORMAL` speed is accepted now (`FAST_SPEED_KINDS` is empty).
+Permission switches (`may_merge`, `runpod_usd`, `may_install_phone`,
+`may_restart_home`) are advisory note text only: the home never changes the
+agent's permission mode and never merges, pays or installs by itself. Horizon
+desktop has no UI view or MCP tool for story actions yet.
 
 ## Consequences
 
@@ -5369,6 +5450,52 @@ follow [the story films sync procedure](../testing/procedures/sync-story-films.m
   `download_film_detects_mp4_bytes_under_gif_name_refuses_redirects_and_never_logs_address`
   prove every size, format, host, redirect, cache, `show:` file and log privacy
   boundary.
+
+### Story actions, initial note delivery and action result memory (`SYNC-229`..`SYNC-232`)
+
+Run `cargo nextest run --locked -p horizon-sync-protocol --test stories_v1`,
+`cargo nextest run --locked -p horizon-hub --test stories_relay`,
+`cargo nextest run --locked -p horizon-core -- stories`,
+`cargo nextest run --locked -p horizon-core -- agent_model_args`,
+`cargo nextest run --locked -p horizon-core -- story_note`,
+`cargo nextest run --locked -p horizon-core --test sync stories`, and
+`cargo nextest run --locked -p horizon-ui -- stories`, and follow
+[the stories sync procedure](../testing/procedures/sync-stories.md).
+
+- Normal cases: `sync_stories_v1_action_wire_bytes_and_round_trip`,
+  `sync_hello_more_capabilities_splits_round_trips_and_validates`,
+  `sync_hello_forty_capabilities_round_trip_through_real_handshake`,
+  `longest_home_hello_stays_under_max_hello_bytes`, and
+  `sync_stories_hub_relays_actions_checks_invalid_before_relay_and_never_resends`
+  prove action wire framing, `Hello.more_capabilities` splitting and handshake,
+  hub relay and no resend on home reconnect.
+  `builds_exact_model_and_effort_args_for_each_agent_kind`,
+  `replaces_existing_preset_model_and_effort_args_without_touching_permission_flags`,
+  `note_builder_table_enforces_lines_chars_switches_and_sanitization`,
+  `story_note_waits_for_trust_folder_prompt_commits_sent_before_enter_and_never_sends_twice`,
+  `story_note_resumes_after_home_restart_and_delivers_once`,
+  `sync_stories_actions_end_to_end_statuses_dedup_rate_and_restart`, and
+  `story_action_start_opens_panel_replaces_model_args_and_preserves_permission_flags`
+  prove argument construction, multi-line note delivery, `hand_over`
+  `newest_words` retention, restart recovery, deduplication, `settings` and
+  `make_from_panel`.
+- Failure and boundary cases:
+  `sync_stories_v1_action_validation_rejects_bad_bounds`,
+  `sync_stories_hub_gates_actions_on_story_actions_v1_capability`,
+  `sync_stories_hub_rejects_wrong_direction_actions`,
+  `settings_validation_checks_presets_catalog_effort_speed_and_replaces_preset_model`,
+  `folder_allowlist_checks_canonical_paths_and_rejects_outside_or_escaping_symlinks`,
+  `sync_stories_node_drops_folder_grants_when_connection_ends`,
+  `exited_panels_are_omitted_from_loose_agents_and_story_keeps_lane_state`,
+  `action_result_memory_dedups_repeats_concurrent_requests_and_enforces_rate_limits`,
+  `migration_from_real_schema_v3_to_v4_preserves_all_rows_and_rolls_back_on_error`,
+  `story_note_marks_not_sent_and_sets_waits_on_timeout_and_unreadable_agent`,
+  `make_from_panel_refuses_a_panel_that_a_story_action_opened_in_every_note_state`, and
+  `story_action_failed_open_keeps_story_waits_and_make_from_panel_uses_panel_name_and_newest_ask`
+  prove every refusal status, `story-actions-v1` capability gating, connection-scoped
+  folder grant expiry, symlink escape rejection, exited loose panel omission,
+  3-minute note timeout, unreadable agent handling, refusal of a panel that a
+  story already has, failed panel open retention and rate limits.
 
 ### Back pressure in a session of the hub (`SYNC-179`)
 

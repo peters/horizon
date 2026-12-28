@@ -8,7 +8,7 @@ use horizon_sync_protocol::{
     CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
     CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
     CAPABILITY_PANEL_RESTART_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1,
-    CAPABILITY_REPO_CLONE_V1, CAPABILITY_STORIES_V1, CAPABILITY_STORY_FILMS_V1,
+    CAPABILITY_REPO_CLONE_V1, CAPABILITY_STORIES_V1, CAPABILITY_STORY_ACTIONS_V1, CAPABILITY_STORY_FILMS_V1,
 };
 
 use super::device_video::VideoCapabilities;
@@ -55,6 +55,7 @@ pub(crate) fn node_hello_capabilities(video: VideoCapabilities, conversation_syn
     if stories {
         caps.push(CAPABILITY_STORIES_V1.into());
         caps.push(CAPABILITY_STORY_FILMS_V1.into());
+        caps.push(CAPABILITY_STORY_ACTIONS_V1.into());
     }
     caps
 }
@@ -141,6 +142,7 @@ mod tests {
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_BROWSER_VIDEO_V1));
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_STORIES_V1));
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_STORY_FILMS_V1));
+        assert!(!baseline.iter().any(|cap| cap == CAPABILITY_STORY_ACTIONS_V1));
 
         let all = node_hello_capabilities(
             VideoCapabilities {
@@ -150,7 +152,15 @@ mod tests {
             true,
             true,
         );
-        assert!(all.len() <= horizon_sync_protocol::MAX_CAPABILITIES);
+        // Story capabilities stay last so an older hub reading only the first 32 names loses only these.
+        assert_eq!(
+            &all[all.len() - 3..],
+            &[
+                CAPABILITY_STORIES_V1,
+                CAPABILITY_STORY_FILMS_V1,
+                CAPABILITY_STORY_ACTIONS_V1
+            ]
+        );
         for token in [
             CAPABILITY_CONVERSATION_V1,
             CAPABILITY_CONVERSATION_EPOCH_V1,
@@ -164,12 +174,61 @@ mod tests {
             CAPABILITY_PANEL_RESTART_V1,
             CAPABILITY_STORIES_V1,
             CAPABILITY_STORY_FILMS_V1,
+            CAPABILITY_STORY_ACTIONS_V1,
         ] {
             assert!(
                 all.iter().any(|cap| cap == token),
                 "missing optional node capability {token}"
             );
         }
+    }
+
+    #[test]
+    fn longest_home_hello_stays_under_max_hello_bytes() {
+        use horizon_sync_protocol::{
+            DeviceRole, EnvelopePayload, Hello, MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES, MAX_HELLO_BYTES,
+            MAX_ID_BYTES, MAX_LABEL_CHARS, PROTOCOL_VERSION, SyncEnvelope, decode_hello_frame, encode_envelope,
+            split_hello_capabilities,
+        };
+
+        let mut caps = node_hello_capabilities(
+            VideoCapabilities {
+                device_video: true,
+                browser_video: true,
+            },
+            true,
+            true,
+        );
+        // Also simulate additional future capabilities above 32.
+        for i in 0..8 {
+            caps.push(format!("story-future-cap-v{i}"));
+        }
+        let (first, more) = split_hello_capabilities(caps);
+        let hello = Hello {
+            protocol_version: PROTOCOL_VERSION,
+            device_id: "d".repeat(MAX_ID_BYTES),
+            node_id: "n".repeat(MAX_ID_BYTES),
+            display_name: "Home".repeat(MAX_LABEL_CHARS / 4),
+            color_idx: u32::MAX,
+            role: DeviceRole::Full as i32,
+            capabilities: first,
+            more_capabilities: more,
+            known_store_id: "s".repeat(MAX_ID_BYTES),
+            client_software: "a".repeat(MAX_CLIENT_SOFTWARE_BYTES),
+            client_version: "1".repeat(MAX_CLIENT_VERSION_BYTES),
+            client_instance: vec![0xaa; 16],
+            connect_number: u64::MAX,
+        };
+        let bytes = encode_envelope(&SyncEnvelope {
+            payload: Some(EnvelopePayload::Hello(hello)),
+        })
+        .expect("encode longest home hello");
+        assert!(
+            bytes.len() <= MAX_HELLO_BYTES,
+            "encoded Hello ({} bytes) exceeded MAX_HELLO_BYTES ({MAX_HELLO_BYTES})",
+            bytes.len()
+        );
+        assert!(decode_hello_frame(&bytes).is_ok());
     }
 
     #[test]

@@ -125,6 +125,7 @@ struct PublisherRuntime {
     pull_requests: PullRequestsNodeService,
     stories: StoriesNodeService,
     story_films: StoryFilmsNodeService,
+    story_notes: panel_input::story_note::StoryNoteDeliverer,
     health_sampler: Option<HomeHealthSampler>,
     hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
@@ -152,6 +153,7 @@ impl PublisherRuntime {
         self.encode_budget.reset();
         self.panel_files.on_welcome(&welcome.capabilities);
         self.folder_lists.clear();
+        self.stories.clear_folder_grants();
         if store_changed {
             (self.catalog_rev, self.hub_epochs, self.recent_inputs) = (None, HashMap::new(), VecDeque::new());
             self.in_flight_board_actions.clear();
@@ -320,11 +322,11 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
         rt.panel_files = PanelFileNodeService::new(policy.clone());
     }
     rt.conversation.set_upload_policy(rt.panel_files.policy().clone());
-    session::init_home_services(&mut rt, cfg);
     let sync_wake: SyncWakeFn = {
         let s = Arc::clone(slot);
         Arc::new(move || s.wake())
     };
+    session::init_home_services(&mut rt, cfg, &sync_wake);
     rt.device_exporter.set_sync_wake(Some(Arc::clone(&sync_wake)));
 
     while !slot.is_stopped() {
@@ -385,6 +387,7 @@ fn wait_offline_backoff(slot: &PublisherSlot, step: Duration, rt: &mut Publisher
         }
         // The hub sends an input without a result again after the reconnect, and the kept result answers it.
         rt.finish_due_enters(now, slot);
+        session::step_story_notes_offline(rt, slot, now);
         rt.held_inputs.settle_holds(&slot.home_input_holds, Instant::now());
         let cat = slot.catalog_lock().clone();
         rt.refresh_offline_grids(cat.as_ref());
@@ -626,6 +629,7 @@ impl SessionCtx<'_> {
             }
             Some(EnvelopePayload::StoryListRequest(req)) => session::handle_stories(self, req),
             Some(EnvelopePayload::StoryFilmRequest(req)) => session::handle_story_film(self, req),
+            Some(EnvelopePayload::StoryActionRequest(req)) => session::handle_story_action(self, req),
             Some(payload) => session::handle_pull_requests(self, payload),
             None => true,
         }
@@ -820,12 +824,14 @@ impl SessionCtx<'_> {
         if req.node_id != self.cfg.node_id {
             return true;
         }
+        session::note_folder_list_request(self, req.request_id);
         let recent_candidates = if req.path.is_empty() {
             self.collect_recent_folder_candidates()
         } else {
             Vec::new()
         };
         if let Some(immediate) = self.rt.folder_lists.submit(req, recent_candidates) {
+            session::note_folder_list_reply(self, &immediate);
             return send_payload(self.ws, EnvelopePayload::FolderListReply(immediate)).is_ok();
         }
         true
@@ -851,6 +857,7 @@ impl SessionCtx<'_> {
 
     fn flush_folder_list_replies(&mut self) -> bool {
         for reply in self.rt.folder_lists.take_ready(Instant::now()) {
+            session::note_folder_list_reply(self, &reply);
             if send_payload(self.ws, EnvelopePayload::FolderListReply(reply)).is_err() {
                 return false;
             }

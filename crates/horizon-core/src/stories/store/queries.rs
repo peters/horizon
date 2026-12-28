@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
 use crate::agent_work::TokenTotals;
 
+use super::super::actions::{StoredStorySettings, StoryNoteRecord, StoryNoteState};
 use super::super::model::{
     MediaPresence, Story, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession,
     StoryState, StoryStep, StoryStoreError, StoryTokens, parse_pull_request_source,
@@ -54,6 +55,14 @@ pub(super) fn decode_story_row(row: &Row<'_>) -> Result<Story, StoryStoreError> 
     let plan_raw: String = row.get(11)?;
     let plan: Vec<StoryStep> =
         serde_json::from_str(&plan_raw).map_err(|_| StoryStoreError::Damaged("invalid story plan json"))?;
+    let settings_raw: Option<String> = row.get(15)?;
+    let settings = match settings_raw {
+        Some(raw) => Some(
+            serde_json::from_str::<StoredStorySettings>(&raw)
+                .map_err(|_| StoryStoreError::Damaged("invalid story settings json"))?,
+        ),
+        None => None,
+    };
     Ok(Story {
         id: row.get(0)?,
         title: row.get(1)?,
@@ -74,6 +83,22 @@ pub(super) fn decode_story_row(row: &Row<'_>) -> Result<Story, StoryStoreError> 
         pull_requests: Vec::new(),
         pieces: Vec::new(),
         tokens: None,
+        settings,
+        notes: Vec::new(),
+    })
+}
+
+pub(super) fn decode_note_row(row: &Row<'_>) -> Result<StoryNoteRecord, StoryStoreError> {
+    let state_raw: String = row.get(3)?;
+    let state = StoryNoteState::parse(&state_raw).ok_or(StoryStoreError::Damaged("invalid story note state"))?;
+    Ok(StoryNoteRecord {
+        panel: row.get(0)?,
+        story_id: row.get(1)?,
+        agent: row.get(2)?,
+        state,
+        note_text: row.get(4)?,
+        queued_ms: row.get(5)?,
+        updated_ms: row.get(6)?,
     })
 }
 
@@ -163,7 +188,7 @@ pub(super) fn decode_session_token_state(row: &Row<'_>, offset: usize) -> rusqli
 }
 
 /// Loads up to `limit` newest stories with their sessions, pull requests,
-/// finished pieces, and computed tokens using a fixed set of 4 SQLite queries.
+/// finished pieces, notes, settings, and computed tokens using a fixed set of 5 SQLite queries.
 pub(super) fn load_recent_stories(
     conn: &Connection,
     limit: usize,
@@ -173,7 +198,7 @@ pub(super) fn load_recent_stories(
     let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut stmt = conn.prepare(
         "SELECT id, title, words, newest_words, words_cut, newest_words_cut,
-                slug, folder, state, next, waits, plan, created_ms, updated_ms, finished_ms
+                slug, folder, state, next, waits, plan, created_ms, updated_ms, finished_ms, settings
          FROM stories
          ORDER BY updated_ms DESC, created_ms DESC, id ASC
          LIMIT ?1",
@@ -195,6 +220,7 @@ pub(super) fn load_recent_stories(
     executed += attach_recent_sessions(conn, limit_i64, &index_by_id, &mut stories)?;
     executed += attach_recent_prs(conn, limit_i64, &index_by_id, &mut stories)?;
     executed += attach_recent_pieces(conn, limit_i64, &index_by_id, &mut stories)?;
+    executed += attach_recent_notes(conn, limit_i64, &index_by_id, &mut stories)?;
 
     if let Some(out) = query_count {
         *out = executed;
@@ -213,7 +239,7 @@ fn attach_recent_sessions(
         "SELECT story_id, agent, session_id, panel, first_ms, last_ms, ended_ms,
                 base_input, base_cache_write, base_cache_read, base_output,
                 newest_input, newest_cache_write, newest_cache_read, newest_output,
-                sum_input, sum_cache_write, sum_cache_read, sum_output, tokens_complete
+                sum_input, sum_cache_write, sum_cache_read, sum_output, tokens_complete, lane_slug
          FROM story_sessions
          WHERE story_id IN (
              SELECT id FROM stories
@@ -243,6 +269,7 @@ fn attach_recent_sessions(
             last_ms: row.get(5)?,
             ended_ms: row.get(6)?,
             tokens: row_tokens,
+            lane_slug: row.get(20)?,
         });
     }
     for (idx, token_rows) in session_tokens.iter().enumerate() {
@@ -306,15 +333,101 @@ fn attach_recent_pieces(
     Ok(1)
 }
 
-/// Loads stories associated with `panel` for [`crate::stories::decide_story`] in 2 queries.
+fn attach_recent_notes(
+    conn: &Connection,
+    limit_i64: i64,
+    index_by_id: &HashMap<String, usize>,
+    stories: &mut [Story],
+) -> Result<usize, StoryStoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT panel, story_id, agent, state, note_text, queued_ms, updated_ms
+         FROM story_notes
+         WHERE story_id IN (
+             SELECT id FROM stories
+             ORDER BY updated_ms DESC, created_ms DESC, id ASC
+             LIMIT ?1
+         )
+         ORDER BY queued_ms ASC, panel ASC",
+    )?;
+    let mut rows = stmt.query(params![limit_i64])?;
+    while let Some(row) = rows.next()? {
+        let note = decode_note_row(row)?;
+        if let Some(&idx) = index_by_id.get(&note.story_id) {
+            stories[idx].notes.push(note);
+        }
+    }
+    Ok(1)
+}
+
+pub(super) fn attach_notes_for_story(
+    conn: &Connection,
+    story_id: &str,
+) -> Result<Vec<StoryNoteRecord>, StoryStoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT panel, story_id, agent, state, note_text, queued_ms, updated_ms
+         FROM story_notes
+         WHERE story_id = ?1
+         ORDER BY queued_ms ASC, panel ASC",
+    )?;
+    let mut rows = stmt.query(params![story_id])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(decode_note_row(row)?);
+    }
+    Ok(out)
+}
+
+pub(super) fn load_story_sessions(
+    conn: &Connection,
+    story_id: &str,
+) -> Result<(Vec<StorySession>, Option<StoryTokens>), StoryStoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT story_id, agent, session_id, panel, first_ms, last_ms, ended_ms,
+                base_input, base_cache_write, base_cache_read, base_output,
+                newest_input, newest_cache_write, newest_cache_read, newest_output,
+                sum_input, sum_cache_write, sum_cache_read, sum_output, tokens_complete, lane_slug
+         FROM story_sessions
+         WHERE story_id = ?1
+         ORDER BY first_ms ASC, last_ms ASC, session_id ASC",
+    )?;
+    let mut rows = stmt.query(params![story_id])?;
+    let mut sessions = Vec::new();
+    let mut token_states = Vec::new();
+    while let Some(row) = rows.next()? {
+        let tokens = decode_session_token_state(row, 7)?;
+        let row_tokens = session_row_tokens(&tokens).map(|totals| StoryTokens {
+            totals,
+            complete: tokens.complete,
+        });
+        token_states.push(tokens);
+        sessions.push(StorySession {
+            story_id: row.get(0)?,
+            agent: row.get(1)?,
+            session_id: row.get(2)?,
+            panel: row.get(3)?,
+            first_ms: row.get(4)?,
+            last_ms: row.get(5)?,
+            ended_ms: row.get(6)?,
+            tokens: row_tokens,
+            lane_slug: row.get(20)?,
+        });
+    }
+    Ok((sessions, story_tokens_from_sessions(&token_states)))
+}
+
+/// Loads stories associated with `panel` (through `story_sessions` or `story_notes`)
+/// for [`crate::stories::decide_story`].
 pub(super) fn load_panel_stories(conn: &Connection, panel: &str) -> Result<Vec<Story>, StoryStoreError> {
     let mut stmt = conn.prepare(
         "SELECT DISTINCT st.id, st.title, st.words, st.newest_words, st.words_cut, st.newest_words_cut,
                 st.slug, st.folder, st.state, st.next, st.waits, st.plan,
-                st.created_ms, st.updated_ms, st.finished_ms
+                st.created_ms, st.updated_ms, st.finished_ms, st.settings
          FROM stories st
-         JOIN story_sessions ss ON ss.story_id = st.id
-         WHERE ss.panel = ?1
+         WHERE st.id IN (
+             SELECT story_id FROM story_sessions WHERE panel = ?1
+             UNION
+             SELECT story_id FROM story_notes WHERE panel = ?1
+         )
          ORDER BY st.updated_ms DESC, st.created_ms DESC, st.id ASC",
     )?;
     let mut rows = stmt.query(params![panel])?;
@@ -328,9 +441,13 @@ pub(super) fn load_panel_stories(conn: &Connection, panel: &str) -> Result<Vec<S
 
     let index_by_id: HashMap<String, usize> = stories.iter().enumerate().map(|(idx, s)| (s.id.clone(), idx)).collect();
     let mut sess_stmt = conn.prepare(
-        "SELECT story_id, agent, session_id, panel, first_ms, last_ms, ended_ms
+        "SELECT story_id, agent, session_id, panel, first_ms, last_ms, ended_ms, lane_slug
          FROM story_sessions
-         WHERE story_id IN (SELECT DISTINCT story_id FROM story_sessions WHERE panel = ?1)
+         WHERE story_id IN (
+             SELECT story_id FROM story_sessions WHERE panel = ?1
+             UNION
+             SELECT story_id FROM story_notes WHERE panel = ?1
+         )
          ORDER BY first_ms ASC, last_ms ASC, session_id ASC",
     )?;
     let mut sess_rows = sess_stmt.query(params![panel])?;
@@ -346,7 +463,25 @@ pub(super) fn load_panel_stories(conn: &Connection, panel: &str) -> Result<Vec<S
                 last_ms: row.get(5)?,
                 ended_ms: row.get(6)?,
                 tokens: None,
+                lane_slug: row.get(7)?,
             });
+        }
+    }
+    let mut note_stmt = conn.prepare(
+        "SELECT panel, story_id, agent, state, note_text, queued_ms, updated_ms
+         FROM story_notes
+         WHERE story_id IN (
+             SELECT story_id FROM story_sessions WHERE panel = ?1
+             UNION
+             SELECT story_id FROM story_notes WHERE panel = ?1
+         )
+         ORDER BY queued_ms ASC, panel ASC",
+    )?;
+    let mut note_rows = note_stmt.query(params![panel])?;
+    while let Some(row) = note_rows.next()? {
+        let note = decode_note_row(row)?;
+        if let Some(&idx) = index_by_id.get(&note.story_id) {
+            stories[idx].notes.push(note);
         }
     }
     Ok(stories)

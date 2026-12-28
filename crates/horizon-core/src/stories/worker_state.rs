@@ -4,20 +4,20 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-#[cfg(test)]
-use std::sync::mpsc::SyncSender;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::Instant;
 
 use horizon_sync_protocol::MAX_STORY_ROWS;
 
 use crate::{BackgroundWork, PeriodicGate, WorkTicket, current_unix_millis};
 
+use super::action_bridge::StoryActionHandle;
 use super::feed::{FilmKeyMap, RevisionCounter, STORY_SNAPSHOT_INTERVAL, StoryFeedWriter, StorySnapshot};
 use super::model::{LivePanelFacts, StoryEvent, StoryStoreError};
 use super::snapshot::build_story_snapshot_with_keys;
 use super::store::StoryStore;
 use super::work::{KnownPullRequest, MAX_CACHED_WORK_PANELS, PullRequestListSlot, SessionWorkFacts};
+use super::worker_actions::{WorkerActionState, commit_note_sent_in_store, process_pending_actions};
 
 pub(super) enum WorkerMsg {
     Event {
@@ -25,6 +25,12 @@ pub(super) enum WorkerMsg {
         ticket: WorkTicket,
     },
     RefreshSnapshot,
+    ProcessActions,
+    CommitNoteSent {
+        panel: String,
+        now_ms: i64,
+        reply_tx: SyncSender<bool>,
+    },
     #[cfg(test)]
     Hold {
         held: SyncSender<()>,
@@ -49,11 +55,12 @@ pub(super) struct WorkerState {
     work_seq: u64,
     known_prs: Arc<Vec<KnownPullRequest>>,
     live_panels: Vec<LivePanelFacts>,
-    snapshot_dirty: bool,
+    pub(super) snapshot_dirty: bool,
     snapshot_gate: PeriodicGate,
     revisions: RevisionCounter,
     film_keys: FilmKeyMap,
     last_snapshot: Option<Arc<StorySnapshot>>,
+    pub(super) actions: WorkerActionState,
 }
 
 impl Default for WorkerState {
@@ -76,6 +83,7 @@ impl WorkerState {
             revisions,
             film_keys: FilmKeyMap::new(),
             last_snapshot: None,
+            actions: WorkerActionState::default(),
         }
     }
 
@@ -117,7 +125,13 @@ impl WorkerState {
         changed
     }
 
-    fn ensure_open(&mut self, path: &Path, max_stories: usize, feed_writer: Option<&StoryFeedWriter>) -> bool {
+    pub(super) fn ensure_open(
+        &mut self,
+        path: &Path,
+        max_stories: usize,
+        feed_writer: Option<&StoryFeedWriter>,
+        actions: Option<&StoryActionHandle>,
+    ) -> bool {
         if matches!(self.store, WorkerStore::Disabled) {
             if let Some(writer) = feed_writer {
                 writer.publish_off();
@@ -149,6 +163,9 @@ impl WorkerState {
                 }
             }
         }
+        if let (WorkerStore::Open(opened), Some(bridge)) = (&self.store, actions) {
+            self.actions.seed_from_store(opened, bridge, current_unix_millis());
+        }
         matches!(self.store, WorkerStore::Open(_))
     }
 
@@ -175,6 +192,7 @@ pub(super) struct WorkerContext<'a> {
     pub(super) max_stories: usize,
     pub(super) pr_slot: &'a PullRequestListSlot,
     pub(super) feed_writer: &'a StoryFeedWriter,
+    pub(super) actions: &'a StoryActionHandle,
     pub(super) background: &'a BackgroundWork,
 }
 
@@ -210,11 +228,29 @@ pub(super) fn run_worker(ctx: &WorkerContext<'_>, revisions: RevisionCounter, rx
             WorkerMsg::RefreshSnapshot => {
                 publish_snapshot_if_due(ctx, &mut state, Instant::now());
             }
+            WorkerMsg::ProcessActions => {
+                process_pending_actions(ctx, &mut state);
+                publish_snapshot_if_due(ctx, &mut state, Instant::now());
+            }
+            WorkerMsg::CommitNoteSent {
+                panel,
+                now_ms,
+                reply_tx,
+            } => {
+                let committed = commit_note_sent_in_store(ctx, &mut state, &panel, now_ms);
+                let _ = reply_tx.send(committed);
+                publish_snapshot_if_due(ctx, &mut state, Instant::now());
+            }
             #[cfg(test)]
             WorkerMsg::Hold { held, release } => {
                 let _ = held.send(());
                 let _ = release.recv();
             }
+        }
+
+        // A full queue can lose the wake of an action, but not the action.
+        if ctx.actions.has_worker_items() {
+            process_pending_actions(ctx, &mut state);
         }
     }
 }
@@ -266,7 +302,7 @@ fn apply_worker_event(
         return false;
     }
 
-    if !state.ensure_open(path, max_stories, feed_writer) {
+    if !state.ensure_open(path, max_stories, feed_writer, None) {
         return false;
     }
 
@@ -368,7 +404,7 @@ pub(super) fn publish_snapshot_if_due(ctx: &WorkerContext<'_>, state: &mut Worke
         return;
     }
 
-    if !state.ensure_open(ctx.path, ctx.max_stories, Some(ctx.feed_writer)) {
+    if !state.ensure_open(ctx.path, ctx.max_stories, Some(ctx.feed_writer), Some(ctx.actions)) {
         state.snapshot_dirty = false;
         return;
     }

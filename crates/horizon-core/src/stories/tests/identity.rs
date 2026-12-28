@@ -1,6 +1,9 @@
 use crate::agent_work::sync_why::{AgentLaneMark, AgentLaneState};
 
-use super::super::{StoryDecision, StoryState, StoryStep, StoryStepMark, decide_story};
+use super::super::{
+    PanelStoryFacts, Story, StoryDecision, StoryNoteRecord, StoryNoteState, StoryState, StoryStep, StoryStepMark,
+    decide_story,
+};
 use super::{make_facts, make_lane, make_step, make_why, sample_story};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -679,4 +682,77 @@ fn rule_5_takes_the_early_story_of_the_new_session_and_no_other() {
         assert_eq!(update.absorb_stories, vec!["s-early".to_owned()]);
         assert!(update.end_other_stories.is_empty());
     }
+}
+
+/// A panel that a story action opened: its first session named its work with another slug.
+fn story_with_action_panel() -> Story {
+    let mut story = sample_story(
+        "s-alpha",
+        Some("alpha"),
+        "panel-1",
+        "claude",
+        "sess-1",
+        StoryState::Working,
+        "First ask",
+    );
+    story.sessions[0].lane_slug = Some("alpha-part-two".to_owned());
+    story.notes.push(StoryNoteRecord {
+        panel: "panel-1".to_owned(),
+        story_id: "s-alpha".to_owned(),
+        agent: "claude".to_owned(),
+        state: StoryNoteState::Sent,
+        note_text: String::new(),
+        queued_ms: 1_000,
+        updated_ms: 1_000,
+    });
+    story
+}
+
+fn second_session(ask: &str, slug: Option<&str>) -> PanelStoryFacts {
+    let lane = slug.map(|slug| make_lane(slug, AgentLaneState::Working, "New work"));
+    make_facts(
+        "panel-1",
+        "claude",
+        "sess-2",
+        "/example/board",
+        Some(make_why(ask, ask, lane)),
+        9_000,
+    )
+}
+
+#[test]
+fn rule_8_takes_only_the_first_work_of_the_panel() {
+    let known = [story_with_action_panel()];
+    for slug in [Some("beta"), None] {
+        let StoryDecision::Create(created) = decide_story(&known, &second_session("Other work", slug)) else {
+            panic!("new work after a clear must give its own story, slug {slug:?}");
+        };
+        assert_eq!(created.words, "Other work");
+        assert_eq!(created.slug.as_deref(), slug);
+    }
+
+    // Before a session of the panel names its work, the next session still joins.
+    let mut open = story_with_action_panel();
+    open.sessions[0].lane_slug = None;
+    let StoryDecision::Update(update) = decide_story(&[open], &second_session("Other work", Some("beta"))) else {
+        panic!("the first named work must join the story of the action");
+    };
+    assert_eq!(update.story_id, "s-alpha");
+    assert_eq!(update.slug.as_deref(), Some("alpha"));
+    assert_eq!(update.lane_slug.as_deref(), Some("beta"));
+}
+
+#[test]
+fn rule_5_joins_the_recorded_slug_of_an_earlier_session_and_keeps_the_slug_of_the_story() {
+    let facts = second_session("Go on", Some("alpha-part-two"));
+    let StoryDecision::Update(update) = decide_story(&[story_with_action_panel()], &facts) else {
+        panic!("the same work after a restart must stay in its story");
+    };
+    assert_eq!(update.story_id, "s-alpha");
+    assert_eq!(update.slug.as_deref(), Some("alpha"));
+    assert_eq!(update.lane_slug.as_deref(), Some("alpha-part-two"));
+    assert_eq!(
+        update.end_earlier_sessions,
+        vec![("claude".to_owned(), "sess-1".to_owned())]
+    );
 }

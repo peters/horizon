@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use crate::{BackgroundWork, WorkSource};
 
+use super::action_bridge::{NoteCommit, StoryActionHandle};
 use super::feed::{RevisionCounter, StoryFeed, StoryFeedWriter};
 use super::model::{LivePanelFacts, MAX_STORIES, PanelStoryFacts, StoryEvent};
 use super::work::{PullRequestListSlot, SessionWorkFacts, StoryPullRequestSink};
@@ -29,6 +30,9 @@ pub const STORY_CHANNEL_CAPACITY: usize = 256;
 
 /// Maximum time a normal exit waits for the worker to drain queued story writes.
 pub const STORY_EXIT_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Longest time that the publisher waits for the store before Enter of a first note.
+const NOTE_COMMIT_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct PendingPanelEvents {
@@ -51,6 +55,7 @@ struct WorkerLauncher {
     max_stories: usize,
     pr_slot: PullRequestListSlot,
     feed_writer: StoryFeedWriter,
+    actions: StoryActionHandle,
     revisions: RevisionCounter,
     tx: Option<SyncSender<WorkerMsg>>,
     done_rx: Option<Receiver<()>>,
@@ -72,6 +77,7 @@ impl WorkerLauncher {
         let max_stories = self.max_stories;
         let pr_slot = self.pr_slot.clone();
         let feed_writer = self.feed_writer.clone();
+        let actions = self.actions.clone();
         let background = self.background.clone();
         let revisions = self.revisions;
         let spawn_result = self
@@ -82,6 +88,7 @@ impl WorkerLauncher {
                     max_stories,
                     pr_slot: &pr_slot,
                     feed_writer: &feed_writer,
+                    actions: &actions,
                     background: &background,
                 };
                 run_worker(&ctx, revisions, &rx);
@@ -119,6 +126,7 @@ pub struct StoryRecorder {
     background: BackgroundWork,
     pr_slot: PullRequestListSlot,
     feed: StoryFeed,
+    actions: StoryActionHandle,
     launcher: Arc<Mutex<WorkerLauncher>>,
     pending: HashMap<String, PendingPanelEvents>,
     pending_live_panels: Option<Vec<LivePanelFacts>>,
@@ -165,6 +173,41 @@ impl StoryRecorder {
             }
         });
         let (feed, feed_writer) = StoryFeed::channel(wake);
+        let action_wake_ref = Arc::clone(&wake_slot);
+        let action_wake = Arc::new(move || {
+            let Some(launcher) = action_wake_ref.get().and_then(Weak::upgrade) else {
+                return;
+            };
+            let sender = launcher.lock().unwrap_or_else(PoisonError::into_inner).ensure_started();
+            if let Some(tx) = sender {
+                let _ = tx.try_send(WorkerMsg::ProcessActions);
+            }
+        });
+        let commit_ref = Arc::clone(&wake_slot);
+        let commit_note = Arc::new(move |panel: String, now_ms: i64| {
+            let Some(launcher) = commit_ref.get().and_then(Weak::upgrade) else {
+                return NoteCommit::Failed;
+            };
+            let sender = launcher.lock().unwrap_or_else(PoisonError::into_inner).ensure_started();
+            let Some(tx) = sender else {
+                return NoteCommit::Failed;
+            };
+            let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+            match tx.try_send(WorkerMsg::CommitNoteSent {
+                panel,
+                now_ms,
+                reply_tx,
+            }) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => return NoteCommit::Busy,
+                Err(TrySendError::Disconnected(_)) => return NoteCommit::Failed,
+            }
+            match reply_rx.recv_timeout(NOTE_COMMIT_TIMEOUT) {
+                Ok(true) => NoteCommit::Committed,
+                Ok(false) | Err(_) => NoteCommit::Failed,
+            }
+        });
+        let actions = StoryActionHandle::new(action_wake, commit_note);
         let launcher = Arc::new(Mutex::new(WorkerLauncher {
             path,
             background: background.clone(),
@@ -172,6 +215,7 @@ impl StoryRecorder {
             max_stories,
             pr_slot: pr_slot.clone(),
             feed_writer,
+            actions: actions.clone(),
             revisions,
             tx: None,
             done_rx: None,
@@ -183,6 +227,7 @@ impl StoryRecorder {
             background,
             pr_slot,
             feed,
+            actions,
             launcher,
             pending: HashMap::new(),
             pending_live_panels: None,
@@ -219,6 +264,13 @@ impl StoryRecorder {
     #[must_use]
     pub fn feed(&self) -> StoryFeed {
         self.feed.clone()
+    }
+
+    /// Returns a cheaply cloneable [`StoryActionHandle`] for `stories-v1`
+    /// actions and initial note delivery.
+    #[must_use]
+    pub fn action_handle(&self) -> StoryActionHandle {
+        self.actions.clone()
     }
 
     /// Whether the worker thread has been started.
