@@ -6,15 +6,18 @@ struct Geometry {
     let width: Int
     let height: Int
 
-    init?(bounds: CGRect, scale: CGFloat) {
+    init?(bounds: CGRect, scale: CGFloat, video: Bool = false) {
         let w = bounds.width * scale
         let h = bounds.height * scale
         guard bounds.width >= 1, bounds.height >= 1, w.isFinite, h.isFinite,
               w >= 1, h >= 1 else { return nil }
-        let ratio = min(1, 3840 / w, 2160 / h)
+        let maxWidth = video ? 1920 : 3840
+        let maxHeight = video ? 1080 : 2160
+        let ratio = min(1, CGFloat(maxWidth) / w, CGFloat(maxHeight) / h)
+        let step = video ? 2 : 1
         self.bounds = bounds
-        self.width = max(1, min(3840, Int((w * ratio).rounded(.down))))
-        self.height = max(1, min(2160, Int((h * ratio).rounded(.down))))
+        self.width = max(1, min(maxWidth, Int(w * ratio)) / step * step)
+        self.height = max(1, min(maxHeight, Int(h * ratio)) / step * step)
     }
 
     func point(_ x: UInt16, _ y: UInt16) -> CGPoint? {

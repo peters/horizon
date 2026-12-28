@@ -18,7 +18,7 @@ if __name__ == "__main__" and "--gi-only" in sys.argv:
         sys.modules["gi.overrides." + name] = None
 
 host = types.ModuleType("host")
-for filename in ("remember.py", "managed.py", "host.py"):
+for filename in ("remember.py", "managed.py", "video.py", "host.py"):
     source = Path(__file__).with_name(filename)
     exec(compile(source.read_bytes(), str(source), "exec"), host.__dict__)
 host.Gst.init(None)
@@ -568,7 +568,7 @@ class CaptureTest(unittest.TestCase):
         for w, h, expected in ((641, 361, (641, 361)), (4320, 540, (3840, 480)),
                                (540, 2430, (480, 2160))):
             pipeline = host.Gst.parse_launch(
-                f"videotestsrc num-buffers=1 pattern=black ! video/x-raw,width={w},height={h} ! " + host.SINK)
+                f"videotestsrc num-buffers=1 pattern=black ! video/x-raw,width={w},height={h} ! " + host.frame_sink(False))
             try:
                 pipeline.set_state(host.Gst.State.PLAYING)
                 sample = pipeline.get_by_name("frames").try_pull_sample(host.Gst.SECOND)
@@ -578,6 +578,104 @@ class CaptureTest(unittest.TestCase):
             finally:
                 pipeline.set_state(host.Gst.State.NULL)
 
+    def test_first_picture_needs_parameter_sets_and_idr(self):
+        headers = b"\x00\x00\x01\x67a\x00\x00\x01\x68b"
+        idr, delta = b"\x00\x00\x00\x01\x65c", b"\x00\x00\x01\x41d"
+        self.assertTrue(host.complete_picture(headers + idr, True))
+        self.assertTrue(host.complete_picture(delta, False))
+        for bad in (b"", headers, delta, headers + delta, idr, idr + headers):
+            self.assertFalse(host.complete_picture(bad, True))
+
+    def test_video_fallback_keeps_the_same_display_geometry(self):
+        with patch.object(host, "VIDEO_ENCODERS", ()):
+            self.video_session(b"FRAME")
+
+    def test_optional_openh264_first_delta_and_resume(self):
+        if not all(host.Gst.ElementFactory.find(f) for f in ("openh264enc", "h264parse")):
+            self.skipTest("requires the optional OpenH264 and H.264 parser plugins")
+        choices = tuple(item for item in host.VIDEO_ENCODERS if item[0] == "openh264enc")
+        with patch.object(host, "VIDEO_ENCODERS", choices):
+            self.video_session(b"H264")
+
+    def test_optional_rate_change_restarts_with_matching_caps_and_keyframe(self):
+        if not all(host.Gst.ElementFactory.find(f) for f in ("openh264enc", "h264parse")):
+            self.skipTest("requires the optional OpenH264 and H.264 parser plugins")
+        choices = tuple(item for item in host.VIDEO_ENCODERS if item[0] == "openh264enc")
+        with patch.object(host, "VIDEO_ENCODERS", choices):
+            encoder = host.VideoEncoder()
+            try:
+                for index, rate in enumerate((1, 60, 5)):
+                    buffer = host.Gst.Buffer.new_allocate(None, 320 * 180 * 4, None)
+                    buffer.memset(0, 100 + index * 10, buffer.get_size())
+                    buffer.pts = index * host.Gst.SECOND
+                    buffer.duration = host.Gst.SECOND // rate
+                    picture = encoder.encode(buffer, (320, 180), rate, lambda: True)
+                    self.assertIsNotNone(picture)
+                    self.assertTrue(host.complete_picture(picture, first=True))
+                    self.assertTrue(0 < len(picture) <= host.MAX_ACCESS_UNIT)
+                    caps = encoder.source.get_property("caps").get_structure(0)
+                    ok, numerator, denominator = caps.get_fraction("framerate")
+                    self.assertTrue(ok)
+                    self.assertEqual((numerator, denominator), (rate, 1))
+            finally:
+                encoder.close()
+
+    def video_session(self, codec):
+        def fixture():
+            return host.Gst.parse_launch(
+                "videotestsrc is-live=true pattern=ball ! video/x-raw,width=2048,height=512,framerate=30/1 ! "
+                + host.frame_sink(True)), None
+
+        def read(n):
+            data = bytearray()
+            while len(data) < n:
+                self.assertTrue(select.select([reader], [], [], max(0, deadline - time.monotonic()))[0])
+                block = os.read(reader, n - len(data))
+                self.assertTrue(block)
+                data.extend(block)
+            return bytes(data)
+
+        def record(first=False):
+            header = bytearray()
+            while not header.endswith(b"\n"):
+                self.assertLess(len(header), 64)
+                header.extend(read(1))
+            if header == b"PAUSED\n":
+                return False
+            fields = bytes(header).split()
+            self.assertEqual(fields[:3], [codec, b"1920", b"480"])
+            if codec == b"H264":
+                size = int(fields[3])
+                self.assertTrue(0 < size <= 524288)
+                self.assertTrue(host.complete_picture(read(size), first))
+            else:
+                read(1920*480*4)
+            return True
+
+        reader, writer = os.pipe()
+        os.set_blocking(writer, False)
+        capture = host.Capture(writer, fixture, self.fail, video=True)
+        worker = threading.Thread(target=capture.run, args=(False,), daemon=True)
+        worker.start()
+        deadline = time.monotonic() + 5
+        try:
+            self.assertEqual(read(11), b"READY view\n")
+            capture.set_rate(30)
+            self.assertTrue(record(first=True))
+            capture.set_rate(60)
+            self.assertTrue(record())
+            capture.set_rate(0)
+            while record():
+                pass
+            capture.set_rate(30)
+            self.assertTrue(record(first=True))
+        finally:
+            capture.stop()
+            worker.join(1)
+            os.close(reader)
+            os.close(writer)
+        self.assertFalse(worker.is_alive())
+
     def test_private_generator_and_backpressure(self):
         opened = []
 
@@ -585,7 +683,7 @@ class CaptureTest(unittest.TestCase):
             opened.append(True)
             return host.Gst.parse_launch(
                 "videotestsrc is-live=true pattern=red ! video/x-raw,format=RGBA,width=160,height=120 ! "
-                + host.SINK), None
+                + host.frame_sink(False)), None
 
         def read(size):
             limit = time.monotonic() + 3

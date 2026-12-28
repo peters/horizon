@@ -124,6 +124,33 @@ A screen lock, a stopped adapter, a closed pipe or the one-hour limit
 ends sharing. Unlock the desktop locally before a new request.
 A restart cannot open a panel or resume a session.
 
+### Encode a picture at the source
+
+The private display adapters can encode H.264 before a picture leaves
+the computer. A separate JPEG encoder and a second video encoder take
+time and send more data for each change. Only a worker that can read
+both picture formats can select the private adapter option, `--video`.
+The standard I/O worker keeps its current JPEG format.
+
+In this mode, fit one display in 1920 × 1080 pixels. Keep the aspect
+ratio and use even dimensions. Map input from the transmitted image
+to the original display. Prefer a low latency hardware encoder.
+On Linux, try the installed GStreamer H.264 encoders. On macOS, use
+VideoToolbox. Request 4 Mbit/s and no reordered frames. This value
+does not limit the rate of the connection.
+
+On Linux, set the frame rate in the encoder input caps. Start a new
+sequence on a rate change. The encoder uses the rate to set the bit
+budget of each picture. Limit the group to one second or 30 pictures,
+whichever is shorter. After each start or resume, require parameter sets
+and an IDR picture.
+Send one Annex B access unit per record. Limit it to 512 KiB.
+Discard obsolete raw samples before compression. Never discard a
+reference picture and continue the same compressed sequence.
+On failure, start a new sequence or send the raw frame for JPEG at
+the same size. Keep the same permission, display and pause rules.
+The option has no effect on access, storage or the network route.
+
 ### Remember control on GNOME Wayland
 
 A person who often shares the same monitor can let the GNOME portal
@@ -270,6 +297,11 @@ Close the managed desktop with its conversation, even if a panel
 has moved. Never store the route or restore a managed session.
 
 ## Verification
+
+Run [HOST-05](../testing/procedures/attended-desktop.md#65-host-05--check-encoding-on-the-source).
+A fresh decoder must get a complete first picture after resume.
+With no encoder, the same sample must produce a raw frame at the same
+size. A malformed length must fail before the viewer gets a picture.
 
 Run the [managed panel procedure](../testing/procedures/managed-desktop-panel.md).
 A paired viewer must see the alias and the live screen. A request

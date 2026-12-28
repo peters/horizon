@@ -251,6 +251,34 @@ Keep one viewer with **Full access** and one read-only viewer.
 
 19. Cancel the request.
 
+### 6.5 HOST-05 — Check encoding on the source
+
+Use the synthetic tests. They do not need a display grant.
+
+1. On Linux, run both commands in
+   [Synthetic test](../../../crates/horizon-desktop-host/platform/linux/VERIFY.md#synthetic-test).
+   Use the parser and the software encoder in
+   [Direct video](../../../crates/horizon-desktop-host/platform/linux/VERIFY.md#direct-video).
+
+   The first picture and the first picture after a pause contain
+   SPS, PPS and IDR. Check that the encoder test ran without a skip.
+   A missing encoder gives a raw image at the same size.
+   Check the test that changes the rate from 1 to 60 to 5 frames per second.
+   Each rate must match the encoder input caps. Each new sequence must
+   start with a key frame of at most 524288 bytes.
+
+2. On macOS, run the build and test commands in the
+   [adapter procedure](../../../crates/horizon-desktop-host/platform/macos/VERIFY.md).
+   Check the [video results](../../../crates/horizon-desktop-host/platform/macos/VERIFY.md#check-direct-video).
+
+   Each start gives a complete first picture. A bad NAL length fails.
+   The center of a scaled image maps to the center of the test display.
+
+3. Run `cargo test --locked -p horizon-desktop-host` again.
+
+   The standard I/O worker still sends JPEG. View access refuses input.
+   The tests do not save a new permission or open a network listener.
+
 ## 7. Pass criteria
 
 All applicable tasks give the specified results. No separate Home or code appears.

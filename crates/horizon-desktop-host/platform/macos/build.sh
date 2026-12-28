@@ -11,6 +11,6 @@ output=$(cd "$output" && pwd)
 cd "$(dirname "$0")"
 xcrun swiftc -swift-version 5 -parse-as-library -warnings-as-errors \
     -target "$(uname -m)-apple-macosx15.2" -O \
-    Protocol.swift Controls.swift Frames.swift Events.swift Capture.swift Helper.swift \
+    Protocol.swift Controls.swift Video.swift Frames.swift Events.swift Capture.swift Helper.swift \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Info.plist \
     -o "$output/horizon-desktop-macos"

@@ -4,7 +4,8 @@ import ScreenCaptureKit
 @main
 final class Helper: NSObject, NSApplicationDelegate, SCContentSharingPickerObserver {
     private let parent = getppid()
-    private let control = CommandLine.arguments.dropFirst().first == "--control"
+    private let control = CommandLine.arguments.last == "--control"
+    private let video = CommandLine.arguments.dropFirst().first == "--video"
     private let input = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
     private var signals: [DispatchSourceSignal] = []
     private var line: [UInt8] = []
@@ -18,10 +19,11 @@ final class Helper: NSObject, NSApplicationDelegate, SCContentSharingPickerObser
     }
 
     static func main() {
-        let args = CommandLine.arguments.dropFirst()
+        var args = CommandLine.arguments.dropFirst()
+        if args.first == "--video" { args = args.dropFirst() }
         guard (args.isEmpty || args.elementsEqual(["--control"])),
               isPipe(STDIN_FILENO), isPipe(STDOUT_FILENO) else {
-            fputs("Expected a desktop host and optional --control.\n", stderr)
+            fputs("Expected a desktop host and optional --video and --control.\n", stderr)
             exit(2)
         }
         let app = NSApplication.shared
@@ -130,7 +132,7 @@ final class Helper: NSObject, NSApplicationDelegate, SCContentSharingPickerObser
                               for stream: SCStream?) {
         DispatchQueue.main.async {
             guard self.capture == nil, stream == nil,
-                  let capture = Capture(selection: filter, control: self.control, stop: {
+                  let capture = Capture(selection: filter, control: self.control, video: self.video, stop: {
                       self.finish("Screen capture stopped.")
                   }) else { self.finish("Expected a single display.") }
             self.capture = capture

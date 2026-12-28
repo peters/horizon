@@ -258,7 +258,8 @@ class Input:
 
 class Capture:
     """The worker alone touches the pipeline and stdout. It never queues frames."""
-    def __init__(self, output, open_pipeline, fail):
+    def __init__(self, output, open_pipeline, fail, video=False):
+        self.video = video
         self.output = output
         self.open_pipeline = open_pipeline
         self.fail = fail
@@ -307,9 +308,12 @@ class Capture:
                     acknowledged += 1
                     continue
                 pipeline, fd = self.open_pipeline()
+                encoder = VideoEncoder() if self.video else None
                 try:
-                    self.stream(pipeline, epoch)
+                    self.stream(pipeline, epoch, encoder)
                 finally:
+                    if encoder is not None:
+                        encoder.close()
                     pipeline.set_state(Gst.State.NULL)
                     if fd is not None:
                         os.close(fd)
@@ -317,7 +321,7 @@ class Capture:
             if not self.stopped.is_set():
                 GLib.idle_add(self.fail, "Desktop capture or output failed")
 
-    def stream(self, pipeline, epoch):
+    def stream(self, pipeline, epoch, encoder):
         sink = pipeline.get_by_name("frames")
         bus = pipeline.get_bus()
         require(pipeline.set_state(Gst.State.PLAYING) != Gst.StateChangeReturn.FAILURE)
@@ -327,7 +331,8 @@ class Capture:
             with self.changed:
                 if epoch != self.epoch:
                     return
-                delay = last + 1 / self.rate - time.monotonic()
+                rate = self.rate
+                delay = last + 1 / rate - time.monotonic()
                 if delay > 0:
                     self.changed.wait(delay)
                     continue
@@ -343,39 +348,53 @@ class Capture:
             layout = GstVideo.buffer_get_video_meta(buf) or info
             offset, stride = layout.offset[0], layout.stride[0]
             require(4*w <= stride <= 4*w + 4096)
-            mapped, block = buf.map(Gst.MapFlags.READ)
-            require(mapped)
-            try:
-                data = memoryview(block.data)
-                require(offset + stride * (h - 1) + 4*w <= len(data))
-                with self.changed:
-                    if epoch != self.epoch:
-                        return
-                last = time.monotonic()
-                self.send(f"FRAME {w} {h}\n".encode("ascii"))
-                if stride == 4*w:
-                    self.send(data[offset:offset + stride*h])
-                else:
-                    for y in range(h):
-                        row = offset + y * stride
-                        self.send(data[row:row + 4*w])
-                with self.changed:
-                    if epoch == self.epoch:
-                        self.frame = (w, h)
-            finally:
-                buf.unmap(block)
-            del data, block, buf, sample
+            require(0 <= offset and offset + stride * (h - 1) + 4*w <= buf.get_size())
+            last = time.monotonic()
+            picture = None
+            if encoder is not None:
+                picture = encoder.encode(buf, (w, h), rate,
+                                         lambda: not self.stopped.is_set() and self.epoch == epoch)
+            with self.changed:
+                if epoch != self.epoch:
+                    return
+            if picture is not None:
+                self.send(f"H264 {w} {h} {len(picture)}\n".encode("ascii"))
+                self.send(picture)
+            else:
+                self.send_raw(buf, w, h, stride, offset)
+            with self.changed:
+                if epoch == self.epoch and not self.stopped.is_set():
+                    self.frame = (w, h)
+            del buf, sample
+
+    def send_raw(self, buf, w, h, stride, offset):
+        mapped, block = buf.map(Gst.MapFlags.READ)
+        require(mapped)
+        try:
+            data = memoryview(block.data)
+            require(offset + stride * (h - 1) + 4*w <= len(data))
+            self.send(f"FRAME {w} {h}\n".encode("ascii"))
+            if stride == 4*w:
+                self.send(data[offset:offset + stride*h])
+            else:
+                for y in range(h):
+                    row = offset + y * stride
+                    self.send(data[row:row + 4*w])
+        finally:
+            buf.unmap(block)
 
 
-SINK = (
-    "videoconvert ! videoscale add-borders=false ! "
-    "video/x-raw,format=RGBA,width=(int)[1,3840],height=(int)[1,2160],pixel-aspect-ratio=(fraction)1/1 ! "
-    "appsink name=frames sync=false max-buffers=1 drop=true enable-last-sample=false"
-)
+def frame_sink(video):
+    # Both codecs use the same fitted coordinates, even if a driver fails mid-stream.
+    bounds = ("width=(int)[2,1920,2],height=(int)[2,1080,2]" if video else
+              "width=(int)[1,3840],height=(int)[1,2160]")
+    return ("videoconvert ! videoscale add-borders=false ! "
+            f"video/x-raw,format=RGBA,{bounds},pixel-aspect-ratio=(fraction)1/1 ! "
+            "appsink name=frames sync=false max-buffers=1 drop=true enable-last-sample=false")
 
 
-def pipeline_for(fd, node, serial):
-    pipeline = Gst.parse_launch("pipewiresrc name=source do-timestamp=true ! " + SINK)
+def pipeline_for(fd, node, serial, video=False):
+    pipeline = Gst.parse_launch("pipewiresrc name=source do-timestamp=true ! " + frame_sink(video))
     source = pipeline.get_by_name("source")
     source.set_property("fd", fd)
     if serial:
@@ -387,7 +406,7 @@ def pipeline_for(fd, node, serial):
 
 
 class Host:
-    def __init__(self, output, control, login=None, managed=None):
+    def __init__(self, output, control, login=None, managed=None, video=False):
         self.login = login
         self.managed = managed
         self.control = control
@@ -400,7 +419,7 @@ class Host:
         self.session = self.inputs = self.worker = None
         self.pending = b""
         self.dispatching = False
-        self.capture = Capture(output, managed.open_pipeline if managed else self.open_pipeline, self.stop)
+        self.capture = Capture(output, managed.open_pipeline if managed else self.open_pipeline, self.stop, video)
         self.failed = False
 
     def stop(self, error=None):
@@ -546,7 +565,7 @@ class Host:
             Gio.DBusCallFlags.NONE, 1500, None, None)
         fd = descriptors.get(reply.unpack()[0])
         try:
-            return pipeline_for(fd, self.node, self.serial), fd
+            return pipeline_for(fd, self.node, self.serial, self.capture.video), fd
         except Exception:
             os.close(fd)
             raise
@@ -618,6 +637,9 @@ def main():
     if sys.flags.isolated and sys.argv[0] == "-c" and args[:1] == ["--managed"] and len(args) >= 2:
         managed = Managed(args[1])
         args = args[2:]
+    video = args[:1] == ["--video"]
+    if video:
+        args = args[1:]
     if args not in ([], ["--control"]) or os.geteuid() == 0:
         print("Run as a desktop user with optional --control", file=sys.stderr)
         return 1
@@ -631,7 +653,7 @@ def main():
         Gst.init(None)
         require(all(Gst.ElementFactory.find(name) for name in
                     ("pipewiresrc", "videoconvert", "videoscale", "appsink")))
-        return Host(output, bool(args), login, managed).run()
+        return Host(output, bool(args), login, managed, video).run()
     except Exception:
         print("GNOME desktop services or GStreamer plugins unavailable", file=sys.stderr)
         return 1

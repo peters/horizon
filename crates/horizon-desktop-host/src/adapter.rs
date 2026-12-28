@@ -12,6 +12,8 @@ fn linux_host() -> Command {
         "\n",
         include_str!("../platform/linux/managed.py"),
         "\n",
+        include_str!("../platform/linux/video.py"),
+        "\n",
         include_str!("../platform/linux/host.py")
     );
     let mut command = Command::new("/usr/bin/python3");
