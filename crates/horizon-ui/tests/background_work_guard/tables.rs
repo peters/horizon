@@ -769,7 +769,7 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
     (
         "crates/horizon-desktop-host/src/main.rs",
-        "fn run",
+        "fn start_capture",
         2,
         SpawnClass::NotWindow,
         "the foreground worker encodes selected frames outside the UI process",

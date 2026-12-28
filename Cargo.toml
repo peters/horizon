@@ -137,6 +137,12 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["system"] 
 uuid = { version = "1.24.1", features = ["serde", "v4"] }
 git2 = { version = "0.22", default-features = false }
 sha2 = { version = "0.11.0", default-features = false }
+# A desktop connection has a fresh TLS identity. Only its fingerprint crosses the control channel.
+rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+# Select an assigned tunnel address without parsing the output of a child process.
+if-addrs = "0.16.0"
+subtle = { version = "2.6.1", default-features = false }
 regex = "1.13.1"
 arboard = "3.6.1"
 tokio = { version = "1.53.1", features = ["rt", "macros", "time"] }

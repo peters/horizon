@@ -86,7 +86,7 @@ durable input queue. Do not describe the input path as memory only.
 
 ## Attended host and native adapters
 
-The host runs on a private pair of pipes. It has no network listener,
+The `--stdio` host uses a private pair of pipes. It has no network listener,
 pairing code, account store or publisher credentials. The process that
 starts it must authenticate the remote machine. The person at that machine
 must select a display unless the GNOME portal restores that user's grant.
@@ -134,6 +134,31 @@ On a format or encoder failure, send a complete raw frame at the same
 size or end the stream. Map coordinates to the approved display.
 Keep compressed images and input out of logs. The adapter does not
 verify the identity of a remote viewer.
+
+## Direct worker on the selected display
+
+For `--direct` and `--managed-direct-session`, trust the authenticated
+parent to grant one connection up to the current local permission.
+A compromised parent can select a viewer. The parent cannot grant
+control to a view-only worker. A recipient with control can change
+anything that the desktop user can change.
+
+Do not trust a network address as proof of identity. Bind only the
+single eligible tunnel address during an invitation. Check the range
+of the peer and limit pending TLS handshakes. A different VPN can
+use the same address range. The network policy must limit access too.
+Give each grant a fresh TLS key and certificate. Send only the digest
+of the certificate on the authorization channel. Never send a picture
+or input on that channel. Never log an offer, a proof or a private key.
+
+Require TLS 1.3 and a matching viewer proof before any picture or input.
+Compare proof digests in constant time. Consume an invitation once.
+Fail closed on stale grants, a bad length or sequence number, a missing
+pause marker or a lost worker. Apply the same frame and command limits
+to each viewer. A slow viewer cannot queue more than four unacknowledged
+pictures. Drop queued input and release held buttons on loss of access.
+Never forward data from one viewer to a new viewer. These controls
+do not prevent denial of service or recording by an authorized viewer.
 
 ## Managed desktop on GNOME 50
 

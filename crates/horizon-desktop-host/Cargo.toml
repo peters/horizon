@@ -1,6 +1,6 @@
 [package]
 name = "horizon-desktop-host"
-description = "Single-use standard I/O worker for attended desktop sharing"
+description = "Authorized desktop capture with an optional direct viewer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,12 @@ workspace = true
 
 [dependencies]
 horizon-desktop.workspace = true
+if-addrs.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+zeroize.workspace = true
 rustix = { workspace = true, features = ["event", "time"] }
 signal-hook.workspace = true
 turbojpeg.workspace = true

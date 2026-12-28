@@ -260,6 +260,7 @@ class Capture:
     """The worker alone touches the pipeline and stdout. It never queues frames."""
     def __init__(self, output, open_pipeline, fail, video=False):
         self.video = video
+        self.jpeg_only = False
         self.output = output
         self.open_pipeline = open_pipeline
         self.fail = fail
@@ -267,6 +268,11 @@ class Capture:
         self.stopped = threading.Event()
         self.rate = self.epoch = 0
         self.frame = None
+
+    def select_codec(self, jpeg_only):
+        with self.changed:
+            require(self.video and not self.rate)
+            self.jpeg_only = jpeg_only
 
     def set_rate(self, rate):
         with self.changed:
@@ -302,13 +308,14 @@ class Capture:
                     if self.stopped.is_set():
                         return
                     epoch = self.epoch
+                    jpeg_only = self.jpeg_only
                 if epoch != acknowledged:
                     # An in-flight FRAME must finish before this barrier, even on a quick resume.
                     self.send(b"PAUSED\n")
                     acknowledged += 1
                     continue
                 pipeline, fd = self.open_pipeline()
-                encoder = VideoEncoder() if self.video else None
+                encoder = VideoEncoder() if self.video and not jpeg_only else None
                 try:
                     self.stream(pipeline, epoch, encoder)
                 finally:
@@ -579,7 +586,9 @@ class Host:
         words = line.decode("ascii").split(" ")
         if words == ["stop"]:
             return self.stop()
-        if words[0] == "rate":
+        if words in (["format", "jpeg"], ["format", "video"]):
+            self.capture.select_codec(words[1] == "jpeg")
+        elif words[0] == "rate":
             require(len(words) == 2 and words[1].isdecimal() and len(words[1]) <= 2)
             rate = int(words[1])
             require(rate <= 60)

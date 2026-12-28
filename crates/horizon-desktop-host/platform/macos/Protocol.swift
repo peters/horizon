@@ -1,6 +1,7 @@
 import Foundation
 
 enum Command: Equatable {
+    case jpegOnly(Bool)
     case rate(Int)
     case pointer(UInt16, UInt16, UInt8)
     case scroll(UInt16, UInt16, Int32, Int32)
@@ -15,6 +16,9 @@ enum Command: Equatable {
         switch (words.first, words.count) {
         case ("stop", 1):
             self = .stop
+        case ("format", 2):
+            guard words[1] == "jpeg" || words[1] == "video" else { return nil }
+            self = .jpegOnly(words[1] == "jpeg")
         case ("rate", 2):
             guard let rate = Int(words[1]), (0...60).contains(rate) else { return nil }
             self = .rate(rate)
@@ -67,6 +71,7 @@ private func nibble(_ byte: UInt8) -> UInt8? {
 // One command at a time on the main queue. A zero rate invalidates the current watch
 // immediately, even when starting the stream or updating its rate takes time.
 protocol CaptureDriver: AnyObject {
+    func setJPEGOnly(_ enabled: Bool)
     func setRate(_ rate: Int, completion: @escaping () -> Void)
     func paused(_ count: Int)
 }
@@ -98,6 +103,8 @@ final class Session {
         case .stop:
             closed = true
             controls?.release()
+        case .jpegOnly(let enabled):
+            if requested == 0 { driver.setJPEGOnly(enabled) }
         case .rate(let rate):
             requested = rate
             if rate == 0 {
