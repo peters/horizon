@@ -492,7 +492,7 @@ fn extract_single_claude_question(item: &Value) -> Option<String> {
     }
 }
 
-fn extract_command_value(value: &Value) -> Option<String> {
+pub(super) fn extract_command_value(value: &Value) -> Option<String> {
     match value {
         Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
         Value::Array(items) => {

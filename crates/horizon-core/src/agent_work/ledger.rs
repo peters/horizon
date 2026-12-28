@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 
 use super::TurnState;
 use super::repository::{RawSessionGitFacts, clean_branch_name, parse_pull_request_number};
+use super::session_pull_requests::{PullRequestSource, SessionPullRequests};
 
 mod notification;
 
@@ -383,9 +384,20 @@ impl TurnLedger {
     /// Structured branch and pull-request metadata recorded in this ledger.
     #[must_use]
     pub fn git_facts(&self) -> RawSessionGitFacts {
+        let mut pull_requests = SessionPullRequests::default();
+        if let Some(num) = self.pull_request {
+            pull_requests.record(
+                None,
+                num,
+                self.pull_request_branch.as_deref(),
+                None,
+                PullRequestSource::Linked,
+            );
+        }
         RawSessionGitFacts {
             branch: self.branch.clone(),
             pull_request: self.pull_request.map(|num| (num, self.pull_request_branch.clone())),
+            pull_requests,
             model_in_use: None,
             context_use: None,
             compaction_pace: None,

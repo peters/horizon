@@ -449,10 +449,21 @@ untrusted input.
   line to `MAX_JSONL_LINE_BYTES` (`65_536` bytes), advances across oversized
   multi-poll lines until the next newline, and carries forward the byte offset
   and seen facts across file growths (resetting if the file identity changes or
-  the file shrinks). Horizon draws branch names and
-  `PR #<number>` labels in egui only and never passes them to a shell or child
-  command. When a folder switches to another branch, Horizon hides a pull
-  request that was recorded on the old branch.
+  the file shrinks). In the same scan, `SessionPullRequests`
+  (`crates/horizon-core/src/agent_work/session_pull_requests.rs`) keeps linked
+  and opened pull requests with validated GitHub `owner/name` repository names
+  in memory only. The list holds at most `MAX_SESSION_PULL_REQUESTS` (`64`)
+  entries, tracks at most `MAX_OPEN_PR_CREATE_CALLS` (`16`) open calls, and
+  reads at most `MAX_OPENED_PRS_PER_RESULT` (`4`) URLs from one result. All
+  transcript, hook, and Codex store inputs for these entries are untrusted
+  text. Owners use 1 to 39 `[A-Za-z0-9-]` bytes, and repository names use 1 to
+  100 `[A-Za-z0-9._-]` bytes other than `.` or `..`. URLs accept only
+  `https://github.com/<owner>/<name>/pull/<n>` with no credentials, port, or
+  other host. Sidechain records and records with `recordType` do not count, and
+  `WorkStore` still writes no repository name to disk. Horizon draws branch
+  names and `PR #<number>` labels in egui only and never passes them to a shell
+  or child command. When a folder switches to another branch, Horizon hides a
+  pull request that was recorded on the old branch.
 - **Observation is separate from work continuation.** Every Unix `Claude`,
   `Codex` or `Agy` launch, and a Unix `Pi` launch with Horizon's own command, is observed
   (`WorkLaunch::is_observed`), while automatic handoff preparation,

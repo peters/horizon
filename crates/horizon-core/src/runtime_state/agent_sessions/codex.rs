@@ -569,22 +569,48 @@ fn query_codex_thread_row(stmt: &mut rusqlite::Statement<'_>, session_id: &str) 
         .into_iter()
         .find_map(|i| sqlite_pr_value(row, i))
         .map(|num| (num, branch.clone()));
+    let mut pull_requests = crate::agent_work::SessionPullRequests::default();
+    let url_pr = [4, 5].into_iter().find_map(|i| {
+        row.get::<_, String>(i)
+            .ok()
+            .and_then(|s| crate::agent_work::parse_github_pull_request_url(&s))
+    });
+    if let Some((repo, num)) = url_pr {
+        pull_requests.record(
+            Some(repo),
+            num,
+            branch.as_deref(),
+            None,
+            crate::agent_work::PullRequestSource::Linked,
+        );
+    } else if let Some(num) = sqlite_non_url_pr_value(row, 3).or_else(|| sqlite_non_url_pr_value(row, 5)) {
+        pull_requests.record(
+            None,
+            num,
+            branch.as_deref(),
+            None,
+            crate::agent_work::PullRequestSource::Linked,
+        );
+    }
     let rollout_path = row
         .get::<_, String>(0)
         .ok()
         .filter(|p| !p.is_empty())
         .map(PathBuf::from);
-    (branch.is_some() || pr.is_some() || rollout_path.is_some()).then_some(CodexSessionGitLookup {
-        db_facts: crate::agent_work::RawSessionGitFacts {
-            branch,
-            pull_request: pr,
-            model_in_use: None,
-            context_use: None,
-            compaction_pace: None,
-            instructions: None,
+    (branch.is_some() || pr.is_some() || !pull_requests.is_empty() || rollout_path.is_some()).then_some(
+        CodexSessionGitLookup {
+            db_facts: crate::agent_work::RawSessionGitFacts {
+                branch,
+                pull_request: pr,
+                pull_requests,
+                model_in_use: None,
+                context_use: None,
+                compaction_pace: None,
+                instructions: None,
+            },
+            rollout_path,
         },
-        rollout_path,
-    })
+    )
 }
 
 fn thread_columns(connection: &Connection) -> HashSet<String> {
@@ -607,6 +633,20 @@ fn sqlite_pr_value(row: &Row<'_>, idx: usize) -> Option<u64> {
     }
     row.get::<_, String>(idx)
         .ok()
+        .and_then(|s| crate::agent_work::parse_pull_request_str(&s))
+}
+
+fn sqlite_non_url_pr_value(row: &Row<'_>, idx: usize) -> Option<u64> {
+    if let Ok(num) = row.get::<_, i64>(idx)
+        && let Ok(pos) = u64::try_from(num)
+    {
+        return (1..=crate::agent_work::MAX_PULL_REQUEST_NUMBER)
+            .contains(&pos)
+            .then_some(pos);
+    }
+    row.get::<_, String>(idx)
+        .ok()
+        .filter(|s| !s.contains("://"))
         .and_then(|s| crate::agent_work::parse_pull_request_str(&s))
 }
 

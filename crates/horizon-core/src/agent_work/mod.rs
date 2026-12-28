@@ -17,6 +17,7 @@ mod policy;
 mod prompt_detail;
 mod prompt_harmless;
 mod repository;
+mod session_pull_requests;
 mod startup;
 mod store;
 pub mod sync_why;
@@ -47,6 +48,10 @@ pub use repository::{
     MAX_BRANCH_CHARS, MAX_JSONL_LINE_BYTES, MAX_JSONL_SCAN_BYTES, MAX_PULL_REQUEST_NUMBER, PanelGitFacts,
     RawSessionGitFacts, clean_branch_name, format_pull_request, parse_pull_request_number, parse_pull_request_str,
     read_folder_branch, resolve_panel_git_facts,
+};
+pub use session_pull_requests::{
+    MAX_OPEN_PR_CREATE_CALLS, MAX_OPENED_PRS_PER_RESULT, MAX_SESSION_PULL_REQUESTS, PullRequestSource, RepositoryName,
+    SessionPullRequest, SessionPullRequests, parse_github_pull_request_url,
 };
 pub use store::{ForeignSession, HookInput, PanelMark, StoredWork, WorkStore};
 pub(crate) use title::{ClaudeTitleMark, claude_title_mark};
