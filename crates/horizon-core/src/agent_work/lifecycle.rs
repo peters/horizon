@@ -398,9 +398,7 @@ impl SessionFactsCache {
             if scanned.prompt_detail.is_none() {
                 scanned.prompt_detail = from_store.prompt_detail;
             }
-            if scanned.sent_pictures.is_none() {
-                scanned.sent_pictures = from_store.sent_pictures;
-            }
+            scanned.sent_pictures = scanned.sent_pictures.or(from_store.sent_pictures);
         }
         if !matches!(kind, PanelKind::Claude | PanelKind::Codex) {
             scanned.facts.tokens = None;
