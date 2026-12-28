@@ -70,6 +70,11 @@ needs a fresh frame. After ten seconds without input, a held key or button
 causes the same pause and restart. This limits a stuck drag if the viewer
 loses its input permission but continues to watch.
 
+On GNOME, temporarily release Shift and Alt for composed text.
+Ignore pointer positions outside a resized frame. Accept button releases
+to prevent a stuck drag. The portal gives the logical size at selection.
+Select the display again if its logical size changes.
+
 A full input queue ends the session. A screen lock, a stopped adapter,
 loss of the foreground terminal, viewer departure or the one-hour limit
 ends sharing. An unused code expires earlier. Normal exit removes the
@@ -82,6 +87,9 @@ Run the [attended desktop procedure](../testing/procedures/attended-desktop.md).
 A viewer can watch after selection. With control, a click changes a test
 window. Without local control permission, no click reaches the window.
 The pause and idle tests require a new frame before input can resume.
+Run the [GNOME adapter tests](../../crates/horizon-desktop-host/platform/linux/VERIFY.md).
+Shift with A and Alt with @ must each produce one character.
+An old pointer position must not cause a click or stop the session.
 
 
 Run the [native desktop procedure](../testing/procedures/native-desktop.md).

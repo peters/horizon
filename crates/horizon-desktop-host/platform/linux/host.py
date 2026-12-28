@@ -31,6 +31,8 @@ REMOTE = "org.freedesktop.portal.RemoteDesktop"
 LOCK = "org.gnome.ScreenSaver"
 LOCK_PATH = "/org/gnome/ScreenSaver"
 MAX_LINE = 5 + 4096 * 2
+# Shift, Alt, Mode_switch and ISO_Level3_Shift can accompany composed text.
+TEXT_MODIFIERS = (0xffe1, 0xffe2, 0xffe9, 0xffea, 0xff7e, 0xfe03)
 BUTTONS = ((1, 0x110), (2, 0x112), (4, 0x111))  # left, middle, right
 
 
@@ -115,9 +117,17 @@ class Input:
         for _ in range(min(16, len(self.queued))):
             item = self.queued.popleft()
             if isinstance(item, int):
-                require(not self.keys)
+                # Text already includes the keyboard layout and active modifiers.
+                # Preserve other held chords for explicit key events.
+                if self.keys.difference(TEXT_MODIFIERS):
+                    continue
+                held = tuple(self.keys)
+                for symbol in held:
+                    self.key(symbol, 0)
                 self.key(item, 1)
                 self.key(item, 0)
+                for symbol in held:
+                    self.key(symbol, 1)
             else:
                 self.event(item, frame)
             if time.monotonic() >= deadline:
@@ -135,7 +145,7 @@ class Input:
             return
         x, y, *action = values
         w, h = frame
-        require(0 <= x < w and 0 <= y < h)
+        require(0 <= x < 3840 and 0 <= y < 2160)
         if op == "pointer":
             mask, = action
             require(0 <= mask < 128)
@@ -145,6 +155,12 @@ class Input:
         else:
             require(op == "scroll")
             dx, dy = (max(-32, min(32, delta)) for delta in action)
+        # A command for the previous frame may arrive while the stream resizes.
+        # Let go of released buttons without clicking at an unrelated position.
+        if x >= w or y >= h:
+            if op == "pointer":
+                self.buttons(self.mask & mask)
+            return
         # Portal coordinates are relative to the selected logical monitor, also on HiDPI.
         self.notify("NotifyPointerMotionAbsolute", "udd", self.node,
                     (x + .5) * self.size[0] / w, (y + .5) * self.size[1] / h)

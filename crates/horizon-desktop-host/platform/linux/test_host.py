@@ -134,8 +134,32 @@ class InputTest(unittest.TestCase):
         self.inputs.release()
         self.assertEqual(count, len(self.events))
 
+    def test_composed_text_temporarily_releases_modifiers(self):
+        for modifier, character in ((0xffe1, "A"), (0xffe9, "@"), (0xfe03, "@")):
+            self.events.clear()
+            self.send(f"key {modifier} 1")
+            self.send("text " + character.encode().hex())
+            self.send(f"key {modifier} 0")
+            self.assertEqual([e[2:] for e in self.events], [
+                (modifier, 1), (modifier, 0), (ord(character), 1), (ord(character), 0),
+                (modifier, 1), (modifier, 0)])
+        self.send("key 65507 1")
+        self.send("text 41")
+        self.send("key 65507 0")
+        self.assertEqual([e[2:] for e in self.events[-2:]], [(65507, 1), (65507, 0)])
+
+    def test_stale_pointer_after_resize_only_releases_buttons(self):
+        self.send("pointer 1 101 1")
+        self.events.clear()
+        self.inputs.enqueue("pointer 1919 1079 4".split(), self.frame)
+        self.frame = (1280, 720)
+        self.send("scroll 1919 1079 0 1")
+        self.assertEqual(self.events, [("NotifyPointerButton", "iu", 0x110, 0)])
+        self.send("pointer 0 0 0")
+        self.assertEqual(self.events[-1], ("NotifyPointerMotionAbsolute", "udd", 17, .375, .375))
+
     def test_no_partial_invalid_input(self):
-        for command in ("pointer 1920 0 1", "pointer 1 1 255", "scroll 1 1 2",
+        for command in ("pointer 3840 0 1", "pointer 0 -1 1", "pointer 1 1 255", "scroll 1 1 2",
                         "text 6100", "text ff", "key 5 2", "key -1 1"):
             with self.assertRaises(ValueError):
                 self.send(command)
