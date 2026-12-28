@@ -124,7 +124,7 @@ fn codex_request_context(val: &Value) -> Option<(AgentContextUse, Option<String>
 }
 
 /// The identity of a Claude Code request: one request can give an `assistant` record for each part of its answer.
-fn request_id(val: &Value) -> Option<&str> {
+pub(super) fn request_id(val: &Value) -> Option<&str> {
     val.get("requestId")
         .or_else(|| val.pointer("/message/id"))
         .and_then(Value::as_str)

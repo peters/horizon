@@ -28,7 +28,7 @@ pub(in crate::app) use self::brief_source::MirroredBrief;
 use self::screen::{observe_claude_title, read_panel_screen, reconcile_panel_screen, screen_read_hook};
 use self::worker::AttentionWorker;
 use super::HorizonApp;
-use super::panel_chrome::{ContextReadout, context_readouts};
+use super::panel_chrome::{ContextReadout, HelpersReadout, context_readouts, helpers_readouts};
 
 /// How often the work ledgers of the agent panels are read at most.
 pub(super) const INTERVAL: Duration = Duration::from_millis(500);
@@ -66,6 +66,7 @@ pub(in crate::app) struct AttentionState {
     git_targets: Vec<WatchedPanelGitTarget>,
     git_facts: HashMap<String, PanelGitFacts>,
     context_readouts: HashMap<String, ContextReadout>,
+    helpers_readouts: HashMap<String, HelpersReadout>,
     briefs: HashMap<String, AgentBrief>,
     prompt_details: HashMap<String, PromptDetail>,
     pending_restarts: HashSet<PanelId>,
@@ -105,6 +106,7 @@ impl AttentionState {
         self.git_targets.clear();
         self.git_facts.clear();
         self.context_readouts.clear();
+        self.helpers_readouts.clear();
         self.briefs.clear();
         self.prompt_details.clear();
         self.pending_restarts.clear();
@@ -199,6 +201,11 @@ impl AttentionState {
         self.context_readouts.get(panel)
     }
 
+    /// Cached Details drawer readout for the helpers of `panel`, when any have been observed.
+    pub(in crate::app) fn helpers_readout(&self, panel: &str) -> Option<&HelpersReadout> {
+        self.helpers_readouts.get(panel)
+    }
+
     /// Cached worker-resolved in-memory agent brief for `panel`.
     pub(in crate::app) fn brief(&self, panel: &str) -> Option<&AgentBrief> {
         self.briefs.get(panel)
@@ -207,47 +214,6 @@ impl AttentionState {
     /// Cached worker-resolved in-memory prompt detail for `panel`.
     pub(in crate::app) fn prompt_detail(&self, panel: &str) -> Option<&PromptDetail> {
         self.prompt_details.get(panel)
-    }
-
-    #[cfg(test)]
-    pub(in crate::app) fn set_brief_for_test(&mut self, panel: &str, brief: AgentBrief) {
-        if brief.is_empty() {
-            self.briefs.remove(panel);
-        } else {
-            self.briefs.insert(panel.to_owned(), brief);
-        }
-    }
-
-    #[cfg(test)]
-    pub(in crate::app) fn set_context_use_for_test(
-        &mut self,
-        panel: &str,
-        context: horizon_core::agent_work::AgentContextUse,
-    ) {
-        self.git_facts.entry(panel.to_owned()).or_default().context_use = Some(context);
-        self.context_readouts = context_readouts(&self.git_facts);
-    }
-
-    #[cfg(test)]
-    pub(in crate::app) fn set_prompt_detail_for_test(&mut self, panel: &str, detail: PromptDetail) {
-        if detail.is_empty() {
-            self.prompt_details.remove(panel);
-        } else {
-            self.prompt_details.insert(panel.to_owned(), detail);
-        }
-    }
-
-    #[cfg(test)]
-    pub(in crate::app) fn board_mut_for_test(&mut self) -> &mut AttentionBoard {
-        self.version = self.version.wrapping_add(1);
-        &mut self.states
-    }
-
-    #[cfg(test)]
-    pub(in crate::app) fn wait_until_idle(&self, timeout: Duration) -> bool {
-        self.worker
-            .as_ref()
-            .is_none_or(|worker| worker.wait_until_idle(timeout))
     }
 
     /// The state of the agent panel whose local id is `panel`.
@@ -268,12 +234,6 @@ impl AttentionState {
     /// Whether a ledger read is currently running on the worker thread.
     pub(in crate::app) fn reads(&self) -> bool {
         self.in_flight
-    }
-
-    /// Whether any title-tracked panel currently has an unsettled plain title.
-    #[cfg(test)]
-    pub(in crate::app) fn has_pending_settle(&self) -> bool {
-        self.states.has_pending_settle()
     }
 
     /// Active quiet notice text, if still before its expiry deadline.
@@ -430,11 +390,13 @@ impl HorizonApp {
         let mut cleared = false;
         if git_targets.is_empty()
             && (!self.attention.git_facts.is_empty()
+                || !self.attention.helpers_readouts.is_empty()
                 || !self.attention.briefs.is_empty()
                 || !self.attention.prompt_details.is_empty())
         {
             self.attention.git_facts.clear();
             self.attention.context_readouts.clear();
+            self.attention.helpers_readouts.clear();
             self.attention.briefs.clear();
             self.attention.prompt_details.clear();
             cleared = true;
@@ -474,21 +436,14 @@ impl HorizonApp {
         let mut confirmed_seq: Option<u64> = None;
         loop {
             match worker.take() {
-                Ok(Some(result)) => {
+                Ok(Some(mut result)) => {
                     if result.generation == self.attention.generation {
                         self.attention.in_flight = false;
-                        marks::restore_marks(&mut self.attention.states, result.marks);
+                        marks::restore_marks(&mut self.attention.states, std::mem::take(&mut result.marks));
                         if let Some(seq) = result.confirm_seq {
                             confirmed_seq = Some(confirmed_seq.map_or(seq, |prev| prev.max(seq)));
                         }
-                        latest = Some((
-                            result.entries,
-                            result.sessions,
-                            result.foreign_claude_sessions,
-                            result.git_facts,
-                            result.briefs,
-                            result.prompt_details,
-                        ));
+                        latest = Some(result);
                     }
                 }
                 Ok(None) => break,
@@ -500,34 +455,39 @@ impl HorizonApp {
                 }
             }
         }
-        if let Some((read, sessions, foreign_claude_sessions, git_facts, briefs, prompt_details)) = latest {
+        if let Some(result) = latest {
             if self
                 .board
-                .apply_polled_agent_sessions(&sessions, &foreign_claude_sessions)
+                .apply_polled_agent_sessions(&result.sessions, &result.foreign_claude_sessions)
             {
                 self.mark_runtime_dirty();
             }
-            let facts_changed = self.attention.git_facts != git_facts;
+            let facts_changed = self.attention.git_facts != result.git_facts;
             if facts_changed {
-                self.attention.context_readouts = context_readouts(&git_facts);
-                self.attention.git_facts = git_facts;
+                self.attention.context_readouts = context_readouts(&result.git_facts);
+                self.attention.git_facts = result.git_facts;
             }
-            let briefs_changed = self.attention.briefs != briefs;
+            let next_helpers = helpers_readouts(&result.helpers);
+            let helpers_changed = self.attention.helpers_readouts != next_helpers;
+            if helpers_changed {
+                self.attention.helpers_readouts = next_helpers;
+            }
+            let briefs_changed = self.attention.briefs != result.briefs;
             if briefs_changed {
-                self.attention.briefs = briefs;
+                self.attention.briefs = result.briefs;
             }
-            let prompt_details_changed = self.attention.prompt_details != prompt_details;
+            let prompt_details_changed = self.attention.prompt_details != result.prompt_details;
             if prompt_details_changed {
-                self.attention.prompt_details = prompt_details;
+                self.attention.prompt_details = result.prompt_details;
             }
-            let attention_changed = self.apply_attention_values(read, ctx);
+            let attention_changed = self.apply_attention_values(result.entries, ctx);
             if let Some(seq) = confirmed_seq {
                 self.attention.states.finish_fresh_ledger_read(seq);
             }
             if facts_changed && !attention_changed {
                 self.attention.count_change();
                 ctx.request_repaint();
-            } else if (briefs_changed || prompt_details_changed) && !attention_changed {
+            } else if (briefs_changed || prompt_details_changed || helpers_changed) && !attention_changed {
                 ctx.request_repaint();
             }
         }
@@ -785,6 +745,9 @@ impl HorizonApp {
         self.attention
             .git_facts
             .retain(|local_id, _| self.attention.known_panels.contains(local_id));
+        self.attention
+            .helpers_readouts
+            .retain(|local_id, _| self.attention.known_panels.contains(local_id));
         if self.attention.git_facts.len() != before_facts {
             changed = true;
         }
@@ -991,5 +954,7 @@ pub(in crate::app) mod permission_tests;
 mod prompt_wake_tests;
 #[cfg(test)]
 mod restart_tests;
+#[cfg(test)]
+mod test_helpers;
 #[cfg(test)]
 mod tests;
