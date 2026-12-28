@@ -1364,6 +1364,14 @@ request names, on a worker thread, with at most three calls at a time.
 Read `docs/review/trust-boundaries/sync-pull-requests.md` for the guarantees
 and the limits.
 
+## Story list on the home (`stories-v1`)
+
+`crates/horizon-core/src/sync/stories_node.rs` answers `StoryListRequest` in
+memory from `StoryFeedReader`, without opening `stories.sqlite` or running `gh`
+calls. The home advertises `stories-v1` in `Hello` only when `story_feed` is
+configured. Read `docs/review/trust-boundaries/sync-stories.md` for what leaves
+the home, the bounds and the log privacy rules.
+
 ## Conversation older history serving (`conversation-history-v1`)
 
 - **Untrusted input.** `ConversationHistoryRequest` frames from subscribed away
