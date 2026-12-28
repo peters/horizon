@@ -1,17 +1,24 @@
-//! SQLite persistence for home stories and their linked sessions.
+//! SQLite persistence for home stories, linked sessions, joined pull requests,
+//! finished pieces, and token totals.
 //!
 //! Only the dedicated stories worker thread writes through [`StoryStore`].
-//! Logs record story identifiers and row counts only, never story text.
+//! Logs record story identifiers and row counts only, never story text, titles,
+//! branch names, or repository names.
 
-use std::collections::HashMap;
+mod queries;
+mod work;
+
 use std::path::Path;
 
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 
-use super::identity::{NewStoryFields, StoryDecision, StoryUpdate, decide_story};
-use super::model::{
-    MAX_STORIES, PanelStoryFacts, Story, StoryEvent, StorySession, StoryState, StoryStep, StoryStoreError, new_story_id,
+use self::queries::{
+    decode_session_token_state, load_panel_stories, load_recent_stories, load_session_rows_with_tokens,
 };
+use self::work::{absorb_stories, reconcile_story_in_tx, write_session_tokens};
+use super::identity::{NewStoryFields, StoryDecision, StoryUpdate, decide_story};
+use super::model::{MAX_STORIES, PanelStoryFacts, Story, StoryEvent, StoryStep, StoryStoreError, new_story_id};
+use super::pieces::rebase_reopened_session_tokens;
 use super::schema::open_database;
 
 /// Owns one SQLite connection to `<horizon home>/stories.sqlite`.
@@ -70,6 +77,8 @@ impl StoryStore {
     pub fn record_event(&mut self, event: &StoryEvent) -> Result<bool, StoryStoreError> {
         match event {
             StoryEvent::PanelObserved(facts) => self.record_panel_observed(facts),
+            StoryEvent::SessionWork(facts) => self.record_session_work(facts),
+            StoryEvent::PullRequestsUpdated => Ok(false),
             StoryEvent::SessionEnded {
                 panel,
                 agent,
@@ -170,7 +179,9 @@ impl StoryStore {
         Ok(true)
     }
 
-    /// Returns up to `limit` stories with their linked sessions, newest change first.
+    /// Returns up to `limit` stories with their linked sessions, pull requests,
+    /// finished pieces, and tokens, newest change first, using a fixed number
+    /// of SQLite queries.
     ///
     /// # Errors
     ///
@@ -179,21 +190,22 @@ impl StoryStore {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
-        let mut stmt = self.conn.prepare(
-            "SELECT id, title, words, newest_words, words_cut, newest_words_cut,
-                    slug, folder, state, next, waits, plan, created_ms, updated_ms, finished_ms
-             FROM stories
-             ORDER BY updated_ms DESC, created_ms DESC, id ASC
-             LIMIT ?1",
-        )?;
-        let mut rows = stmt.query(params![limit_i64])?;
-        let mut stories = Vec::new();
-        while let Some(row) = rows.next()? {
-            stories.push(decode_story_row(row)?);
+        load_recent_stories(&self.conn, limit, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recent_with_query_count(&self, limit: usize) -> Result<(Vec<Story>, usize), StoryStoreError> {
+        if limit == 0 {
+            return Ok((Vec::new(), 0));
         }
-        attach_sessions(&self.conn, &mut stories)?;
-        Ok(stories)
+        let mut queries = 0;
+        let stories = load_recent_stories(&self.conn, limit, Some(&mut queries))?;
+        Ok((stories, queries))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connection_for_test(&self) -> &Connection {
+        &self.conn
     }
 
     fn insert_story(&mut self, new_story: &NewStoryFields) -> Result<String, StoryStoreError> {
@@ -243,6 +255,9 @@ impl StoryStore {
             &new_story.session_id,
             new_story.created_ms,
         )?;
+        if !new_story.plan.is_empty() {
+            let _ = reconcile_story_in_tx(&tx, &story_id, new_story.created_ms, false)?;
+        }
         let evicted = evict_excess(&tx, self.max_stories)?;
         tx.commit()?;
         self.write_count = self.write_count.saturating_add(1);
@@ -313,6 +328,12 @@ impl StoryStore {
             update.observed_ms,
         )?;
         absorb_stories(&tx, &update.absorb_stories, &update.story_id)?;
+        // When returning to an earlier story in the same session (Rule 3),
+        // commit that row's previous token segment so intervening story tokens
+        // are not counted twice.
+        if !update.end_other_stories.is_empty() {
+            rebase_reopened_row_if_needed(&tx, update)?;
+        }
         tx.execute(
             "INSERT INTO story_sessions (story_id, agent, session_id, panel, first_ms, last_ms, ended_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL)
@@ -327,6 +348,9 @@ impl StoryStore {
                 update.observed_ms,
             ],
         )?;
+        if update.content_changed || !update.absorb_stories.is_empty() {
+            let _ = reconcile_story_in_tx(&tx, &update.story_id, update.observed_ms, false)?;
+        }
         let evicted = evict_excess(&tx, self.max_stories)?;
         tx.commit()?;
         self.write_count = self.write_count.saturating_add(1);
@@ -335,6 +359,43 @@ impl StoryStore {
         }
         Ok(())
     }
+}
+
+fn rebase_reopened_row_if_needed(tx: &Transaction<'_>, update: &StoryUpdate) -> Result<(), StoryStoreError> {
+    let existing: Option<(Option<i64>, super::pieces::SessionTokenState)> = tx
+        .query_row(
+            "SELECT ended_ms,
+                    base_input, base_cache_write, base_cache_read, base_output,
+                    newest_input, newest_cache_write, newest_cache_read, newest_output,
+                    sum_input, sum_cache_write, sum_cache_read, sum_output, tokens_complete
+             FROM story_sessions
+             WHERE story_id = ?1 AND agent = ?2 AND session_id = ?3 AND panel = ?4",
+            params![update.story_id, update.agent, update.session_id, update.panel],
+            |row| Ok((row.get(0)?, decode_session_token_state(row, 1)?)),
+        )
+        .optional()?;
+    let Some((Some(_), current_tokens)) = existing else {
+        return Ok(());
+    };
+    let all_rows = load_session_rows_with_tokens(tx, &update.agent, &update.session_id)?;
+    let intervening_newest = all_rows
+        .iter()
+        .filter(|row| row.story_id != update.story_id)
+        .filter_map(|row| row.tokens.newest.map(|newest| (row.last_ms, newest)))
+        .max_by_key(|(last_ms, newest)| (*last_ms, newest.total()))
+        .map(|(_, newest)| newest);
+    let rebased = rebase_reopened_session_tokens(current_tokens, intervening_newest);
+    if rebased != current_tokens {
+        write_session_tokens(
+            tx,
+            &update.story_id,
+            &update.agent,
+            &update.session_id,
+            &update.panel,
+            &rebased,
+        )?;
+    }
+    Ok(())
 }
 
 /// Ends any session rows left live by an earlier process that stopped without
@@ -366,98 +427,6 @@ fn end_other_story_sessions(
         )?;
     }
     Ok(())
-}
-
-/// Moves the session rows of each absorbed story, so the session keeps its start time, and deletes the story.
-fn absorb_stories(tx: &Transaction<'_>, absorbed: &[String], into: &str) -> Result<(), StoryStoreError> {
-    for story_id in absorbed {
-        tx.execute(
-            "UPDATE OR IGNORE story_sessions SET story_id = ?1 WHERE story_id = ?2",
-            params![into, story_id],
-        )?;
-        tx.execute("DELETE FROM stories WHERE id = ?1", params![story_id])?;
-    }
-    Ok(())
-}
-
-fn load_panel_stories(conn: &Connection, panel: &str) -> Result<Vec<Story>, StoryStoreError> {
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT st.id, st.title, st.words, st.newest_words, st.words_cut, st.newest_words_cut,
-                st.slug, st.folder, st.state, st.next, st.waits, st.plan,
-                st.created_ms, st.updated_ms, st.finished_ms
-         FROM stories st
-         JOIN story_sessions ss ON ss.story_id = st.id
-         WHERE ss.panel = ?1
-         ORDER BY st.updated_ms DESC, st.created_ms DESC, st.id ASC",
-    )?;
-    let mut rows = stmt.query(params![panel])?;
-    let mut stories = Vec::new();
-    while let Some(row) = rows.next()? {
-        stories.push(decode_story_row(row)?);
-    }
-    attach_sessions(conn, &mut stories)?;
-    Ok(stories)
-}
-
-fn attach_sessions(conn: &Connection, stories: &mut [Story]) -> Result<(), StoryStoreError> {
-    if stories.is_empty() {
-        return Ok(());
-    }
-    let mut by_story: HashMap<String, Vec<StorySession>> = HashMap::with_capacity(stories.len());
-    let mut stmt = conn.prepare(
-        "SELECT story_id, agent, session_id, panel, first_ms, last_ms, ended_ms
-         FROM story_sessions
-         WHERE story_id = ?1
-         ORDER BY first_ms ASC, last_ms ASC, session_id ASC",
-    )?;
-    for story in stories.iter() {
-        let mut rows = stmt.query(params![story.id])?;
-        let mut sessions = Vec::new();
-        while let Some(row) = rows.next()? {
-            sessions.push(StorySession {
-                story_id: row.get(0)?,
-                agent: row.get(1)?,
-                session_id: row.get(2)?,
-                panel: row.get(3)?,
-                first_ms: row.get(4)?,
-                last_ms: row.get(5)?,
-                ended_ms: row.get(6)?,
-            });
-        }
-        by_story.insert(story.id.clone(), sessions);
-    }
-    for story in stories {
-        if let Some(sessions) = by_story.remove(&story.id) {
-            story.sessions = sessions;
-        }
-    }
-    Ok(())
-}
-
-fn decode_story_row(row: &rusqlite::Row<'_>) -> Result<Story, StoryStoreError> {
-    let state_raw: String = row.get(8)?;
-    let state = StoryState::parse(&state_raw).ok_or(StoryStoreError::Damaged("invalid story state"))?;
-    let plan_raw: String = row.get(11)?;
-    let plan: Vec<StoryStep> =
-        serde_json::from_str(&plan_raw).map_err(|_| StoryStoreError::Damaged("invalid story plan json"))?;
-    Ok(Story {
-        id: row.get(0)?,
-        title: row.get(1)?,
-        words: row.get(2)?,
-        newest_words: row.get(3)?,
-        words_cut: row.get::<_, i64>(4)? != 0,
-        newest_words_cut: row.get::<_, i64>(5)? != 0,
-        slug: row.get(6)?,
-        folder: row.get(7)?,
-        state,
-        next: row.get(9)?,
-        waits: row.get(10)?,
-        plan,
-        created_ms: row.get(12)?,
-        updated_ms: row.get(13)?,
-        finished_ms: row.get(14)?,
-        sessions: Vec::new(),
-    })
 }
 
 fn encode_plan(plan: &[StoryStep]) -> Result<String, StoryStoreError> {

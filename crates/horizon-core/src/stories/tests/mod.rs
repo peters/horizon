@@ -1,5 +1,8 @@
 mod identity;
+mod migration;
+mod pieces;
 mod store;
+mod work;
 mod worker;
 
 use crate::agent_work::sync_why::{AgentLane, AgentLaneMark, AgentLaneState, AgentLaneStep, AgentWhy};
@@ -88,5 +91,8 @@ pub(super) fn sample_story(
             last_ms: 1_000,
             ended_ms: None,
         }],
+        pull_requests: Vec::new(),
+        pieces: Vec::new(),
+        tokens: None,
     }
 }

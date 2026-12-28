@@ -4,19 +4,24 @@
 //! The UI thread sends events with non-blocking `try_send` on a bounded channel
 //! of [`STORY_CHANNEL_CAPACITY`] slots. When the channel is full, the panel is
 //! marked in memory with its newest state and retried on a later pass without
-//! blocking the UI thread. At a normal exit, [`StoryRecorder::shutdown`] closes
-//! the channel and waits up to [`STORY_EXIT_FLUSH_TIMEOUT`] for queued writes
-//! to finish.
+//! blocking the UI thread. The publisher thread writes loaded GitHub pull
+//! request lists into a shared [`PullRequestListSlot`] and wakes this worker
+//! with an empty [`StoryEvent::PullRequestsUpdated`] event; a full channel
+//! loses nothing because the slot stays updated.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use crate::{BackgroundWork, WorkSource, WorkTicket};
+use crate::{BackgroundWork, WorkSource, WorkTicket, current_unix_millis};
 
 use super::model::{MAX_STORIES, PanelStoryFacts, StoryEvent, StoryStoreError};
 use super::store::StoryStore;
+use super::work::{
+    KnownPullRequest, MAX_CACHED_WORK_PANELS, PullRequestListSlot, SessionWorkFacts, StoryPullRequestSink,
+};
 
 /// Bounded capacity of the channel between the UI thread and the stories writer.
 pub const STORY_CHANNEL_CAPACITY: usize = 256;
@@ -39,13 +44,14 @@ enum WorkerMsg {
 #[derive(Default)]
 struct PendingPanelEvents {
     observed: Option<Box<PanelStoryFacts>>,
+    work: Option<Box<SessionWorkFacts>>,
     ended_session: Option<(String, String, i64)>,
     closed_at_ms: Option<i64>,
 }
 
 impl PendingPanelEvents {
     const fn is_empty(&self) -> bool {
-        self.observed.is_none() && self.ended_session.is_none() && self.closed_at_ms.is_none()
+        self.observed.is_none() && self.work.is_none() && self.ended_session.is_none() && self.closed_at_ms.is_none()
     }
 }
 
@@ -56,6 +62,8 @@ pub struct StoryRecorder {
     capacity: usize,
     max_stories: usize,
     tx: Option<SyncSender<WorkerMsg>>,
+    shared_tx: Arc<Mutex<Option<SyncSender<WorkerMsg>>>>,
+    pr_slot: PullRequestListSlot,
     done_rx: Option<Receiver<()>>,
     spawn_failed: bool,
     pending: HashMap<String, PendingPanelEvents>,
@@ -80,10 +88,44 @@ impl StoryRecorder {
             capacity: capacity.max(1),
             max_stories,
             tx: None,
+            shared_tx: Arc::new(Mutex::new(None)),
+            pr_slot: PullRequestListSlot::new(),
             done_rx: None,
             spawn_failed: false,
             pending: HashMap::new(),
         }
+    }
+
+    /// Returns a thread-safe sink that writes loaded pull request snapshots
+    /// into the shared slot and wakes this worker without blocking.
+    #[must_use]
+    pub fn pull_request_sink(&self) -> StoryPullRequestSink {
+        let shared_tx = Arc::clone(&self.shared_tx);
+        let background = self.background.clone();
+        let wake = Arc::new(move || {
+            let sender = shared_tx.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let Some(tx) = sender else {
+                return;
+            };
+            let ticket = background.begin(WorkSource::Stories);
+            match tx.try_send(WorkerMsg::Event {
+                event: StoryEvent::PullRequestsUpdated,
+                ticket,
+            }) {
+                Ok(()) => {}
+                Err(
+                    TrySendError::Full(WorkerMsg::Event { ticket, .. })
+                    | TrySendError::Disconnected(WorkerMsg::Event { ticket, .. }),
+                ) => {
+                    ticket.finish_quiet();
+                }
+                #[cfg(test)]
+                Err(
+                    TrySendError::Full(WorkerMsg::Hold { .. }) | TrySendError::Disconnected(WorkerMsg::Hold { .. }),
+                ) => {}
+            }
+        });
+        StoryPullRequestSink::new(self.pr_slot.clone(), wake)
     }
 
     /// Whether the worker thread has been started.
@@ -108,8 +150,9 @@ impl StoryRecorder {
     /// marks the panel so its newest value goes out on a later pass.
     pub fn send(&mut self, event: StoryEvent) {
         self.flush_pending();
-        let panel = event.panel().to_owned();
-        if self.pending.contains_key(&panel) {
+        if let Some(panel) = event.panel()
+            && self.pending.contains_key(panel)
+        {
             self.mark_pending(event);
             return;
         }
@@ -138,6 +181,13 @@ impl StoryRecorder {
                 && let Err(StoryEvent::PanelObserved(unsent)) = self.try_send_one(StoryEvent::PanelObserved(facts))
             {
                 entry.observed = Some(unsent);
+                blocked = true;
+            }
+            if !blocked
+                && let Some(work) = entry.work.take()
+                && let Err(StoryEvent::SessionWork(unsent)) = self.try_send_one(StoryEvent::SessionWork(work))
+            {
+                entry.work = Some(unsent);
                 blocked = true;
             }
             if !blocked
@@ -182,6 +232,7 @@ impl StoryRecorder {
     /// `timeout` (or was never started).
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
         self.flush_pending();
+        *self.shared_tx.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.tx = None;
         let Some(done_rx) = self.done_rx.take() else {
             return true;
@@ -222,13 +273,15 @@ impl StoryRecorder {
         let (done_tx, done_rx) = mpsc::sync_channel(1);
         let path = self.path.clone();
         let max_stories = self.max_stories;
+        let pr_slot = self.pr_slot.clone();
         let spawn_result = self
             .background
             .spawn_service(WorkSource::Stories, "horizon-stories", move || {
-                run_worker(&path, max_stories, &rx);
+                run_worker(&path, max_stories, &pr_slot, &rx);
                 let _ = done_tx.send(());
             });
         if spawn_result.is_ok() {
+            *self.shared_tx.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx.clone());
             self.tx = Some(tx);
             self.done_rx = Some(done_rx);
             true
@@ -252,6 +305,7 @@ impl StoryRecorder {
             }
             Err(TrySendError::Disconnected(WorkerMsg::Event { event, ticket })) => {
                 ticket.finish_quiet();
+                *self.shared_tx.lock().unwrap_or_else(PoisonError::into_inner) = None;
                 self.tx = None;
                 self.spawn_failed = true;
                 let _ = event;
@@ -279,6 +333,13 @@ impl StoryRecorder {
                 }
                 entry.observed = Some(facts);
             }
+            StoryEvent::SessionWork(facts) => {
+                let entry = self.pending.entry(facts.panel.clone()).or_default();
+                entry.work = Some(facts);
+            }
+            StoryEvent::PullRequestsUpdated => {
+                // Nothing to queue: the shared slot keeps the newest list.
+            }
             StoryEvent::SessionEnded {
                 panel,
                 agent,
@@ -302,14 +363,98 @@ pub(super) enum WorkerStore {
     Disabled,
 }
 
-fn run_worker(path: &std::path::Path, max_stories: usize, rx: &Receiver<WorkerMsg>) {
-    let mut store = WorkerStore::Unopened;
-    let mut write_error_logged = false;
+/// Worker-owned state across events: the open store handle, the bounded
+/// in-memory `SessionWorkFacts` cache (at most 256 panels), and the latest
+/// known GitHub pull request snapshot.
+pub(super) struct WorkerState {
+    pub(super) store: WorkerStore,
+    pub(super) write_error_logged: bool,
+    work_cache: HashMap<String, (u64, SessionWorkFacts)>,
+    work_seq: u64,
+    known_prs: Arc<Vec<KnownPullRequest>>,
+}
+
+impl Default for WorkerState {
+    fn default() -> Self {
+        Self {
+            store: WorkerStore::Unopened,
+            write_error_logged: false,
+            work_cache: HashMap::new(),
+            work_seq: 0,
+            known_prs: Arc::new(Vec::new()),
+        }
+    }
+}
+
+impl WorkerState {
+    #[cfg(test)]
+    pub(super) fn cached_work_len(&self) -> usize {
+        self.work_cache.len()
+    }
+
+    fn cache_work(&mut self, facts: SessionWorkFacts) {
+        self.work_seq = self.work_seq.wrapping_add(1);
+        let seq = self.work_seq;
+        if !self.work_cache.contains_key(&facts.panel)
+            && self.work_cache.len() >= MAX_CACHED_WORK_PANELS
+            && let Some(oldest_panel) = self
+                .work_cache
+                .iter()
+                .min_by_key(|(_, (entry_seq, _))| *entry_seq)
+                .map(|(panel, _)| panel.clone())
+        {
+            self.work_cache.remove(&oldest_panel);
+        }
+        self.work_cache.insert(facts.panel.clone(), (seq, facts));
+    }
+
+    fn ensure_open(&mut self, path: &std::path::Path, max_stories: usize) -> bool {
+        if matches!(self.store, WorkerStore::Disabled) {
+            return false;
+        }
+        if matches!(self.store, WorkerStore::Unopened) {
+            match StoryStore::open_with_max_stories(path, max_stories) {
+                Ok(opened) => self.store = WorkerStore::Open(opened),
+                Err(StoryStoreError::NewerSchemaVersion { found, supported }) => {
+                    tracing::warn!(
+                        schema_version = found,
+                        supported_version = supported,
+                        "stories store has a newer schema version; recording disabled"
+                    );
+                    self.store = WorkerStore::Disabled;
+                    return false;
+                }
+                Err(_) => {
+                    tracing::warn!("could not open stories store; recording disabled");
+                    self.store = WorkerStore::Disabled;
+                    return false;
+                }
+            }
+        }
+        matches!(self.store, WorkerStore::Open(_))
+    }
+
+    fn log_write_result(&mut self, result: &Result<bool, StoryStoreError>) -> bool {
+        if let Ok(changed) = result {
+            self.write_error_logged = false;
+            *changed
+        } else {
+            if !self.write_error_logged {
+                tracing::warn!("failed to write story update");
+                self.write_error_logged = true;
+            }
+            false
+        }
+    }
+}
+
+fn run_worker(path: &std::path::Path, max_stories: usize, pr_slot: &PullRequestListSlot, rx: &Receiver<WorkerMsg>) {
+    let mut state = WorkerState::default();
 
     while let Ok(msg) = rx.recv() {
         match msg {
             WorkerMsg::Event { event, ticket } => {
-                handle_event(path, max_stories, &mut store, &mut write_error_logged, &event);
+                handle_worker_event(path, max_stories, pr_slot, &mut state, &event);
                 ticket.finish_quiet();
             }
             #[cfg(test)]
@@ -321,47 +466,111 @@ fn run_worker(path: &std::path::Path, max_stories: usize, rx: &Receiver<WorkerMs
     }
 }
 
-pub(super) fn handle_event(
+pub(super) fn handle_worker_event(
     path: &std::path::Path,
     max_stories: usize,
-    store: &mut WorkerStore,
-    write_error_logged: &mut bool,
+    pr_slot: &PullRequestListSlot,
+    state: &mut WorkerState,
     event: &StoryEvent,
 ) {
-    if matches!(store, WorkerStore::Disabled) {
+    if !state.ensure_open(path, max_stories) {
         return;
     }
-    if matches!(store, WorkerStore::Unopened) {
-        match StoryStore::open_with_max_stories(path, max_stories) {
-            Ok(opened) => *store = WorkerStore::Open(opened),
-            Err(StoryStoreError::NewerSchemaVersion { found, supported }) => {
-                tracing::warn!(
-                    schema_version = found,
-                    supported_version = supported,
-                    "stories store has a newer schema version; recording disabled"
-                );
-                *store = WorkerStore::Disabled;
-                return;
-            }
-            Err(_) => {
-                tracing::warn!("could not open stories store; recording disabled");
-                *store = WorkerStore::Disabled;
-                return;
+
+    // Pull any newly published GitHub list before handling the event so
+    // `SessionWork` and `PanelObserved` immediately see the newest list.
+    let mut slot_applied = false;
+    if let Some(next_prs) = pr_slot.take_if_newer() {
+        state.known_prs = next_prs;
+        apply_known_prs_to_state(state, event_time_ms(event));
+        slot_applied = true;
+    }
+
+    match event {
+        StoryEvent::PanelObserved(facts) => {
+            let changed = {
+                let res = match &mut state.store {
+                    WorkerStore::Open(opened) => opened.record_panel_observed(facts),
+                    _ => return,
+                };
+                state.log_write_result(&res)
+            };
+            if changed
+                && let Some((_, cached)) = state.work_cache.get(&facts.panel).cloned()
+                && cached.agent == facts.agent
+                && cached.session_id == facts.session_id
+            {
+                let others: Vec<&SessionWorkFacts> = state.work_cache.values().map(|(_, f)| f).collect();
+                let known = Arc::clone(&state.known_prs);
+                let res = match &mut state.store {
+                    WorkerStore::Open(opened) => {
+                        opened.record_session_work_with_context(&cached, &known, &others, Some(facts.now_ms))
+                    }
+                    _ => return,
+                };
+                let _ = state.log_write_result(&res);
             }
         }
+        StoryEvent::SessionWork(facts) => {
+            state.cache_work((**facts).clone());
+            let others: Vec<&SessionWorkFacts> = state.work_cache.values().map(|(_, f)| f).collect();
+            let known = Arc::clone(&state.known_prs);
+            let res = match &mut state.store {
+                WorkerStore::Open(opened) => opened.record_session_work_with_context(facts, &known, &others, None),
+                _ => return,
+            };
+            let _ = state.log_write_result(&res);
+        }
+        StoryEvent::PullRequestsUpdated => {
+            if !slot_applied && !state.known_prs.is_empty() {
+                apply_known_prs_to_state(state, current_unix_millis());
+            }
+        }
+        StoryEvent::SessionEnded {
+            panel,
+            agent,
+            session_id,
+            ended_ms,
+        } => {
+            let res = match &mut state.store {
+                WorkerStore::Open(opened) => opened.record_session_ended(panel, agent, session_id, *ended_ms),
+                _ => return,
+            };
+            let _ = state.log_write_result(&res);
+        }
+        StoryEvent::PanelClosed { panel, ended_ms } => {
+            state.work_cache.remove(panel);
+            let res = match &mut state.store {
+                WorkerStore::Open(opened) => opened.record_panel_closed(panel, *ended_ms),
+                _ => return,
+            };
+            let _ = state.log_write_result(&res);
+        }
     }
-    let WorkerStore::Open(opened) = store else {
-        return;
+
+    // If a new PR list arrived while handling the event (for example after a
+    // full-channel wake was dropped), pick it up before going back to sleep.
+    if let Some(next_prs) = pr_slot.take_if_newer() {
+        state.known_prs = next_prs;
+        apply_known_prs_to_state(state, current_unix_millis());
+    }
+}
+
+fn apply_known_prs_to_state(state: &mut WorkerState, now_ms: i64) {
+    let cached: Vec<&SessionWorkFacts> = state.work_cache.values().map(|(_, f)| f).collect();
+    let known = Arc::clone(&state.known_prs);
+    let res = match &mut state.store {
+        WorkerStore::Open(opened) => opened.apply_known_pull_requests(&known, &cached, now_ms),
+        _ => return,
     };
-    match opened.record_event(event) {
-        Ok(_) => {
-            *write_error_logged = false;
-        }
-        Err(_) => {
-            if !*write_error_logged {
-                tracing::warn!("failed to write story update");
-                *write_error_logged = true;
-            }
-        }
+    let _ = state.log_write_result(&res);
+}
+
+fn event_time_ms(event: &StoryEvent) -> i64 {
+    match event {
+        StoryEvent::PanelObserved(facts) => facts.now_ms,
+        StoryEvent::SessionWork(facts) => facts.now_ms,
+        StoryEvent::SessionEnded { ended_ms, .. } | StoryEvent::PanelClosed { ended_ms, .. } => *ended_ms,
+        StoryEvent::PullRequestsUpdated => current_unix_millis(),
     }
 }

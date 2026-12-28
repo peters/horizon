@@ -1,10 +1,14 @@
 //! Data types, size bounds, and error definitions for persisted home stories.
 
+use horizon_sync_protocol::PullRequestState as ProtoPullRequestState;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::PanelKind;
 use crate::agent_work::sync_why::{AgentLaneMark, AgentLaneState, AgentWhy};
+use crate::agent_work::{PullRequestSource, TokenTotals};
+
+use super::work::SessionWorkFacts;
 
 /// Maximum UTF-8 characters retained for a story title.
 pub const MAX_STORY_TITLE_CHARS: usize = 120;
@@ -28,7 +32,15 @@ pub const MAX_STORY_SESSION_ID_CHARS: usize = 512;
 pub const MAX_STORY_PANEL_CHARS: usize = 128;
 /// Maximum number of stories retained in `stories.sqlite` before eviction.
 pub const MAX_STORIES: usize = 2_000;
-/// Length of a random hexadecimal story identifier.
+/// Maximum number of pull requests retained per story.
+pub const MAX_STORY_PULL_REQUESTS: usize = 64;
+/// Maximum number of finished pieces retained per story.
+pub const MAX_STORY_PIECES: usize = 64;
+/// Maximum UTF-8 characters retained for a pull request or finished piece title.
+pub const MAX_STORY_PIECE_TITLE_CHARS: usize = 200;
+/// Maximum UTF-8 characters retained for a pull request head branch.
+pub const MAX_STORY_BRANCH_CHARS: usize = 96;
+/// Length of a random hexadecimal story or piece identifier.
 pub const STORY_ID_HEX_LEN: usize = 32;
 
 /// High-level lane state stored on a story.
@@ -120,6 +132,148 @@ pub struct StoryStep {
     pub note: Option<String>,
 }
 
+/// GitHub state of a pull request joined to a story.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum StoryPullRequestState {
+    #[default]
+    Unknown,
+    Open,
+    Draft,
+    Merged,
+    Closed,
+}
+
+impl StoryPullRequestState {
+    /// Stable SQLite representation of this pull request state.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Open => "open",
+            Self::Draft => "draft",
+            Self::Merged => "merged",
+            Self::Closed => "closed",
+        }
+    }
+
+    /// Parses a stored SQLite pull request state string.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "unknown" => Some(Self::Unknown),
+            "open" => Some(Self::Open),
+            "draft" => Some(Self::Draft),
+            "merged" => Some(Self::Merged),
+            "closed" => Some(Self::Closed),
+            _ => None,
+        }
+    }
+
+    /// Converts a protocol [`ProtoPullRequestState`] into a [`StoryPullRequestState`].
+    #[must_use]
+    pub const fn from_proto(state: ProtoPullRequestState) -> Self {
+        match state {
+            ProtoPullRequestState::Unspecified => Self::Unknown,
+            ProtoPullRequestState::Open => Self::Open,
+            ProtoPullRequestState::Draft => Self::Draft,
+            ProtoPullRequestState::Merged => Self::Merged,
+            ProtoPullRequestState::Closed => Self::Closed,
+        }
+    }
+
+    /// Whether this state represents a finished pull request.
+    #[must_use]
+    pub const fn is_finished(self) -> bool {
+        matches!(self, Self::Merged | Self::Closed)
+    }
+}
+
+/// Stable SQLite representation of a [`PullRequestSource`].
+#[must_use]
+pub const fn pull_request_source_as_str(source: PullRequestSource) -> &'static str {
+    match source {
+        PullRequestSource::Linked => "linked",
+        PullRequestSource::Opened => "opened",
+    }
+}
+
+/// Parses a stored SQLite [`PullRequestSource`] string.
+#[must_use]
+pub fn parse_pull_request_source(raw: &str) -> Option<PullRequestSource> {
+    match raw {
+        "linked" => Some(PullRequestSource::Linked),
+        "opened" => Some(PullRequestSource::Opened),
+        _ => None,
+    }
+}
+
+/// One pull request joined to a [`Story`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoryPullRequest {
+    pub story_id: String,
+    pub repository: String,
+    pub number: u64,
+    pub source: PullRequestSource,
+    pub step_key: Option<String>,
+    pub first_ms: Option<i64>,
+    pub title: String,
+    pub branch: String,
+    pub state: StoryPullRequestState,
+    pub created_ms: Option<i64>,
+    pub updated_ms: Option<i64>,
+    pub finished_ms: Option<i64>,
+}
+
+/// Kind of finished deliverable recorded in `story_pieces`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StoryPieceKind {
+    Step,
+    PullRequest,
+}
+
+impl StoryPieceKind {
+    /// Stable SQLite representation of this piece kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Step => "step",
+            Self::PullRequest => "pull_request",
+        }
+    }
+
+    /// Parses a stored SQLite piece kind string.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "step" => Some(Self::Step),
+            "pull_request" => Some(Self::PullRequest),
+            _ => None,
+        }
+    }
+}
+
+/// One finished deliverable belonging to a [`Story`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoryPiece {
+    pub id: String,
+    pub story_id: String,
+    pub kind: StoryPieceKind,
+    pub step_key: Option<String>,
+    pub repository: Option<String>,
+    pub number: Option<u64>,
+    pub title: String,
+    pub finished_ms: i64,
+    pub tokens: Option<TokenTotals>,
+    pub position: i64,
+}
+
+/// Token total across the sessions of a [`Story`], plus completeness.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct StoryTokens {
+    pub totals: TokenTotals,
+    pub complete: bool,
+}
+
 /// One agent session linked to a [`Story`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StorySession {
@@ -140,7 +294,8 @@ impl StorySession {
     }
 }
 
-/// A persisted story on a home workstation, with its linked sessions.
+/// A persisted story on a home workstation, with its linked sessions, pull
+/// requests, finished pieces, and token totals.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Story {
     pub id: String,
@@ -159,6 +314,9 @@ pub struct Story {
     pub updated_ms: i64,
     pub finished_ms: Option<i64>,
     pub sessions: Vec<StorySession>,
+    pub pull_requests: Vec<StoryPullRequest>,
+    pub pieces: Vec<StoryPiece>,
+    pub tokens: Option<StoryTokens>,
 }
 
 /// Current observed facts of one agent panel on the home board.
@@ -172,10 +330,12 @@ pub struct PanelStoryFacts {
     pub now_ms: i64,
 }
 
-/// Events sent from the UI thread to the stories writer thread.
+/// Events sent from the UI or publisher thread to the stories writer thread.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoryEvent {
     PanelObserved(Box<PanelStoryFacts>),
+    SessionWork(Box<SessionWorkFacts>),
+    PullRequestsUpdated,
     SessionEnded {
         panel: String,
         agent: String,
@@ -189,19 +349,21 @@ pub enum StoryEvent {
 }
 
 impl StoryEvent {
-    /// The panel local identifier that this event applies to.
+    /// The panel local identifier that this event applies to, if any.
     #[must_use]
-    pub fn panel(&self) -> &str {
+    pub fn panel(&self) -> Option<&str> {
         match self {
-            Self::PanelObserved(facts) => &facts.panel,
-            Self::SessionEnded { panel, .. } | Self::PanelClosed { panel, .. } => panel,
+            Self::PanelObserved(facts) => Some(&facts.panel),
+            Self::SessionWork(facts) => Some(&facts.panel),
+            Self::SessionEnded { panel, .. } | Self::PanelClosed { panel, .. } => Some(panel),
+            Self::PullRequestsUpdated => None,
         }
     }
 }
 
 /// Typed errors returned by [`super::StoryStore`].
 ///
-/// Error messages never include story text.
+/// Error messages never include story text, titles, branches, or repository names.
 #[derive(Debug, thiserror::Error)]
 pub enum StoryStoreError {
     #[error("stories store uses schema version {found}, newer than supported version {supported}")]
@@ -231,7 +393,7 @@ impl StoryStoreError {
     }
 }
 
-/// Generates a random 32-character lowercase hexadecimal story identifier.
+/// Generates a random 32-character lowercase hexadecimal story or piece identifier.
 #[must_use]
 pub fn new_story_id() -> String {
     Uuid::new_v4().simple().to_string()

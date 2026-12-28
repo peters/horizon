@@ -13,6 +13,7 @@ fn node(number: u64, state: &str, updated: &str, closed: Option<&str>) -> Value 
         "state": state,
         "isDraft": false,
         "reviewDecision": null,
+        "createdAt": "2026-03-01T00:00:00Z",
         "updatedAt": updated,
         "closedAt": closed,
         "body": format!("## Purpose\n\nDescribes change {number} here. More text."),
@@ -259,6 +260,7 @@ fn sync_pull_requests_node_says_when_the_list_is_not_complete() {
 fn sync_pull_requests_node_query_asks_for_the_row_limits() {
     assert!(QUERY.contains(&format!("states:OPEN,first:{MAX_OPEN_PULL_REQUESTS},")));
     assert!(QUERY.contains(&format!("states:[MERGED,CLOSED],first:{MAX_FINISHED_PULL_REQUESTS},")));
+    assert!(QUERY.contains(" createdAt "));
     assert!(QUERY.contains(" body "));
     assert_eq!(QUERY.matches("mergeable mergeStateStatus").count(), 1);
     assert_eq!(FINISHED_WINDOW_MS, 14 * DAY_MS);
@@ -390,5 +392,50 @@ mod gh_process {
         let reply = settle(&mut service, Instant::now());
         assert_eq!(reply.status(), PullRequestListStatus::Ok);
         assert_eq!((reply.rows.len(), reply.truncated), (1, true));
+    }
+
+    #[test]
+    fn sync_pull_requests_node_publishes_loaded_rows_with_created_ms_to_story_slot() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use crate::stories::{PullRequestListSlot, StoryPullRequestSink, StoryPullRequestState};
+
+        let dir = TempDir::new().expect("tempdir");
+        let mut open = node(11, "OPEN", "2026-03-10T10:00:00Z", None);
+        open["createdAt"] = json!("2026-03-10T09:30:00Z");
+        let response = body(&[open], false, &[], false);
+
+        fs::write(dir.path().join("out"), response.to_string()).expect("stdout");
+        fs::write(dir.path().join("err"), "").expect("stderr");
+        let script = format!("#!/bin/sh\ncat \"{dir}/out\"\nexit 0\n", dir = dir.path().display());
+        let gh = write_executable_script(dir.path(), "gh", &script);
+
+        let slot = PullRequestListSlot::new();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_clone = Arc::clone(&wakes);
+        let sink = StoryPullRequestSink::new(
+            slot.clone(),
+            Arc::new(move || {
+                wakes_clone.fetch_add(1, Ordering::Relaxed);
+            }),
+        );
+        let mut service = PullRequestsNodeService::with_story_sink(Some(gh), Some(sink));
+        let reply = settle(&mut service, Instant::now());
+        assert_eq!(reply.status(), PullRequestListStatus::Ok);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+        let loaded = slot.take_if_newer().expect("slot holds loaded rows");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].repository.as_str(), "acme/parking-web");
+        assert_eq!(loaded[0].number, 11);
+        assert_eq!(loaded[0].title, "Change 11");
+        assert_eq!(loaded[0].branch, "feat/change-11");
+        assert_eq!(loaded[0].state, StoryPullRequestState::Open);
+        assert_eq!(
+            loaded[0].created_ms,
+            unix_ms("2026-03-10T09:30:00Z").and_then(|v| i64::try_from(v).ok())
+        );
+        assert_eq!(loaded[0].finished_ms, None);
     }
 }

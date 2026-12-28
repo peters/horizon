@@ -26,8 +26,10 @@ use time::format_description::well_known::Rfc3339;
 use self::pictures::{PullRequestPictures, has_picture};
 use self::references::{GithubReferences, Reference};
 use self::summary::summary_of;
+use crate::agent_work::RepositoryName;
 use crate::current_unix_millis;
 use crate::repo_clone::{DEFAULT_GITHUB_HOST, GhCall, GhClient, GhError, classify_call_failure, spawn_gh_call};
+use crate::stories::{KnownPullRequest, StoryPullRequestSink, StoryPullRequestState};
 
 mod pictures;
 mod references;
@@ -55,11 +57,12 @@ const QUERY: &str = "query=query{viewer{\
     finished:pullRequests(states:[MERGED,CLOSED],first:100,orderBy:{field:UPDATED_AT,direction:DESC})\
     {pageInfo{hasNextPage}nodes{...pr}}}}\
     fragment pr on PullRequest{repository{nameWithOwner}number title headRefName state isDraft reviewDecision \
-    updatedAt closedAt body statusCheckRollup{state}}";
+    createdAt updatedAt closedAt body statusCheckRollup{state}}";
 
 #[derive(Debug, Default, PartialEq)]
 struct PullRequestList {
     rows: Vec<PullRequestRow>,
+    story_rows: Vec<KnownPullRequest>,
     truncated: bool,
 }
 
@@ -86,13 +89,21 @@ pub(crate) struct PullRequestsNodeService {
     state: ListState,
     pictures: PullRequestPictures,
     references: GithubReferences,
+    story_sink: Option<StoryPullRequestSink>,
 }
 
 impl PullRequestsNodeService {
     /// Uses `gh_program`, or the `gh` on `PATH` when it is `None`.
+    #[cfg(test)]
     pub(crate) fn new(gh_program: Option<PathBuf>) -> Self {
+        Self::with_story_sink(gh_program, None)
+    }
+
+    /// Uses `gh_program` (or `gh` on `PATH`) and publishes loaded lists to `story_sink`.
+    pub(crate) fn with_story_sink(gh_program: Option<PathBuf>, story_sink: Option<StoryPullRequestSink>) -> Self {
         Self {
             gh_program,
+            story_sink,
             ..Self::default()
         }
     }
@@ -113,6 +124,9 @@ impl PullRequestsNodeService {
             Err(TryRecvError::Empty) => return,
             Ok(Ok(list)) => {
                 self.pictures.set_list(&list.rows);
+                if let Some(sink) = &self.story_sink {
+                    sink.publish(list.story_rows.clone());
+                }
                 ListState::Loaded { list, at: now }
             }
             Ok(Err(error)) => {
@@ -266,6 +280,8 @@ struct Node {
     state: String,
     is_draft: bool,
     review_decision: Option<String>,
+    #[serde(default)]
+    created_at: Option<String>,
     updated_at: String,
     closed_at: Option<String>,
     body: String,
@@ -292,34 +308,69 @@ fn build_list(response: Response, now_ms: u64) -> PullRequestList {
     let mut truncated = response.errors.is_some_and(|errors| !errors.is_empty()) || open.page_info.has_next_page;
 
     let mut open_rows = valid_rows(open.nodes, &mut truncated);
-    open_rows.sort_by_key(|row| Reverse(row.updated_ms));
+    open_rows.sort_by_key(|(row, _)| Reverse(row.updated_ms));
     open_rows.truncate(MAX_OPEN_PULL_REQUESTS);
 
     let mut finished_rows = valid_rows(finished.nodes, &mut truncated);
     // GitHub sorts by update time, and a pull request is never closed after its last update. The next page can hold
     // a row of the time window only if this page ends inside that window.
-    truncated |=
-        finished.page_info.has_next_page && finished_rows.last().is_none_or(|row| row.updated_ms >= oldest_finished);
-    finished_rows.retain(|row| row.finished_ms >= oldest_finished);
-    finished_rows.sort_by_key(|row| Reverse(row.finished_ms));
+    truncated |= finished.page_info.has_next_page
+        && finished_rows
+            .last()
+            .is_none_or(|(row, _)| row.updated_ms >= oldest_finished);
+    finished_rows.retain(|(row, _)| row.finished_ms >= oldest_finished);
+    finished_rows.sort_by_key(|(row, _)| Reverse(row.finished_ms));
     finished_rows.truncate(MAX_FINISHED_PULL_REQUESTS);
 
     open_rows.append(&mut finished_rows);
+    let mut rows = Vec::with_capacity(open_rows.len());
+    let mut story_rows = Vec::with_capacity(open_rows.len());
+    for (row, created_ms) in open_rows {
+        if let Some(known) = known_pr_from_row(&row, created_ms) {
+            story_rows.push(known);
+        }
+        rows.push(row);
+    }
     PullRequestList {
-        rows: open_rows,
+        rows,
+        story_rows,
         truncated,
     }
 }
 
 /// Converts the nodes in their order, and sets `incomplete` when one is withheld or not valid.
-fn valid_rows(nodes: Vec<Option<Node>>, incomplete: &mut bool) -> Vec<PullRequestRow> {
+fn valid_rows(nodes: Vec<Option<Node>>, incomplete: &mut bool) -> Vec<(PullRequestRow, Option<u64>)> {
     let count = nodes.len();
-    let rows: Vec<_> = nodes.into_iter().flatten().filter_map(row_from_node).collect();
+    let rows: Vec<_> = nodes
+        .into_iter()
+        .flatten()
+        .filter_map(row_from_node_with_created)
+        .collect();
     *incomplete |= rows.len() < count;
     rows
 }
 
+fn known_pr_from_row(row: &PullRequestRow, created_ms: Option<u64>) -> Option<KnownPullRequest> {
+    let repository = RepositoryName::parse(&row.repository)?;
+    Some(KnownPullRequest {
+        repository,
+        number: row.number,
+        title: row.title.clone(),
+        branch: row.head_branch.clone(),
+        state: StoryPullRequestState::from_proto(row.state()),
+        created_ms: created_ms.and_then(|v| i64::try_from(v).ok()),
+        updated_ms: i64::try_from(row.updated_ms).ok(),
+        finished_ms: (row.finished_ms > 0)
+            .then(|| i64::try_from(row.finished_ms).ok())
+            .flatten(),
+    })
+}
+
 fn row_from_node(node: Node) -> Option<PullRequestRow> {
+    row_from_node_with_created(node).map(|(row, _)| row)
+}
+
+fn row_from_node_with_created(node: Node) -> Option<(PullRequestRow, Option<u64>)> {
     let state = match node.state.as_str() {
         "OPEN" if node.is_draft => PullRequestState::Draft,
         "OPEN" => PullRequestState::Open,
@@ -348,6 +399,7 @@ fn row_from_node(node: Node) -> Option<PullRequestRow> {
         }
         _ => PullRequestMerge::None,
     };
+    let created_ms = node.created_at.as_deref().and_then(unix_ms);
     let mut row = PullRequestRow {
         repository: node.repository.name_with_owner,
         number: node.number,
@@ -363,7 +415,7 @@ fn row_from_node(node: Node) -> Option<PullRequestRow> {
         merge: merge as i32,
     };
     sanitize_pull_request_row(&mut row).ok()?;
-    Some(row)
+    Some((row, created_ms))
 }
 
 fn unix_ms(timestamp: &str) -> Option<u64> {

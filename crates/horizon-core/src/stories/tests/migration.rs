@@ -1,0 +1,154 @@
+use std::fs;
+use std::path::Path;
+
+use rusqlite::{Connection, params};
+
+use super::super::schema::apply_migration_transaction;
+use super::super::worker::{WorkerState, handle_worker_event};
+use super::super::{PullRequestListSlot, SCHEMA_V1, SCHEMA_VERSION, StoryEvent, StoryState, StoryStore};
+use super::{make_facts, make_why};
+
+/// Creates a real WAL-mode schema 1 database from `SCHEMA_V1` with one story
+/// and one session row, leaving live WAL frames beside the main file.
+fn create_real_v1_wal_db(path: &Path) {
+    let conn = Connection::open(path).expect("open v1 db");
+    let journal: String = conn
+        .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))
+        .expect("wal");
+    assert!(journal.eq_ignore_ascii_case("wal"));
+    conn.pragma_update(None, "foreign_keys", "ON").expect("fk");
+    conn.execute_batch(SCHEMA_V1).expect("schema v1");
+    conn.pragma_update(None, "user_version", 1).expect("v1");
+    conn.execute(
+        "INSERT INTO stories (
+             id, title, words, newest_words, words_cut, newest_words_cut,
+             slug, folder, state, next, waits, plan, created_ms, updated_ms, finished_ms
+         ) VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?6, ?7, NULL, NULL, '[]', 1000, 1500, NULL)",
+        params![
+            "0123456789abcdef0123456789abcdef",
+            "Legacy story",
+            "Legacy ask",
+            "Legacy newest",
+            "legacy-slug",
+            "/example/board",
+            "working",
+        ],
+    )
+    .expect("insert v1 story");
+    conn.execute(
+        "INSERT INTO story_sessions (story_id, agent, session_id, panel, first_ms, last_ms, ended_ms)
+         VALUES (?1, 'claude', 'sess-v1', 'panel-v1', 1000, 1500, NULL)",
+        params!["0123456789abcdef0123456789abcdef"],
+    )
+    .expect("insert v1 session");
+}
+
+#[test]
+fn migration_from_real_schema_v1_creates_private_v1_backup_and_preserves_data() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("stories.sqlite");
+    create_real_v1_wal_db(&path);
+
+    let store = StoryStore::open(&path).expect("migrate v1 to v2");
+    let recent = store.recent(10).expect("recent after migration");
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].id, "0123456789abcdef0123456789abcdef");
+    assert_eq!(recent[0].title, "Legacy story");
+    assert_eq!(recent[0].state, StoryState::Working);
+    assert_eq!(recent[0].sessions.len(), 1);
+    assert_eq!(recent[0].sessions[0].session_id, "sess-v1");
+    assert_eq!(recent[0].sessions[0].ended_ms, Some(1_500));
+    assert!(recent[0].pull_requests.is_empty());
+    assert!(recent[0].pieces.is_empty());
+    assert_eq!(recent[0].tokens, None);
+
+    // Database is now at SCHEMA_VERSION (2).
+    let version: i32 = store
+        .connection_for_test()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("user_version");
+    assert_eq!(version, SCHEMA_VERSION);
+
+    // Backup `stories.sqlite.v1` exists, has mode 0600, and is a readable v1 DB with all rows.
+    let backup = temp.path().join("stories.sqlite.v1");
+    assert!(backup.exists(), "stories.sqlite.v1 backup must be created");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&backup).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "stories.sqlite.v1 must have mode 0600");
+    }
+    let backup_conn = Connection::open(&backup).expect("open backup");
+    let backup_version: i32 = backup_conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("backup version");
+    assert_eq!(backup_version, 1);
+    let backup_title: String = backup_conn
+        .query_row("SELECT title FROM stories", [], |row| row.get(0))
+        .expect("backup row");
+    assert_eq!(backup_title, "Legacy story");
+    drop(backup_conn);
+    drop(store);
+
+    // Reopening the migrated v2 store does not overwrite the one-time backup.
+    let backup_bytes = fs::read(&backup).expect("backup bytes");
+    let reopened = StoryStore::open(&path).expect("reopen v2");
+    assert_eq!(reopened.recent(10).expect("recent").len(), 1);
+    assert_eq!(fs::read(&backup).expect("backup bytes after reopen"), backup_bytes);
+}
+
+#[test]
+fn migration_failure_leaves_database_at_v1_and_worker_records_nothing() {
+    // 1. Failure inside the migration SQL transaction rolls back completely to v1.
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("stories.sqlite");
+    create_real_v1_wal_db(&path);
+    {
+        let mut conn = Connection::open(&path).expect("open v1");
+        let broken_sql = "CREATE TABLE temp_ok (x INTEGER) STRICT; THIS IS INVALID SQL;";
+        let err = apply_migration_transaction(&mut conn, broken_sql);
+        assert!(err.is_err(), "broken migration SQL must fail");
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("user_version");
+        assert_eq!(version, 1, "failed transaction must leave user_version at 1");
+        let title: String = conn
+            .query_row("SELECT title FROM stories", [], |row| row.get(0))
+            .expect("story row intact");
+        assert_eq!(title, "Legacy story");
+    }
+
+    // 2. Failure during backup (for example, stories.sqlite.v1 blocked by a directory)
+    //    leaves the file at v1 and causes the worker to disable and record nothing.
+    let temp_blocked = tempfile::tempdir().expect("tempdir");
+    let blocked_path = temp_blocked.path().join("stories.sqlite");
+    create_real_v1_wal_db(&blocked_path);
+    fs::create_dir(temp_blocked.path().join("stories.sqlite.v1")).expect("block backup path");
+
+    let slot = PullRequestListSlot::new();
+    let mut state = WorkerState::default();
+    handle_worker_event(
+        &blocked_path,
+        100,
+        &slot,
+        &mut state,
+        &StoryEvent::PanelObserved(Box::new(make_facts(
+            "panel-new",
+            "claude",
+            "sess-new",
+            "/example/board",
+            Some(make_why("Must not write", "Must not write", None)),
+            5_000,
+        ))),
+    );
+
+    let conn = Connection::open(&blocked_path).expect("inspect after failed migration");
+    let version: i32 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("user_version");
+    assert_eq!(version, 1, "failed migration must leave file at v1");
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM stories", [], |row| row.get(0))
+        .expect("story count");
+    assert_eq!(count, 1, "worker must record nothing after migration failure");
+}
