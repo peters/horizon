@@ -14,7 +14,7 @@ const TIMESTAMP_KEY: &[u8] = b"\"timestamp\":\"";
 /// A Codex session that starts from another session first writes copies of its records, with new
 /// times, in one burst of about 100 ms. No request ends this soon after the start of a session, so
 /// a count in this time belongs to the other session.
-const CODEX_COPY_WINDOW_MS: u64 = 1_000;
+pub(super) const CODEX_COPY_WINDOW_MS: u64 = 1_000;
 
 /// Whether a JSONL transcript line can affect the session token total.
 pub(super) fn line_may_hold_session_tokens(bytes: &[u8]) -> bool {
@@ -157,7 +157,7 @@ fn extract_claude_usage(val: &Value) -> Option<TokenTotals> {
     (!totals.is_zero()).then_some(totals)
 }
 
-fn codex_usage(val: &Value, pointer: &str) -> Option<TokenTotals> {
+pub(super) fn codex_usage(val: &Value, pointer: &str) -> Option<TokenTotals> {
     let usage = val.pointer(pointer)?.as_object()?;
     let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
     let cache_read = count("cached_input_tokens");
@@ -169,6 +169,14 @@ fn codex_usage(val: &Value, pointer: &str) -> Option<TokenTotals> {
     })
 }
 
+/// Total token count of one Codex `total_token_usage` or `last_token_usage` object.
+pub(super) fn codex_usage_total_tokens(val: &Value, pointer: &str) -> Option<u64> {
+    if let Some(total) = val.pointer(pointer)?.get("total_tokens").and_then(Value::as_u64) {
+        return Some(total);
+    }
+    codex_usage(val, pointer).map(TokenTotals::total)
+}
+
 fn parse_rfc3339_ms(raw: &str) -> Option<u64> {
     let parsed = OffsetDateTime::parse(raw, &Rfc3339).ok()?;
     u64::try_from(parsed.unix_timestamp_nanos() / 1_000_000).ok()
@@ -178,12 +186,12 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-fn prefix_is_session_meta(prefix: &[u8]) -> bool {
+pub(super) fn prefix_is_session_meta(prefix: &[u8]) -> bool {
     find_bytes(prefix, SESSION_META_TYPE)
         .is_some_and(|at| find_bytes(prefix, b"\"payload\"").is_none_or(|payload| at < payload))
 }
 
-fn prefix_time_ms(prefix: &[u8]) -> Option<u64> {
+pub(super) fn prefix_time_ms(prefix: &[u8]) -> Option<u64> {
     let start = find_bytes(prefix, TIMESTAMP_KEY)? + TIMESTAMP_KEY.len();
     let rest = &prefix[start..];
     let end = rest.iter().position(|&byte| byte == b'"')?;
@@ -274,13 +282,13 @@ mod tests {
         facts.tokens
     }
 
-    fn codex_totals(input: u64, cache_read: u64, output: u64) -> Option<TokenTotals> {
-        Some(TokenTotals {
+    fn codex_totals(input: u64, cache_read: u64, output: u64) -> TokenTotals {
+        TokenTotals {
             input,
             cache_write: 0,
             cache_read,
             output,
-        })
+        }
     }
 
     #[test]
@@ -460,7 +468,7 @@ mod tests {
         ]);
         assert_eq!(
             tokens,
-            codex_totals(4_000 + 3_000 + 1_000, 6_000 + 12_000 + 7_000, 1_500)
+            Some(codex_totals(4_000 + 3_000 + 1_000, 6_000 + 12_000 + 7_000, 1_500))
         );
     }
 
@@ -489,12 +497,12 @@ mod tests {
         lines.extend(copied.clone());
         assert_eq!(scan_codex(&lines), None, "only copies");
         lines.push(own.clone());
-        assert_eq!(scan_codex(&lines), codex_totals(3_000, 12_000, 500));
+        assert_eq!(scan_codex(&lines), Some(codex_totals(3_000, 12_000, 500)));
 
         // A total that continues from another session without copied records.
         assert_eq!(
             scan_codex(&[codex_meta(start), own.clone()]),
-            codex_totals(3_000, 12_000, 500)
+            Some(codex_totals(3_000, 12_000, 500))
         );
 
         // A `session_meta` line above the limit of the scan still gives the start time.
@@ -506,7 +514,7 @@ mod tests {
         let mut lines = vec![big_meta, codex_meta("2026-12-01T08:00:00.000Z")];
         lines.extend(copied);
         lines.push(own);
-        assert_eq!(scan_codex(&lines), codex_totals(3_000, 12_000, 500));
+        assert_eq!(scan_codex(&lines), Some(codex_totals(3_000, 12_000, 500)));
     }
 
     #[test]

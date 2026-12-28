@@ -7,6 +7,7 @@
 
 mod claude;
 mod codex;
+mod codex_base;
 mod scan;
 
 #[cfg(test)]

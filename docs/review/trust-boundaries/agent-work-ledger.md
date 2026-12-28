@@ -665,7 +665,21 @@ untrusted input.
   checks the regular same-user `state_5.sqlite` and `-wal` stat stamps before
   opening SQLite read-only, returns `None` ("not known") when
   `thread_spawn_edges` is absent, and caps recursive descendant queries to
-  depth 3 and 2,000 rows. Untrusted helper names (`name`, `description`,
+  depth 3 and 2,000 rows. To subtract an inherited parent token base from
+  `threads.tokens_used`, `codex_base.rs` reads each helper rollout file on
+  `AttentionWorker`. It accepts only an absolute `rollout_path` under
+  `<home>/.codex/sessions` or `<home>/.codex/archived_sessions` with no `..`
+  and no symlinked folders. It opens only regular files of the same OS user
+  with `open_regular_owned` (`O_NOFOLLOW | O_NONBLOCK` and an `fstat`
+  re-check), and writes no database path to a log. Rollout base scans share
+  one 16 MiB per-session per-pass budget with the 64 KiB line limit, and scan
+  `Running` and `Unknown` helpers before the newest `Ended` helpers. Each scan
+  stops at the first `token_count` event at or after one second from the first
+  `session_meta` line. Horizon caches each known base in memory by helper ID
+  so those files never open again. Unknown bases keep the byte offset and read
+  again only when the file size or time changed or the previous pass stopped
+  at the budget.
+  Untrusted helper names (`name`, `description`,
   `agentType`, `agent_nickname`, `agent_role`) are sanitized to one line with
   control and Unicode direction characters removed and capped at 80 characters,
   model IDs are checked with `is_valid_agent_model_id`, and no other helper

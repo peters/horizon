@@ -6,6 +6,7 @@ use rusqlite::Connection;
 
 use crate::{PanelId, PanelKind};
 
+use super::super::super::repository::MAX_JSONL_SCAN_BYTES;
 use super::super::codex::{CODEX_RUNNING_WINDOW_MS, CodexHelpersCache, CodexLookupContext};
 use super::super::scan::current_uid;
 use super::super::{HelperLookup, HelperState, HelpersCache};
@@ -77,7 +78,9 @@ fn codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db() {
                 parent_lives: true,
                 now_ms: now_u64,
                 expected_uid: current_uid(),
+                session_scan_budget: MAX_JSONL_SCAN_BYTES,
                 open_count: Some(&opens),
+                base_counters: None,
             },
         )
         .expect("codex helpers");
@@ -85,7 +88,7 @@ fn codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db() {
     assert_eq!(opens.load(Ordering::Relaxed), 1);
     assert_eq!(first.running_count(), 1);
     assert_eq!(first.ended_count, 1);
-    // The database count can hold the tokens of the parent, so the helper count is not known.
+    // Without `rollout_path` in the database, helper token counts are not known.
     assert!(first.ended_tokens.is_zero());
     assert!(first.rows.iter().all(|row| row.tokens.is_none()));
     assert_eq!(first.rows[0].id, "child-live");
@@ -106,7 +109,9 @@ fn codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db() {
                     parent_lives: true,
                     now_ms: now_u64 + step * 3 * 60_000,
                     expected_uid: current_uid(),
+                    session_scan_budget: MAX_JSONL_SCAN_BYTES,
                     open_count: Some(&opens),
+                    base_counters: None,
                 },
             )
             .expect("cached");
@@ -125,7 +130,9 @@ fn codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db() {
                 parent_lives: false,
                 now_ms: now_u64,
                 expected_uid: current_uid(),
+                session_scan_budget: MAX_JSONL_SCAN_BYTES,
                 open_count: Some(&opens),
+                base_counters: None,
             },
         )
         .expect("dead parent");
@@ -151,7 +158,9 @@ fn codex_database_without_spawn_edges_table_returns_not_known() {
             parent_lives: true,
             now_ms: 1_796_904_000_000,
             expected_uid: current_uid(),
+            session_scan_budget: MAX_JSONL_SCAN_BYTES,
             open_count: None,
+            base_counters: None,
         },
     );
     assert_eq!(result, None, "missing table must report not known, never zero");

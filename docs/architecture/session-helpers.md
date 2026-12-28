@@ -71,14 +71,29 @@ Antigravity and Pi, do not expose compatible session token or helper records.
    helper is `Running` when the file changed in the last 60 minutes, and
    `Unknown` when it is older. A helper that answered and then receives a new
    `user` record becomes `Running` again.
-5. **Classify Codex helpers from parent liveness and `updated_at_ms`.** The
-   `status` column stays `open` on most old rows, so Horizon ignores it. A
-   Codex helper is `Running` when the parent session lives and `updated_at_ms`
-   is in the last 10 minutes, and `Ended` otherwise.
-   Horizon does not show tokens for a Codex helper. Codex can copy the
-   conversation of the parent into a helper, and then `threads.tokens_used`
-   starts with the tokens of the parent. That count is too large, so the tokens
-   of a Codex helper are not known.
+5. **Classify Codex helpers from parent liveness and `updated_at_ms`, and
+   subtract the copied parent base from `tokens_used`.** The `status` column
+   stays `open` on most old rows, so Horizon ignores it. A Codex helper is
+   `Running` when the parent session lives and `updated_at_ms` is in the last
+   10 minutes, and `Ended` otherwise.
+   When Codex copies the conversation of the parent into a helper,
+   `threads.tokens_used` starts with the total of the parent. `codex_base.rs`
+   reads the rollout file line by line with the 64 KiB line limit. It stops at
+   the first `token_count` event with a total at or after one second from the
+   first `session_meta` line. The inherited base is
+   `total_token_usage.total_tokens - last_token_usage.total_tokens`
+   (saturating), which works both with and without copied records. Helper
+   tokens are `tokens_used - base` in `input`, so only the total is correct
+   for a Codex helper. When no own `token_count` exists yet, when
+   `tokens_used` is below the base, or when `rollout_path` or `tokens_used` is
+   absent, the tokens are not known (`None`). The helper row still shows.
+   Horizon caches each known base in memory by helper ID and never opens that
+   file again. When the base is not known yet, Horizon keeps the byte offset.
+   It reads again only when the size or time of the file changed or the
+   previous pass stopped at the budget. Horizon accepts only a `rollout_path`
+   under `<home>/.codex/sessions` or `<home>/.codex/archived_sessions`
+   without `..`. It opens only regular files of the same user with
+   `open_regular_owned`, and writes no database path to a log.
 6. **Sanitize untrusted helper names and bound output rows.** For Claude Code,
    Horizon picks `name`, else `description`, else `agentType`, else the file
    ID. For Codex, Horizon picks `agent_nickname`, else `agent_role`, else the
@@ -96,10 +111,15 @@ Antigravity and Pi, do not expose compatible session token or helper records.
    deduplication rules, and sets `complete` to `false` until all bytes are
    read or when limits truncate discovery. A pass with less than one full line
    of budget left does not start on the next file, because it would cut a
-   normal line. A helper has no row until its file is read to the end one time,
-   because the start of a file does not show a later answer. Unchanged files and unchanged Codex
-   databases are not opened again. A shrunk or replaced file resets to byte 0.
-   Nothing writes to disk, and no helper text enters a field except the name.
+   normal line. A Claude Code helper has no row until its file is read to the
+   end one time, because the start of a file does not show a later answer.
+   Codex helper base scans share one 16 MiB per-session per-pass budget. They
+   scan `Running` and `Unknown` helpers first, then the newest `Ended`
+   helpers. They set `complete` to `false` only while a helper waits for the
+   budget, not when a file reaches the end without an own `token_count`.
+   Unchanged files and unchanged Codex databases are not opened again. A
+   shrunk or replaced file resets to byte 0. Nothing writes to disk, and no
+   helper text enters a field except the name.
 8. **Draw cached models in the desktop Details drawer.** For local agent
    panels, the drawer shows one **Tokens** line formatted with
    `format_context_tokens`. It shows `41.2M (1.9M new)` when complete, plus
@@ -133,7 +153,11 @@ Antigravity and Pi, do not expose compatible session token or helper records.
 | Frequent activity of a helper | The readout changes one time in each step of 15 seconds. | `frequent_activity_of_a_helper_changes_the_readout_only_once_in_each_step` |
 | Many polls without file change | Subsequent polls open zero files. | `many_polls_without_a_change_open_no_file`, `folder_listing_respects_10_second_interval` |
 | Row order and 64-row cap | Active rows first, then 20 newest ended, capped at 64; `ended_count` and `ended_tokens` include all ended rows. | `rows_keep_running_unknown_then_20_newest_ended_and_cap_at_64` |
-| Codex database query, `updated_at_ms`, and cache | `status` is ignored; 10-minute window and parent liveness decide state; tokens are not known; unchanged DB is not re-opened. | `codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db` |
+| Codex database query, `updated_at_ms`, and cache | `status` is ignored; 10-minute window and parent liveness decide state; missing `rollout_path` or `tokens_used` leaves tokens not known; unchanged DB is not re-opened. | `codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db`, `codex_database_without_rollout_path_or_tokens_used_still_shows_rows` |
+| Codex helper base with copied counts, continued total, normal helper, and only copied records | Subtracts parent base (`total - last`) for copied counts (also with oversized `session_meta` and `archived_sessions`), continued totals, and normal helpers (`base = 0`); reports not known and `complete` when only copied records exist. | `codex_helper_subtracts_copied_parent_base_from_tokens_used`, `codex_helper_base_when_total_continues_without_copied_records`, `codex_helper_with_normal_first_request_has_zero_base`, `codex_helper_with_only_copied_records_reports_not_known_and_complete` |
+| Codex helper offset continuation and known-base cache | Late own record continues from saved byte offset and reads no earlier bytes again; known base never opens the file again when `tokens_used` grows. | `codex_helper_continues_from_offset_when_own_record_arrives_later`, `codex_helper_known_base_never_reopens_file_when_tokens_used_grows` |
+| Codex helper shared budget and scan order | `Running` helpers scan first, then newest `Ended` helpers; budget stop sets `complete` to `false` and continues on later passes. | `codex_helper_budget_prioritizes_active_then_newest_ended_and_continues` |
+| Codex helper rollout path bounds and `tokens_used` below base | Paths outside `sessions` or `archived_sessions`, paths with `..`, and symlinks are refused with zero file opens; `tokens_used < base` reports not known. | `codex_helper_refuses_outside_paths_parent_traversal_and_symlinks`, `codex_helper_tokens_used_below_base_reports_not_known` |
 | Codex database without `thread_spawn_edges` | Returns `None` ("not known"), never zero. | `codex_database_without_spawn_edges_table_returns_not_known` |
 | Antigravity and other agent kinds | Returns `None` ("not known"), never zero. | `antigravity_and_other_agents_report_not_known_never_zero`, `session_facts_cache_resolves_open_panels_and_omits_unsupported_kinds` |
 | Details drawer formatting and rendering | Shows **Helpers** with active counts, names, ages, ended count, and `1.2M` tokens only when a session has helpers. | `running_unknown_and_ended_helpers_format_names_ages_and_tokens`, `details_drawer_shows_helpers_part_only_when_session_has_helpers`, [`SHP-01` to `SHP-04`](../testing/procedures/session-helpers.md) |
