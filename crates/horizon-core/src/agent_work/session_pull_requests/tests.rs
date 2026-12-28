@@ -221,6 +221,14 @@ fn shell_command_matcher_detects_gh_pr_create_and_rejects_help_and_quotes() {
         "gh pr create --body-file - <<'EOF'\nhello\nEOF",
         "grep x <<<\"$body\"\ngh pr create --fill",
         "grep x <<< word; gh pr create --fill",
+        "cd board && \\\n  gh pr create --fill",
+        "gh pr create\\\n  --title \"t\" \\\n  --body x",
+        "if gh pr create --fill; then echo done; fi",
+        "url=$(gh pr create --fill)",
+        "url=\"$(gh pr create --fill)\"",
+        "gh pr create --title \"t\" --body \"$(cat <<'EOF'\nRun \"horizon --help\" first, it's (not) \"-h\"\nEOF\n)\"",
+        "gh pr create --body \"$(printf '%s' \"$(cat \"notes --help\")\" -h)\" --fill",
+        "gh pr create --body \"$(cat <<'EOF'\nno end of the text \"--help\"",
     ] {
         assert!(command_runs_gh_pr_create(yes), "expected match: {yes}");
     }
@@ -241,9 +249,21 @@ fn shell_command_matcher_detects_gh_pr_create_and_rejects_help_and_quotes() {
         "cat<<'EOF'\ngh pr create\nEOF",
         "gh issue create --title \"pr\"",
         "\"gh\" pr create",
+        "gh pr comment 42 --body \"$(cat <<'EOF'\ngh pr create \"now\"\ngh pr create\nEOF\n)\"",
+        "echo \"$(date) gh pr create\"",
+        "gh pr create --body \"$(cat notes)\" --help",
+        "echo if gh pr create",
     ] {
         assert!(!command_runs_gh_pr_create(no), "expected reject: {no}");
     }
+}
+
+#[test]
+fn deeply_nested_substitutions_end_without_a_match_or_a_stack_overflow() {
+    let nested = format!("echo gh pr create {}", "\"$(".repeat(16_000));
+    assert!(!command_runs_gh_pr_create(&nested));
+    let grouped = format!("echo gh pr create {}", "(".repeat(60_000));
+    assert!(!command_runs_gh_pr_create(&grouped));
 }
 
 #[test]

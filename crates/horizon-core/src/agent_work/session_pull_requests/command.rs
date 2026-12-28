@@ -4,6 +4,12 @@ use serde_json::Value;
 
 use super::super::prompt_detail::extract_command_value;
 
+/// Command substitutions inside double quotes nest at most this deep. A deeper one is ordinary quoted text.
+const MAX_SUBSTITUTION_DEPTH: usize = 8;
+
+/// Shell words that can stand before the first word of a simple command.
+const COMMAND_PREFIXES: [&str; 9] = ["if", "then", "elif", "else", "while", "until", "do", "!", "time"];
+
 pub(super) fn tool_input_runs_gh_pr_create(input: &Value) -> bool {
     match input {
         Value::Object(map) => map
@@ -33,8 +39,7 @@ pub(super) fn command_value_runs_gh_pr_create(value: &Value) -> bool {
                 .into_iter()
                 .map(|part| ShellWord {
                     text: part.to_owned(),
-                    has_quotes: false,
-                    starts_quoted: false,
+                    ..ShellWord::default()
                 })
                 .collect();
             simple_command_runs_gh_pr_create(&words)
@@ -43,37 +48,54 @@ pub(super) fn command_value_runs_gh_pr_create(value: &Value) -> bool {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct ShellWord {
     text: String,
     has_quotes: bool,
     starts_quoted: bool,
+    /// A command substitution inside the quotes of this word runs `gh pr create`.
+    runs_gh_pr_create: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CommandScan {
+    RunsGhPrCreate,
+    /// No match up to this byte offset.
+    Ended(usize),
 }
 
 /// Checks whether a shell command string invokes `gh pr create` as unquoted
 /// command words (with options allowed between them, excluding `--help`/`-h`,
-/// quoted text, comments, and heredoc bodies).
+/// quoted text, comments, and heredoc bodies). A command substitution inside
+/// double quotes is a command of its own.
 #[must_use]
 pub(super) fn command_runs_gh_pr_create(command: &str) -> bool {
     if !command.contains("gh") || !command.contains("pr") || !command.contains("create") {
         return false;
     }
+    scan_commands(command, 0, 0) == CommandScan::RunsGhPrCreate
+}
+
+/// Reads commands from `pos`. With a `depth` above zero, the scan ends after the `)` that closes the substitution.
+fn scan_commands(command: &str, mut pos: usize, depth: usize) -> CommandScan {
     let bytes = command.as_bytes();
-    let mut pos = 0usize;
+    let mut open_groups = 0usize;
     let mut words: Vec<ShellWord> = Vec::new();
     let mut pending_heredocs: Vec<String> = Vec::new();
 
     while pos < bytes.len() {
-        while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t' | b'\r') {
+        if matches!(bytes[pos], b' ' | b'\t' | b'\r') {
             pos += 1;
+            continue;
         }
-        if pos >= bytes.len() {
-            break;
+        if bytes[pos..].starts_with(b"\\\n") {
+            pos += 2;
+            continue;
         }
         let b = bytes[pos];
         if b == b'\n' {
             if simple_command_runs_gh_pr_create(&words) {
-                return true;
+                return CommandScan::RunsGhPrCreate;
             }
             words.clear();
             pos += 1;
@@ -91,10 +113,16 @@ pub(super) fn command_runs_gh_pr_create(command: &str) -> bool {
         }
         if matches!(b, b';' | b'|' | b'&' | b'(' | b')' | b'{' | b'}') {
             if simple_command_runs_gh_pr_create(&words) {
-                return true;
+                return CommandScan::RunsGhPrCreate;
             }
             words.clear();
             pos += 1;
+            match b {
+                b'(' => open_groups += 1,
+                b')' if open_groups > 0 => open_groups -= 1,
+                b')' if depth > 0 => return CommandScan::Ended(pos),
+                _ => {}
+            }
             continue;
         }
         if bytes[pos..].starts_with(b"<<<") {
@@ -109,7 +137,7 @@ pub(super) fn command_runs_gh_pr_create(command: &str) -> bool {
             while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
                 pos += 1;
             }
-            if let Some((delim, next_pos)) = read_shell_word(command, pos) {
+            if let Some((delim, next_pos)) = read_shell_word(command, pos, depth) {
                 if !delim.text.is_empty() {
                     pending_heredocs.push(delim.text);
                 }
@@ -117,21 +145,29 @@ pub(super) fn command_runs_gh_pr_create(command: &str) -> bool {
             }
             continue;
         }
-        if let Some((word, next_pos)) = read_shell_word(command, pos) {
+        if let Some((word, next_pos)) = read_shell_word(command, pos, depth) {
+            if word.runs_gh_pr_create {
+                return CommandScan::RunsGhPrCreate;
+            }
             words.push(word);
             pos = next_pos;
         } else {
             pos += 1;
         }
     }
-    simple_command_runs_gh_pr_create(&words)
+    if simple_command_runs_gh_pr_create(&words) {
+        CommandScan::RunsGhPrCreate
+    } else {
+        CommandScan::Ended(pos)
+    }
 }
 
-fn read_shell_word(input: &str, start: usize) -> Option<(ShellWord, usize)> {
+fn read_shell_word(input: &str, start: usize, depth: usize) -> Option<(ShellWord, usize)> {
     let bytes = input.as_bytes();
     let mut pos = start;
     let mut text = String::new();
     let mut has_quotes = false;
+    let mut runs_gh_pr_create = false;
     let starts_quoted = matches!(bytes.get(pos), Some(b'\'' | b'"' | b'\\'));
     while pos < bytes.len() {
         let b = bytes[pos];
@@ -159,6 +195,16 @@ fn read_shell_word(input: &str, start: usize) -> Option<(ShellWord, usize)> {
                 has_quotes = true;
                 pos += 1;
                 while pos < bytes.len() && bytes[pos] != b'"' {
+                    if depth < MAX_SUBSTITUTION_DEPTH && bytes[pos..].starts_with(b"$(") {
+                        match scan_commands(input, pos + 2, depth + 1) {
+                            CommandScan::RunsGhPrCreate => {
+                                runs_gh_pr_create = true;
+                                pos = bytes.len();
+                            }
+                            CommandScan::Ended(end) => pos = end,
+                        }
+                        continue;
+                    }
                     if bytes[pos] == b'\\' && pos + 1 < bytes.len() {
                         pos += 1;
                     }
@@ -170,14 +216,13 @@ fn read_shell_word(input: &str, start: usize) -> Option<(ShellWord, usize)> {
                     pos += 1;
                 }
             }
+            b'\\' if bytes.get(pos + 1) == Some(&b'\n') => pos += 2,
             b'\\' => {
                 has_quotes = true;
                 pos += 1;
                 if pos < bytes.len() {
                     let ch = input[pos..].chars().next()?;
-                    if ch != '\n' {
-                        text.push(ch);
-                    }
+                    text.push(ch);
                     pos += ch.len_utf8();
                 }
             }
@@ -193,6 +238,7 @@ fn read_shell_word(input: &str, start: usize) -> Option<(ShellWord, usize)> {
             text,
             has_quotes,
             starts_quoted,
+            runs_gh_pr_create,
         },
         pos,
     ))
@@ -223,6 +269,10 @@ fn simple_command_runs_gh_pr_create(words: &[ShellWord]) -> bool {
     while idx < words.len() {
         let word = &words[idx];
         if !word.starts_quoted && is_env_assignment(&word.text) {
+            idx += 1;
+            continue;
+        }
+        if !word.has_quotes && COMMAND_PREFIXES.contains(&word.text.as_str()) {
             idx += 1;
             continue;
         }

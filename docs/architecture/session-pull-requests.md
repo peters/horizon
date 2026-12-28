@@ -51,8 +51,11 @@ Rules:
   (`MAX_OPEN_PR_CREATE_CALLS`). It tracks shell tool calls whose command runs
   `gh`, `pr` and `create` as unquoted words in that order, with options
   permitted between them. Help calls (`-h`, `--help`), quoted text, comments
-  and heredoc bodies do not count. A here-string (`<<<`) has no body. Each
-  matching non-error tool result gives at most 4 pull request URLs
+  and heredoc bodies do not count. A here-string (`<<<`) has no body. A command
+  substitution inside double quotes is a command of its own, at most 8 levels
+  deep, so quotes in the text of a pull request do not end the outer quotes. A
+  line continuation and a shell word such as `if` or `then` can stand before
+  `gh`. Each matching non-error tool result gives at most 4 pull request URLs
   (`MAX_OPENED_PRS_PER_RESULT`). Error results give none.
 - `line_may_contain_git_facts` lets tool-result lines pass only while at least
   one `gh pr create` ID is open. Sidechain records (`isSidechain: true`) and
@@ -65,8 +68,8 @@ Rules:
 
 Limits:
 
-- Pull requests opened through a wrapper script or a non-`gh` client do not
-  count as `Opened` here; a later part can compare `first_seen_at_ms` with the
+- Pull requests opened through a wrapper script, a program that starts `gh`
+  (for example `timeout`) or a non-`gh` client do not count as `Opened` here; a later part can compare `first_seen_at_ms` with the
   creation time of the pull request.
 - A tool result larger than `MAX_JSONL_LINE_BYTES` (64 KiB) closes its tracked
   ID from the prefix and gives no `Opened` URL.
@@ -91,7 +94,7 @@ cargo nextest run -p horizon-core -- session_pull_requests
 | SPR-3 | `Linked` upgrades to `Opened`, `Opened` never drops to `Linked`, and 5,000 repeated `pr-link` records yield one entry with the first timestamp. | `source_ordering_upgrades_linked_to_opened_and_never_downgrades` and `repeated_pr_links_five_thousand_times_yield_one_entry_with_first_timestamp` |
 | SPR-4 | Two repositories with the same number stay separate; a record with no repository joins only a unique match, else makes a repo-less entry that a later repository fills in. | `two_repositories_with_same_number_and_repo_less_joining_rules` |
 | SPR-5 | 70 links with 3 opened keep all 3 opened within the 64-entry cap; full `Opened` lists drop the oldest; an evicted key can enter again. | `eviction_keeps_opened_over_linked_evicts_oldest_and_allows_reentry` |
-| SPR-6 | Unquoted `gh pr create` (with options between words) matches; `--help`, `-h`, quoted text, comments and heredoc bodies do not match. | `shell_command_matcher_detects_gh_pr_create_and_rejects_help_and_quotes` |
+| SPR-6 | Unquoted `gh pr create` (with options between words) matches, also with a quoted `--help` in a body from `"$(cat <<'EOF' … EOF)"`, inside a substitution and after a line continuation; `--help`, `-h`, quoted text, comments and heredoc bodies do not match. Deep nesting ends without a match. | `shell_command_matcher_detects_gh_pr_create_and_rejects_help_and_quotes` and `deeply_nested_substitutions_end_without_a_match_or_a_stack_overflow` |
 | SPR-7 | A tool result in a later poll marks up to 4 URLs as `Opened`; error results give none; tracker caps at 16 open IDs; sidechain and `recordType` lines do not count. | `tool_result_in_later_poll_errors_url_cap_tracker_cap_and_sidechain_filtering`, `codex_rollout_function_call_and_error_exit_code_handling` and `pi_tool_call_result_and_case_upgrade_preserve_first_spelling_and_timestamp` |
 | SPR-8 | Tool-result lines bypass JSON parse when no `gh pr create` ID is open; truncation or file replacement resets the list and the tracker. | `cheap_filter_skips_tool_results_until_pr_create_id_is_open` and `scan_reset_on_truncation_or_file_replacement_clears_pull_requests_and_tracker` |
 | SPR-9 | Hook and Codex database pull requests enter as `Linked`; desktop `PR #<n>` labels keep their branch filter while `pull_requests` keeps all entries. | `hook_pr_url_adds_linked_entry_and_joins_transcript_without_changing_desktop_label`, `read_session_git_facts_records_valid_github_pr_url_as_linked_and_rejects_bad_host` and `session_facts_cache_resolves_claude_codex_pi_and_live_git_branches` |
