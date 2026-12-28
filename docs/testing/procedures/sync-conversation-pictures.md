@@ -410,6 +410,34 @@ Use a disposable Linux computer or a network namespace for the away device.
 
    Result: `tc qdisc show` gives no `netem` line for the interface.
 
+### 6.11 CONVO-PIC-11: Picture of a message that shows only its number
+
+1. On the home, open a Claude Code panel in `/home/demo/tide-pool`. From the
+   away device, send a synthetic PNG picture and the text `What is this?`.
+
+   Result: The terminal shows `[Image #1]` and no path. In less than 2 seconds
+   after the message shows, Conversation view on the home and on the away
+   device shows the picture below the text of the message.
+
+2. Send a second picture that looks different, with no text. Then send the text
+   `Compare them.`
+
+   Result: Each message shows its own picture.
+
+3. Send `/clear`. Then send a third picture that looks different and the text
+   `What is this?`.
+
+   Result: The new message shows the third picture. It does not show the first
+   one. The messages above the clear can lose their pictures.
+
+4. Do steps 1 and 2 with Codex. Send two pictures in one message in step 2.
+
+   Result: Each message shows its own pictures, in the order of the numbers.
+
+5. In a Claude Code panel, send a picture while the agent works.
+
+   Result: The message shows its text. It shows its own picture or no picture.
+
 ## 7. Pass criteria
 
 - `CONVO-PIC-01` through `CONVO-PIC-04` pass with zero warnings.
@@ -423,6 +451,8 @@ Use a disposable Linux computer or a network namespace for the away device.
 - `CONVO-PIC-09` shows a picture from another worktree, opens its original, and
   refuses it when the place is refused or the file setting is off.
 - `CONVO-PIC-10` shows a large picture on a slow link after one request.
+- `CONVO-PIC-11` shows the picture of a message that shows only `[Image #1]`, and
+  shows no wrong picture.
 
 ## 8. Cleanup
 

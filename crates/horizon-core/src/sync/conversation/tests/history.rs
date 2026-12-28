@@ -634,3 +634,4 @@ mod own_uploads;
 mod reconnect;
 mod resume;
 mod sent_files;
+mod sent_pictures;

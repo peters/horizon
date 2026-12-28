@@ -23,6 +23,7 @@ use super::paging::worker_state::{
     LoadOlderPagePayload, PageJobOutcome, PagedTailOutcome, PanelPagedState, TailBuild, empty_page_outcome,
 };
 use super::screen_read::ScreenRead;
+use super::sent_cards::SentCards;
 use super::why_summaries::WhySummaries;
 use crate::panel::PanelId;
 
@@ -506,6 +507,7 @@ struct WorkerCaches {
     last_controls: HashMap<PanelId, AgentControls>,
     paged_states: HashMap<PanelId, PanelPagedState>,
     covered_rows: CoveredRowsByPanel,
+    sent_cards: SentCards,
 }
 
 impl WorkerCaches {
@@ -518,6 +520,7 @@ impl WorkerCaches {
         self.last_controls.remove(&panel_id);
         self.paged_states.remove(&panel_id);
         self.covered_rows.remove(panel_id);
+        self.sent_cards.remove(panel_id);
     }
 }
 
@@ -788,6 +791,7 @@ fn build_tail_document(
         let builders = &mut caches.incremental_builders;
         build_incremental(builders, panel_id, agent_kind, stream_epoch, lines)
     };
+    let built = (caches.sent_cards).add(panel_id, extracted.sent_pictures.as_deref(), built);
     let (model_info, session_start) = read_model_and_session_start(agent_kind, lines);
     let interrupt_marker = extract_interrupt_marker(agent_kind, lines);
     let controls = extract_agent_controls(agent_kind, lines, extracted.screen_start());

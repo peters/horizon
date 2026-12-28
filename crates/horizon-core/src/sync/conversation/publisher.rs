@@ -756,6 +756,7 @@ fn step_panel(
     }
 
     state.poll_worker_results(asset_source, pictures.issued_seq(), now);
+    (state.scroll_tracker).set_sent_pictures(asset_source.sent_pictures.as_ref());
     submit_panel_build_if_due(state, term, worker, wake, now, next_wake);
 
     if state.alternate_screen {
@@ -812,7 +813,7 @@ fn submit_panel_build_if_due(
     next_wake: &mut Option<Instant>,
 ) {
     let cur_gen = term.output_wake.generation();
-    let unchanged = state.last_submitted_gen == Some(cur_gen);
+    let unchanged = state.last_submitted_gen == Some(cur_gen) && !state.scroll_tracker.has_new_sent_pictures();
     if unchanged && !state.older_history.needs_tail_seed() {
         return;
     }

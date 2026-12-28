@@ -2,9 +2,11 @@ use std::fmt::Write;
 use std::fs;
 use std::io::{Read, Result, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use git2::{Repository, RepositoryState, StatusOptions};
+use horizon_conversation::SentPictures;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -21,6 +23,7 @@ use super::instructions::{InstructionUse, instruction_record, line_may_hold_inst
 use super::prompt_detail::{
     OVERSIZED_LINE_PREFIX_BYTES, OversizedLineAction, PromptDetail, inspect_oversized_jsonl_prefix,
 };
+use super::sent_pictures::{SentPictureLog, line_may_hold_sent_message};
 use super::session_pull_requests::{PrCreateTracker, SessionPullRequests, apply_jsonl_pull_requests};
 use super::session_tokens::SessionTokenTracker;
 use super::tokens::TokenTotals;
@@ -237,6 +240,7 @@ pub(super) struct JsonlGitScanState {
     compactions: CompactionTracker,
     tokens: SessionTokenTracker,
     brief: JsonlBriefState,
+    sent_pictures: SentPictureLog,
 }
 
 impl JsonlGitScanState {
@@ -270,6 +274,7 @@ pub(super) struct ScannedSessionFacts {
     pub(super) facts: RawSessionGitFacts,
     pub(super) brief: AgentBrief,
     pub(super) prompt_detail: Option<PromptDetail>,
+    pub(super) sent_pictures: Option<Arc<SentPictures>>,
 }
 
 /// Incrementally scans structured Git branch and pull-request metadata from a
@@ -356,6 +361,7 @@ fn scan_jsonl_with_budget(
             facts: state.facts.clone(),
             brief: state.brief.to_brief(),
             prompt_detail: state.brief.prompt_detail_for(preferred_prompt_id),
+            sent_pictures: state.sent_pictures.pictures(),
         });
     }
     let mut file = fs::File::open(path).ok()?;
@@ -381,6 +387,7 @@ fn scan_jsonl_with_budget(
             facts: state.facts.clone(),
             brief: state.brief.to_brief(),
             prompt_detail: None,
+            sent_pictures: state.sent_pictures.pictures(),
         });
     }
     let file_session_id = path.file_stem().and_then(std::ffi::OsStr::to_str);
@@ -398,6 +405,7 @@ fn scan_jsonl_with_budget(
         prompt_detail: reached_eof
             .then(|| state.brief.prompt_detail_for(preferred_prompt_id))
             .flatten(),
+        sent_pictures: state.sent_pictures.pictures(),
     })
 }
 
@@ -486,6 +494,7 @@ fn inspect_oversized_jsonl_line(state: &mut JsonlGitScanState, head: &[u8], tail
         state.pr_create_tracker.discard_ids(&ids);
     }
     state.brief.apply_oversized_jsonl_prefix(prefix);
+    state.sent_pictures.apply_oversized(prefix);
 }
 
 fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8], file_session_id: Option<&str>) {
@@ -496,7 +505,8 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8], file_session_i
     let want_tokens = state.tokens.wants_line(trimmed);
     let want_brief = line_may_contain_brief(trimmed);
     let want_instructions = line_may_hold_instructions(trimmed);
-    if !want_git && !want_model && !want_context && !want_tokens && !want_brief && !want_instructions {
+    let want_sent = line_may_hold_sent_message(trimmed);
+    if !want_git && !want_model && !want_context && !want_tokens && !want_brief && !want_instructions && !want_sent {
         return;
     }
     let line = String::from_utf8_lossy(trimmed);
@@ -524,6 +534,9 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8], file_session_i
         }
         if want_instructions && let Some(record) = instruction_record(&val) {
             state.facts.instructions = record.measure();
+        }
+        if want_sent {
+            state.sent_pictures.apply(&val);
         }
     }
     if want_brief {

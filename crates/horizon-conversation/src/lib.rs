@@ -21,6 +21,7 @@ pub mod links;
 pub mod markdown;
 pub mod model;
 pub mod reader;
+mod sent_pictures;
 pub mod started_with;
 pub mod why;
 
@@ -58,6 +59,7 @@ pub use reader::{
     AgentInputField, AgyCoveredRows, InterruptMarker, InterruptMarkerKind, MAX_PROMPT_SUGGESTION_BYTES, ModelInfo,
     extract_agent_input_field, extract_interrupt_marker, extract_model_info, read_model_and_session_start,
 };
+pub use sent_pictures::{AddedCards, SentPictures};
 pub use started_with::{StartedWith, sanitize_started_with, started_with_place};
 pub use why::{
     OUTLINE_ROW_MAX_CHARS, WHY_ASK_MAX_BYTES, WHY_ASK_MAX_CHARS, WHY_MAX_ASKS, WHY_MAX_EARLIER, WHY_QUESTION_MAX_BYTES,

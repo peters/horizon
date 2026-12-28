@@ -918,6 +918,10 @@ by the agent. The same panel and file checks apply to every request.
        and the directory identity guard of the walk both refuse them.
      - The panel must run on this computer. An SSH, remote workspace, machine,
        transient or synced-mirror panel does not have this source.
+  The session log of Claude Code or Codex can name the picture of a message that
+  shows only `[Image #n]` (`agent_work/sent_pictures.rs`). This name goes in the
+  document as an embed of a person turn. It is not a source and it gives no
+  access: do not add its path or its folder to a permitted source.
   Every allowed source resolves the path component by component starting from
   the canonical allowed directory using relative `openat`/`statat`/`readlinkat`
   calls with `O_NOFOLLOW` on Unix (and equivalent component-by-component

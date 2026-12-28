@@ -107,7 +107,7 @@ pub struct ConversationSource {
     alternate_screen: bool,
     continuity_epoch: u64,
     process_life: AgentProcessLife,
-    scroll_tracker: ConversationScrollTracker,
+    pub(super) scroll_tracker: ConversationScrollTracker,
     current_doc: Option<Arc<ConversationDocument>>,
     why_summary: Option<Arc<WhySummary>>,
     model_info: Option<ModelInfo>,
@@ -766,7 +766,8 @@ impl ConversationSource {
             return;
         };
         let generation = terminal.content_generation();
-        let needs_tail = visible && in_conversation_view && self.last_submitted_generation != Some(generation);
+        let is_new = self.last_submitted_generation != Some(generation) || self.scroll_tracker.has_new_sent_pictures();
+        let needs_tail = visible && in_conversation_view && is_new;
         let throttled = self
             .last_submitted_at
             .is_some_and(|last_at| now.saturating_duration_since(last_at) < CONVERSATION_MIN_BUILD_INTERVAL);
