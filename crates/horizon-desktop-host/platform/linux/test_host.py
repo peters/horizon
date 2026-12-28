@@ -22,6 +22,63 @@ spec.loader.exec_module(host)
 host.Gst.init(None)
 
 
+class DiscoveryTest(unittest.TestCase):
+    def test_only_one_active_unlocked_local_wayland_session(self):
+        sessions = [("1", 99, "other", "seat0", "/other"),
+                    ("2", 101, "user", "", "/ssh"),
+                    ("3", 101, "user", "seat0", "/desktop")]
+        desktop = dict(Type="wayland", Class="user", Active=True, Remote=False, LockedHint=False)
+        bus = Mock()
+        for change in ({}, dict(Active=False), dict(Remote=True), dict(LockedHint=True),
+                       dict(LockedHint=None), dict(Type="x11"), dict(Class="greeter")):
+            with self.subTest(change=change):
+                bus.call_sync.side_effect = [
+                    Mock(unpack=lambda: (sessions,)), Mock(unpack=lambda: ({**desktop, **change},))]
+                if change:
+                    with self.assertRaises(ValueError):
+                        host.local_session(bus, 101)
+                else:
+                    self.assertEqual(host.local_session(bus, 101), "/desktop")
+                self.assertEqual(bus.call_sync.call_args.args[1], "/desktop")
+        sessions.append(("4", 101, "user", "seat1", "/second"))
+        bus.call_sync.side_effect = [Mock(unpack=lambda: (sessions,))] + [Mock(unpack=lambda: (desktop,))] * 2
+        with self.assertRaises(ValueError):
+            host.local_session(bus, 101)
+
+    def test_ssh_uses_only_the_current_accounts_private_runtime(self):
+        env = dict(SSH_CONNECTION="test", WAYLAND_DISPLAY="wayland-7", XDG_RUNTIME_DIR="/foreign",
+                   DBUS_SESSION_BUS_ADDRESS="unix:path=/foreign/bus", DBUS_SYSTEM_BUS_ADDRESS="invalid")
+        directory = Mock(st_mode=host.stat.S_IFDIR | 0o700, st_uid=101)
+        socket = Mock(st_mode=host.stat.S_IFSOCK | 0o600, st_uid=101)
+        with (patch.dict(os.environ, env, clear=True), patch.object(os, "getuid", return_value=101),
+              patch.object(os, "geteuid", return_value=101), patch.object(os, "stat") as info,
+              patch.object(host.Gio, "bus_get_sync", return_value=Mock()) as bus,
+              patch.object(host, "local_session", return_value="/desktop"),
+              patch.object(host, "property_call", return_value=101) as owner):
+            info.side_effect = [directory, socket]
+            self.assertEqual(host.desktop_session(), (bus.return_value, "/desktop"))
+            self.assertEqual(os.environ["XDG_RUNTIME_DIR"], "/run/user/101")
+            self.assertEqual(os.environ["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/run/user/101/bus")
+            self.assertNotIn("DBUS_SYSTEM_BUS_ADDRESS", os.environ)
+            self.assertEqual(info.call_args.args[0], "/run/user/101/bus")
+            for other in (Mock(st_uid=42, st_mode=socket.st_mode), Mock(st_uid=101, st_mode=host.stat.S_IFLNK)):
+                info.side_effect = [directory, other]
+                with self.assertRaises(ValueError):
+                    host.desktop_session()
+            info.side_effect = [directory, socket]
+            owner.return_value = 42
+            with self.assertRaises(ValueError):
+                host.desktop_session()
+
+    def test_lock_or_seat_change_stops_capture(self):
+        for changed, invalid in (({"Active": False}, []), ({"LockedHint": True}, []), ({}, ["Active"])):
+            with patch.object(host.Gio, "bus_get_sync", return_value=Mock()):
+                service = host.Host(-1, False)
+            params = Mock(unpack=lambda: (host.LOGIN + ".Session", changed, invalid))
+            service.session_changed(None, None, None, None, None, params)
+            self.assertTrue(service.capture.stopped.is_set())
+
+
 class PortalTest(unittest.TestCase):
     def test_only_one_monitor_and_all_requested_devices(self):
         stream = (7, {"size": (960, 540), "source_type": 1})

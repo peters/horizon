@@ -227,10 +227,10 @@ The guard applies the claim with three rules.
   raw-spawn hits must agree with `G2_CLASSIFIED`, which also gives each site
   its class (`Ticketed`, `PanelOutput`, or `NotWindow`). The registry file
   `background_work.rs` must agree with `REGISTRY_SPAWN_SITES`.
-  The two pipe workers of `horizon-desktop-host` have class `NotWindow`.
-  They run in a separate foreground process. They send no result or
-  repaint request to a Horizon window. The guard counts four hits at
-  `Bridge::spawn`, one builder and one spawn for each worker.
+  The JPEG worker of `horizon-desktop-host` has class `NotWindow`.
+  It runs in a separate foreground process. It sends no result or
+  repaint request to a Horizon window. The guard counts two hits at
+  `run`, one builder and one spawn.
 - **G3 (Wall-clock gates).** In every G1 UI file, every `horizon-core` file
   that has a `Ticketed` site, every `horizon-core` file that names
   `BackgroundWork`, `WorkSource`, `WorkTicket` or `PeriodicGate`,

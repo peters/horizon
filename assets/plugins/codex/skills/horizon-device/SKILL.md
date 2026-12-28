@@ -25,21 +25,16 @@ is always read-only. No MCP operation can start it or select an output.
 Use only an isolated output and trusted devices for a test.
 See `docs/testing/procedures/native-desktop.md` in the source checkout.
 
-### Temporary shared desktop with local consent
+### Attended desktop worker
 
-The separate `horizon-desktop-host` binary supports GNOME Wayland and
-macOS 15.2 or later. It shares one selected display with one viewer.
-Only the person at that desktop can select the display and permit control.
-There is no MCP command to grant control, unlock the desktop or start the
-picker. Never copy a code to logs or chat.
-
-Use a private foreground terminal. By default the host permits only a view
-and listens on loopback. The optional `--tailnet` flag adds active tailnet
-addresses. The optional `--control` flag requests keyboard and pointer access.
-A control grant permits input to any focused app on the account.
-Connect with the displayed address and one-use code. Open **Shared desktop**.
-The viewer must explicitly enable interaction. Ctrl+C ends the session.
-See `docs/testing/procedures/attended-desktop.md` for setup and limits.
+`horizon-desktop-host --stdio` runs only behind an authenticated client.
+It has no network listener, separate Home or pairing step. It uses
+standard input for commands and standard output for bounded JPEG frames.
+Do not start it from an interactive terminal. Only the person on GNOME
+Wayland or macOS 15.2 or later can select the display. The optional
+`--control` request requires separate local permission for input.
+Control can affect any focused app. A lock or closed connection ends
+the session. See `docs/testing/procedures/attended-desktop.md`.
 
 Keep the existing VNC panel as a separate fallback. Select it explicitly.
 Never open a different display automatically.

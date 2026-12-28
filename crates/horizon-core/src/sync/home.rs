@@ -96,8 +96,6 @@ pub struct SyncHomeConfig {
     pub poll_interval: Duration,
     pub reconnect_min: Duration,
     pub reconnect_max: Duration,
-    /// Only relay the local desktop, with no board, settings, file or other remote operations.
-    pub desktop_only: bool,
     pub allow_panel_file_fetch: bool,
     pub read_agent_models: bool,
     pub static_agent_models: Option<Vec<SyncAgentModelCatalog>>,
@@ -129,7 +127,6 @@ impl SyncHomeConfig {
             poll_interval: Duration::from_millis(40),
             reconnect_min: Duration::from_millis(200),
             reconnect_max: Duration::from_secs(5),
-            desktop_only: false,
             allow_panel_file_fetch: false,
             read_agent_models: false,
             static_agent_models: None,
@@ -662,12 +659,8 @@ fn start_home_hub(
 ) -> Result<(HubHandle, HomeTailnetState), SyncError> {
     let start = |addrs| {
         let mut config = build_hub_config(cfg, db_path, home_name, addrs);
-        if cfg.desktop_only {
-            config.desktop_node = Some(cfg.node_id.clone());
-        } else {
-            config.home_settings = Some((cfg.node_id.clone(), settings_tx.clone()));
-            config.push_target = Some((cfg.node_id.clone(), push_tx.clone()));
-        }
+        config.home_settings = Some((cfg.node_id.clone(), settings_tx.clone()));
+        config.push_target = Some((cfg.node_id.clone(), push_tx.clone()));
         start_hub(&config)
     };
     if let Some(explicit_ips) = &cfg.tailnet_ips {

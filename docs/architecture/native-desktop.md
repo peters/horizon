@@ -37,25 +37,19 @@ A terminal failure or a dropped source disables the bridge. A retained
 panel handle cannot restart it. The bridge has no input dispatcher.
 The catalog and handle both specify **View only**.
 
-### Attended session for one viewer
+### Attended display worker
 
-Use `horizon-desktop-host` for a separate, temporary Home. A normal Home
-has other panels and paired devices. A person who shares a display must
-be able to select its viewer without giving that viewer the board.
+The display machine must not run a separate Home for a viewer.
+A second Home requires separate pairing and cannot supply the panel for
+the active conversation. Use `horizon-desktop-host --stdio` as a child of
+an authenticated connection. The worker has no listener. It cannot add
+a node or register a viewer. The parent owns session access and transport.
+No Home token or pairing code goes to the display machine.
 
-The host uses a new private data directory, a random node ID, the restricted
-[desktop grant](device-sync.md#one-desktop-in-a-separate-home-sync-210)
-and one code. No code appears before the platform confirms the selection.
-Only `--tailnet` adds active tailnet addresses to loopback. The existing
-Device relay handles format negotiation, frame acknowledgements and
-picture quality. The temporary root can receive a new verified codec
-download. No guest can request a terminal, a file or a different display.
-
-The default is view only. For control, require `--control`, a separate local
-permission, the Full role, a live watch and a complete frame. This permits
-input to the account, including keys to an active app on another display.
-The display bounds limit the picture and pointer coordinates. They cannot
-restrict the active application. Do not share an unattended computer.
+The default mode is view only. For control, require `--control`, local
+permission and an explicit choice by a viewer with **Full access**.
+Control can operate the active app on another display. Do not share an
+unattended computer.
 
 Use a child process to keep native capture outside the Rust process.
 On GNOME Wayland, the session portal returns one monitor and a private
@@ -65,6 +59,11 @@ Control also requires Accessibility access and a local confirmation.
 For composed text, release the remote modifiers, send the text and
 restore the modifiers. Keep physical shortcuts as separate key events.
 Neither adapter uses a saved selection or an automatic fallback.
+
+The adapter uses private RGBA frames. To bound network traffic, send
+a JPEG with a byte count on standard output. Limit a JPEG to 16 MiB.
+Use only the six input records for demand, pointer, scroll, key, text
+and stop. Require an exact mode reply before the first command.
 
 Limit a frame to 3840 × 2160 RGBA pixels. Send the latest complete frame
 at the requested rate, at most 60 frames per second. At zero demand, clear
@@ -79,18 +78,16 @@ Ignore pointer positions outside a resized frame. Accept button releases
 to prevent a stuck drag. The portal gives the logical size at selection.
 Select the display again if its logical size changes.
 
-A full input queue ends the session. A screen lock, a stopped adapter,
-loss of the foreground terminal, viewer departure or the one-hour limit
-ends sharing. An unused code expires earlier. Normal exit removes the
-temporary state. A forced process kill can leave private temporary files.
-No service restarts the session.
+A screen lock, a stopped adapter, a closed pipe or the one-hour limit
+ends sharing. A restart always requires local selection.
 
 ## Verification
 
 Run the [attended desktop procedure](../testing/procedures/attended-desktop.md).
-A viewer can watch after selection. With control, a click changes a test
-window. Without local control permission, no click reaches the window.
-The pause and idle tests require a new frame before input can resume.
+A positive rate must give a bounded JPEG after local selection.
+The host must reject the old listener flag and refuse input in view mode.
+A zero rate releases controls before the pause reply.
+
 Run the [GNOME adapter tests](../../crates/horizon-desktop-host/platform/linux/VERIFY.md).
 Shift with A and Alt with @ must each produce one character.
 An old pointer position must not cause a click or stop the session.

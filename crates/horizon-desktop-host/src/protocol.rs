@@ -1,39 +1,98 @@
-//! Strict, length-bounded records on private pipes to the native picker.
-use std::io::{self, BufRead, Read, Write};
+//! Validate both sides of the stream before forwarding any part of a record.
+use std::io::{self, BufRead, Read};
 
-use horizon_core::DeviceInputCommand;
-use horizon_desktop::{Frame, MAX_HEIGHT, MAX_WIDTH};
+use horizon_desktop::{MAX_FPS, MAX_HEIGHT, MAX_WIDTH};
+use turbojpeg::{Compressor, Image, OwnedBuf, PixelFormat, Subsamp};
 
-const HEADER_LIMIT: u64 = 64;
-const MAX_TEXT: usize = 4096;
+pub const COMMAND_LIMIT: usize = 5 + 4096 * 2;
+const MAX_JPEG: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Rate(u32),
+    Pointer(u8),
+    Key(u32, bool),
+    Scroll,
+    Text,
+    Stop,
+}
 
 pub enum Event {
-    Frame(Frame),
+    Frame { width: usize, height: usize },
     Paused,
 }
 
 fn invalid() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, "invalid desktop adapter record")
+    io::Error::new(io::ErrorKind::InvalidData, "invalid desktop record")
+}
+
+fn decimal(value: &str) -> io::Result<u32> {
+    if value.len() > 10 || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    value.parse().map_err(|_| invalid())
+}
+
+fn step(value: &str) -> bool {
+    decimal(value.strip_prefix('-').unwrap_or(value)).is_ok_and(|v| v <= 32)
+}
+
+fn valid_text(hex: &str) -> bool {
+    if hex.is_empty() || !hex.len().is_multiple_of(2) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    let bytes: Result<Vec<_>, _> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+        .collect();
+    bytes.is_ok_and(|data| {
+        str::from_utf8(&data).is_ok_and(|text| {
+            text.chars()
+                .all(|ch| !ch.is_control() || matches!(ch, '\t' | '\r' | '\n'))
+        })
+    })
+}
+
+pub fn parse(line: &[u8]) -> io::Result<Command> {
+    if line.len() > COMMAND_LIMIT {
+        return Err(invalid());
+    }
+    let words: Vec<_> = str::from_utf8(line).map_err(|_| invalid())?.splitn(6, ' ').collect();
+    let position = |x, y| decimal(x).is_ok_and(|v| v < MAX_WIDTH) && decimal(y).is_ok_and(|v| v < MAX_HEIGHT);
+    match words.as_slice() {
+        ["stop"] => Ok(Command::Stop),
+        ["rate", n] if n.len() <= 2 && decimal(n)? <= MAX_FPS => Ok(Command::Rate(decimal(n)?)),
+        ["pointer", x, y, mask] if position(x, y) && decimal(mask)? < 128 => {
+            Ok(Command::Pointer(mask.parse().map_err(|_| invalid())?))
+        }
+        ["scroll", x, y, dx, dy] if position(x, y) && step(dx) && step(dy) => Ok(Command::Scroll),
+        ["key", symbol, down @ ("0" | "1")] if (1..=0x7fff_ffff).contains(&decimal(symbol)?) => {
+            Ok(Command::Key(decimal(symbol)?, *down == "1"))
+        }
+        ["text", hex] if valid_text(hex) => Ok(Command::Text),
+        _ => Err(invalid()),
+    }
 }
 
 fn line(reader: &mut impl BufRead) -> io::Result<String> {
     let mut line = String::new();
-    reader.take(HEADER_LIMIT).read_line(&mut line)?;
+    reader.take(64).read_line(&mut line)?;
     if line.pop() != Some('\n') {
         return Err(invalid());
     }
     Ok(line)
 }
 
-pub fn handshake(reader: &mut impl BufRead, control: bool) -> io::Result<()> {
-    let expected = if control { "READY control" } else { "READY view" };
-    if line(reader)? != expected {
-        return Err(invalid());
-    }
-    Ok(())
+pub fn handshake(reader: &mut impl BufRead, control: bool) -> io::Result<&'static [u8]> {
+    let (expected, ready): (_, &[u8]) = if control {
+        ("READY control", b"READY control\n")
+    } else {
+        ("READY view", b"READY view\n")
+    };
+    (line(reader)? == expected).then_some(ready).ok_or_else(invalid)
 }
 
-pub fn read_event(reader: &mut impl BufRead) -> io::Result<Event> {
+pub fn read_event(reader: &mut impl BufRead, pixels: &mut Vec<u8>) -> io::Result<Event> {
     let header = line(reader)?;
     if header == "PAUSED" {
         return Ok(Event::Paused);
@@ -42,61 +101,38 @@ pub fn read_event(reader: &mut impl BufRead) -> io::Result<Event> {
     if fields.next() != Some("FRAME") {
         return Err(invalid());
     }
-    let mut number = || fields.next().and_then(|v| v.parse::<u32>().ok()).ok_or_else(invalid);
-    let width = number()?;
-    let height = number()?;
+    let width = decimal(fields.next().ok_or_else(invalid)?)?;
+    let height = decimal(fields.next().ok_or_else(invalid)?)?;
     if fields.next().is_some() || !(1..=MAX_WIDTH).contains(&width) || !(1..=MAX_HEIGHT).contains(&height) {
         return Err(invalid());
     }
-    let mut pixels = vec![0; (width * height * 4) as usize];
-    reader.read_exact(&mut pixels)?;
-    Frame::new(width, height, pixels).map(Event::Frame).ok_or_else(invalid)
+    pixels.resize((width * height * 4) as usize, 0);
+    reader.read_exact(pixels)?;
+    Ok(Event::Frame {
+        width: width as usize,
+        height: height as usize,
+    })
 }
 
-pub fn write_input(out: &mut impl Write, input: &DeviceInputCommand) -> io::Result<()> {
-    match input {
-        DeviceInputCommand::Pointer { x, y, button_mask } => writeln!(out, "pointer {x} {y} {button_mask}"),
-        DeviceInputCommand::Scroll { x, y, delta_x, delta_y } => writeln!(out, "scroll {x} {y} {delta_x} {delta_y}"),
-        DeviceInputCommand::Key { keysym, down } => writeln!(out, "key {keysym} {}", u8::from(*down)),
-        DeviceInputCommand::Text(text) if !text.is_empty() && text.len() <= MAX_TEXT => {
-            write!(out, "text ")?;
-            for byte in text.as_bytes() {
-                write!(out, "{byte:02x}")?;
-            }
-            writeln!(out)
-        }
-        DeviceInputCommand::Text(_) => Err(invalid()),
-    }
+pub fn compressor() -> io::Result<Compressor> {
+    let mut encoder = Compressor::new().map_err(io::Error::other)?;
+    encoder.set_subsamp(Subsamp::None).map_err(io::Error::other)?;
+    encoder.set_quality(85).map_err(io::Error::other)?;
+    Ok(encoder)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn exact_consent_and_bounded_frames() {
-        assert!(handshake(&mut &b"READY view\n"[..], true).is_err());
-        assert!(handshake(&mut &b"READY control\n"[..], false).is_err());
-        assert!(handshake(&mut &b"READY control\n"[..], true).is_ok());
-        let mut reader = &b"FRAME 1 1\n\x01\x02\n\x04PAUSED\n"[..];
-        assert!(matches!(read_event(&mut reader),Ok(Event::Frame(f)) if f.rgba==[1,2,10,4]));
-        assert!(matches!(read_event(&mut reader), Ok(Event::Paused)));
-        for data in [
-            "FRAME 0 1\n",
-            "FRAME 1 1\na",
-            "FRAME 9999999 1\n",
-            "FRAME 1 9999999\n",
-            "PAUSED",
-            "FRAME 1 1 1\n",
-            &"x".repeat(66),
-        ] {
-            assert!(read_event(&mut data.as_bytes()).is_err());
-        }
+pub fn encode(encoder: &mut Compressor, pixels: &[u8], width: usize, height: usize) -> io::Result<OwnedBuf> {
+    let jpeg = encoder
+        .compress_to_owned(Image {
+            pixels,
+            width,
+            height,
+            pitch: width * 4,
+            format: PixelFormat::RGBA,
+        })
+        .map_err(io::Error::other)?;
+    if !(1..=MAX_JPEG).contains(&jpeg.len()) {
+        return Err(invalid());
     }
-
-    #[test]
-    fn text_cannot_create_a_second_command() {
-        let mut out = Vec::new();
-        write_input(&mut out, &DeviceInputCommand::Text("ø\nstop".into())).expect("command");
-        assert_eq!(out, b"text c3b80a73746f70\n");
-    }
+    Ok(jpeg)
 }

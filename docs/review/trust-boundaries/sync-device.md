@@ -42,7 +42,7 @@ to watch the Device can start capture only for that output. Zero demand
 cancels the copy. A capture error ends the share. A closed source cannot
 start again through an old handle. There is no automatic switch to VNC.
 
-## Separate desktop grant
+## Desktop grant
 
 For `desktop-stream-screen`, require `desktop_control`, a live connection
 and `view_only = false` together. A missing flag is a denial. Clear this
@@ -52,12 +52,15 @@ and the local handle for each action.
 
 ## Attended host and native adapters
 
-The local terminal and the installed executables are trusted. Use an
+The host runs on a private pair of pipes. It has no network listener,
+pairing code, account store or publisher credentials. The process that
+starts it must authenticate the remote machine. The person at that machine
+must select a display. Only the installed executables are trusted. Use an
 absolute interpreter path in isolated mode on Linux. On macOS keep the
 companion beside the host in a directory that only its owner can write.
 The host accepts only the expected consent mode. Check the frame header,
 dimensions, length and pause count before publishing pixels. A process
-failure ends the share. Never log the input, the pixels or a pairing code.
+failure ends the share. Never log input or pixels.
 
 Treat all viewer commands as untrusted. Only the local control grant can
 install an input dispatcher. Accept commands only after a frame in this

@@ -278,7 +278,7 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
 ];
 
 pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 89;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 159;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 157;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -761,11 +761,11 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         "demand-driven capture for a headless publisher or local probe, with no window or repaint",
     ),
     (
-        "crates/horizon-desktop-host/src/bridge.rs",
-        "impl Bridge / fn spawn",
-        4,
+        "crates/horizon-desktop-host/src/main.rs",
+        "fn run",
+        2,
         SpawnClass::NotWindow,
-        "the foreground host reads frames and writes commands on private pipes outside the UI process",
+        "the foreground worker encodes selected frames outside the UI process",
     ),
     (
         "crates/horizon-hub/src/server.rs",
