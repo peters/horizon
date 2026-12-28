@@ -764,3 +764,45 @@ fn a_sent_note_without_its_enter_becomes_not_sent_in_both_orders() {
         assert!(!store.mark_note_not_sent(&panel, 2_300).expect("no change"));
     }
 }
+
+#[test]
+fn make_from_panel_refuses_a_panel_that_a_story_action_opened_in_every_note_state() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut store = StoryStore::open(&temp.path().join("stories.sqlite")).expect("open");
+    let story_id = store
+        .create_story_from_action("Start work", "/example/board", &StoredStorySettings::default(), 1_000)
+        .expect("create");
+
+    for (panel, state) in [
+        ("panel-waiting", StoryNoteState::Waiting),
+        ("panel-sent", StoryNoteState::Sent),
+        ("panel-not-sent", StoryNoteState::NotSent),
+    ] {
+        store
+            .queue_story_note(&StoryNoteRecord {
+                panel: panel.into(),
+                story_id: story_id.clone(),
+                agent: "claude".into(),
+                state,
+                note_text: String::new(),
+                queued_ms: 1_000,
+                updated_ms: 1_000,
+            })
+            .expect("queue");
+        let made = store
+            .create_story_from_panel(&crate::stories::store::PanelStorySeed {
+                panel,
+                title: "Second story",
+                words: "Again",
+                agent: "claude",
+                session_id: "",
+                folder: "/example/board",
+                now_ms: 2_000,
+            })
+            .expect("make_from_panel");
+        assert_eq!(made, None, "{panel} belongs to the story that opened it");
+    }
+    let stories = store.recent(10).expect("recent");
+    assert_eq!(stories.len(), 1);
+    assert_eq!(stories[0].id, story_id);
+}

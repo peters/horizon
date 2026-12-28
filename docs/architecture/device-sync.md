@@ -4832,6 +4832,8 @@ duplicating starts after a lost reply.
   keeps earlier agents running and links the new panel through Rule 8;
   `settings` updates stored preferences without messaging running agents;
   `make_from_panel` creates a story from a loose panel's name and newest ask.
+  It answers `NOT_FOUND` for a panel that has a live session or a note in any
+  state, so one panel never belongs to two stories.
 - **Initial note delivery (`SYNC-231`).** `build_story_note` keeps all lines of
   the sanitized user words (up to 2,000 characters, never cut by a line limit)
   followed by at most 7 single-line metadata lines from stored story metadata
@@ -5487,12 +5489,13 @@ Run `cargo nextest run --locked -p horizon-sync-protocol --test stories_v1`,
   `exited_panels_are_omitted_from_loose_agents_and_story_keeps_lane_state`,
   `action_result_memory_dedups_repeats_concurrent_requests_and_enforces_rate_limits`,
   `migration_from_real_schema_v3_to_v4_preserves_all_rows_and_rolls_back_on_error`,
-  `story_note_marks_not_sent_and_sets_waits_on_timeout_and_unreadable_agent`, and
+  `story_note_marks_not_sent_and_sets_waits_on_timeout_and_unreadable_agent`,
+  `make_from_panel_refuses_a_panel_that_a_story_action_opened_in_every_note_state`, and
   `story_action_failed_open_keeps_story_waits_and_make_from_panel_uses_panel_name_and_newest_ask`
   prove every refusal status, `story-actions-v1` capability gating, connection-scoped
   folder grant expiry, symlink escape rejection, exited loose panel omission,
-  3-minute note timeout, unreadable agent handling, failed panel open retention
-  and rate limits.
+  3-minute note timeout, unreadable agent handling, refusal of a panel that a
+  story already has, failed panel open retention and rate limits.
 
 ### Back pressure in a session of the hub (`SYNC-179`)
 

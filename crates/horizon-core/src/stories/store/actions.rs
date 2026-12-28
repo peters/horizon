@@ -76,7 +76,8 @@ impl StoryStore {
 
     /// Creates a story from a loose agent panel (`make_from_panel`).
     ///
-    /// Returns `Ok(None)` if `seed.panel` already has a live session or pending note on any story.
+    /// Returns `Ok(None)` if `seed.panel` already has a live session or a note in any state on any
+    /// story: a story action opened that panel, and the snapshot shows it as an agent of that story.
     ///
     /// # Errors
     /// Returns [`StoryStoreError`] on SQLite failure.
@@ -89,7 +90,7 @@ impl StoryStore {
         let already_claimed: i64 = tx.query_row(
             "SELECT
                  (SELECT COUNT(*) FROM story_sessions WHERE panel = ?1 AND ended_ms IS NULL)
-               + (SELECT COUNT(*) FROM story_notes WHERE panel = ?1 AND state = 'waiting')",
+               + (SELECT COUNT(*) FROM story_notes WHERE panel = ?1)",
             params![panel],
             |row| row.get(0),
         )?;
