@@ -148,6 +148,9 @@ impl SessionFactsCache {
                         let branch = facts.branch.clone();
                         facts.pull_request = rollout_scanned.facts.pull_request.map(|(n, b)| (n, b.or(branch)));
                     }
+                    let mut merged_prs = rollout_scanned.facts.pull_requests;
+                    merged_prs.merge_from(&facts.pull_requests);
+                    facts.pull_requests = merged_prs;
                     brief = rollout_scanned.brief;
                     prompt_detail = rollout_scanned.prompt_detail;
                 }
@@ -270,6 +273,7 @@ impl SessionFactsCache {
             let facts = resolve_panel_git_facts(folder_branch.as_deref(), &ledger_facts, &scanned.facts);
             if facts.branch.is_some()
                 || facts.pull_request.is_some()
+                || !facts.pull_requests.is_empty()
                 || facts.model_in_use.is_some()
                 || facts.context_use.is_some()
                 || facts.compaction_pace.is_some()
@@ -308,6 +312,7 @@ impl SessionFactsCache {
         if needs_store
             && (scanned.facts.branch.is_none()
                 || scanned.facts.pull_request.is_none()
+                || scanned.facts.pull_requests.is_empty()
                 || scanned.facts.model_in_use.is_none()
                 || scanned.brief.is_empty()
                 || scanned.prompt_detail.is_none())
@@ -320,6 +325,7 @@ impl SessionFactsCache {
             if scanned.facts.pull_request.is_none() {
                 scanned.facts.pull_request = from_store.facts.pull_request;
             }
+            scanned.facts.pull_requests.merge_from(&from_store.facts.pull_requests);
             if scanned.facts.model_in_use.is_none() {
                 scanned.facts.model_in_use = from_store.facts.model_in_use;
             }
@@ -1162,6 +1168,20 @@ mod tests {
         );
     }
 
+    fn linked_prs(items: &[(Option<&str>, u64, &str)]) -> super::super::SessionPullRequests {
+        let mut prs = super::super::SessionPullRequests::default();
+        for &(repo, num, branch) in items {
+            prs.record(
+                repo.and_then(super::super::RepositoryName::parse),
+                num,
+                Some(branch),
+                None,
+                super::super::PullRequestSource::Linked,
+            );
+        }
+        prs
+    }
+
     #[test]
     fn session_facts_cache_resolves_claude_codex_pi_and_live_git_branches() {
         let dir = tempfile::tempdir().expect("fixture");
@@ -1186,13 +1206,11 @@ mod tests {
             session_id: Some(sid.into()),
             work_owner_token: None,
         };
-        let mk_facts = |branch: &str, pr: Option<&str>| PanelGitFacts {
+        let mk_facts = |branch: &str, pr: Option<&str>, prs: super::super::SessionPullRequests| PanelGitFacts {
             branch: Some(branch.into()),
             pull_request: pr.map(str::to_owned),
-            model_in_use: None,
-            context_use: None,
-            compaction_pace: None,
-            instructions: None,
+            pull_requests: prs,
+            ..PanelGitFacts::default()
         };
         let targets = vec![
             mk_target("p-claude", PanelKind::Claude, Some(repo_dir.clone()), claude_sid),
@@ -1200,15 +1218,29 @@ mod tests {
             mk_target("p-pi", PanelKind::Pi, None, pi_sid),
         ];
 
+        let claude_prs = linked_prs(&[(None, 142, "feat/pr-142")]);
+        let codex_prs_first = linked_prs(&[(Some("peters/horizon"), 155, "fix/runner-timeout")]);
+        let codex_prs_second = linked_prs(&[
+            (Some("peters/horizon"), 155, "fix/runner-timeout"),
+            (None, 160, "fix/runner-timeout"),
+        ]);
+        let pi_prs = linked_prs(&[(None, 88, "refactor/dock")]);
+
         let mut cache = SessionFactsCache::default();
         let empty_poll = WatchedAgentPoll::default();
         let first = cache.resolve(&store, Some(&home), &targets, &empty_poll);
-        assert_eq!(first.get("p-claude"), Some(&mk_facts("feat/pr-142", Some("PR #142"))));
+        assert_eq!(
+            first.get("p-claude"),
+            Some(&mk_facts("feat/pr-142", Some("PR #142"), claude_prs.clone()))
+        );
         assert_eq!(
             first.get("p-codex"),
-            Some(&mk_facts("fix/runner-timeout", Some("PR #155")))
+            Some(&mk_facts("fix/runner-timeout", Some("PR #155"), codex_prs_first))
         );
-        assert_eq!(first.get("p-pi"), Some(&mk_facts("refactor/dock", Some("PR #88"))));
+        assert_eq!(
+            first.get("p-pi"),
+            Some(&mk_facts("refactor/dock", Some("PR #88"), pi_prs))
+        );
 
         repo.branch("main", &commit, false).expect("main branch");
         repo.set_head("refs/heads/main").expect("checkout main");
@@ -1221,10 +1253,13 @@ mod tests {
             writeln!(rollout_file, "{{\"type\":\"pr-link\",\"prNumber\":160}}").expect("append rollout");
         }
         let after_checkout = cache.resolve(&store, Some(&home), &targets, &empty_poll);
-        assert_eq!(after_checkout.get("p-claude"), Some(&mk_facts("main", None)));
+        assert_eq!(
+            after_checkout.get("p-claude"),
+            Some(&mk_facts("main", None, claude_prs.clone()))
+        );
         assert_eq!(
             after_checkout.get("p-codex"),
-            Some(&mk_facts("fix/runner-timeout", Some("PR #160")))
+            Some(&mk_facts("fix/runner-timeout", Some("PR #160"), codex_prs_second))
         );
 
         repo.set_head("refs/heads/feat/pr-142").expect("checkout feat");
@@ -1239,7 +1274,7 @@ mod tests {
         }
         std::fs::write(&claude_tx, &appended).expect("append >64 KiB");
         assert!(appended.len() > 96 * 1024);
-        let expected_pr = mk_facts("feat/pr-142", Some("PR #142"));
+        let expected_pr = mk_facts("feat/pr-142", Some("PR #142"), claude_prs);
         assert_eq!(
             cache
                 .resolve(&store, Some(&home), &targets, &empty_poll)

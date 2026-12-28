@@ -18,7 +18,10 @@ use crate::util::truncate_chars;
 
 use super::brief::{AgentBrief, JsonlBriefState, apply_jsonl_brief_value, line_may_contain_brief, scan_head_goal};
 use super::instructions::{InstructionUse, instruction_record, line_may_hold_instructions};
-use super::prompt_detail::{OVERSIZED_LINE_PREFIX_BYTES, PromptDetail};
+use super::prompt_detail::{
+    OVERSIZED_LINE_PREFIX_BYTES, OversizedLineAction, PromptDetail, inspect_oversized_jsonl_prefix,
+};
+use super::session_pull_requests::{PrCreateTracker, SessionPullRequests, apply_jsonl_pull_requests};
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_BRANCH_CHARS: usize = 96;
@@ -33,6 +36,7 @@ pub const MAX_PULL_REQUEST_NUMBER: u64 = 999_999_999;
 pub struct RawSessionGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<(u64, Option<String>)>,
+    pub pull_requests: SessionPullRequests,
     pub model_in_use: Option<AgentModelInUse>,
     pub context_use: Option<AgentContextUse>,
     pub compaction_pace: Option<CompactionPace>,
@@ -40,11 +44,13 @@ pub struct RawSessionGitFacts {
 }
 
 /// Sanitized Git branch and pull-request label (`PR #<n>`) for an agent panel,
+/// all linked or opened pull requests observed in the session,
 /// and the model, the context use, the compaction pace and the instructions that the agent read, when its transcript gives them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PanelGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<String>,
+    pub pull_requests: SessionPullRequests,
     pub model_in_use: Option<AgentModelInUse>,
     pub context_use: Option<AgentContextUse>,
     pub compaction_pace: Option<CompactionPace>,
@@ -177,9 +183,12 @@ pub fn resolve_panel_git_facts(
         .and_then(accept_pr)
         .or_else(|| session.pull_request.as_ref().and_then(accept_pr))
         .and_then(format_pull_request);
+    let mut pull_requests = session.pull_requests.clone();
+    pull_requests.merge_from(&ledger.pull_requests);
     PanelGitFacts {
         branch,
         pull_request,
+        pull_requests,
         model_in_use: session.model_in_use.clone(),
         context_use: session.context_use,
         compaction_pace: session.compaction_pace,
@@ -215,6 +224,7 @@ pub(super) struct JsonlGitScanState {
     pub(super) last_scanned_bytes: u64,
     pub(super) skipping_oversized_line: bool,
     facts: RawSessionGitFacts,
+    pr_create_tracker: PrCreateTracker,
     compactions: CompactionTracker,
     brief: JsonlBriefState,
 }
@@ -451,12 +461,17 @@ fn inspect_oversized_jsonl_line(state: &mut JsonlGitScanState, head: &[u8], tail
         // The scan cannot read this newer record, so the result of an older one is not valid.
         state.facts.instructions = None;
     }
+    if state.pr_create_tracker.has_open()
+        && let OversizedLineAction::CompleteToolCalls(ids) = inspect_oversized_jsonl_prefix(prefix)
+    {
+        state.pr_create_tracker.discard_ids(&ids);
+    }
     state.brief.apply_oversized_jsonl_prefix(prefix);
 }
 
 fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
     let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
-    let want_git = line_may_contain_git_facts(trimmed);
+    let want_git = line_may_contain_git_facts(trimmed, state.pr_create_tracker.has_open());
     let want_model = line_may_name_model(trimmed);
     let want_context = line_may_hold_context(trimmed);
     let want_brief = line_may_contain_brief(trimmed);
@@ -475,7 +490,7 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
         || val.get("recordType").is_some_and(Value::is_string);
     if !is_sidechain_or_record {
         if want_git {
-            apply_jsonl_git_value(&mut state.facts, &val);
+            apply_jsonl_git_value(&mut state.facts, &mut state.pr_create_tracker, &val);
         }
         if want_model && let Some(in_use) = model_record(&val) {
             state.facts.model_in_use = Some(in_use);
@@ -493,13 +508,20 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
     }
 }
 
-fn line_may_contain_git_facts(bytes: &[u8]) -> bool {
-    [b"ranch".as_slice(), b"RefName", b"pr", b"pull_request"]
+pub(super) fn line_may_contain_git_facts(bytes: &[u8], has_open_pr_create: bool) -> bool {
+    let has_git_needle = [b"ranch".as_slice(), b"RefName", b"pr", b"pull_request"]
         .iter()
-        .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle))
+        .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle));
+    if has_git_needle {
+        return true;
+    }
+    has_open_pr_create
+        && [b"tool_result".as_slice(), b"toolResult", b"call_output", b"\"tool\""]
+            .iter()
+            .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle))
 }
 
-fn apply_jsonl_git_value(facts: &mut RawSessionGitFacts, val: &Value) {
+fn apply_jsonl_git_value(facts: &mut RawSessionGitFacts, tracker: &mut PrCreateTracker, val: &Value) {
     let branch_keys = ["gitBranch", "git_branch", "headBranch", "headRefName"];
     let line_branch = json_str(val, &branch_keys)
         .or_else(|| json_nested_str(val, "git", &["branch", "gitBranch", "git_branch"]))
@@ -513,6 +535,8 @@ fn apply_jsonl_git_value(facts: &mut RawSessionGitFacts, val: &Value) {
     if let Some(branch) = &line_branch {
         facts.branch = Some(branch.clone());
     }
+    let active_branch = line_branch.as_deref().or(facts.branch.as_deref());
+    apply_jsonl_pull_requests(&mut facts.pull_requests, tracker, val, active_branch);
     if let Some(pr) = extract_structured_pr(val) {
         facts.pull_request = Some((pr, line_branch.or_else(|| facts.branch.clone())));
     }
@@ -793,18 +817,12 @@ mod tests {
         let ledger = RawSessionGitFacts {
             branch: Some("feat/old".into()),
             pull_request: Some((142, Some("feat/old".into()))),
-            model_in_use: None,
-            context_use: None,
-            compaction_pace: None,
-            instructions: None,
+            ..RawSessionGitFacts::default()
         };
         let session = RawSessionGitFacts {
             branch: Some("feat/new".into()),
             pull_request: Some((199, Some("feat/new".into()))),
-            model_in_use: None,
-            context_use: None,
-            compaction_pace: None,
-            instructions: None,
+            ..RawSessionGitFacts::default()
         };
         for (active, expected_pr) in [
             ("feat/old", Some("PR #142")),
@@ -920,13 +938,19 @@ mod tests {
         let initial_len = u64::try_from(content.len()).expect("len");
 
         let mut state = JsonlGitScanState::default();
+        let mut expected_prs = SessionPullRequests::default();
+        expected_prs.record(
+            None,
+            142,
+            Some("feat/x"),
+            None,
+            super::super::session_pull_requests::PullRequestSource::Linked,
+        );
         let expected = RawSessionGitFacts {
             branch: Some("feat/x".into()),
             pull_request: Some((142, Some("feat/x".into()))),
-            model_in_use: None,
-            context_use: None,
-            compaction_pace: None,
-            instructions: None,
+            pull_requests: expected_prs,
+            ..RawSessionGitFacts::default()
         };
         assert_eq!(scan_jsonl_git_facts(&tx, &mut state), Some(expected.clone()));
         assert_eq!((state.offset, state.last_scanned_bytes), (initial_len, initial_len));
