@@ -47,6 +47,17 @@ fn codex_token_count_line(timestamp: &str, total_tokens: u64, last_tokens: u64) 
     )
 }
 
+fn codex_response_item_line(timestamp: &str, payload: &serde_json::Value) -> String {
+    format!(
+        "{}\n",
+        json!({"timestamp": timestamp, "type": "response_item", "payload": payload})
+    )
+}
+
+fn codex_output_line(timestamp: &str) -> String {
+    codex_response_item_line(timestamp, &json!({"type": "reasoning", "summary": []}))
+}
+
 fn codex_padded_copied_line(timestamp: &str, pad: usize) -> String {
     format!(
         "{}\n",
@@ -215,8 +226,9 @@ fn codex_helper_base_when_total_continues_without_copied_records() {
     fs::write(
         &rollout,
         format!(
-            "{}{}",
+            "{}{}{}",
             codex_meta_line("2026-12-28T12:00:00.000Z"),
+            codex_output_line("2026-12-28T12:00:01.900Z"),
             codex_token_count_line("2026-12-28T12:00:02.000Z", 215_000, 15_000),
         ),
     )
@@ -247,6 +259,73 @@ fn codex_helper_base_when_total_continues_without_copied_records() {
     assert_eq!(helpers.rows[0].tokens, Some(input_tokens(35_000)));
 }
 
+/// Codex repeats the newest total, for example when a rate limit arrives before the first own request ends.
+/// The repeat still names the last request of the parent.
+#[test]
+fn codex_helper_base_skips_a_repeat_of_the_inherited_total() {
+    let start = codex_meta_line("2026-12-28T12:00:00.000Z");
+    let copied = codex_token_count_line("2026-12-28T12:00:00.100Z", 100_000, 60_000);
+    let repeat = codex_token_count_line("2026-12-28T12:00:01.500Z", 100_000, 60_000);
+    let person = codex_response_item_line(
+        "2026-12-28T12:00:01.400Z",
+        &json!({"type": "message", "role": "user", "content": []}),
+    );
+    let tool_result = codex_response_item_line(
+        "2026-12-28T12:00:01.450Z",
+        &json!({"type": "function_call_output", "call_id": "call-1", "output": "done"}),
+    );
+    let output = codex_output_line("2026-12-28T12:00:04.000Z");
+    let own = codex_token_count_line("2026-12-28T12:00:04.100Z", 112_000, 12_000);
+
+    let with_copies = format!("{start}{copied}{repeat}{repeat}{output}{own}");
+    let without_copies = format!("{start}{person}{tool_result}{repeat}{output}{own}");
+    for (name, rollout) in [("copied", with_copies), ("continued", without_copies)] {
+        assert_eq!(
+            tokens_of_one_helper(&rollout, 130_000),
+            Some(input_tokens(30_000)),
+            "{name}: the base is the total of the parent"
+        );
+    }
+    for (name, rollout) in [
+        ("copied", format!("{start}{copied}{repeat}")),
+        ("continued", format!("{start}{person}{tool_result}{repeat}")),
+    ] {
+        assert_eq!(
+            tokens_of_one_helper(&rollout, 100_000),
+            None,
+            "{name}: no own request has ended"
+        );
+    }
+}
+
+fn tokens_of_one_helper(rollout: &str, tokens_used: i64) -> Option<TokenTotals> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("state_5.sqlite");
+    let sessions = dir.path().join("sessions");
+    fs::create_dir_all(&sessions).expect("sessions");
+    let path = sessions.join("rollout-one.jsonl");
+    fs::write(&path, rollout).expect("write");
+    let now_ms = 1_796_904_000_000i64;
+    let path_str = path.to_string_lossy().into_owned();
+    create_codex_db_with_rows(
+        &db_path,
+        &[CodexRowSeed {
+            id: "child-one",
+            name: "One",
+            tokens_used: Some(tokens_used),
+            updated_at_ms: now_ms - 5_000,
+            rollout_path: Some(&path_str),
+        }],
+    );
+    let helpers = CodexHelpersCache::default()
+        .resolve_db_path(
+            &db_path,
+            lookup_ctx(u64::try_from(now_ms).expect("now"), MAX_JSONL_SCAN_BYTES, None, None),
+        )
+        .expect("helpers");
+    helpers.rows[0].tokens
+}
+
 #[test]
 fn codex_helper_with_normal_first_request_has_zero_base() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -257,8 +336,9 @@ fn codex_helper_with_normal_first_request_has_zero_base() {
     fs::write(
         &rollout,
         format!(
-            "{}{}",
+            "{}{}{}",
             codex_meta_line("2026-12-28T12:00:00.000Z"),
+            codex_output_line("2026-12-28T12:00:02.900Z"),
             codex_token_count_line("2026-12-28T12:00:03.000Z", 18_000, 18_000),
         ),
     )
@@ -497,6 +577,7 @@ fn codex_helper_budget_prioritizes_active_then_newest_ended_and_continues() {
         for _ in 0..copied_lines {
             content.push_str(&codex_padded_copied_line("2026-12-28T12:00:00.050Z", 20_000));
         }
+        content.push_str(&codex_output_line("2026-12-28T12:00:01.900Z"));
         content.push_str(&codex_token_count_line("2026-12-28T12:00:02.000Z", base + own, own));
         fs::write(&path, content).expect("write padded");
         path.to_string_lossy().into_owned()
@@ -581,8 +662,9 @@ fn codex_helper_refuses_outside_paths_parent_traversal_and_symlinks() {
     fs::create_dir_all(&outside).expect("outside");
 
     let valid_content = format!(
-        "{}{}",
+        "{}{}{}",
         codex_meta_line("2026-12-28T12:00:00.000Z"),
+        codex_output_line("2026-12-28T12:00:01.900Z"),
         codex_token_count_line("2026-12-28T12:00:02.000Z", 10_000, 10_000),
     );
     let outside_file = outside.join("secret.jsonl");

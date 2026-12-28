@@ -79,8 +79,11 @@ Antigravity and Pi, do not expose compatible session token or helper records.
    When Codex copies the conversation of the parent into a helper,
    `threads.tokens_used` starts with the total of the parent. `codex_base.rs`
    reads the rollout file line by line with the 64 KiB line limit. It stops at
-   the first `token_count` event with a total at or after one second from the
-   first `session_meta` line. The inherited base is
+   the first `token_count` event of an own request. That event is at or after
+   one second from the first `session_meta` line. Its total is different from
+   the newest total before it, because Codex also writes events that only
+   repeat a total. When the file has no total before it, the helper must have an
+   own answer or tool call first. The inherited base is
    `total_token_usage.total_tokens - last_token_usage.total_tokens`
    (saturating), which works both with and without copied records. Helper
    tokens are `tokens_used - base` in `input`, so only the total is correct
@@ -155,6 +158,7 @@ Antigravity and Pi, do not expose compatible session token or helper records.
 | Row order and 64-row cap | Active rows first, then 20 newest ended, capped at 64; `ended_count` and `ended_tokens` include all ended rows. | `rows_keep_running_unknown_then_20_newest_ended_and_cap_at_64` |
 | Codex database query, `updated_at_ms`, and cache | `status` is ignored; 10-minute window and parent liveness decide state; missing `rollout_path` or `tokens_used` leaves tokens not known; unchanged DB is not re-opened. | `codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db`, `codex_database_without_rollout_path_or_tokens_used_still_shows_rows` |
 | Codex helper base with copied counts, continued total, normal helper, and only copied records | Subtracts parent base (`total - last`) for copied counts (also with oversized `session_meta` and `archived_sessions`), continued totals, and normal helpers (`base = 0`); reports not known and `complete` when only copied records exist. | `codex_helper_subtracts_copied_parent_base_from_tokens_used`, `codex_helper_base_when_total_continues_without_copied_records`, `codex_helper_with_normal_first_request_has_zero_base`, `codex_helper_with_only_copied_records_reports_not_known_and_complete` |
+| Codex helper that repeats the inherited total before its first own request ends | The repeat is not an own request, with and without copied records. The base is the total of the parent. Without an own request, the tokens are not known. | `codex_helper_base_skips_a_repeat_of_the_inherited_total` |
 | Codex helper offset continuation and known-base cache | Late own record continues from saved byte offset and reads no earlier bytes again; known base never opens the file again when `tokens_used` grows. | `codex_helper_continues_from_offset_when_own_record_arrives_later`, `codex_helper_known_base_never_reopens_file_when_tokens_used_grows` |
 | Codex helper shared budget and scan order | `Running` helpers scan first, then newest `Ended` helpers; budget stop sets `complete` to `false` and continues on later passes. | `codex_helper_budget_prioritizes_active_then_newest_ended_and_continues` |
 | Codex helper rollout path bounds and `tokens_used` below base | Paths outside `sessions` or `archived_sessions`, paths with `..`, and symlinks are refused with zero file opens; `tokens_used < base` reports not known. | `codex_helper_refuses_outside_paths_parent_traversal_and_symlinks`, `codex_helper_tokens_used_below_base_reports_not_known` |

@@ -2,9 +2,12 @@
 //!
 //! When Codex copies a parent conversation into a helper, `threads.tokens_used` starts with the
 //! running total of the parent. The copied records appear in one burst within
-//! [`CODEX_COPY_WINDOW_MS`] of the first `session_meta` line. The first own `token_count` event
-//! at or after that window carries `base = total_token_usage.total_tokens - last_token_usage.total_tokens`
+//! [`CODEX_COPY_WINDOW_MS`] of the first `session_meta` line. The first `token_count` event of an own
+//! request carries `base = total_token_usage.total_tokens - last_token_usage.total_tokens`
 //! (saturating), which works both with and without copied records.
+//!
+//! Codex also writes a `token_count` event that only repeats the newest total, for example before the
+//! first own request ends. Such an event still has the last request of the parent, so it is not own.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -64,9 +67,43 @@ pub(super) struct CodexBaseScan {
     offset: u64,
     skipping_oversized_line: bool,
     copied_until_ms: Option<u64>,
+    /// The newest running total in the file, also from copied records and repeats.
+    newest_total: Option<u64>,
+    /// The helper wrote an own answer or tool call, so a request of its own can have ended.
+    has_own_output: bool,
 }
 
 impl CodexBaseScan {
+    fn is_copy(&self, val: &Value) -> bool {
+        record_time_ms(val)
+            .zip(self.copied_until_ms)
+            .is_some_and(|(at_ms, until_ms)| at_ms < until_ms)
+    }
+
+    fn apply_response_item(&mut self, val: &Value) {
+        if !self.has_own_output && is_model_output(val) && !self.is_copy(val) {
+            self.has_own_output = true;
+        }
+    }
+
+    /// Returns the inherited base when this event is the end of the first own request.
+    fn apply_event_msg(&mut self, val: &Value) -> Option<u64> {
+        if val.pointer("/payload/type").and_then(Value::as_str) != Some("token_count") {
+            return None;
+        }
+        let total = codex_usage_total_tokens(val, "/payload/info/total_token_usage").filter(|&total| total > 0)?;
+        let previous = self.newest_total.replace(total);
+        if self.is_copy(val) {
+            return None;
+        }
+        let is_own = previous.map_or(self.has_own_output, |previous| previous != total);
+        if !is_own {
+            return None;
+        }
+        let last = codex_usage_total_tokens(val, "/payload/info/last_token_usage")?;
+        Some(total.saturating_sub(last))
+    }
+
     fn apply_session_start(&mut self, start_ms: Option<u64>) {
         self.copied_until_ms
             .get_or_insert_with(|| start_ms.map_or(0, |start| start.saturating_add(CODEX_COPY_WINDOW_MS)));
@@ -278,7 +315,8 @@ fn inspect_base_line(scan: &mut CodexBaseScan, raw: &[u8]) -> Option<u64> {
     }
     let want_meta = scan.copied_until_ms.is_none() && contains_bytes(trimmed, b"\"session_meta\"");
     let want_tokens = contains_bytes(trimmed, b"\"token_count\"");
-    if !want_meta && !want_tokens {
+    let want_output = !scan.has_own_output && contains_bytes(trimmed, b"\"response_item\"");
+    if !want_meta && !want_tokens && !want_output {
         return None;
     }
     let val: Value = serde_json::from_slice(trimmed).ok()?;
@@ -287,24 +325,22 @@ fn inspect_base_line(scan: &mut CodexBaseScan, raw: &[u8]) -> Option<u64> {
             scan.apply_session_start(record_time_ms(&val));
             None
         }
-        "event_msg" => extract_own_base(&val, scan.copied_until_ms),
+        "response_item" => {
+            scan.apply_response_item(&val);
+            None
+        }
+        "event_msg" => scan.apply_event_msg(&val),
         _ => None,
     }
 }
 
-fn extract_own_base(val: &Value, copied_until_ms: Option<u64>) -> Option<u64> {
-    if val.pointer("/payload/type").and_then(Value::as_str) != Some("token_count") {
-        return None;
+/// An answer, a reasoning record or a tool call. The text of a person and the result of a tool are input.
+fn is_model_output(val: &Value) -> bool {
+    match val.pointer("/payload/type").and_then(Value::as_str) {
+        Some("message") => val.pointer("/payload/role").and_then(Value::as_str) == Some("assistant"),
+        Some(kind) => !kind.ends_with("_output"),
+        None => false,
     }
-    let total = codex_usage_total_tokens(val, "/payload/info/total_token_usage").filter(|&total| total > 0)?;
-    let is_copy = record_time_ms(val)
-        .zip(copied_until_ms)
-        .is_some_and(|(at_ms, until_ms)| at_ms < until_ms);
-    if is_copy {
-        return None;
-    }
-    let last = codex_usage_total_tokens(val, "/payload/info/last_token_usage")?;
-    Some(total.saturating_sub(last))
 }
 
 /// Validates that `raw_path` is an absolute path under `<codex_dir>/sessions` or
