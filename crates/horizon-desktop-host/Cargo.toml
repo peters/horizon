@@ -1,0 +1,21 @@
+[package]
+name = "horizon-desktop-host"
+description = "Temporary single-display Home for attended desktop sharing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+horizon-core.workspace = true
+horizon-desktop.workspace = true
+rustix = { workspace = true, features = ["termios"] }
+signal-hook.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
