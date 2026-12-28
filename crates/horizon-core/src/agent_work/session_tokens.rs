@@ -8,9 +8,13 @@ use time::format_description::well_known::Rfc3339;
 use super::context_use::{record_time_ms, request_id};
 use super::tokens::TokenTotals;
 
-const SESSION_META_COMPACT: &[u8] = b"\"type\":\"session_meta\"";
-const SESSION_META_SPACED: &[u8] = b"\"type\": \"session_meta\"";
-const FORKED_FROM_KEY: &[u8] = b"\"forked_from_id\"";
+const SESSION_META_TYPE: &[u8] = b"\"type\":\"session_meta\"";
+const TIMESTAMP_KEY: &[u8] = b"\"timestamp\":\"";
+
+/// A Codex session that starts from another session first writes copies of its records, with new
+/// times, in one burst of about 100 ms. No request ends this soon after the start of a session, so
+/// a count in this time belongs to the other session.
+const CODEX_COPY_WINDOW_MS: u64 = 1_000;
 
 /// Whether a JSONL transcript line can affect the session token total.
 pub(super) fn line_may_hold_session_tokens(bytes: &[u8]) -> bool {
@@ -29,14 +33,12 @@ pub(super) struct SessionTokenTracker {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CodexTokenState {
-    saw_session_meta: bool,
-    is_fork: bool,
-    fork_time_ms: Option<u64>,
-    fork_base_set: bool,
-    saw_post_fork: bool,
-    part_base: TokenTotals,
-    current: Option<TokenTotals>,
-    committed: TokenTotals,
+    /// End of the time in which counts are copies, from the first `session_meta` record.
+    copied_until_ms: Option<u64>,
+    /// Running total of the newest record. Codex writes the same total more than once.
+    newest_total: TokenTotals,
+    /// Sum of the requests of this session, or `None` before the first one.
+    used: Option<TokenTotals>,
 }
 
 impl SessionTokenTracker {
@@ -49,40 +51,29 @@ impl SessionTokenTracker {
         }
         match val.get("type").and_then(Value::as_str) {
             Some("assistant") => self.apply_claude_assistant(val, file_session_id),
-            Some("session_meta") => self.codex.apply_session_meta(val),
+            Some("session_meta") => self.codex.apply_session_start(record_time_ms(val)),
             Some("event_msg") => self.codex.apply_event_msg(val),
             _ => {}
         }
     }
 
-    /// Inspects the leading prefix of an oversized JSONL line so a forked Codex
-    /// `session_meta` carrying large instructions still marks the session as a fork.
+    /// Reads the start time of a Codex session from the leading prefix of an oversized
+    /// `session_meta` line, which can hold large instructions.
     pub(super) fn apply_oversized_prefix(&mut self, prefix: &[u8]) {
-        if self.codex.saw_session_meta || !prefix_is_session_meta(prefix) {
-            return;
-        }
-        self.codex.saw_session_meta = true;
-        if prefix_has_forked_from_id(prefix) {
-            self.codex.is_fork = true;
+        if prefix_is_session_meta(prefix) {
+            self.codex.apply_session_start(prefix_time_ms(prefix));
         }
     }
 
     /// Current cumulative token total, or `None` when no usage record has been counted.
     #[must_use]
     pub(super) fn tokens(&self) -> Option<TokenTotals> {
-        if !self.saw_claude_usage && self.codex.current.is_none() {
-            return None;
+        if !self.saw_claude_usage {
+            return self.codex.used;
         }
-        let mut total = TokenTotals::ZERO;
-        if self.saw_claude_usage {
-            total.add_assign(self.claude_committed);
-            if let Some((_, pending)) = &self.claude_pending {
-                total.add_assign(*pending);
-            }
-        }
-        if let Some(current) = self.codex.current {
-            total.add_assign(self.codex.committed);
-            total.add_assign(current.saturating_sub(self.codex.part_base));
+        let mut total = self.claude_committed;
+        if let Some((_, pending)) = &self.claude_pending {
+            total.add_assign(*pending);
         }
         Some(total)
     }
@@ -125,66 +116,33 @@ impl SessionTokenTracker {
 }
 
 impl CodexTokenState {
-    fn apply_session_meta(&mut self, val: &Value) {
-        if self.saw_session_meta {
-            return;
-        }
-        self.saw_session_meta = true;
-        let is_fork = val
-            .pointer("/payload/forked_from_id")
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.is_empty());
-        if is_fork {
-            self.is_fork = true;
-            self.fork_time_ms = val
-                .pointer("/payload/timestamp")
-                .and_then(Value::as_str)
-                .and_then(parse_rfc3339_ms)
-                .or_else(|| record_time_ms(val));
-        }
+    /// Only the first `session_meta` record counts: a copied session brings its own record with it.
+    fn apply_session_start(&mut self, start_ms: Option<u64>) {
+        self.copied_until_ms
+            .get_or_insert_with(|| start_ms.map_or(0, |start| start.saturating_add(CODEX_COPY_WINDOW_MS)));
     }
 
+    /// Adds the newest request each time that the running total changes. The running total itself is
+    /// not the use of this session: it can start with the total of a copied session, and it goes down
+    /// when the person goes back in the conversation or when the context is full.
     fn apply_event_msg(&mut self, val: &Value) {
         if val.pointer("/payload/type").and_then(Value::as_str) != Some("token_count") {
             return;
         }
-        let Some(totals) = extract_codex_total_usage(val) else {
+        let Some(total) = codex_usage(val, "/payload/info/total_token_usage").filter(|total| !total.is_zero()) else {
             return;
         };
-        let record_ts = record_time_ms(val);
-        if self.is_fork {
-            if !self.fork_base_set {
-                self.fork_base_set = true;
-                self.part_base = totals;
-                self.current = Some(totals);
-                return;
-            }
-            if !self.saw_post_fork
-                && record_ts
-                    .zip(self.fork_time_ms)
-                    .is_some_and(|(rec_ms, fork_ms)| rec_ms < fork_ms)
-            {
-                self.part_base = totals;
-                self.current = Some(totals);
-                return;
-            }
-            self.saw_post_fork = true;
+        let previous = std::mem::replace(&mut self.newest_total, total);
+        let is_copy = record_time_ms(val)
+            .zip(self.copied_until_ms)
+            .is_some_and(|(at_ms, until_ms)| at_ms < until_ms);
+        if total == previous || is_copy {
+            return;
         }
-        if let Some(prev) = self.current
-            && codex_total_went_down(prev, totals)
-        {
-            self.committed.add_assign(prev.saturating_sub(self.part_base));
-            self.part_base = TokenTotals::ZERO;
-        }
-        self.current = Some(totals);
+        let request =
+            codex_usage(val, "/payload/info/last_token_usage").unwrap_or_else(|| total.saturating_sub(previous));
+        self.used.get_or_insert(TokenTotals::ZERO).add_assign(request);
     }
-}
-
-fn codex_total_went_down(prev: TokenTotals, next: TokenTotals) -> bool {
-    next.total() < prev.total()
-        || next.input < prev.input
-        || next.cache_read < prev.cache_read
-        || next.output < prev.output
 }
 
 fn extract_claude_usage(val: &Value) -> Option<TokenTotals> {
@@ -199,19 +157,16 @@ fn extract_claude_usage(val: &Value) -> Option<TokenTotals> {
     (!totals.is_zero()).then_some(totals)
 }
 
-fn extract_codex_total_usage(val: &Value) -> Option<TokenTotals> {
-    let usage = val.pointer("/payload/info/total_token_usage")?.as_object()?;
+fn codex_usage(val: &Value, pointer: &str) -> Option<TokenTotals> {
+    let usage = val.pointer(pointer)?.as_object()?;
     let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-    let raw_input = count("input_tokens");
     let cache_read = count("cached_input_tokens");
-    let output = count("output_tokens");
-    let totals = TokenTotals {
-        input: raw_input.saturating_sub(cache_read),
+    Some(TokenTotals {
+        input: count("input_tokens").saturating_sub(cache_read),
         cache_write: 0,
         cache_read,
-        output,
-    };
-    (!totals.is_zero()).then_some(totals)
+        output: count("output_tokens"),
+    })
 }
 
 fn parse_rfc3339_ms(raw: &str) -> Option<u64> {
@@ -224,39 +179,15 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn prefix_is_session_meta(prefix: &[u8]) -> bool {
-    let at = find_bytes(prefix, SESSION_META_COMPACT).or_else(|| find_bytes(prefix, SESSION_META_SPACED));
-    at.is_some_and(|pos| find_bytes(prefix, b"\"payload\"").is_none_or(|payload| pos < payload))
+    find_bytes(prefix, SESSION_META_TYPE)
+        .is_some_and(|at| find_bytes(prefix, b"\"payload\"").is_none_or(|payload| at < payload))
 }
 
-fn prefix_has_forked_from_id(prefix: &[u8]) -> bool {
-    let search_start = find_bytes(prefix, b"\"payload\"").unwrap_or(0);
-    let slice = &prefix[search_start..];
-    let Some(pos) = find_bytes(slice, FORKED_FROM_KEY) else {
-        return false;
-    };
-    let mut rest = &slice[pos + FORKED_FROM_KEY.len()..];
-    while let Some((&b, tail)) = rest.split_first() {
-        if b.is_ascii_whitespace() {
-            rest = tail;
-        } else {
-            break;
-        }
-    }
-    let Some(after_colon) = rest.strip_prefix(b":") else {
-        return false;
-    };
-    let mut value = after_colon;
-    while let Some((&b, tail)) = value.split_first() {
-        if b.is_ascii_whitespace() {
-            value = tail;
-        } else {
-            break;
-        }
-    }
-    let Some(inside_quote) = value.strip_prefix(b"\"") else {
-        return false;
-    };
-    inside_quote.first().is_some_and(|&b| b != b'"')
+fn prefix_time_ms(prefix: &[u8]) -> Option<u64> {
+    let start = find_bytes(prefix, TIMESTAMP_KEY)? + TIMESTAMP_KEY.len();
+    let rest = &prefix[start..];
+    let end = rest.iter().position(|&byte| byte == b'"')?;
+    parse_rfc3339_ms(std::str::from_utf8(&rest[..end]).ok()?)
 }
 
 #[cfg(test)]
@@ -306,30 +237,50 @@ mod tests {
         record.to_string()
     }
 
-    fn codex_token_count(input: u64, cached: u64, output: u64, timestamp: Option<&str>) -> String {
+    /// One Codex count: `(input, cached, output)` of the running total and of the newest request.
+    fn codex_token_count(total: (u64, u64, u64), last: (u64, u64, u64), timestamp: Option<&str>) -> String {
+        let usage = |(input, cached, output): (u64, u64, u64)| {
+            json!({
+                "input_tokens": input,
+                "cached_input_tokens": cached,
+                "output_tokens": output,
+                "total_tokens": input.saturating_add(output),
+            })
+        };
         let mut record = json!({
             "type": "event_msg",
             "payload": {
                 "type": "token_count",
-                "info": {
-                    "total_token_usage": {
-                        "input_tokens": input,
-                        "cached_input_tokens": cached,
-                        "output_tokens": output,
-                        "total_tokens": input.saturating_add(output),
-                    },
-                    "last_token_usage": {
-                        "input_tokens": 100,
-                        "cached_input_tokens": 50,
-                        "output_tokens": 20,
-                    }
-                }
+                "info": {"total_token_usage": usage(total), "last_token_usage": usage(last)}
             }
         });
         if let Some(ts) = timestamp {
             record["timestamp"] = json!(ts);
         }
         record.to_string()
+    }
+
+    fn codex_meta(timestamp: &str) -> String {
+        json!({"timestamp": timestamp, "type": "session_meta", "payload": {"id": "codex-1", "timestamp": timestamp}})
+            .to_string()
+    }
+
+    fn scan_codex(lines: &[String]) -> Option<TokenTotals> {
+        let dir = tempfile::tempdir().expect("fixture");
+        let tx = dir.path().join("rollout-codex.jsonl");
+        fs::write(&tx, format!("{}\n", lines.join("\n"))).expect("write");
+        let facts = scan_jsonl_git_facts(&tx, &mut JsonlGitScanState::default()).expect("facts");
+        assert!(facts.tokens_complete);
+        facts.tokens
+    }
+
+    fn codex_totals(input: u64, cache_read: u64, output: u64) -> Option<TokenTotals> {
+        Some(TokenTotals {
+            input,
+            cache_write: 0,
+            cache_read,
+            output,
+        })
     }
 
     #[test]
@@ -480,105 +431,82 @@ mod tests {
     }
 
     #[test]
-    fn a_codex_running_total_that_goes_down_starts_a_new_part_and_adds_earlier_part() {
-        let dir = tempfile::tempdir().expect("fixture");
-        let tx = dir.path().join("rollout-codex.jsonl");
-        let lines = [
-            json!({"type": "session_meta", "payload": {"id": "codex-1", "source": "cli"}}).to_string(),
-            // Part 1 grows from 10k to 25k input, with a duplicate rate-limit repeat.
-            codex_token_count(10_000, 6_000, 400, None),
-            codex_token_count(25_000, 18_000, 1_200, None),
-            codex_token_count(25_000, 18_000, 1_200, None),
-            // Info null (rate-limit only) is ignored.
+    fn codex_adds_each_request_once_and_continues_after_the_running_total_goes_down() {
+        let tokens = scan_codex(&[
+            codex_meta("2026-12-10T12:00:00.000Z"),
+            codex_token_count(
+                (10_000, 6_000, 400),
+                (10_000, 6_000, 400),
+                Some("2026-12-10T12:00:05.000Z"),
+            ),
+            codex_token_count(
+                (25_000, 18_000, 1_200),
+                (15_000, 12_000, 800),
+                Some("2026-12-10T12:00:20.000Z"),
+            ),
+            // Codex repeats the same total, and writes records without counts.
+            codex_token_count(
+                (25_000, 18_000, 1_200),
+                (15_000, 12_000, 800),
+                Some("2026-12-10T12:00:21.000Z"),
+            ),
             json!({"type": "event_msg", "payload": {"type": "token_count", "info": null}}).to_string(),
-            // Total goes down -> Part 1 (input 7_000, cache_read 18_000, output 1_200) commits, Part 2 starts.
-            codex_token_count(5_000, 3_000, 250, None),
-            codex_token_count(9_000, 6_000, 600, None),
-        ];
-        fs::write(&tx, format!("{}\n", lines.join("\n"))).expect("write");
-
-        let mut state = JsonlGitScanState::default();
-        let facts = scan_jsonl_git_facts(&tx, &mut state).expect("facts");
-        assert!(facts.tokens_complete);
+            // The person goes back in the conversation: the total continues from an earlier one.
+            codex_token_count(
+                (18_000, 13_000, 700),
+                (8_000, 7_000, 300),
+                Some("2026-12-10T12:01:00.000Z"),
+            ),
+        ]);
         assert_eq!(
-            facts.tokens,
-            Some(TokenTotals {
-                // Part 1: (25_000 - 18_000) = 7_000; Part 2: (9_000 - 6_000) = 3_000.
-                input: 10_000,
-                cache_write: 0,
-                // Part 1: 18_000; Part 2: 6_000.
-                cache_read: 24_000,
-                // Part 1: 1_200; Part 2: 600.
-                output: 1_800,
-            })
+            tokens,
+            codex_totals(4_000 + 3_000 + 1_000, 6_000 + 12_000 + 7_000, 1_500)
         );
     }
 
     #[test]
-    fn a_codex_fork_subtracts_copied_parent_base_including_oversized_session_meta() {
-        let dir = tempfile::tempdir().expect("fixture");
-
-        // Case 1: normal session_meta with forked_from_id, copied parent record, child growth, then counter reset.
-        let tx1 = dir.path().join("rollout-fork.jsonl");
-        let lines = [
-            json!({
-                "timestamp": "2026-12-10T12:00:00.000Z",
-                "type": "session_meta",
-                "payload": {
-                    "id": "codex-fork",
-                    "forked_from_id": "codex-parent",
-                    "timestamp": "2026-12-10T12:00:00.000Z"
-                }
-            })
-            .to_string(),
-            // Copied parent records before fork time.
-            codex_token_count(40_000, 30_000, 1_000, Some("2026-12-10T11:50:00.000Z")),
-            codex_token_count(100_000, 80_000, 3_000, Some("2026-12-10T11:55:00.000Z")),
-            // Child adds 15_000 input (12_000 cached -> 3_000 uncached) and 500 output.
-            codex_token_count(115_000, 92_000, 3_500, Some("2026-12-10T12:01:00.000Z")),
-            // Later counter reset in the child adds a new part without re-applying the fork base.
-            codex_token_count(4_000, 2_000, 200, Some("2026-12-10T12:05:00.000Z")),
+    fn codex_does_not_count_the_requests_that_were_copied_from_another_session() {
+        let start = "2026-12-10T12:00:00.000Z";
+        // The copies come in the first moment, and the first own total continues from them.
+        let copied = [
+            codex_token_count(
+                (40_000, 30_000, 1_000),
+                (40_000, 30_000, 1_000),
+                Some("2026-12-10T12:00:00.020Z"),
+            ),
+            codex_token_count(
+                (100_000, 80_000, 3_000),
+                (60_000, 50_000, 2_000),
+                Some("2026-12-10T12:00:00.110Z"),
+            ),
         ];
-        fs::write(&tx1, format!("{}\n", lines.join("\n"))).expect("write fork");
-        let mut state1 = JsonlGitScanState::default();
-        let facts1 = scan_jsonl_git_facts(&tx1, &mut state1).expect("fork facts");
+        let own = codex_token_count(
+            (115_000, 92_000, 3_500),
+            (15_000, 12_000, 500),
+            Some("2026-12-10T12:00:01.140Z"),
+        );
+        let mut lines = vec![codex_meta(start)];
+        lines.extend(copied.clone());
+        assert_eq!(scan_codex(&lines), None, "only copies");
+        lines.push(own.clone());
+        assert_eq!(scan_codex(&lines), codex_totals(3_000, 12_000, 500));
+
+        // A total that continues from another session without copied records.
         assert_eq!(
-            facts1.tokens,
-            Some(TokenTotals {
-                // Child part 1: (115k - 92k) - (100k - 80k) = 23k - 20k = 3k; part 2: 4k - 2k = 2k.
-                input: 5_000,
-                cache_write: 0,
-                // Child part 1: 92k - 80k = 12k; part 2: 2k.
-                cache_read: 14_000,
-                // Child part 1: 3_500 - 3_000 = 500; part 2: 200.
-                output: 700,
-            })
+            scan_codex(&[codex_meta(start), own.clone()]),
+            codex_totals(3_000, 12_000, 500)
         );
 
-        // Case 2: oversized session_meta (> 64 KiB) with forked_from_id and no timestamps on token_count.
-        let tx2 = dir.path().join("rollout-fork-big-meta.jsonl");
-        let big_pad = "p".repeat(MAX_JSONL_LINE_BYTES + 1_024);
+        // A `session_meta` line above the limit of the scan still gives the start time.
         let big_meta = format!(
-            "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"codex-fork-2\",\"forked_from_id\":\"codex-parent\",\"base_instructions\":\"{big_pad}\"}}}}"
+            "{{\"timestamp\":\"{start}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"codex-2\",\"base_instructions\":\"{}\"}}}}",
+            "p".repeat(MAX_JSONL_LINE_BYTES + 1_024)
         );
-        let content2 = format!(
-            "{big_meta}\n{}\n{}\n",
-            codex_token_count(50_000, 40_000, 2_000, None),
-            codex_token_count(58_000, 45_000, 2_400, None),
-        );
-        fs::write(&tx2, content2).expect("write big meta fork");
-        let mut state2 = JsonlGitScanState::default();
-        let facts2 = scan_jsonl_git_facts(&tx2, &mut state2).expect("big meta fork facts");
-        assert_eq!(
-            facts2.tokens,
-            Some(TokenTotals {
-                // (58k - 45k) - (50k - 40k) = 13k - 10k = 3k.
-                input: 3_000,
-                cache_write: 0,
-                cache_read: 5_000,
-                output: 400,
-            })
-        );
+        // The copied `session_meta` record of the other session does not change the start time.
+        let mut lines = vec![big_meta, codex_meta("2026-12-01T08:00:00.000Z")];
+        lines.extend(copied);
+        lines.push(own);
+        assert_eq!(scan_codex(&lines), codex_totals(3_000, 12_000, 500));
     }
 
     #[test]
@@ -687,10 +615,16 @@ mod tests {
         assert_eq!(totals.total(), u64::MAX);
         assert_eq!(totals.new_tokens(), u64::MAX);
 
-        // Codex saturates across parts too.
+        // The sum of the Codex requests saturates too.
         let mut codex = SessionTokenTracker::default();
-        let part1: Value = serde_json::from_str(&codex_token_count(u64::MAX, 10, u64::MAX, None)).expect("part1");
-        let part2: Value = serde_json::from_str(&codex_token_count(1_000, 500, 500, None)).expect("part2");
+        let part1: Value = serde_json::from_str(&codex_token_count(
+            (u64::MAX, 10, u64::MAX),
+            (u64::MAX, 10, u64::MAX),
+            None,
+        ))
+        .expect("part1");
+        let part2: Value =
+            serde_json::from_str(&codex_token_count((1_000, 500, 500), (1_000, 500, 500), None)).expect("part2");
         codex.apply_record(&part1, None);
         codex.apply_record(&part2, None);
         let codex_totals = codex.tokens().expect("codex totals");
@@ -770,7 +704,7 @@ mod tests {
             format!(
                 "{}\n{}\n",
                 json!({"type": "session_meta", "payload": {"id": codex_sid, "source": "cli"}}),
-                codex_token_count(10_000, 7_000, 400, None),
+                codex_token_count((10_000, 7_000, 400), (10_000, 7_000, 400), None),
             ),
         )
         .expect("write codex");

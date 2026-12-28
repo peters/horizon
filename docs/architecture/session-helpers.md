@@ -47,13 +47,20 @@ Antigravity and Pi, do not expose compatible session token or helper records.
      and commit it when the identity changes. Ignore sidechain records
      (`isSidechain: true`), `recordType` records, and records whose `sessionId`
      does not match the file stem.
-   - **Codex:** Read `payload.info.total_token_usage` on `token_count` events.
-     Set `input` to `input_tokens - cached_input_tokens` (saturating),
-     `cache_read` to `cached_input_tokens`, and `output` to `output_tokens`.
-     When a running total goes down, commit the earlier part and start a new
-     part. When `session_meta` sets `forked_from_id` (also read from the 4 KiB
-     prefix of an oversized `session_meta` line), subtract the copied parent
-     `token_count` base from the first part.
+   - **Codex:** Add `payload.info.last_token_usage` of a `token_count` event
+     each time that `payload.info.total_token_usage` changes. Set `input` to
+     `input_tokens - cached_input_tokens` (saturating), `cache_read` to
+     `cached_input_tokens`, and `output` to `output_tokens`. Codex writes the
+     same total more than once, and a repeat adds nothing. Horizon does not
+     show the running total: it starts with the total of the parent when Codex
+     copies a conversation, and it goes down when the person goes back in the
+     conversation or when the context is full.
+     Codex writes the copied records of a parent in one burst at the start of
+     the file. Do not count a `token_count` event in the first second after the
+     first `session_meta` record. No request ends in that time. In 13,820 real
+     files, each burst ended in 0.11 seconds, and the fastest request ended
+     after 1.14 seconds. Read the start time from the 4 KiB prefix when the
+     `session_meta` line is above the limit of the scan.
    - **Unsupported agent kinds:** Antigravity, Pi, and all other agent kinds
      keep `tokens` as `None` and `tokens_complete` as `false`.
 4. **Classify Claude Code helpers from parent liveness, metadata, record
@@ -133,8 +140,8 @@ Antigravity and Pi, do not expose compatible session token or helper records.
 | Three lines of one Claude Code request | One request counts once with the final output count by `requestId` or `message.id`. | `three_lines_of_one_request_count_once_with_final_output_by_request_id_and_message_id` |
 | Claude Code request still open at pass end | Appended final line replaces the open request counts and does not count them twice. | `a_request_still_open_at_end_of_pass_replaces_without_double_counting` |
 | Copied parent record and sidechain record | Records with another `sessionId`, no `sessionId`, or `isSidechain: true` do not count. | `a_copied_record_of_a_parent_session_and_sidechain_do_not_count` |
-| Codex total that goes down | Downward running total commits the earlier part and starts a new part. | `a_codex_running_total_that_goes_down_starts_a_new_part_and_adds_earlier_part` |
-| Codex forked session | Copied parent `token_count` base subtracts from the first part, also with an oversized `session_meta` line. | `a_codex_fork_subtracts_copied_parent_base_including_oversized_session_meta` |
+| Codex repeated total, and a total that goes down | A repeat adds nothing; each request counts once, also after the total goes down. | `codex_adds_each_request_once_and_continues_after_the_running_total_goes_down` |
+| Codex session with a copied conversation | Copied requests do not count, also with an oversized `session_meta` line; a session with only copies has no count. | `codex_does_not_count_the_requests_that_were_copied_from_another_session` |
 | Main transcript line above 64 KiB limit | Oversized line skips safely; later lines still count. | `a_line_above_the_limit_skips_safely_and_later_lines_still_count` |
 | Main transcript file that shrinks | Offset and sums reset and scan starts again from byte 0. | `a_file_that_shrinks_or_is_replaced_resets_tokens_from_zero` |
 | Main session saturating token sums | Claude Code and Codex totals saturate at `u64::MAX` without overflow. | `saturating_sums_do_not_overflow_for_claude_or_codex` |

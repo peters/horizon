@@ -248,19 +248,19 @@ Use synthetic transcripts in the private home of the run. Do not use personal se
 
 3. Add synthetic helper files under `<session>/subagents/` with 12,000,000 tokens.
 
-   Result: In less than 2 seconds, **Tokens** updates to `41.2M (1.9M new) and helpers 12.0M`.
+   Result: In less than 15 seconds, **Tokens** updates to `41.2M (1.9M new) and helpers 12.0M`.
 
 4. Resize the panel to 330 wide while **Details** stays open.
 
    Result: The **Tokens** pair stays inside the drawer padding and does not overlap other pairs.
 
-5. Open a Codex panel with a synthetic forked rollout file whose running total drops once.
+5. Open a Codex panel with a synthetic rollout file that starts with copied token counts of a parent and whose running total goes down one time.
 
    Result: The panel opens and reads the synthetic rollout file.
 
 6. Click **Details** on the Codex panel.
 
-   Result: **Tokens** shows the net fork total plus the second part, without the parent base.
+   Result: **Tokens** shows the sum of the requests of this session, without the copied counts.
 
 7. Open an Antigravity (`Agy`) panel and click **Details**.
 

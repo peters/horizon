@@ -354,7 +354,6 @@ impl SessionFactsCache {
                 || scanned.facts.pull_request.is_none()
                 || scanned.facts.pull_requests.is_empty()
                 || scanned.facts.model_in_use.is_none()
-                || !scanned.facts.tokens_complete
                 || scanned.brief.is_empty()
                 || scanned.prompt_detail.is_none())
             && let (Some(home), Some(sid)) = (user_home, sid)
