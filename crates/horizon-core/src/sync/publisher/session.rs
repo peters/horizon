@@ -68,7 +68,8 @@ pub(super) fn run_session(
         }
         ctx.rt.panel_files.sweep_expired(now);
         ctx.rt.pull_requests.poll(now);
-        if !ctx.flush_panel_file_opens()
+        if !ctx.flush_direct_replies()
+            || !ctx.flush_panel_file_opens()
             || !ctx.flush_folder_list_replies()
             || !flush_repo_clone_outputs(&mut ctx)
             || !ctx.flush_board_action_results()

@@ -1,4 +1,3 @@
-pub(crate) mod attended;
 pub(crate) mod direct;
 
 use std::collections::{HashMap, HashSet};
@@ -7,18 +6,13 @@ use std::time::Instant;
 use horizon_sync_protocol::{
     CAPABILITY_DEVICE_VIDEO_V1, DeviceFrame, DeviceFrameAck, DeviceFrameFormat, DeviceWatch, DeviceWatchDemand,
     DeviceWatchTarget, EnvelopePayload, MAX_DEVICE_FPS, MAX_DEVICE_HUB_FRAME_BYTES, MIN_DEVICE_FPS,
-    aggregate_device_watch_demand, is_attended_desktop_id,
+    aggregate_device_watch_demand, is_conversation_desktop_id,
 };
 
 pub(crate) use crate::frame_relay::PanelKeyFrameState;
 use crate::frame_relay::{FrameCache, FramePacer, H264InsertOutcome, PanelKey, RelayFrame, collect_due_key_frame_keys};
 use crate::server::HubState;
 use crate::session::SessionSlot;
-
-pub(crate) fn on_slots_disconnected(st: &mut HubState, attended: Vec<PanelKey>) {
-    direct::sweep(st, Instant::now());
-    recompute_device_demands(st, attended);
-}
 
 impl RelayFrame for DeviceFrame {
     fn node_id(&self) -> &str {
@@ -64,7 +58,6 @@ impl Default for DeviceFrameCache {
 pub(crate) struct DeviceSlotState {
     watches: HashMap<PanelKey, DeviceWatchTarget>,
     pacer: FramePacer,
-    attended: attended::Grants,
 }
 
 impl DeviceSlotState {
@@ -73,6 +66,9 @@ impl DeviceSlotState {
         let mut key_frame_requested = Vec::new();
         self.watches.clear();
         for target in targets {
+            if is_conversation_desktop_id(&target.panel_id) {
+                continue;
+            }
             let key = (target.node_id.clone(), target.panel_id.clone());
             affected.insert(key.clone());
             let prefers_h264 = target.preferred_format == DeviceFrameFormat::H264 as i32;
@@ -94,13 +90,6 @@ impl DeviceSlotState {
 
     pub(crate) fn watched_keys(&self) -> Vec<PanelKey> {
         self.watches.keys().cloned().collect()
-    }
-
-    pub(crate) fn attended_watches(&self) -> impl Iterator<Item = PanelKey> + '_ {
-        self.watches
-            .keys()
-            .filter(|(_, panel)| is_attended_desktop_id(panel))
-            .cloned()
     }
 
     pub(crate) fn watch_target(&self, key: &PanelKey) -> Option<&DeviceWatchTarget> {
@@ -231,7 +220,7 @@ pub(crate) fn ingest_device_frame(st: &mut HubState, owned: Option<&str>, frame:
         return false;
     }
     let key = (frame.node_id.clone(), frame.panel_id.clone());
-    if !st.panel_heads.contains_key(&key) || (is_attended_desktop_id(&key.1) && !attended::can_cache(st, &key)) {
+    if !st.panel_heads.contains_key(&key) || is_conversation_desktop_id(&key.1) {
         return true;
     }
     if frame.is_video() {
@@ -291,9 +280,6 @@ pub(crate) fn recompute_device_demands(st: &mut HubState, keys: impl IntoIterato
         }
         if demand.active_watchers == 0 {
             st.device_demands.remove(&key);
-            if is_attended_desktop_id(&key.1) {
-                st.device_frames.remove_entry(&key);
-            }
             if let Some(state) = st.device_key_frames.get_mut(&key) {
                 state.on_watchers_cleared();
             }
@@ -346,14 +332,10 @@ pub(crate) fn prune_device_state(st: &mut HubState) {
 
 fn aggregate_demand_for_key(st: &HubState, key: &PanelKey) -> DeviceWatchDemand {
     let mut all_watchers_video_capable = true;
-    let attended = is_attended_desktop_id(&key.1);
     let targets: Vec<DeviceWatchTarget> = st
         .sessions
         .values()
         .filter_map(|slot| {
-            if attended && slot.disconnect.load(std::sync::atomic::Ordering::Acquire) {
-                return None;
-            }
             let target = slot.device.effective_watch_target(key)?;
             if !slot.capabilities.contains(CAPABILITY_DEVICE_VIDEO_V1) {
                 all_watchers_video_capable = false;
@@ -385,11 +367,7 @@ fn push_demand_to_owner(st: &mut HubState, node_id: &str, demand: DeviceWatchDem
     if let Some(&owner_cid) = st.active_node_conn.get(node_id)
         && let Some(owner_slot) = st.sessions.get_mut(&owner_cid)
     {
-        if is_attended_desktop_id(&demand.panel_id) {
-            attended::demand(owner_slot, demand);
-        } else {
-            owner_slot.push_control(EnvelopePayload::DeviceWatchDemand(demand));
-        }
+        owner_slot.push_control(EnvelopePayload::DeviceWatchDemand(demand));
     }
 }
 

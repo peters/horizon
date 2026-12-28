@@ -31,12 +31,18 @@ It does not install a worker, change site policy or test a login screen.
 Use a private test home for one operator only. Trust all local users
 and agents that can use its operator key. Stop if you cannot account
 for every paired device. Keep the screen lock active. Use synthetic
-content only. The input queue can store actions on disk.
+content only. Keep the desktop contents and input out of logs.
 
 ## 4. Equipment and preconditions
 
 - An isolated target with the [managed worker](managed-desktop.md),
   one active unlocked local seat and one logical monitor.
+  The administrator must use the direct service command for both test
+  sockets, `ExecStart=/usr/libexec/horizon-desktop-host --managed-direct-session`.
+  The restricted SSH command and policy stay the same.
+- A Home and paired viewers with `direct-desktop-v1`. Each viewer
+  needs existing access to the target's Tailscale IPv4 address on TCP
+  port 33589. Do not change network policy for this test.
 - An administrator who can observe the GNOME indicator, notification
   and service journal on the test target.
 - An isolated home with [protected aliases](managed-desktop-transport.md)
@@ -102,7 +108,7 @@ Never retry automatically.
    The sidebar shows **DESK**. The conversation keeps keyboard focus.
    In a manual layout the desktop opens to the right of the conversation.
    Check that the panels do not overlap. Select **Fit active workspace** if necessary.
-   The ID starts with `desktop-stream-` and ends with a lowercase UUID.
+   The ID starts with `desktop-direct-` and ends with a lowercase UUID.
    The ID alone does not prove a connection.
 
 2. Examine the target.
@@ -118,8 +124,9 @@ Never retry automatically.
 
    Result: `connection` becomes `connected`. The endpoint label contains
    the alias. The response omits the SSH route and the identity.
+   The owner panel offers **Open here**. It shows no picture yet.
 
-4. Make the panel narrow.
+4. Select **Open here**. Make the panel narrow.
 5. Select **Fit**.
 
    Result: All four marks remain visible. The image keeps its proportions.
@@ -130,15 +137,16 @@ Never retry automatically.
    Result: The insertion point does not move. The panel offers no
    **Interact** control.
 
-7. Open the linked panel from the conversation on the touch screen.
+7. Select **Close here**. Open the linked panel from the conversation
+   on the touch screen.
 
    Result: The same alias and image appear. No new pairing is necessary.
    The viewer shows **View only** or a lock. It cannot take control.
 
 8. On the target, select **Stop sharing**.
 
-   Result: Both viewers lose the picture and input. The stopped panel
-   stays in the workspace.
+   Result: The touch screen loses the picture and input. The stopped
+   panel stays in the workspace.
 
 9. Close the stopped panel from its owner.
 
@@ -185,9 +193,9 @@ Never retry automatically.
 
 4. Make the control request from PANEL-03 step 2 on the graphical home.
 
-   Result: **Interact** starts off. The new panel has a different ID.
+   Result: The new panel has a different ID. The owner panel has no picture.
 
-5. Select **Interact**.
+5. Select **Open here**. Check that control starts off. Select **Interact**.
 6. Click a blank line in the test document.
 
    Result: The insertion point moves to the selected line.
@@ -213,7 +221,7 @@ Never retry automatically.
    ```
 
    Result: The panel has a new ID. The worker starts once. The headless
-   home draws no local image. Without a viewer, the stream can pause.
+   home draws no local image. Without a viewer, no stream starts.
 
 3. On the touch screen, open the conversation outside full screen.
 4. Tap the link for **lab-1** below the conversation header.
@@ -227,7 +235,12 @@ Never retry automatically.
 
 6. Open the same panel on the **View & approve** device.
 
-   Result: The device shows the screen. It cannot enable input.
+   Result: The second device cannot display the screen or send input
+   while the first viewer holds the grant.
+
+   Leave the panel on both devices. Open it on the **View & approve**
+   device alone. Check that it shows the screen without control.
+   Leave the panel there. Reopen it on the touch screen.
 
    > **CAUTION:** USE ONLY SYNTHETIC INPUT. A tap can change the active application.
 
@@ -236,14 +249,14 @@ Never retry automatically.
 9. Send the text `Sketch 28` with the viewer keyboard.
 
    Result: All nine characters appear once on the selected line.
-   Both viewers show the change. The headless home still reports
+   Only the touch screen shows the change. The headless home reports
    `image_displayed: false`.
 
 10. Select **Stop control**.
 
     Result: Another tap sends no input. The picture remains live.
 
-11. Return to the conversation on both viewers.
+11. Return to the conversation on the touch screen.
 12. Change the text locally on the target.
 13. Open the same panel again on the touch screen.
 

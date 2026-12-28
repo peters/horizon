@@ -4,7 +4,7 @@ use super::*;
 fn synced_desktop_rejects_late_frames_on_same_epoch_disconnect() {
     use horizon_sync_protocol::{DevicePanelMeta, NodeSummary, PanelKind, PanelSummary};
 
-    const ID: &str = "desktop-stream-11111111-1111-4111-8111-111111111111";
+    const ID: &str = horizon_sync_protocol::DESKTOP_STREAM_PANEL_ID;
     let dir = tempdir().expect("tempdir");
     let db = dir.path().join("sub-desktop.sqlite");
     let mut cache = SyncSubscriberCache::open(&db, "dev-away", RetentionPolicy::default()).expect("open");
@@ -12,7 +12,7 @@ fn synced_desktop_rejects_late_frames_on_same_epoch_disconnect() {
     let sub = SyncSubscriber(Arc::new(SharedSub::new(pol, SubscriberMem::default())), None);
     let live = DevicePanelMeta {
         connected: true,
-        desktop_control: true,
+        view_only: true,
         ..Default::default()
     };
     let mut board = BoardSummary {
@@ -49,7 +49,7 @@ fn synced_desktop_rejects_late_frames_on_same_epoch_disconnect() {
     offline(); // A cached board alone cannot open a desktop stream.
     assert!(apply_board_summary(&mut cache, &sub.0, &board));
     assert!(mirror.apply_decoded_rgb(1, 1, &[2; 3]));
-    assert!(mirror.set_interactive(true));
+    assert!(!mirror.set_interactive(true));
 
     board.board_rev += 1;
     board.panels[0].device_meta = Some(DevicePanelMeta {

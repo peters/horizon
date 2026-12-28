@@ -13,7 +13,6 @@ use horizon_sync_protocol::{
     ScrollbackPageResponse, WorkspaceSummary,
 };
 
-mod attended;
 mod direct;
 mod lines;
 mod results;

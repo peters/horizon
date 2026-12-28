@@ -1,3 +1,4 @@
+mod direct;
 #[cfg(all(test, unix))]
 mod direct_input_tests;
 mod panel_input;
@@ -20,21 +21,21 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, FolderListRequest, InputOutcome,
-    InputStatus, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_SYNC_PANELS_PER_WORKSPACE,
-    MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary, NodePublish, PanelFileChunk,
-    PanelFileChunkAck, PanelFileDiscard, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, Pong, Welcome,
-    WorkspaceSummary, clamp_machine_timestamp_ms, conversation_files_usable_on_connection,
-    conversation_history_usable_on_connection, conversation_pictures_usable_on_connection,
-    conversation_usable_on_connection, decode_and_sanitize_envelope, effective_client_input_ttl_ms,
-    evaluate_node_input, sanitize_agent_context, sanitize_agent_model_wait, sanitize_agent_why, sanitize_brief_field,
-    sanitize_label, sanitize_path_display, sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name,
-    validate_machine_session, validate_sync_id,
+    InputStatus, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_SYNC_TOTAL_PANELS,
+    MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary, NodePublish, PanelFileChunk, PanelFileChunkAck,
+    PanelFileDiscard, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, Pong, Welcome, WorkspaceSummary,
+    clamp_machine_timestamp_ms, conversation_files_usable_on_connection, conversation_history_usable_on_connection,
+    conversation_pictures_usable_on_connection, conversation_usable_on_connection, decode_and_sanitize_envelope,
+    effective_client_input_ttl_ms, evaluate_node_input, sanitize_agent_context, sanitize_agent_model_wait,
+    sanitize_agent_why, sanitize_brief_field, sanitize_label, sanitize_path_display, sanitize_prompt_detail,
+    sanitize_prompt_tool, validate_machine_name, validate_machine_session, validate_sync_id,
 };
 use tungstenite::Message;
 
 use self::panel_input::{HeldPanelInputs, Hold, deliver_panel_input};
 use super::agent_models::AgentModelCache;
 use super::browser::{BROWSER_VIDEO_ADVERTISED, BrowserFrameExporter, can_advertise_browser_video};
+use super::catalog::published_panels;
 use super::conversation::ConversationPublisher;
 use super::device::DeviceFrameExporter;
 use super::device_video::VideoCapabilities;
@@ -109,6 +110,7 @@ struct PublisherRuntime {
     browser_exporter: BrowserFrameExporter,
     browser_pictures: PictureTracker,
     device_exporter: DeviceFrameExporter,
+    direct: direct::Grants,
     device_pictures: PictureTracker,
     conversation: ConversationPublisher,
     conversation_usable: bool,
@@ -134,6 +136,7 @@ impl PublisherRuntime {
         self.browser_pictures.clear(None);
         self.device_exporter.reset(&mut self.encode_budget);
         self.device_pictures.clear(None);
+        self.direct.welcome(&welcome.capabilities);
         self.conversation.reset();
         self.conversation_usable = conversation_usable_on_connection(enable_conversation_sync, &welcome.capabilities);
         self.conversation_pictures_usable =
@@ -329,6 +332,7 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
                 slot.set_status(true, None);
                 rt.on_welcome(&welcome, cfg.enable_conversation_sync);
                 let reconnect_now = session::run_session(&mut ws, cfg, slot, &mut rt, &sync_wake, video_caps);
+                rt.direct = direct::Grants::default();
                 rt.browser_exporter.reset(&mut rt.encode_budget);
                 rt.browser_pictures.clear(Some(&slot.browser_pictures));
                 rt.device_exporter.reset(&mut rt.encode_budget);
@@ -407,7 +411,7 @@ impl SessionCtx<'_> {
             return (true, None);
         };
         let workspaces = build_workspace_summaries(&self.cfg.node_id, &cat.workspaces);
-        let panels = clamp_panels(&cat);
+        let panels = published_panels(&cat, self.rt.direct.enabled);
         let live: HashSet<&str> = panels.iter().map(|p| p.summary.panel_id.as_str()).collect();
         for payload in self.rt.prune_missing_panels(&self.cfg.node_id, &live) {
             if send_payload(self.ws, payload).is_err() {
@@ -585,6 +589,7 @@ impl SessionCtx<'_> {
                 }
                 true
             }
+            Some(EnvelopePayload::DirectDesktopRequest(req)) => self.direct_request(&req),
             Some(EnvelopePayload::ClientInput(inp)) => self.handle_client_input(inp),
             Some(EnvelopePayload::PanelFileRequest(req)) => session::handle_panel_file_request(self, req, false),
             Some(EnvelopePayload::PanelFilePreview(req)) => session::handle_panel_file_request(self, req, true),
@@ -866,20 +871,7 @@ fn build_workspace_summaries(node_id: &str, workspaces: &[WorkspaceSummary]) -> 
 }
 
 fn clamp_panels(cat: &SyncNodeCatalog) -> Vec<&SyncPanelRegistration> {
-    let (mut seen, mut per_ws, mut out) = (HashSet::new(), HashMap::new(), Vec::new());
-    for p in &cat.panels {
-        let s = &p.summary;
-        let valid = validate_sync_id(&s.panel_id, "id").is_ok() && validate_sync_id(&s.workspace_id, "id").is_ok();
-        if out.len() >= MAX_SYNC_TOTAL_PANELS || !valid || !seen.insert(s.panel_id.as_str()) {
-            continue;
-        }
-        let cnt = per_ws.entry(s.workspace_id.as_str()).or_insert(0usize);
-        if *cnt < MAX_SYNC_PANELS_PER_WORKSPACE {
-            *cnt += 1;
-            out.push(p);
-        }
-    }
-    out
+    published_panels(cat, false)
 }
 
 fn build_panel_summaries(
@@ -1183,6 +1175,7 @@ mod tests {
             terminal: None,
             browser: None,
             device: None,
+            direct_desktop: None,
             file_working_dir: None,
             conversation_assets: crate::conversation_assets::PanelConversationAssetSource::disallowed(),
             title_permission: None,

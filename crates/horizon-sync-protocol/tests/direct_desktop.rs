@@ -1,11 +1,13 @@
 use horizon_sync_protocol::{
-    BrowserWatch, BrowserWatchTarget, ClientInput, ClientInputPayload, DeviceAction, DeviceActionKind, DeviceFrame,
-    DeviceFrameAck, DeviceFrameFormat, DeviceKeyAction, DeviceWatch, DeviceWatchDemand, DeviceWatchTarget,
-    DirectDesktopOperation as Operation, DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply,
-    DirectDesktopRequest as Request, EnvelopePayload as Payload, SyncEnvelope, decode_and_sanitize_envelope,
-    encode_envelope, is_attended_desktop_id, is_desktop_stream_panel, is_direct_desktop_id, is_direct_desktop_ipv4,
+    BrowserFrame, BrowserFrameAck, BrowserFrameFormat, BrowserWatch, BrowserWatchDemand, BrowserWatchTarget,
+    ClientInput, ClientInputPayload, DeviceAction, DeviceActionKind, DeviceFrame, DeviceFrameAck, DeviceFrameFormat,
+    DeviceKeyAction, DeviceWatch, DeviceWatchDemand, DeviceWatchTarget, DirectDesktopOperation as Operation,
+    DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply, DirectDesktopRequest as Request,
+    EnvelopePayload as Payload, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope, is_attended_desktop_id,
+    is_conversation_desktop_id, is_desktop_stream_panel, is_direct_desktop_id, is_direct_desktop_ipv4,
 };
 
+const RETIRED: &str = "desktop-stream-0aef348b-2395-4513-bab8-c987123456ef";
 const PANEL: &str = "desktop-direct-0aef348b-2395-4513-bab8-c987123456ef";
 
 fn clean(payload: Payload) -> Option<Payload> {
@@ -20,11 +22,14 @@ fn valid(payload: Payload) {
 #[test]
 fn sync_direct_desktop_ids_and_numeric_addresses_are_strict() {
     assert!(is_direct_desktop_id(PANEL));
+    assert!(is_conversation_desktop_id(PANEL));
+    assert!(is_conversation_desktop_id(RETIRED));
+    assert!(!is_conversation_desktop_id("desktop-stream-screen"));
     assert!(is_desktop_stream_panel(PANEL));
     assert!(!is_attended_desktop_id(PANEL));
     for id in [
         "desktop-stream-screen",
-        "desktop-stream-0aef348b-2395-4513-bab8-c987123456ef",
+        RETIRED,
         "desktop-direct-0AEF348B-2395-4513-BAB8-C987123456EF",
         "desktop-direct-",
         &PANEL[1..],
@@ -68,6 +73,10 @@ fn sync_direct_desktop_request_limits_proof_digest_and_role_to_open() {
     for invalid in [
         Request {
             node_id: String::new(),
+            ..open.clone()
+        },
+        Request {
+            panel_id: RETIRED.into(),
             ..open.clone()
         },
         Request {
@@ -180,43 +189,84 @@ fn sync_direct_desktop_only_ready_can_carry_a_pinned_endpoint() {
 }
 
 #[test]
-fn sync_direct_desktop_has_no_frame_watch_or_input_relay() {
+fn sync_direct_desktop_mixed_watch_keeps_the_foreground_and_ordinary_panels() {
     let target = |id: &str| DeviceWatchTarget {
         node_id: "node".into(),
         panel_id: id.into(),
         ..Default::default()
     };
     let Some(Payload::DeviceWatch(watch)) = clean(Payload::DeviceWatch(DeviceWatch {
-        targets: vec![target(PANEL), target("legacy")],
+        targets: vec![
+            target(RETIRED),
+            target("vnc"),
+            target(PANEL),
+            target("desktop-stream-screen"),
+        ],
     })) else {
-        panic!("legacy watch should survive")
+        panic!("ordinary watches should survive")
+    };
+    assert_eq!(watch.targets.len(), 2);
+    assert_eq!(watch.targets[0].panel_id, "vnc");
+    assert_eq!(watch.targets[1].panel_id, "desktop-stream-screen");
+    let Some(Payload::BrowserWatch(watch)) = clean(Payload::BrowserWatch(BrowserWatch {
+        targets: [PANEL, "browser", RETIRED]
+            .map(|id| BrowserWatchTarget {
+                node_id: "node".into(),
+                panel_id: id.into(),
+                ..Default::default()
+            })
+            .into(),
+    })) else {
+        panic!("ordinary browser should survive")
     };
     assert_eq!(watch.targets.len(), 1);
-    assert_eq!(watch.targets[0].panel_id, "legacy");
-    let Some(Payload::BrowserWatch(watch)) = clean(Payload::BrowserWatch(BrowserWatch {
-        targets: vec![BrowserWatchTarget {
+    assert_eq!(watch.targets[0].panel_id, "browser");
+}
+
+#[test]
+fn sync_direct_desktop_has_no_frame_watch_or_input_relay() {
+    for id in ["ordinary", PANEL, RETIRED] {
+        for payload in relay_payloads(id) {
+            assert_eq!(clean(payload).is_some(), id == "ordinary", "{id}");
+        }
+    }
+}
+
+fn relay_payloads(id: &str) -> [Payload; 7] {
+    [
+        Payload::BrowserWatchDemand(BrowserWatchDemand {
             node_id: "node".into(),
-            panel_id: PANEL.into(),
+            panel_id: id.into(),
             ..Default::default()
-        }],
-    })) else {
-        panic!("browser watch")
-    };
-    assert!(watch.targets.is_empty());
-    for candidate in [
+        }),
+        Payload::BrowserFrameAck(BrowserFrameAck {
+            node_id: "node".into(),
+            panel_id: id.into(),
+            frame_rev: 1,
+        }),
+        Payload::BrowserFrame(BrowserFrame {
+            node_id: "node".into(),
+            panel_id: id.into(),
+            frame_rev: 1,
+            viewport_width: 320,
+            viewport_height: 180,
+            format: BrowserFrameFormat::Jpeg as i32,
+            data: vec![0xFF, 0xD8, 0xFF, 0xE0],
+            ..Default::default()
+        }),
         Payload::DeviceWatchDemand(DeviceWatchDemand {
             node_id: "node".into(),
-            panel_id: PANEL.into(),
+            panel_id: id.into(),
             ..Default::default()
         }),
         Payload::DeviceFrameAck(DeviceFrameAck {
             node_id: "node".into(),
-            panel_id: PANEL.into(),
+            panel_id: id.into(),
             frame_rev: 1,
         }),
         Payload::DeviceFrame(DeviceFrame {
             node_id: "node".into(),
-            panel_id: PANEL.into(),
+            panel_id: id.into(),
             frame_rev: 1,
             framebuffer_width: 320,
             framebuffer_height: 180,
@@ -230,13 +280,11 @@ fn sync_direct_desktop_has_no_frame_watch_or_input_relay() {
             device_id: "viewer".into(),
             input_seq: 1,
             target_node_id: "node".into(),
-            target_panel_id: PANEL.into(),
+            target_panel_id: id.into(),
             payload: Some(ClientInputPayload::DeviceAction(DeviceAction {
                 action: Some(DeviceActionKind::Key(DeviceKeyAction { keysym: 32, down: true })),
             })),
             ..Default::default()
         }),
-    ] {
-        assert!(clean(candidate).is_none());
-    }
+    ]
 }

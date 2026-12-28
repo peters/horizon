@@ -63,6 +63,12 @@ impl SyncSubscriber {
     }
 
     pub fn register_device_mirror(&self, node_id: &str, panel_id: &str, handle: &SyncDeviceMirrorHandle) {
+        if horizon_sync_protocol::is_attended_desktop_id(panel_id) {
+            handle.set_action_sink(None);
+            reset(handle);
+            handle.frame_slot().notify_waker();
+            return;
+        }
         let key = (node_id.to_string(), panel_id.to_string());
         let target = key.clone();
         let direct = is_direct_desktop_id(panel_id);

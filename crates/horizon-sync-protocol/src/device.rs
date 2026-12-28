@@ -93,7 +93,7 @@ pub fn aggregate_device_watch_demand<'a>(
 /// Shared identifier for the foreground, non-persistent desktop source.
 pub const DESKTOP_STREAM_PANEL_ID: &str = "desktop-stream-screen";
 
-/// A short-lived desktop uses a fresh canonical ID for each permission grant.
+/// Reserved by older conversation shares. Keep the ID recognizable for upgrade guidance.
 #[must_use]
 pub fn is_attended_desktop_id(panel_id: &str) -> bool {
     panel_id.strip_prefix("desktop-stream-").is_some_and(canonical_uuid)
@@ -113,13 +113,24 @@ fn canonical_uuid(id: &str) -> bool {
         })
 }
 
+/// Neither a direct share nor a retired conversation share can use the media or input relay.
+#[must_use]
+pub fn is_conversation_desktop_id(panel_id: &str) -> bool {
+    is_direct_desktop_id(panel_id) || is_attended_desktop_id(panel_id)
+}
+
 /// Matches the foreground display and single-session desktop shares.
 #[must_use]
 pub fn is_desktop_stream_panel(panel_id: &str) -> bool {
-    panel_id == DESKTOP_STREAM_PANEL_ID || is_attended_desktop_id(panel_id) || is_direct_desktop_id(panel_id)
+    panel_id == DESKTOP_STREAM_PANEL_ID || is_conversation_desktop_id(panel_id)
 }
 
 pub(crate) fn sanitize_device_panel_meta(mut meta: DevicePanelMeta, panel_id: &str) -> DevicePanelMeta {
+    if is_attended_desktop_id(panel_id) {
+        meta.connected = false;
+        meta.framebuffer_width = 0;
+        meta.framebuffer_height = 0;
+    }
     let desktop = is_desktop_stream_panel(panel_id);
     meta.desktop_control &= desktop && meta.connected && !meta.view_only;
     if desktop && !meta.desktop_control {
@@ -136,8 +147,8 @@ pub(crate) fn sanitize_device_watch(mut watch: DeviceWatch) -> VResult<DeviceWat
         watch.targets.len() <= MAX_DEVICE_WATCH_TARGETS,
         VErr::CountExceeded("device_watch.targets", watch.targets.len(), MAX_DEVICE_WATCH_TARGETS),
     )?;
-    // Older viewers can include a direct panel in their watch. Keep their other watches.
-    watch.targets.retain(|t| !is_direct_desktop_id(&t.panel_id));
+    // Older viewers can include conversation desktops. Keep their other watches.
+    watch.targets.retain(|t| !is_conversation_desktop_id(&t.panel_id));
     let mut seen = HashSet::with_capacity(watch.targets.len());
     for target in &mut watch.targets {
         validate_sync_id(&target.node_id, "device_watch.node_id")?;
@@ -159,7 +170,7 @@ pub(crate) fn sanitize_device_watch_demand(mut demand: DeviceWatchDemand) -> VRe
     validate_sync_id(&demand.node_id, "device_watch_demand.node_id")?;
     validate_sync_id(&demand.panel_id, "device_watch_demand.panel_id")?;
     ensure(
-        !is_direct_desktop_id(&demand.panel_id),
+        !is_conversation_desktop_id(&demand.panel_id),
         VErr::InvalidPayload("device_watch_demand.panel_id"),
     )?;
     demand.format = DeviceFrameFormat::try_from(demand.format).map_or(0, |v| v as i32);
@@ -176,7 +187,7 @@ pub(crate) fn sanitize_device_frame(frame: DeviceFrame) -> VResult<DeviceFrame> 
     validate_sync_id(&frame.node_id, "device_frame.node_id")?;
     validate_sync_id(&frame.panel_id, "device_frame.panel_id")?;
     ensure(
-        !is_direct_desktop_id(&frame.panel_id),
+        !is_conversation_desktop_id(&frame.panel_id),
         VErr::InvalidPayload("device_frame.panel_id"),
     )?;
     ensure(frame.frame_rev > 0, VErr::InvalidPayload("device_frame.frame_rev"))?;
@@ -230,7 +241,7 @@ pub(crate) fn sanitize_device_frame_ack(ack: DeviceFrameAck) -> VResult<DeviceFr
     validate_sync_id(&ack.node_id, "device_frame_ack.node_id")?;
     validate_sync_id(&ack.panel_id, "device_frame_ack.panel_id")?;
     ensure(
-        !is_direct_desktop_id(&ack.panel_id),
+        !is_conversation_desktop_id(&ack.panel_id),
         VErr::InvalidPayload("device_frame_ack.panel_id"),
     )?;
     ensure(ack.frame_rev > 0, VErr::InvalidPayload("device_frame_ack.frame_rev"))?;

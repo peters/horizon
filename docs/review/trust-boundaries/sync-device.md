@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-desktop-host/**,crates/horizon-desktop/src/**,crates/horizon-core/src/device/desktop.rs,crates/horizon-ui/src/home_cli/desktop.rs,crates/horizon-ui/src/home_cli/mod.rs,crates/horizon-ui/src/home_cli/daemon.rs,crates/horizon-ui/src/app/sync/home_ctrl/desktop.rs,crates/horizon-sync-protocol/src/device.rs,crates/horizon-sync-protocol/src/direct_desktop.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/device/direct.rs,crates/horizon-hub/src/device/attended.rs,crates/horizon-core/src/device/attended.rs,crates/horizon-core/src/device/attended/**,crates/horizon-ui/src/device_widget/attended.rs,crates/horizon-ui/src/app/device_requests/desktop.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
+applyTo: "crates/horizon-desktop-host/**,crates/horizon-desktop/src/**,crates/horizon-core/src/device/desktop.rs,crates/horizon-ui/src/home_cli/desktop.rs,crates/horizon-ui/src/home_cli/mod.rs,crates/horizon-ui/src/home_cli/daemon.rs,crates/horizon-ui/src/app/sync/home_ctrl/desktop.rs,crates/horizon-sync-protocol/src/device.rs,crates/horizon-sync-protocol/src/direct_desktop.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/device/direct.rs,crates/horizon-core/src/device/attended.rs,crates/horizon-core/src/device/attended/**,crates/horizon-ui/src/device_widget/attended.rs,crates/horizon-ui/src/app/device_requests/desktop.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
 ---
 
 # Trust boundary of synced Device panels
@@ -44,12 +44,12 @@ start again through an old handle. There is no automatic switch to VNC.
 
 ## Desktop grant
 
-For `desktop-stream-screen` or the prefix `desktop-stream-` or `desktop-direct-` with a canonical lower-case
-UUID, require `desktop_control`, a live connection
-and `view_only = false` together. A missing flag is a denial. Clear this
-flag on other panels. A remote publisher controls its metadata. Never use
-this flag to start local capture or to grant a role. Check the sender role
-and the local handle for each action.
+For a live direct desktop, require `desktop_control`, a connection and
+`view_only = false` together. A missing flag is a denial. The foreground
+source `desktop-stream-screen` never supplies this grant. Clear the
+flag on other panels. A remote publisher controls its metadata. Never
+use this flag to start local capture or to grant a role. Check the
+sender role and the local handle for each action.
 
 ## Direct desktop grants
 
@@ -75,20 +75,30 @@ VNC after an error. The owner link selects the conversation. It does not
 change which paired viewers can see panels. Do not allow agent capture,
 video or reconnect on an attended panel.
 
-Only a live registration on the current publisher connection and positive
-watch demand permit frame storage for an attended ID. Remove cached
-pictures when the registration ends or the last watch stops. Send zero
-demand and a Ping to the publisher. Discard frames until its matching
-Pong, even if another viewer starts a watch. The publisher clears the
-local frame and input queue on pause. It waits for a pause reply and a
-new frame before it accepts input. Device actions on the relayed path use the existing
-durable input queue. Do not describe the input path as memory only.
+For a [direct request](../../architecture/device-sync.md#direct-desktop-activation-sync-216),
+check the exact SSH readiness profile and mode. Never accept a legacy
+reply or treat a request as approval. A direct handle can grant one
+connection. It cannot read images or send input. Opening a conversation,
+inspecting the panel or publishing metadata cannot start a local viewer.
+**Open here** must use the same exclusive grant as a paired viewer.
+Hiding the local viewer must clear its picture and release the grant.
+
+A retired `desktop-stream-<uuid>` panel can identify an older share.
+Clear its dimensions, connection and control flag. Require view only.
+[SYNC-218](../../architecture/device-sync.md#retired-desktop-relay-sync-218)
+excludes both conversation ID formats from the frame and input paths
+of the hub. An old peer, a saved action or a mixed watch cannot switch
+the transport. Preserve ordinary VNC, browser and foreground targets.
 
 ## Attended host and native adapters
 
-The `--stdio` host uses a private pair of pipes. It has no network listener,
-pairing code, account store or publisher credentials. The process that
-starts it must authenticate the remote machine. The person at that machine
+Keep `--stdio` and `--managed-session` separate for private worker tests.
+The `--stdio` profile uses private pipes and opens no network listener.
+Never select them in response to a failed grant or a missing capability.
+The host has no pairing code, account store or publisher credentials.
+Only a direct session can offer a temporary TLS endpoint. Use private
+pipes for the native adapter. The process that starts the host must
+authenticate the remote machine. The person at that machine
 must select a display unless the GNOME portal restores that user's grant.
 Only the installed executables are trusted. Use an absolute interpreter
 path in isolated mode on Linux. On macOS keep the companion beside the
@@ -228,7 +238,8 @@ can close the panel. Closing that conversation ends the session.
 Do not restore the panel from the session store.
 
 The ownership link does not limit access to the conversation. All
-paired viewers can see the screen. A viewer with Full access can
+authorized paired viewers can request the screen. Only one can watch
+at a time. A viewer with Full access can
 choose control only after a control grant. Keep control off by default.
 Deny agent capture and local reconnection for these panels and their
 mirrors. See the [panel procedure](../../testing/procedures/managed-desktop-panel.md).

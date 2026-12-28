@@ -48,6 +48,7 @@ fn make_reg(launch_cwd: Option<PathBuf>) -> SyncPanelRegistration {
         terminal: Some(terminal.sync_handle()),
         browser: None,
         device: None,
+        direct_desktop: None,
         active_prompt: None,
         title_permission: None,
         prompt_menu: None,

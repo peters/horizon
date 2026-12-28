@@ -117,6 +117,69 @@ impl Fixture {
 }
 
 #[test]
+fn sync_direct_desktop_subscriber_filters_old_and_direct_targets_without_losing_other_watches() {
+    use horizon_sync_protocol::{BrowserWatchTarget, DESKTOP_STREAM_PANEL_ID, PanelRef};
+
+    const RETIRED: &str = "desktop-stream-0aef348b-2395-4513-bab8-c987123456ef";
+    let f = Fixture::new(DeviceRole::Full);
+    let mut stale = page(true);
+    stale.panels[0].panel_id = RETIRED.into();
+    let (_, mirror) = crate::DevicePanelState::synced_mirror(stale.panels[0].device_meta.as_ref(), DeviceRole::Full);
+    assert!(mirror.apply_decoded_rgb(1, 1, &[1; 3]));
+    assert!(mirror.set_interactive(true));
+    f.sub
+        .0
+        .lock()
+        .core
+        .3
+        .as_mut()
+        .expect("board")
+        .panels
+        .extend(stale.panels);
+    f.sub.register_device_mirror("node", RETIRED, &mirror);
+    assert!(mirror.frame_slot().latest().is_none());
+    assert!(!mirror.can_interact());
+    assert!(!mirror.apply_decoded_rgb(1, 1, &[2; 3]));
+    f.sub.set_device_watches(vec![
+        watch(RETIRED),
+        watch(PANEL),
+        watch("vnc"),
+        watch(DESKTOP_STREAM_PANEL_ID),
+    ]);
+    f.sub.set_browser_watches(
+        [RETIRED, PANEL, "browser"]
+            .map(|id| BrowserWatchTarget {
+                node_id: "node".into(),
+                panel_id: id.into(),
+                ..Default::default()
+            })
+            .into(),
+    );
+    f.sub.set_visible_panels(
+        [RETIRED, PANEL, "terminal"]
+            .map(|id| PanelRef {
+                node_id: "node".into(),
+                panel_id: id.into(),
+            })
+            .into(),
+    );
+    for id in [RETIRED, PANEL] {
+        assert!(f.sub.send_device_action("node", id, action()).is_err());
+    }
+    assert!(f.sub.input_records().is_empty());
+    assert_eq!(f.single(Operation::Open, Instant::now()).panel_id, PANEL);
+    let mem = f.sub.0.lock();
+    assert_eq!(mem.direct.desired.len(), 1);
+    assert_eq!(mem.device_watches.len(), 2);
+    assert_eq!(mem.device_watches[0].panel_id, "vnc");
+    assert_eq!(mem.device_watches[1].panel_id, DESKTOP_STREAM_PANEL_ID);
+    assert_eq!(mem.browser_watches.len(), 1);
+    assert_eq!(mem.browser_watches[0].panel_id, "browser");
+    assert_eq!(mem.visible_panels.len(), 1);
+    assert_eq!(mem.visible_panels[0].panel_id, "terminal");
+}
+
+#[test]
 fn sync_direct_desktop_subscriber_requires_live_board_and_capability_without_relay() {
     let f = Fixture::new(DeviceRole::Full);
     f.sub.set_device_watches(vec![watch(PANEL), watch("legacy")]);

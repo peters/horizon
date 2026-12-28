@@ -47,32 +47,57 @@ Use `device_panel` with the `desktop` operation to request one panel
 in the current agent workspace. Bind it to the caller. The panel title
 comes from the optional machine label. Use **Shared desktop** when
 the label is absent. Never publish the SSH destination as the title.
-The owner link controls placement. All authorized watchers in this
-Home can see the selected display.
+The owner link controls placement. Any authorized viewer in this Home
+can request the selected display.
 
-The client uses a direct SSH connection to the installed worker.
-Require an existing trusted host key. Ignore SSH configuration files.
-Do not start a shell supplied by the caller or forward ports or agents.
-Run the transport, bounded JPEG decoder and shutdown on the panel worker.
-Start local capture demand only when the panel is visible. A headless
-home uses demand from the remote watchers. Pause when demand ends.
-The first new frame after a pause enables input for a granted session.
-The viewer must explicitly select control. Use the existing Device input
-path and role checks. Never turn on control from a tool request.
+For an attended request, start `horizon-desktop-host --direct` over
+authenticated SSH. Add `--control` only on a control request. Require
+an existing trusted host key. Ignore SSH configuration files. Do not
+accept a shell command or forward ports or agents. Require the exact
+reply `READY direct-v1 view` or `READY direct-v1 control` for the
+requested mode after approval. Keep the managed profile separate.
+
+Both `desktop` and `managed_desktop` create a
+[direct Device](device-sync.md#direct-desktop-activation-sync-216).
+SSH carries only setup, grant and shutdown records. Give one viewer
+a temporary connection to the helper's numeric Tailscale IPv4 address
+on TCP port 33589. Check the TLS certificate pin before sending the
+viewer proof. The helper must check the proof before it accepts commands.
+No pairing code or Home credentials go to the display machine.
+A failed direct connection must leave the panel without a picture.
+Do not start a relay or change network access.
+
+A retired `desktop-stream-<uuid>` panel stays offline under
+[SYNC-218](device-sync.md#retired-desktop-relay-sync-218).
+An upgrade cannot activate an existing share. A new request needs a
+new ID and a compatible viewer, Home and helper.
+
+The helper prefers H.264. A codec failure can select JPEG. A viewer
+can request `format jpeg` before its first rate on the TLS connection.
+The local **Open here** viewer uses the Home settings at share creation.
+It uses only an installed, verified OpenH264 library in that Home.
+**Use JPEG only** or a missing decoder selects direct JPEG. The local
+viewer cannot download a codec. Both formats keep the same direct
+path for frames and input.
+
+An open owner panel consumes no viewer slot by itself. Select
+**Open here** to watch locally. A headless Home can supply grants to
+paired viewers. **Close here** or a hidden local panel releases the local grant,
+held controls and image. **Stop sharing** ends the share for all viewers.
+Input requires a control grant, a fresh picture and explicit viewer
+selection. A paired viewer also needs **Full access**.
 
 Do not save or reconnect an attended panel. A new request has a new
-identity. A restored workspace cannot grant access. A lock, disconnect
-or local stop must end the session and remove its frames. A VNC viewer
+identity. A restored workspace cannot grant access. A lock, loss of SSH or a
+local stop must end the session and remove its frames. A VNC viewer
 remains a separate choice.
 
 ### Attended display worker
 
-The display machine must not run a separate Home for a viewer.
-A second Home requires separate pairing and cannot supply the panel for
-the active conversation. Use `horizon-desktop-host --stdio` as a child of
-an authenticated connection. The worker has no listener. It cannot add
-a node or register a viewer. The parent owns session access and transport.
-No Home token or pairing code goes to the display machine.
+Use a worker for one authenticated session. It cannot add a node or
+register a viewer. Keep `--stdio` and `--managed-session` for private
+worker tests. Neither profile can start a conversation desktop.
+Reject an old reply before the first grant.
 
 The default mode is view only. For control, require `--control`, local
 permission and an explicit choice by a viewer with **Full access**.
@@ -89,16 +114,16 @@ restore the modifiers. Keep physical shortcuts as separate key events.
 The macOS picker requires a fresh selection for each request.
 Neither adapter can select another display as a fallback.
 
-The adapter uses private RGBA frames. To bound network traffic, send
-a JPEG with a byte count on standard output. Limit a JPEG to 16 MiB.
-Use only the six input records for demand, pointer, scroll, key, text
-and stop. Require an exact mode reply before the first command.
+The adapter can supply private RGBA frames. The `--stdio` test
+transport sends a JPEG with a byte count on standard output. It limits
+a JPEG to 16 MiB. Its six input records carry demand, pointer, scroll,
+key, text and stop. Require an exact mode reply before the first command.
 
 Compare the incoming RGBA bytes with the previous frame in the same
 buffer. Keep the equal prefix. Read the rest into the buffer at the
 first difference. This avoids a second full image and skips compression
 and transmission for an exact repeat. Compare the dimensions too.
-A changed size or a new watch must always send a complete JPEG.
+A changed size or a new watch must start with a complete image.
 The same rule applies after an idle release. The viewer needs this
 first image before it can send input. A partial record is an error.
 
@@ -235,10 +260,10 @@ receive the token.
 
 The grant applies to the desktop account. Trust every SSH caller who can
 run the helper as that user. A caller can request a new share without
-another prompt. All authorized viewers in the Home can see that share.
+another prompt. Any authorized viewer in the Home can request that share.
 The grant does not apply to another desktop user.
 
-A control request still runs `horizon-desktop-host --stdio --control`.
+A conversation control request runs `horizon-desktop-host --direct --control`.
 The portal can restore the grant or ask the user to select again.
 An old portal can ask each time. Before it sends a saved choice to
 the portal, the helper removes the file. It saves only the replacement
@@ -267,8 +292,8 @@ The site must restrict access to the assigned Home and its operator key.
 
 The attended worker uses local approval or a saved portal selection.
 The managed worker uses administrator authorization. It reads no portal
-restore token. Neither `--stdio` nor `--remember-control` enables managed
-access. Select managed access only with the approved alias on the
+restore token. The attended modes and `--remember-control` cannot grant
+managed access. Use only the approved alias on the
 existing Home. The target does not need its own Home or pairing.
 
 The site must provision the restricted accounts, keys, sockets, service
@@ -280,17 +305,16 @@ takes effect on the target only after the site delivers it there.
 
 For each connection, SSH runs the fixed `--managed-relay` command.
 It accepts only a request for view or control. Each mode has a separate
-local socket. The service manager starts `--managed-session` as the
-desktop user for each accepted connection. The worker checks the socket
-and the peer UID against the local policy. The operator label identifies
-the operator in the notification. A label cannot grant access.
+local socket. For a direct share, the service manager starts
+`--managed-direct-session` as the desktop user for each connection.
+The worker checks the socket and the peer UID against the local policy.
+The notification identifies the operator by label. A label cannot grant access.
 
 The relay requires a live, empty SSH channel and a local listener
-owned by root. The viewer requires the exact `READY managed-v1 view`
-or `READY managed-v1 control` reply. Reject an attended reply.
-Use the same demand, JPEG frame and input records as an attended
-viewer. A request for view access stays read-only even when the
-policy also permits control.
+owned by root. The owner requires `READY managed-direct-v1 view` or
+`READY managed-direct-v1 control` for the requested mode. Reject an
+attended reply and the old `READY managed-v1` profile of `--managed-session`.
+A view request stays read-only even when the policy also permits control.
 
 This mode uses the private ScreenCast interface of GNOME 50 on Wayland.
 Control also needs the private RemoteDesktop interface.
@@ -352,10 +376,10 @@ command or external caller cannot own a managed session.
 Create a new temporary Device panel for each request. Link the panel
 to the conversation. Place a new desktop beside its caller in a manual
 layout. Leave the other panels, keyboard focus and camera in place.
-Use the workspace layout when it is automatic. Keep the existing
-desktop ID format and Sync metadata so a paired viewer can open the
-desktop from that conversation. The link controls placement. Every
-authorized paired viewer can see the screen.
+Use the workspace layout when it is automatic. Use a fresh direct
+desktop ID and the existing owner metadata. A paired viewer can open
+the desktop from that conversation. The link controls placement. Any
+authorized viewer can request the screen. Only one can watch at a time.
 
 A request for control makes interaction available only after the
 target permits it. The viewer must choose control. Agents cannot
@@ -378,6 +402,11 @@ A fresh decoder must get a complete first picture after resume.
 With no encoder, the same sample must produce a raw frame at the same
 size. A malformed length must fail before the viewer gets a picture.
 
+Run [DESK-07](../testing/procedures/native-desktop.md) and
+`sync_direct_desktop_requires_exact_profile_and_permission`.
+A direct share must wait for **Open here** or a paired viewer.
+A wrong helper profile must fail before any viewer gets a picture.
+
 Run the [managed panel procedure](../testing/procedures/managed-desktop-panel.md).
 A paired viewer must see the alias and the live screen. A request
 with an SSH route must fail. Close the conversation. The managed
@@ -388,8 +417,11 @@ and `sync_managed_desktop_mirrors_cannot_be_acquired_or_recorded_as_local_viewer
 Run the [managed transport procedure](../testing/procedures/managed-desktop-transport.md).
 A valid profile and grant must deliver a frame. A wrong pin must prevent
 worker admission. A view profile must refuse a control request before
-SSH starts. Run `managed_never_accepts_attended_or_mismatched_grants` to
-check that a wrong protocol or mode cannot open a stream.
+SSH starts. Run `sync_direct_desktop_hub_revocation_reaches_approved_managed_helper`.
+Revocation must close the grant on the managed helper.
+
+Run [DESK-08](../testing/procedures/native-desktop.md). A retired panel
+must remain offline beside a working foreground share.
 
 Run `managed_session_keeps_diagnostics_off_both_desktop_descriptors`.
 An invalid socket with separate standard error must give an audit

@@ -1,0 +1,161 @@
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::sync::mpsc::{self, Receiver};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use super::*;
+
+const LIMIT: Duration = Duration::from_secs(3);
+
+impl DirectDesktop {
+    // Exercise the real protocol worker with a private channel in place of SSH.
+    pub(crate) fn test_channel(
+        managed: bool,
+        control: bool,
+        channel: UnixStream,
+        wake: DeviceEventWaker,
+    ) -> (Self, JoinHandle<()>) {
+        let session = Session::new(control, wake);
+        let work = Arc::clone(&session);
+        let join = thread::spawn(move || worker::drive(&work, managed, &channel));
+        (Self(session), join)
+    }
+}
+
+struct Fixture {
+    desktop: DirectDesktop,
+    peer: BufReader<UnixStream>,
+    changed: Receiver<()>,
+    join: JoinHandle<()>,
+}
+
+impl Fixture {
+    fn new(managed: bool, control: bool) -> Self {
+        let (local, peer) = UnixStream::pair().unwrap();
+        peer.set_read_timeout(Some(LIMIT)).unwrap();
+        let (notify, changed) = mpsc::channel();
+        let (desktop, join) = DirectDesktop::test_channel(
+            managed,
+            control,
+            local,
+            Arc::new(move || {
+                let _ = notify.send(());
+            }),
+        );
+        Self {
+            desktop,
+            peer: BufReader::new(peer),
+            changed,
+            join,
+        }
+    }
+
+    fn send(&mut self, line: &str) {
+        self.peer.get_mut().write_all(format!("{line}\n").as_bytes()).unwrap();
+    }
+
+    fn expect(&mut self, line: &str) {
+        let mut actual = String::new();
+        self.peer.read_line(&mut actual).unwrap();
+        assert_eq!(actual, format!("{line}\n"));
+    }
+
+    fn wait(&self) {
+        self.changed.recv_timeout(LIMIT).unwrap();
+    }
+
+    fn approved() -> Self {
+        let mut fixture = Self::new(false, false);
+        fixture.send("READY direct-v1 view");
+        fixture.wait();
+        assert!(fixture.desktop.connected());
+        fixture
+    }
+}
+
+#[test]
+fn sync_direct_desktop_requires_exact_profile_and_permission() {
+    for (managed, control, response) in [
+        (false, false, "READY view"),
+        (false, false, "READY managed-direct-v1 view"),
+        (true, true, "READY managed-v1 control"),
+        (true, false, "READY direct-v1 view"),
+        (true, true, "READY managed-direct-v1 view"),
+        (false, false, "READY direct-v1 control"),
+        (false, true, "READY direct-v1 view"),
+    ] {
+        let mut f = Fixture::new(managed, control);
+        assert!(!f.desktop.progress().control);
+        assert!(f.desktop.handle().open(&[1; 32], false, Arc::new(|| {})).is_none());
+        f.send(response);
+        f.wait();
+        f.join.join().unwrap();
+        assert!(f.desktop.stopped());
+        assert!(f.desktop.error().is_some());
+        assert!(!f.desktop.progress().control);
+    }
+}
+
+#[test]
+fn sync_direct_desktop_cancel_during_approval_closes_channel_without_commands() {
+    let mut f = Fixture::new(true, true);
+    let handle = f.desktop.handle();
+    drop(f.desktop);
+    let mut line = String::new();
+    assert_eq!(f.peer.read_line(&mut line).unwrap(), 0);
+    f.join.join().unwrap();
+    assert!(handle.progress().is_none());
+}
+
+#[test]
+fn sync_direct_desktop_rejects_bad_endpoints_and_non_management_lines() {
+    let pin = "f1".repeat(32);
+    for line in [
+        format!("OFFER 1 127.0.0.1 view {pin}"),
+        format!("OFFER 1 100.100.100.100 view {pin}"),
+        format!("OFFER 1 host.example view {pin}"),
+        format!("OFFER 1 100.64.0.2 control {pin}"),
+        format!("OFFER 2 100.64.0.2 view {pin}"),
+        format!("OFFER 1 100.64.0.2 view {pin} extra"),
+        "OFFER 1 100.64.0.2 view ff".into(),
+        "JPEG 320 180 500".into(),
+        "key 32 1".into(),
+        "RENEWED 1".into(),
+        "x".repeat(129),
+    ] {
+        let mut f = Fixture::approved();
+        let grant = f.desktop.handle().open(&[1; 32], false, Arc::new(|| {})).unwrap();
+        f.expect(&format!("OPEN 1 view {}", "01".repeat(32)));
+        f.send(&line);
+        f.wait();
+        assert!(f.desktop.stopped());
+        assert_eq!(grant.take_reply().unwrap().outcome(), Outcome::Closed);
+        f.join.join().unwrap();
+    }
+}
+
+#[test]
+fn sync_direct_desktop_only_one_bounded_view_grant_expires_without_renewal() {
+    let mut f = Fixture::approved();
+    let handle = f.desktop.handle();
+    assert!(handle.open(&[1; 32], true, Arc::new(|| {})).is_none());
+    assert!(handle.open(&[1; 31], false, Arc::new(|| {})).is_none());
+    let grant = handle.open(&[1; 32], false, Arc::new(|| {})).unwrap();
+    assert!(handle.open(&[2; 32], false, Arc::new(|| {})).is_none());
+    assert!(!grant.renew());
+    f.expect(&format!("OPEN 1 view {}", "01".repeat(32)));
+    f.send(&format!("OFFER 1 100.64.0.2 view {}", "f1".repeat(32)));
+    f.wait();
+    assert!(f.desktop.progress().granted);
+    assert!(!grant.renew());
+    assert_eq!(grant.take_reply().unwrap().outcome(), Outcome::Ready);
+    f.desktop.0.lock().grant.as_mut().unwrap().deadline = Instant::now();
+    f.desktop.0.signal();
+    f.expect("CLOSE 1");
+    assert!(!grant.renew());
+    assert_eq!(grant.take_reply().unwrap().outcome(), Outcome::Closed);
+    assert!(!f.desktop.progress().granted);
+    f.desktop.close();
+    f.join.join().unwrap();
+}

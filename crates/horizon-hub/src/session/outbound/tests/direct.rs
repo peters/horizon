@@ -1,18 +1,48 @@
 use horizon_sync_protocol::{
-    CAPABILITY_DIRECT_DESKTOP_V1, DIRECT_DESKTOP_LEASE, DIRECT_DESKTOP_RENEW_INTERVAL, DevicePanelMeta,
-    DirectDesktopOperation as Operation, DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply,
-    DirectDesktopRequest as Request,
+    CAPABILITY_DIRECT_DESKTOP_V1, ClientInput, ClientInputPayload, DIRECT_DESKTOP_LEASE, DIRECT_DESKTOP_RENEW_INTERVAL,
+    DeviceAction, DeviceActionKind, DeviceKeyAction, DevicePanelMeta, DirectDesktopOperation as Operation,
+    DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply, DirectDesktopRequest as Request,
 };
 
 use super::*;
 use crate::device::direct::{published, reply, request, sweep};
-use crate::server::disconnect_device_sessions;
+use crate::server::{disconnect_device_sessions, dispatch_pending_inputs_to_node};
 use crate::session::{release_session, take_over_node};
 
+const RETIRED: &str = "desktop-stream-0aef348b-2395-4513-bab8-c987123456ef";
 const PANEL: &str = "desktop-direct-0aef348b-2395-4513-bab8-c987123456ef";
 const HOME: u64 = CLIENT + 1;
 const OTHER: u64 = CLIENT + 2;
 const VIEWER_ID: u64 = 79;
+
+fn add_session(st: &mut HubState, id: u64, device: &str, node: Option<&str>) {
+    let viewer = &st.sessions[&CLIENT];
+    let auth = AuthenticatedDevice {
+        info: DeviceInfo {
+            device_id: device.into(),
+            display_name: device.into(),
+            role: DeviceRole::Full,
+            node_id: node.unwrap_or_default().into(),
+            created_at_ms: 1,
+            revoked_at_ms: None,
+            last_seen_ms: 1,
+        },
+        token_sha256: [0; 32],
+    };
+    let slot = SessionSlot::new(
+        &auth,
+        device.into(),
+        node.map(str::to_owned),
+        viewer.capabilities.clone(),
+        SessionClientInfo::unknown(),
+        Arc::new(AtomicBool::new(false)),
+        Arc::clone(&viewer.waker),
+    );
+    st.sessions.insert(id, slot);
+    if let Some(node) = node {
+        st.active_node_conn.insert(node.into(), id);
+    }
+}
 
 fn source(st: &mut HubState, control: bool) {
     published(
@@ -39,8 +69,8 @@ fn desktop() -> Fixture {
             .expect("viewer")
             .capabilities
             .insert(CAPABILITY_DIRECT_DESKTOP_V1.into());
-        attended::add_session(st, HOME, "publisher", Some(NODE));
-        attended::add_session(st, OTHER, "other", None);
+        add_session(st, HOME, "publisher", Some(NODE));
+        add_session(st, OTHER, "other", None);
         source(st, true);
     });
     fixture
@@ -279,4 +309,52 @@ fn sync_direct_desktop_limits_opens_and_retries_close_on_a_full_queue() {
     assert_eq!(steps.len(), MAX_CONTROL_QUEUE + 1);
     assert!(matches!(steps.last(), Some(EnvelopePayload::DirectDesktopRequest(r))
         if r.operation() == Operation::Close && r.request_id == id));
+}
+
+#[test]
+fn sync_direct_desktop_upgrade_refuses_queued_desktop_actions_and_preserves_ordinary_input() {
+    let f = desktop();
+    f.state(|st| {
+        let now = crate::unix_now_ms();
+        // Seed the durable queue as it could exist before the change to input validation.
+        for (input_seq, target) in [(1, RETIRED), (2, PANEL), (3, PANELS[0])] {
+            let input = ClientInput {
+                device_id: "dev-away".into(),
+                input_seq,
+                target_node_id: NODE.into(),
+                target_panel_id: target.into(),
+                payload: Some(ClientInputPayload::DeviceAction(DeviceAction {
+                    action: Some(DeviceActionKind::Key(DeviceKeyAction { keysym: 32, down: true })),
+                })),
+                ..Default::default()
+            };
+            let (_, status) = st
+                .store
+                .enqueue_client_input(DeviceRole::Full, &input, now)
+                .expect("old row");
+            assert!(status.is_none());
+        }
+        dispatch_pending_inputs_to_node(st, NODE, now);
+        let pending = st.store.pending_inputs_for_node(NODE, now).expect("remaining input");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].target_panel_id, PANELS[0]);
+        let refused: i64 = st
+            .store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM input_queue WHERE outcome = ?1",
+                [InputOutcome::Refused as i32],
+                |row| row.get(0),
+            )
+            .expect("refusals");
+        assert_eq!(refused, 2);
+    });
+    let sent: Vec<_> = drain(&f, HOME)
+        .into_iter()
+        .filter_map(|msg| match msg {
+            EnvelopePayload::ClientInput(input) => Some(input.input_seq),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [3]);
 }
