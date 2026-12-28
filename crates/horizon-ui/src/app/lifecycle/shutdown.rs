@@ -105,6 +105,7 @@ impl HorizonApp {
         self.close_dir_picker_for_exit();
         self.flush_recent_folder_events();
         let _ = self.recent_folders.flush(Duration::from_secs(2));
+        let _ = self.stories.shutdown();
         self.release_active_session_lease();
         if browser_outcome == BrowserShutdownOutcome::ForcedCleanupFailed {
             tracing::error!("forced browser cleanup failed; exiting after the bounded shutdown deadline");
@@ -211,6 +212,7 @@ impl HorizonApp {
         let _ = self.auto_save_runtime_state();
         self.release_active_session_lease();
         let _ = self.recent_folders.flush(Duration::from_secs(2));
+        let _ = self.stories.shutdown();
         self.flush_session_saves_for_exit();
     }
 

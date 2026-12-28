@@ -100,7 +100,7 @@ pub(super) struct SyncController {
     owner_links: HashMap<PanelId, CachedSyncLink>,
     owner_links_dirty: bool,
     published_owners: HashMap<PanelId, (String, u64)>,
-    published: catalog::PublishedPanelValues,
+    pub(in crate::app) published: catalog::PublishedPanelValues,
     available_browser_engines: Option<Vec<i32>>,
     remote_attention_version: u64,
     prompt_replies: HashMap<PanelId, String>,

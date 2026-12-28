@@ -1,0 +1,157 @@
+# Persistent story store on a Device Sync home
+
+Accepted on 2026-12-28.
+
+## Context
+
+A person asks an agent for a task, and the agent works on it in one or more
+sessions. When the panel closes or Horizon stops, Horizon forgets the request,
+the plan and the result. A story is one task that the person asked for. A
+Device Sync home must keep each story after the panel, the session and the
+process end, so a later message can send recent stories to an away device.
+
+This change stores stories on the home. No UI element shows stories yet. The
+automated test procedure lives at
+[stories-store.md](../testing/procedures/stories-store.md).
+
+## Decision
+
+The home records stories from `AgentWhy` summaries and turn-ledger session
+metadata in `crates/horizon-core/src/stories/` and
+`crates/horizon-ui/src/app/stories.rs`.
+
+### Storage, format and recovery
+
+- **Location and permissions.** The store lives at
+  `<horizon home>/stories.sqlite` (`HorizonHome::stories_path`). Horizon creates
+  the file with mode `0600` in a private directory, enables SQLite WAL mode and
+  sets `PRAGMA user_version = 1`.
+- **Newer schema version.** If `stories.sqlite` has `user_version > 1`, Horizon
+  inspects the file read-only, logs one warning, disables story writes and
+  never opens the file for writing or deletes it.
+- **Damaged file.** If `stories.sqlite` is corrupt or does not match the v1
+  schema, Horizon moves the database and its journal files one time to
+  `stories.sqlite.damaged-<unix seconds>` and starts an empty v1 store.
+- **Crash recovery on open.** When `StoryStore::open` opens the database, it
+  ends every live session row with `ended_ms = last_ms` in one transaction and
+  leaves `stories` untouched. A panel that disappeared during a crash no longer
+  blocks eviction. The next observation of a surviving panel reopens its row
+  (`ended_ms = NULL`) and does not change story text or story timestamps.
+- **Tables and identifier.** Table `stories` holds `id`, `title`, `words`,
+  `newest_words`, `words_cut`, `newest_words_cut`, `slug`, `folder`, `state`,
+  `next`, `waits`, `plan`, `created_ms`, `updated_ms` and `finished_ms`. Table
+  `story_sessions` holds `story_id`, `agent`, `session_id`, `panel`,
+  `first_ms`, `last_ms` and `ended_ms`. Column `plan` stores the steps and
+  marks as JSON. Each `id` is 32 random lowercase hexadecimal characters made
+  by the home.
+
+### Bounds and eviction
+
+- **Field caps.** Title has a cap of 120 characters. `words` and `newest_words`
+  have a cap of 2,000 characters each, cut on a Unicode character boundary with
+  boolean cut flags (`words_cut`, `newest_words_cut`). A plan holds at most 10
+  steps of 120 characters for text and note. `next` and `waits` have a cap of
+  400 characters each.
+- **Retention limit.** The store keeps at most 2,000 stories. Above that cap,
+  Horizon deletes the oldest finished story without a live session first, then
+  the oldest unfinished story without a live session. A story with a live
+  session (`ended_ms IS NULL`) never goes, even above 2,000 stories.
+
+### Identity rules
+
+`decide_story` in `crates/horizon-core/src/stories/identity.rs` is a pure
+function that maps known stories and new panel facts:
+
+0. **Known session ID required.** Horizon records nothing for a panel until its
+   session ID is non-empty. `decide_story` returns `NoChange` when `session_id`
+   is empty or blank, so a panel cannot create a duplicate story before its
+   session ID arrives.
+1. No ask and no lane give no story.
+2. When a session has a story without a slug and its first lane arrives, that
+   same story gets the slug, title, state and plan.
+3. When a session has a story with the same slug, that same story updates. If
+   its session row ended earlier, that row reopens (`ended_ms = NULL`) and any
+   other live story row of the same session ends at that time.
+4. When the slug changes in a session, Horizon creates a new story whose
+   `words` are the newest ask at that time. The old story stays as it was, and
+   the live session row of the old story ends at that time so old stories do
+   not stay live forever.
+5. When a panel has a story with the same slug and the session ID changes
+   (clear, restart or resume), Horizon updates that same story, adds a new
+   session row and sets `ended_ms` on the earlier live session row of that
+   panel.
+6. The same slug in a different panel never joins. A slug is free text, so a
+   wrong join is worse than two stories.
+7. A gone lane or an empty `AgentWhy` changes nothing and does not end a story.
+
+Title uses the lane title when present, else the first non-empty line of
+`words`. State uses the lane state (`needs_you`, `working`, `waits`, `parked`,
+`done`), else `none`. `finished_ms` is set when state becomes `done` and
+cleared when state leaves `done`.
+
+`stories.updated_ms` changes only when story content changes (`title`, `words`,
+`newest_words`, `slug`, `folder`, `state`, `next`, `waits` or `plan`). A new,
+reopened or ended session row updates `story_sessions` (including `last_ms`)
+and leaves `stories.updated_ms` unchanged, so a restart or session transition
+does not reorder `StoryStore::recent`.
+
+### Worker thread, scope and privacy
+
+- **Single writer thread.** `StoryRecorder` owns one worker thread started with
+  `BackgroundWork::spawn_service` under `WorkSource::Stories`. The UI thread
+  sends events with non-blocking `try_send` on a bounded channel of 256 slots
+  only when a panel's cached value changes, when a panel leaves the board or
+  when its session ends.
+- **Full channel.** When the channel is full, `StoryRecorder` marks that panel
+  in memory with its newest state and retries on a later pass. No send waits on
+  the UI thread.
+- **Normal exit.** `StoryRecorder::shutdown` closes the channel and waits at
+  most 2 seconds (`STORY_EXIT_FLUSH_TIMEOUT`) for queued events to write. Events
+  that do not finish in 2 seconds are not saved.
+- **No duplicate writes.** Two equal events produce `StoryDecision::NoChange`
+  and perform zero SQLite writes.
+- **Home only.** Only a Device Sync home (desktop home or `horizon home`)
+  records stories. An away device never starts the worker and never creates
+  `stories.sqlite`. A desktop that is not a home returns early from
+  `poll_home_mode` in `crates/horizon-ui/src/app/sync/home_ctrl.rs`, never runs
+  `refresh_agent_why_for_sync` and starts no conversation read for stories.
+- **No story text in logs.** Logs and errors record story IDs and counts only,
+  never story words, titles, slugs, folders, plans or wait text.
+- **Read API.** `StoryStore::recent(limit)` returns stories with their linked
+  sessions ordered by newest change first.
+
+### Limits
+
+- `stories.sqlite` is the only file of Horizon that stores words of the person.
+  `docs/review/trust-boundaries/agent-work-ledger.md` records this boundary,
+  who can read the file and how to delete it.
+- An agent that never reports a session ID has no story.
+- Horizon does not redact secrets from user prompts before it writes
+  `stories.sqlite`.
+- An abrupt process crash can lose events still in the bounded channel.
+
+## Verification
+
+Follow [the stories store test procedure](../testing/procedures/stories-store.md)
+on Linux or macOS (no external service or credential is needed):
+
+```bash
+cargo nextest run -p horizon-core -- stories
+cargo nextest run -p horizon-ui -- stories
+cargo nextest run -p horizon-ui --test background_work_guard
+```
+
+| ID | Rule and expected result | Regression test |
+|---|---|---|
+| STR-1 | Every identity rule (1 through 7), title fallback, `finished_ms` set and clear, and plan step marks match the decision table. | `stories::tests::identity::identity_table_covers_every_rule`, `stories::tests::identity::rule_2_preserves_plan_steps_and_marks` |
+| STR-2 | An empty or blank session ID returns `NoChange`, writes nothing and creates no duplicate story before the real session ID arrives. | `stories::tests::identity::empty_session_id_returns_no_change`, `stories::tests::store::empty_session_id_writes_nothing`, `app::stories::tests::desktop_home_waits_for_session_id_and_avoids_duplicate_slugless_story` |
+| STR-3 | Equal observations produce `NoChange` and zero SQLite writes. | `stories::tests::identity::equal_facts_produce_no_change`, `stories::tests::store::equal_events_write_nothing` |
+| STR-4 | When a store opens, stale live session rows end with `ended_ms = last_ms` in one transaction so gone panels can evict; surviving panels reopen their row and keep story text, `updated_ms` and `recent` order unchanged. | `stories::tests::store::open_ends_stale_live_sessions_and_reopening_keeps_story_order`, `stories::tests::identity::reopening_or_attaching_session_without_content_change_keeps_updated_ms` |
+| STR-5 | `updated_ms` changes only on content changes; new, reopened or ended session rows alone keep `updated_ms` and `recent` order unchanged and can update `last_ms`. | `stories::tests::store::session_lifecycle_alone_does_not_change_updated_ms_or_recent_order` |
+| STR-6 | A slug change in the same session (rule 4) ends the earlier story's live row so it can evict; when the session returns to an earlier slug (rule 3), its row reopens and the other live story row ends. | `stories::tests::identity::returning_to_earlier_slug_ends_active_story_and_reopens_earlier_row`, `stories::tests::store::slug_change_ends_earlier_story_row_and_returning_reopens_it` |
+| STR-7 | New store uses mode `0600`, WAL, `user_version = 1` and random 32-hex IDs; field bounds cut on UTF-8 character boundaries and set cut flags. | `stories::tests::store::store_creates_private_wal_v1_database_with_random_32_hex_id`, `stories::tests::store::bounds_cut_text_at_character_boundaries_and_set_cut_flags` |
+| STR-8 | A newer schema version is never opened for writing, never deleted, logs once and records nothing; a damaged file moves one time to `stories.sqlite.damaged-<unix seconds>`. | `stories::tests::store::newer_schema_version_is_never_opened_for_writing_or_deleted`, `stories::tests::worker::worker_logs_newer_schema_version_once_and_records_nothing`, `stories::tests::store::damaged_file_is_moved_aside_once_and_replaced_by_empty_store` |
+| STR-9 | Eviction above the cap deletes oldest finished stories without a live session first, then oldest unfinished stories without a live session, and never deletes a story with a live session. | `stories::tests::store::eviction_drops_oldest_finished_then_oldest_without_live_session_and_keeps_live_stories` |
+| STR-10 | A full bounded channel marks the panel without a UI wait and persists its newest value; normal exit stops after the bounded timeout when the writer blocks. | `stories::tests::worker::full_channel_marks_panel_and_loses_no_last_value`, `stories::tests::worker::exit_flush_respects_timeout_limit` |
+| STR-11 | A story survives panel close and a store restart; an away device records nothing and creates no `stories.sqlite`; a non-home desktop does not run `poll_home_mode` or start any conversation read. | `stories::tests::store::story_survives_closed_panel_and_new_start_of_store`, `app::stories::tests::desktop_home_records_story_session_end_and_survives_panel_close`, `app::stories::tests::away_device_records_nothing_and_creates_no_stories_file`, `app::stories::tests::non_home_desktop_does_not_run_home_why_pass_or_start_conversation_read` |
+| STR-12 | No story text appears in `tracing` logs across writes, eviction and recovery; worker registration passes the `BackgroundWork` source guard. | `stories::tests::worker::no_story_text_appears_in_tracing_logs`, `background_work_guard` |

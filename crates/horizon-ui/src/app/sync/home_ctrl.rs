@@ -65,6 +65,11 @@ impl SyncController {
         cfg.sync.mode == SyncMode::Home || self.home_service.is_some() || self.home.is_starting()
     }
 
+    #[must_use]
+    pub(in crate::app) fn home_service_active(&self) -> bool {
+        self.home_service.is_some() || self.home.is_starting()
+    }
+
     #[cfg(test)]
     #[must_use]
     pub(in crate::app) const fn has_home_snapshot(&self) -> bool {
@@ -534,7 +539,7 @@ impl HorizonApp {
         self.sync.dispatch_start_home(&root, &cfg, want_code, ctx);
     }
 
-    pub(super) fn poll_home_mode(&mut self, ctx: &Context, had_panel_output: bool) -> Option<bool> {
+    pub(in crate::app) fn poll_home_mode(&mut self, ctx: &Context, had_panel_output: bool) -> Option<bool> {
         let configured_home =
             self.template_config.sync.effective_enabled() && self.template_config.sync.mode == SyncMode::Home;
         if !configured_home && self.sync.home_service.is_none() && !self.sync.home.is_starting() {
@@ -574,12 +579,16 @@ impl HorizonApp {
             self.sync.cursors.1 = None;
         }
         let mut changed = self.poll_inbound_board_actions(ctx);
-        if self.sync.home_service.is_some() && self.startup_receiver.is_none() {
-            if let Some(cat) = self.next_home_catalog() {
-                self.sync.home.pending_catalog = Some(cat);
-                changed = true;
-            } else if had_panel_output {
-                self.sync.home.set(FLAG_PENDING_OUTPUT, true);
+        if self.startup_receiver.is_none() {
+            if self.sync.home_service.is_some() {
+                if let Some(cat) = self.next_home_catalog() {
+                    self.sync.home.pending_catalog = Some(cat);
+                    changed = true;
+                } else if had_panel_output {
+                    self.sync.home.set(FLAG_PENDING_OUTPUT, true);
+                }
+            } else {
+                self.refresh_agent_why_for_sync(Instant::now());
             }
         }
         self.poll_home_service_and_tailscale(ctx);

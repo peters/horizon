@@ -553,9 +553,10 @@ impl HorizonApp {
                 changed = true;
                 // A turn that ended before this run is no news; an open question is.
                 if !first_read || self.attention.states.turn_state(&local_id) == TurnState::Blocked {
-                    moved.push(local_id);
+                    moved.push(local_id.clone());
                 }
             }
+            self.record_story_for_panel(&local_id);
         }
         if changed {
             self.attention.count_change();
@@ -768,7 +769,8 @@ impl HorizonApp {
             .filter(|panel| panel.kind.is_agent())
             .map(|panel| panel.local_id.clone())
             .collect();
-        for closed in self.attention.known_panels.difference(&live_agents) {
+        let closed_panels: Vec<_> = self.attention.known_panels.difference(&live_agents).cloned().collect();
+        for closed in &closed_panels {
             if self.attention.state(closed) != Attention::Idle {
                 changed = true;
             }
@@ -776,6 +778,7 @@ impl HorizonApp {
             if let Some(worker) = &self.attention.worker {
                 worker.forget(closed.clone());
             }
+            self.record_story_panel_closed(closed);
         }
         self.attention.known_panels = live_agents;
         self.attention

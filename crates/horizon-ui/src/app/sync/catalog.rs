@@ -91,11 +91,11 @@ type SyncAttentionMap = HashMap<PanelId, PanelAttentionInfo>;
 
 /// The values that the last catalog published for each panel, by panel local id, with the time each value changed.
 #[derive(Default)]
-pub(super) struct PublishedPanelValues {
+pub(in crate::app) struct PublishedPanelValues {
     briefs: HashMap<String, (AgentBrief, Instant)>,
     prompt_details: HashMap<String, (PromptDetail, Instant)>,
     contexts: HashMap<String, (AgentContextUse, Instant)>,
-    pub(super) agent_why: super::agent_why::AgentWhyCache,
+    pub(in crate::app) agent_why: super::agent_why::AgentWhyCache,
 }
 
 struct PlannedWorkspace {

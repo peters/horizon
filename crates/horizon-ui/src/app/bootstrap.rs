@@ -170,7 +170,7 @@ impl HorizonApp {
             settings_io,
         }: AppBootstrap,
     ) -> Self {
-        let attention = super::attention::AttentionState::new(session_store.home().root());
+        let (attention, stories) = (super::attention::AttentionState::new(session_store.home().root()), super::stories::StoriesController::new(session_store.home()));
         Self {
             #[cfg(target_os = "linux")] casting: super::casting::CastState::new(session_store.home().root().join("cast-pairings")),
             board,
@@ -227,7 +227,7 @@ impl HorizonApp {
             remote_hosts_refresh_rx: None,
             remote_hosts_refresh_in_flight: false, remote_hosts_last_refresh: None,
             machine_forwards: super::machine_forwards::MachinePortForwardsController::default(), session_kills: Vec::new(),
-            machine_watch: super::machine_watch::MachineWatchController::default(), sync: super::sync::SyncController::default(),
+            machine_watch: super::machine_watch::MachineWatchController::default(), stories, sync: super::sync::SyncController::default(),
             device_mirror_status: super::device_mirror_status::DeviceMirrorSnapshot::default(), reconnects: super::reconnect::ReconnectWaits::default(), panel_restarts: super::panel_restarts::PanelRestarts::default(), panel_starts: super::panel_starts::PanelStarts::default(),
             last_panel_output_at: Some(Instant::now()), browser_create_host: BrowserCreateHostState::default(),
             settings: None, settings_io, pending_reload_request: None,
