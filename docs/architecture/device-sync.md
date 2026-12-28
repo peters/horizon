@@ -4577,6 +4577,56 @@ about one item: a repository and a number, a commit ID or a workflow run.
 file, a release or a settings page has no lookup. A device shows its address.
 Horizon desktop does not use this capability yet.
 
+### 56. Story list wire contract and capability list length (`SYNC-225`..`SYNC-227`)
+
+An away device needs a read-only list of stories from a home workstation, with
+their words, plan steps, finished pieces, attached pull requests, agent
+sessions, helpers, token totals, settings and loose agents. At the same time,
+the `Welcome` capability list reached its 32-item limit (`MAX_CAPABILITIES`),
+so optional capabilities had to give way for a peer with many capabilities.
+
+**Decision.** Protocol version 2 adds capability `stories-v1`,
+`StoryListRequest` (field `131`), `StoryListReply` (field `132`) and
+`MAX_WELCOME_CAPABILITIES = 64` without a change of `PROTOCOL_VERSION`.
+
+- `MAX_CAPABILITIES` stays `32` for `Hello`, so older homes keep their limit.
+  The receiver check of `Welcome` accepts up to `64` capabilities.
+- The hub adds `stories-v1` to `Welcome` only when `Hello` names it. For a peer
+  that names `stories-v1`, the hub raises its `Welcome` limit from `32` to `64`,
+  so `direct-desktop-v1`, `github-references-v1` and `stories-v1` fit together.
+  A peer that does not name `stories-v1` gets the exact `Welcome` list of
+  earlier builds and stays at or below `32` capabilities.
+- `StoryListRequest` carries `node_id`, a non-zero `request_id` and
+  `known_revision`. `StoryListReply` carries `status`, up to `200` `rows`,
+  `truncated`, `revision`, `unchanged`, `home_now_ms` and up to `64` `loose`
+  agents. Each row allows at most `10` steps, `64` pieces, `64` pull requests,
+  `16` agents and `32` total helpers.
+- `sanitize_story_row` checks every identifier and nested `PullRequestRow`,
+  keeps line breaks in `words` and `newest_words` up to `2,000` characters
+  (setting `words_cut` when cut), removes control, invisible
+  and direction characters from every other label, clears counts when
+  `StoryTokens.known` is `false`, keeps only the last path segment in `place`
+  (no folder path crosses the wire), and maps unknown enum values to their
+  unspecified variant without rejecting the row.
+- Receive validation refuses a `StoryListReply` above `768 KiB`
+  (`MAX_STORY_LIST_REPLY_BYTES`), a non-`OK` reply with rows, loose agents,
+  `truncated` or `unchanged`, and an `unchanged` reply with rows, loose agents
+  or `truncated`. `fit_story_list_reply` cuts an oversized reply before send:
+  oldest finished rows without a live agent leave first, then oldest remaining
+  rows without a live agent, and live rows shorten `newest_words` and then
+  finished pieces while setting `truncated`. The fit leaves `11` bytes free,
+  because the hub replaces its short relay identifier with the `request_id` of
+  the away device, which can be the longest one.
+- The hub relays `StoryListRequest` and `StoryListReply` in RAM only through a
+  fourth `Exchange` table (`stories`) with the admission, role, capability,
+  10-second timeout, replacement and rate rules of `github-references-v1`, and
+  writes nothing to SQLite or to logs except operation, status and sizes.
+
+**Limits.** Fields `127` to `130` stay free for direct desktop work, and fields
+`133` to `136` stay reserved for story actions and films. In this first change
+no home names `stories-v1`, so each request from an away device receives
+`UNAVAILABLE` until the home publisher adds support (`SYNC-228`).
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -4584,7 +4634,7 @@ Horizon desktop does not use this capability yet.
 - Trust boundaries stay documented and routed in `docs/review/trust-boundaries/`
   (`sync-protocol.md`, `sync-hub.md`, `sync-publisher.md`,
   `sync-subscriber.md`, `sync-device.md`, `sync-folder-list.md`,
-  `sync-pull-requests.md`).
+  `sync-pull-requests.md`, `sync-stories.md`).
 - Horizon does not move a home to another computer. The recovery of a home on
   a rented VM is in [the home recovery ADR](home-recovery.md).
 - Automated tests alone are not sufficient when transport, discovery, terminal
@@ -5066,6 +5116,43 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   the text limits and an unknown state.
   `sync_github_references_hub_refuses_by_role_capability_and_direction` shows that
   the home gets no request from a device that must not ask.
+
+### Story list wire contract and capability list length (`SYNC-225`..`SYNC-227`)
+
+Run `cargo nextest run --locked -p horizon-sync-protocol --test stories_v1`,
+`cargo nextest run --locked -p horizon-hub --test stories_relay`, and
+`cargo nextest run --locked -p horizon-hub --lib longest_welcome legacy_bytes`,
+and follow [the stories sync procedure](../testing/procedures/sync-stories.md).
+
+- Normal cases: `sync_stories_v1_wire_bytes_are_fixed` fixes the bytes of
+  fields `131` and `132`. `sync_stories_v1_full_row_round_trips` proves round
+  trip of a complete row and loose agents.
+  `sync_stories_hub_relays_per_device_without_store_writes` and
+  `sync_stories_hub_relays_beside_pull_request_list` prove per-device routing,
+  `unchanged` replies, coexistence with pull requests and zero SQLite writes.
+  `sync_stories_hub_welcome_capabilities_for_old_and_new_peers` and
+  `sync_welcome_for_peer_without_stories_matches_legacy_bytes_exactly` prove
+  the 64-capability `Welcome` for new peers and unchanged bytes for old peers.
+- Failure and boundary cases:
+  `sync_stories_v1_welcome_allows_up_to_64_capabilities_while_hello_stays_at_32`
+  proves the `32` vs `64` limits.
+  `sync_stories_v1_enforces_request_and_reply_invariants`,
+  `sync_stories_v1_enforces_every_count_limit` and
+  `sync_stories_v1_enforces_every_text_and_value_limit` prove every count limit,
+  text bound, multi-line preservation, folder path stripping, unknown token
+  clearing and `unchanged` rule.
+  `sync_stories_v1_unknown_enum_values_become_unspecified` proves forward
+  compatibility of unknown enum values.
+  `sync_stories_v1_refuses_reply_above_768_kib_and_largest_reply_fits_one_frame`
+  and `sync_stories_v1_fit_evicts_in_order_and_never_drops_live_row` prove the
+  768 KiB ceiling and eviction order.
+  `sync_stories_v1_fitted_reply_stays_valid_with_the_longest_request_id` proves
+  that a fitted reply stays valid after the hub restores the identifier.
+  `sync_stories_hub_refuses_role_capability_and_absent_home`,
+  `sync_stories_hub_rejects_wrong_direction`,
+  `sync_stories_hub_replaces_times_out_and_limits_rate` and
+  `sync_stories_hub_logs_no_folder_or_story_text` prove every hub refusal,
+  rate limit, timeout and log privacy rule.
   `sync_longest_welcome_stays_within_the_capability_limit` shows that a full
   `Welcome` leaves the name out and that a device that did not name it does not get it.
   `sync_github_references_node_tells_a_missing_item_from_a_failure` shows the

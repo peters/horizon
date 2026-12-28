@@ -918,17 +918,20 @@ trust boundary.
   away sessions). Device revocation removes the entries and sends
   `RepoCloneCancel` to the home (even if the device already disconnected).
 
-## Pull request and GitHub item relay (`pull-requests-v1`, `pull-request-pictures-v1`, `github-references-v1`)
+## Pull request, GitHub item and story list relay (`pull-requests-v1`, `pull-request-pictures-v1`, `github-references-v1`, `stories-v1`)
 
 `crates/horizon-hub/src/repo_clone/pull_requests.rs` relays
 `PullRequestListRequest`, `PullRequestListReply`, `PullRequestPictureRequest`,
-`PullRequestPictureReply`, `GithubReferenceRequest` and `GithubReferenceReply` in
-RAM only. It uses the
-admission checks, the relay IDs, the search time limit and the rate window of
-the repository clone relay. The hub names `github-references-v1` only to a
-device that named it, and leaves the name out when the `Welcome` already has
-`MAX_CAPABILITIES` names. Read
-`docs/review/trust-boundaries/sync-pull-requests.md` for the trust boundary.
+`PullRequestPictureReply`, `GithubReferenceRequest`, `GithubReferenceReply`,
+`StoryListRequest` and `StoryListReply` in RAM only. It uses the admission
+checks, the relay IDs, the search time limit and the rate window of the
+repository clone relay. The hub names `stories-v1` in `Welcome` only to a peer
+that named it in `Hello` and raises the `Welcome` cap from `MAX_CAPABILITIES`
+(`32`) to `MAX_WELCOME_CAPABILITIES` (`64`) only for such a peer so
+`direct-desktop-v1`, `github-references-v1` and `stories-v1` fit together.
+Peers without `stories-v1` stay within `MAX_CAPABILITIES` (`32`). Read
+`docs/review/trust-boundaries/sync-pull-requests.md` and
+`docs/review/trust-boundaries/sync-stories.md` for the trust boundaries.
 
 ## Conversation older history relay (`conversation-history-v1`)
 

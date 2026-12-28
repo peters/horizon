@@ -78,7 +78,7 @@ input.
   bytes with no initial `-`. `sanitize_label` removes control characters and
   caps strings at `MAX_LABEL_CHARS` (`128`), and `sanitize_path_display` caps
   paths at `MAX_PATH_BYTES` (`1_024`). `validate_and_sanitize_envelope` checks
-  `PROTOCOL_VERSION` (`2`), `MAX_CAPABILITIES` (`32`), `MAX_SYNC_NODES` (`32`),
+  `PROTOCOL_VERSION` (`2`), `MAX_CAPABILITIES` (`32` for `Hello`), `MAX_WELCOME_CAPABILITIES` (`64` for `Welcome`), `MAX_SYNC_NODES` (`32`),
   `MAX_SYNC_WORKSPACES` (`64`), `MAX_SYNC_PANELS_PER_WORKSPACE` (`64`),
   `MAX_SYNC_TOTAL_PANELS` (`256`), `MAX_SUBSCRIBED_PANELS` (`64`),
   `MAX_SYNC_CURSORS` (`256`), `MAX_BATCH_LINES` (`512`), `MAX_BATCH_ANSI_BYTES`
@@ -744,6 +744,15 @@ bounds for `RepoSearchRequest` (field `100`), `RepoSearchReply` (field `101`),
 decodes `WireCodecError::EmptyEnvelope`. Read
 `docs/review/trust-boundaries/sync-pull-requests.md` for the guarantees and
 the limits.
+
+## Story list (`stories-v1`)
+
+`crates/horizon-sync-protocol/src/stories.rs` bounds `StoryListRequest` (field
+`131`) and `StoryListReply` (field `132`) up to `768 KiB`, `200` rows and `64`
+loose agents, cleans multi-line words and single-line labels, strips full
+folder paths from `place` and maps unknown row enums to unspecified. An older
+peer decodes `WireCodecError::EmptyEnvelope`. Read
+`docs/review/trust-boundaries/sync-stories.md` for the guarantees and limits.
 
 ## Conversation resume (`conversation-resume-v1`)
 
