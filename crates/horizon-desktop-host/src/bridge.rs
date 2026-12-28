@@ -168,9 +168,13 @@ impl Bridge {
         self.state()?.ready = true;
         viewer.send(ready, stopped)?;
         let mut pixels = Vec::new();
+        let mut delivered_size = None;
         while !stopped.load(Ordering::Acquire) {
             match protocol::read_event(&mut reader, &mut pixels)? {
                 Event::Paused => {
+                    // A viewer pause and a local idle release both require a fresh first image.
+                    delivered_size = None;
+                    pixels.clear();
                     let external = self
                         .state()?
                         .pauses
@@ -180,7 +184,14 @@ impl Bridge {
                         viewer.send(b"PAUSED\n", stopped)?;
                     }
                 }
-                Event::Frame { width, height } if self.state()?.active() => {
+                Event::Frame {
+                    width,
+                    height,
+                    unchanged,
+                } if self.state()?.active() => {
+                    if unchanged && delivered_size == Some((width, height)) {
+                        continue;
+                    }
                     let jpeg = protocol::encode(&mut encoder, &pixels, width, height)?;
                     if !self.state()?.active() {
                         continue;
@@ -190,6 +201,7 @@ impl Bridge {
                     let header = format!("JPEG {width} {height} {}\n", jpeg.len());
                     viewer.send(header.as_bytes(), stopped)?;
                     viewer.send(&jpeg, stopped)?;
+                    delivered_size = Some((width, height));
                     let mut state = self.state()?;
                     state.delivered = state.active();
                 }
