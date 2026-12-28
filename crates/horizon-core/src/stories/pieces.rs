@@ -10,8 +10,9 @@ use crate::agent_work::{PullRequestSource, SessionPullRequest, TokenTotals};
 
 use super::model::{
     MAX_STORY_PIECE_TITLE_CHARS, MAX_STORY_PIECES, MAX_STORY_PULL_REQUESTS, StoryPiece, StoryPieceKind,
-    StoryPullRequest, StoryPullRequestState, StoryStep, StoryStepMark, StoryTokens, cut_chars,
+    StoryPullRequest, StoryPullRequestState, StoryShow, StoryStep, StoryStepMark, StoryTokens, cut_chars,
 };
+use super::shows::append_standalone_show_pieces;
 use super::work::KnownPullRequest;
 
 /// Maximum age after GitHub PR creation for a `Linked` PR to join a story (10 minutes).
@@ -456,6 +457,7 @@ pub struct ReconcilePiecesInput<'a> {
     pub story_id: &'a str,
     pub plan: &'a [StoryStep],
     pub pull_requests: &'a [StoryPullRequest],
+    pub shows: &'a [StoryShow],
     pub existing_steps: &'a [StepStartRecord],
     pub existing_pieces: &'a [StoryPiece],
     pub story_total: Option<TokenTotals>,
@@ -510,6 +512,15 @@ where
         &mut partitioned.kept,
         &mut id_gen,
     );
+    has_new_piece |= append_standalone_show_pieces(
+        input.story_id,
+        &plan_key_set,
+        input.pull_requests,
+        input.shows,
+        &partitioned.show_pieces,
+        &mut partitioned.kept,
+        &mut id_gen,
+    );
 
     sort_and_bound_pieces(&mut partitioned.kept, &plan_key_set);
     finalize_reconciled_pieces(
@@ -527,6 +538,7 @@ struct PartitionedPieces<'a> {
     kept: Vec<StoryPiece>,
     step_pieces: HashMap<&'a str, &'a StoryPiece>,
     pr_pieces: HashMap<(String, u64), &'a StoryPiece>,
+    show_pieces: HashMap<&'a str, &'a StoryPiece>,
 }
 
 fn dedup_plan_entries(plan: &[StoryStep]) -> (Vec<PlanEntry<'_>>, HashMap<String, usize>) {
@@ -581,6 +593,7 @@ fn partition_existing_pieces<'a>(
     let mut kept = Vec::new();
     let mut step_pieces = HashMap::new();
     let mut pr_pieces = HashMap::new();
+    let mut show_pieces = HashMap::new();
     for piece in existing_pieces {
         match piece.kind {
             StoryPieceKind::Step => {
@@ -604,12 +617,18 @@ fn partition_existing_pieces<'a>(
                     }
                 }
             }
+            StoryPieceKind::Show => {
+                if let Some(key) = piece.show_key.as_deref() {
+                    show_pieces.insert(key, piece);
+                }
+            }
         }
     }
     PartitionedPieces {
         kept,
         step_pieces,
         pr_pieces,
+        show_pieces,
     }
 }
 
@@ -641,6 +660,7 @@ fn append_step_pieces<F: FnMut() -> String>(
                 step_key: Some(key.clone()),
                 repository: None,
                 number: None,
+                show_key: None,
                 title,
                 finished_ms: prev.finished_ms,
                 tokens,
@@ -656,6 +676,7 @@ fn append_step_pieces<F: FnMut() -> String>(
                 step_key: Some(key.clone()),
                 repository: None,
                 number: None,
+                show_key: None,
                 title,
                 finished_ms: input.now_ms,
                 tokens,
@@ -695,6 +716,7 @@ fn append_merged_pr_pieces<F: FnMut() -> String>(
                 step_key: None,
                 repository: Some(pr.repository.clone()),
                 number: Some(pr.number),
+                show_key: None,
                 title,
                 finished_ms,
                 tokens: None,
@@ -710,6 +732,7 @@ fn append_merged_pr_pieces<F: FnMut() -> String>(
                 step_key: None,
                 repository: Some(pr.repository.clone()),
                 number: Some(pr.number),
+                show_key: None,
                 title,
                 finished_ms,
                 tokens: None,

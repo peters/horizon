@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::StoryFilmStatus;
 
+use super::FilmEntryKey;
 use crate::repo_clone::GhClient;
 use crate::stories::{
     FilmInspectError, FilmMetadata, ShowFileError, ShowFileInspectError, StoryFilmCache, StoryFilmSource,
@@ -57,7 +58,7 @@ pub(super) enum FetchOutcome {
 /// What a job needs, and what the home knows about the film already.
 pub(super) struct FilmJobStart {
     pub(super) gh_program: Option<PathBuf>,
-    pub(super) source: StoryFilmSource,
+    pub(super) key: FilmEntryKey,
     pub(super) version: Option<u64>,
     pub(super) kept_media: Option<String>,
     pub(super) cache_root: PathBuf,
@@ -65,7 +66,7 @@ pub(super) struct FilmJobStart {
 }
 
 pub(super) struct FilmJob {
-    pub(super) source: StoryFilmSource,
+    pub(super) key: FilmEntryKey,
     pub(super) version: Option<u64>,
     rx: Receiver<Result<FetchOutcome, StoryFilmStatus>>,
     cancel: Arc<AtomicBool>,
@@ -82,12 +83,12 @@ impl FilmJob {
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
-        let (source, version) = (start.source.clone(), start.version);
+        let (key, version) = (start.key.clone(), start.version);
         std::thread::spawn(move || {
             let _ = tx.send(fetch(&start, &worker_cancel));
         });
         Self {
-            source,
+            key,
             version,
             rx,
             cancel,
@@ -104,7 +105,7 @@ impl FilmJob {
 }
 
 fn fetch(start: &FilmJobStart, cancel: &AtomicBool) -> Result<FetchOutcome, StoryFilmStatus> {
-    match &start.source {
+    match &start.key.source {
         StoryFilmSource::PullRequest { repository, number } => {
             let id = PullRequestId {
                 repository: repository.clone(),
@@ -114,14 +115,25 @@ fn fetch(start: &FilmJobStart, cancel: &AtomicBool) -> Result<FetchOutcome, Stor
         }
         StoryFilmSource::ShowFile { session_folder, path } => {
             let (file, mut dest) = begin(&start.cache_root)?;
-            let (metadata, sha256) = copy_show_film(session_folder, path, current_user_uid(), &mut dest)
-                .map_err(|error| status_of_show_file(&error))?;
-            Ok(FetchOutcome::Fetched(FetchedFilm {
-                file,
-                metadata,
-                sha256,
-                media: None,
-            }))
+            match copy_show_film(session_folder, path, current_user_uid(), &mut dest) {
+                Ok((metadata, sha256)) => Ok(FetchOutcome::Fetched(FetchedFilm {
+                    file,
+                    metadata,
+                    sha256,
+                    media: None,
+                })),
+                Err(error) => {
+                    drop((dest, file));
+                    let Some(StoryFilmSource::PullRequest { repository, number }) = &start.key.fallback else {
+                        return Err(status_of_show_file(&error));
+                    };
+                    let id = PullRequestId {
+                        repository: repository.clone(),
+                        number: *number,
+                    };
+                    fetch_from_pull_request(start, &id, cancel)
+                }
+            }
         }
     }
 }

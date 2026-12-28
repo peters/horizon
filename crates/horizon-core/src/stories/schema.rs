@@ -15,7 +15,12 @@ type MigrationStep = fn(&Transaction<'_>) -> Result<(), StoryStoreError>;
 
 /// Ordered migration steps starting from schema version 1.
 /// Entry `i` migrates version `i + 1` to version `i + 2`.
-const MIGRATION_STEPS: &[MigrationStep] = &[migrate_v1_to_v2, migrate_add_pr_media_presence, apply_actions_migration];
+const MIGRATION_STEPS: &[MigrationStep] = &[
+    migrate_v1_to_v2,
+    migrate_add_pr_media_presence,
+    apply_actions_migration,
+    migrate_add_story_shows,
+];
 
 const fn schema_version_for_steps(steps: usize) -> i32 {
     let mut version = 1i32;
@@ -180,6 +185,67 @@ CREATE INDEX story_action_results_by_created ON story_action_results (created_ms
 /// Applies the stories-actions migration step inside an active transaction.
 pub(super) fn apply_actions_migration(tx: &Transaction<'_>) -> Result<(), StoryStoreError> {
     tx.execute_batch(MIGRATE_ACTIONS)?;
+    Ok(())
+}
+
+/// Schema migration step adding `story_shows` and extending `story_pieces`
+/// to accept `kind = 'show'` with a `show_key` column.
+pub(super) const MIGRATE_ADD_STORY_SHOWS: &str = "
+CREATE TABLE story_shows (
+    story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    show_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('film', 'number', 'try', 'question', 'pictures')),
+    value TEXT NOT NULL DEFAULT '',
+    sentence TEXT NOT NULL DEFAULT '',
+    step_key TEXT,
+    repository TEXT COLLATE NOCASE,
+    number INTEGER,
+    session_id TEXT NOT NULL,
+    folder TEXT NOT NULL DEFAULT '',
+    shown_ms INTEGER NOT NULL,
+    PRIMARY KEY (story_id, show_key)
+) STRICT;
+CREATE INDEX story_shows_by_story ON story_shows (story_id, shown_ms ASC, show_key ASC);
+CREATE TABLE story_pieces_new (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('step', 'pull_request', 'show')),
+    step_key TEXT,
+    repository TEXT COLLATE NOCASE,
+    number INTEGER,
+    show_key TEXT,
+    title TEXT NOT NULL,
+    finished_ms INTEGER NOT NULL,
+    tokens_input INTEGER NOT NULL DEFAULT 0,
+    tokens_cache_write INTEGER NOT NULL DEFAULT 0,
+    tokens_cache_read INTEGER NOT NULL DEFAULT 0,
+    tokens_output INTEGER NOT NULL DEFAULT 0,
+    tokens_known INTEGER NOT NULL DEFAULT 0 CHECK (tokens_known IN (0, 1)),
+    position INTEGER NOT NULL DEFAULT 0
+) STRICT;
+INSERT INTO story_pieces_new (
+    id, story_id, kind, step_key, repository, number, show_key, title, finished_ms,
+    tokens_input, tokens_cache_write, tokens_cache_read, tokens_output, tokens_known, position
+)
+SELECT id, story_id, kind, step_key, repository, number, NULL, title, finished_ms,
+       tokens_input, tokens_cache_write, tokens_cache_read, tokens_output, tokens_known, position
+FROM story_pieces;
+DROP TABLE story_pieces;
+ALTER TABLE story_pieces_new RENAME TO story_pieces;
+CREATE INDEX story_pieces_by_story ON story_pieces (story_id, finished_ms ASC, position ASC, id ASC);
+CREATE UNIQUE INDEX story_pieces_unique_step
+    ON story_pieces (story_id, step_key) WHERE kind = 'step' AND step_key IS NOT NULL;
+CREATE UNIQUE INDEX story_pieces_unique_pr
+    ON story_pieces (story_id, repository, number) WHERE kind = 'pull_request' AND repository IS NOT NULL AND number IS NOT NULL;
+CREATE UNIQUE INDEX story_pieces_unique_show
+    ON story_pieces (story_id, show_key) WHERE kind = 'show' AND show_key IS NOT NULL;
+";
+
+/// Adds `story_shows` and extends `story_pieces` for `show` pieces inside an
+/// active migration transaction.
+pub(super) fn migrate_add_story_shows(tx: &Transaction<'_>) -> Result<(), StoryStoreError> {
+    tx.execute_batch(MIGRATE_ADD_STORY_SHOWS)?;
     Ok(())
 }
 

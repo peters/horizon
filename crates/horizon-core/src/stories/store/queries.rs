@@ -8,8 +8,8 @@ use crate::agent_work::TokenTotals;
 
 use super::super::actions::{StoredStorySettings, StoryNoteRecord, StoryNoteState};
 use super::super::model::{
-    MediaPresence, Story, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession,
-    StoryState, StoryStep, StoryStoreError, StoryTokens, parse_pull_request_source,
+    MediaPresence, Story, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession, StoryShow,
+    StoryShowKind, StoryState, StoryStep, StoryStoreError, StoryTokens, parse_pull_request_source,
 };
 use super::super::pieces::{
     ExistingStoryPr, SessionStorySpan, SessionTokenState, StepStartRecord, session_row_tokens,
@@ -82,6 +82,7 @@ pub(super) fn decode_story_row(row: &Row<'_>) -> Result<Story, StoryStoreError> 
         sessions: Vec::new(),
         pull_requests: Vec::new(),
         pieces: Vec::new(),
+        shows: Vec::new(),
         tokens: None,
         settings,
         notes: Vec::new(),
@@ -137,12 +138,12 @@ pub(super) fn decode_pr_row(row: &Row<'_>) -> Result<StoryPullRequest, StoryStor
 pub(super) fn decode_piece_row(row: &Row<'_>) -> Result<StoryPiece, StoryStoreError> {
     let kind_raw: String = row.get(2)?;
     let kind = StoryPieceKind::parse(&kind_raw).ok_or(StoryStoreError::Damaged("invalid story piece kind"))?;
-    let tokens_known = row.get::<_, i64>(12)? != 0;
+    let tokens_known = row.get::<_, i64>(13)? != 0;
     let tokens = tokens_known.then(|| TokenTotals {
-        input: token_i64_to_u64(row.get(8).unwrap_or(0)),
-        cache_write: token_i64_to_u64(row.get(9).unwrap_or(0)),
-        cache_read: token_i64_to_u64(row.get(10).unwrap_or(0)),
-        output: token_i64_to_u64(row.get(11).unwrap_or(0)),
+        input: token_i64_to_u64(row.get(9).unwrap_or(0)),
+        cache_write: token_i64_to_u64(row.get(10).unwrap_or(0)),
+        cache_read: token_i64_to_u64(row.get(11).unwrap_or(0)),
+        output: token_i64_to_u64(row.get(12).unwrap_or(0)),
     });
     let number = row.get::<_, Option<i64>>(5)?.map(token_i64_to_u64);
     Ok(StoryPiece {
@@ -152,10 +153,31 @@ pub(super) fn decode_piece_row(row: &Row<'_>) -> Result<StoryPiece, StoryStoreEr
         step_key: row.get(3)?,
         repository: row.get(4)?,
         number,
-        title: row.get(6)?,
-        finished_ms: row.get(7)?,
+        show_key: row.get(6)?,
+        title: row.get(7)?,
+        finished_ms: row.get(8)?,
         tokens,
-        position: row.get(13)?,
+        position: row.get(14)?,
+    })
+}
+
+pub(super) fn decode_show_row(row: &Row<'_>) -> Result<StoryShow, StoryStoreError> {
+    let kind_raw: String = row.get(3)?;
+    let kind = StoryShowKind::parse(&kind_raw).ok_or(StoryStoreError::Damaged("invalid story show kind"))?;
+    let number = row.get::<_, Option<i64>>(8)?.map(token_i64_to_u64);
+    Ok(StoryShow {
+        story_id: row.get(0)?,
+        show_key: row.get(1)?,
+        title: row.get(2)?,
+        kind,
+        value: row.get(4)?,
+        sentence: row.get(5)?,
+        step_key: row.get(6)?,
+        repository: row.get(7)?,
+        number,
+        session_id: row.get(9)?,
+        folder: row.get(10)?,
+        shown_ms: row.get(11)?,
     })
 }
 
@@ -188,7 +210,7 @@ pub(super) fn decode_session_token_state(row: &Row<'_>, offset: usize) -> rusqli
 }
 
 /// Loads up to `limit` newest stories with their sessions, pull requests,
-/// finished pieces, notes, settings, and computed tokens using a fixed set of 5 SQLite queries.
+/// finished pieces, notes, settings, and computed tokens using a fixed set of 6 SQLite queries.
 pub(super) fn load_recent_stories(
     conn: &Connection,
     limit: usize,
@@ -221,6 +243,7 @@ pub(super) fn load_recent_stories(
     executed += attach_recent_prs(conn, limit_i64, &index_by_id, &mut stories)?;
     executed += attach_recent_pieces(conn, limit_i64, &index_by_id, &mut stories)?;
     executed += attach_recent_notes(conn, limit_i64, &index_by_id, &mut stories)?;
+    executed += attach_recent_shows(conn, limit_i64, &index_by_id, &mut stories)?;
 
     if let Some(out) = query_count {
         *out = executed;
@@ -312,7 +335,7 @@ fn attach_recent_pieces(
     stories: &mut [Story],
 ) -> Result<usize, StoryStoreError> {
     let mut stmt = conn.prepare(
-        "SELECT id, story_id, kind, step_key, repository, number, title, finished_ms,
+        "SELECT id, story_id, kind, step_key, repository, number, show_key, title, finished_ms,
                 tokens_input, tokens_cache_write, tokens_cache_read, tokens_output,
                 tokens_known, position
          FROM story_pieces
@@ -354,6 +377,33 @@ fn attach_recent_notes(
         let note = decode_note_row(row)?;
         if let Some(&idx) = index_by_id.get(&note.story_id) {
             stories[idx].notes.push(note);
+        }
+    }
+    Ok(1)
+}
+
+fn attach_recent_shows(
+    conn: &Connection,
+    limit_i64: i64,
+    index_by_id: &HashMap<String, usize>,
+    stories: &mut [Story],
+) -> Result<usize, StoryStoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT story_id, show_key, title, kind, value, sentence, step_key,
+                repository, number, session_id, folder, shown_ms
+         FROM story_shows
+         WHERE story_id IN (
+             SELECT id FROM stories
+             ORDER BY updated_ms DESC, created_ms DESC, id ASC
+             LIMIT ?1
+         )
+         ORDER BY shown_ms ASC, show_key ASC",
+    )?;
+    let mut rows = stmt.query(params![limit_i64])?;
+    while let Some(row) = rows.next()? {
+        let show = decode_show_row(row)?;
+        if let Some(&idx) = index_by_id.get(&show.story_id) {
+            stories[idx].shows.push(show);
         }
     }
     Ok(1)
@@ -635,7 +685,7 @@ pub(super) fn load_story_steps(conn: &Connection, story_id: &str) -> Result<Vec<
 
 pub(super) fn load_story_pieces(conn: &Connection, story_id: &str) -> Result<Vec<StoryPiece>, StoryStoreError> {
     let mut stmt = conn.prepare(
-        "SELECT id, story_id, kind, step_key, repository, number, title, finished_ms,
+        "SELECT id, story_id, kind, step_key, repository, number, show_key, title, finished_ms,
                 tokens_input, tokens_cache_write, tokens_cache_read, tokens_output,
                 tokens_known, position
          FROM story_pieces
@@ -646,6 +696,22 @@ pub(super) fn load_story_pieces(conn: &Connection, story_id: &str) -> Result<Vec
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
         out.push(decode_piece_row(row)?);
+    }
+    Ok(out)
+}
+
+pub(super) fn load_story_shows(conn: &Connection, story_id: &str) -> Result<Vec<StoryShow>, StoryStoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT story_id, show_key, title, kind, value, sentence, step_key,
+                repository, number, session_id, folder, shown_ms
+         FROM story_shows
+         WHERE story_id = ?1
+         ORDER BY shown_ms ASC, show_key ASC",
+    )?;
+    let mut rows = stmt.query(params![story_id])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(decode_show_row(row)?);
     }
     Ok(out)
 }

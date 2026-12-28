@@ -10,7 +10,9 @@
 //! every scan and parsed structure has a fixed upper bound. This module
 //! performs no I/O, starts no threads, and has no UI dependency.
 
-use crate::model::{Block, BlockBody, BlockId, ConversationDocument, InlineStyle, Node};
+use std::borrow::Cow;
+
+use crate::model::{Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node};
 use crate::reader::claude::history::CONVERSATION_CLEARED_LABEL;
 use crate::why::{extract_person_message_text, sanitize_and_bound};
 
@@ -406,7 +408,7 @@ fn fold_lane_lines(mut collected_newest_first: Vec<LaneLine>, block: BlockId, fr
     })
 }
 
-fn is_valid_slug(slug: &str) -> bool {
+pub(crate) fn is_valid_slug(slug: &str) -> bool {
     !slug.is_empty()
         && slug.len() <= LANE_SLUG_MAX_CHARS
         && slug
@@ -425,7 +427,7 @@ fn parse_state(word: &str) -> Option<LaneState> {
     }
 }
 
-fn strip_leading_separator(text: &str) -> Option<&str> {
+pub(crate) fn strip_leading_separator(text: &str) -> Option<&str> {
     if !text.starts_with(' ') {
         return None;
     }
@@ -437,7 +439,8 @@ fn strip_leading_separator(text: &str) -> Option<&str> {
     (!rest.is_empty()).then_some(rest)
 }
 
-fn parse_fields(fields_str: &str, line: &mut LaneLine) {
+/// Calls `visit` with each trimmed ` | `-separated field in `fields_str`.
+pub(crate) fn for_each_pipe_field<'a>(fields_str: &'a str, mut visit: impl FnMut(&'a str)) {
     let bytes = fields_str.as_bytes();
     let mut field_start = 0usize;
     let mut idx = 0usize;
@@ -445,7 +448,7 @@ fn parse_fields(fields_str: &str, line: &mut LaneLine) {
     while idx < bytes.len() {
         if bytes[idx] == b'|' && (idx == 0 || bytes[idx - 1] == b' ') && idx + 1 < bytes.len() && bytes[idx + 1] == b' '
         {
-            apply_field(fields_str[field_start..idx].trim(), line);
+            visit(fields_str[field_start..idx].trim());
             let mut next_start = idx + 1;
             while next_start < bytes.len() && bytes[next_start] == b' ' {
                 next_start += 1;
@@ -458,8 +461,12 @@ fn parse_fields(fields_str: &str, line: &mut LaneLine) {
     }
 
     if field_start <= fields_str.len() {
-        apply_field(fields_str[field_start..].trim(), line);
+        visit(fields_str[field_start..].trim());
     }
+}
+
+fn parse_fields(fields_str: &str, line: &mut LaneLine) {
+    for_each_pipe_field(fields_str, |field| apply_field(field, line));
 }
 
 fn apply_field(field: &str, line: &mut LaneLine) {
@@ -481,7 +488,7 @@ fn apply_field(field: &str, line: &mut LaneLine) {
     }
 }
 
-fn sanitize_optional(value: &str, max_chars: usize) -> Option<String> {
+pub(crate) fn sanitize_optional(value: &str, max_chars: usize) -> Option<String> {
     let cleaned = sanitize_and_bound(value, max_chars);
     (!cleaned.is_empty()).then_some(cleaned)
 }
@@ -570,14 +577,42 @@ pub fn lane_row_at(nodes: &[Node], idx: usize) -> Option<LaneLine> {
     Some(first)
 }
 
-fn paragraph_has_lane_prefix(node: &Node) -> bool {
+pub(crate) fn paragraph_has_plain_prefix(node: &Node, prefix: &str) -> bool {
     let Node::Paragraph(inlines) = node else {
         return false;
     };
     let Some(first) = inlines.first() else {
         return false;
     };
-    first.style == InlineStyle::NONE && first.link.is_none() && first.text.starts_with("[lane ")
+    first.style == InlineStyle::NONE && first.link.is_none() && first.text.starts_with(prefix)
+}
+
+pub(crate) fn flatten_paragraph_inlines(inlines: &[Inline], max_bytes: usize) -> Option<Cow<'_, str>> {
+    let total_bytes: usize = inlines.iter().map(|inline| inline.text.len()).sum();
+    if total_bytes > max_bytes {
+        return None;
+    }
+    if let [single] = inlines {
+        if single.text.contains('\n') {
+            return Some(Cow::Owned(single.text.replace('\n', " ")));
+        }
+        return Some(Cow::Borrowed(&single.text));
+    }
+    let mut flat = String::with_capacity(total_bytes);
+    for inline in inlines {
+        if inline.text.contains('\n') {
+            for ch in inline.text.chars() {
+                flat.push(if ch == '\n' { ' ' } else { ch });
+            }
+        } else {
+            flat.push_str(&inline.text);
+        }
+    }
+    Some(Cow::Owned(flat))
+}
+
+fn paragraph_has_lane_prefix(node: &Node) -> bool {
+    paragraph_has_plain_prefix(node, "[lane ")
 }
 
 #[cfg(test)]
@@ -594,27 +629,7 @@ fn parse_lane_row_paragraph(node: &Node) -> Option<LaneLine> {
     let Node::Paragraph(inlines) = node else {
         return None;
     };
-    let total_bytes: usize = inlines.iter().map(|inline| inline.text.len()).sum();
-    if total_bytes > LANE_LINE_MAX_BYTES {
-        return None;
-    }
-    if let [single] = inlines.as_slice() {
-        if single.text.contains('\n') {
-            let normalized = single.text.replace('\n', " ");
-            return parse_lane_line(&normalized);
-        }
-        return parse_lane_line(&single.text);
-    }
-    let mut flat = String::with_capacity(total_bytes);
-    for inline in inlines {
-        if inline.text.contains('\n') {
-            for ch in inline.text.chars() {
-                flat.push(if ch == '\n' { ' ' } else { ch });
-            }
-        } else {
-            flat.push_str(&inline.text);
-        }
-    }
+    let flat = flatten_paragraph_inlines(inlines, LANE_LINE_MAX_BYTES)?;
     parse_lane_line(&flat)
 }
 

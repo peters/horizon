@@ -37,10 +37,16 @@ pub const MAX_STORIES: usize = 2_000;
 pub const MAX_STORY_PULL_REQUESTS: usize = 64;
 /// Maximum number of finished pieces retained per story.
 pub const MAX_STORY_PIECES: usize = 64;
+/// Maximum number of `show` entries retained per story.
+pub const MAX_STORY_SHOWS: usize = 64;
 /// Maximum UTF-8 characters retained for a pull request or finished piece title.
 pub const MAX_STORY_PIECE_TITLE_CHARS: usize = 200;
 /// Maximum UTF-8 characters retained for a pull request head branch.
 pub const MAX_STORY_BRANCH_CHARS: usize = 96;
+/// Maximum UTF-8 characters retained for a `show` sentence.
+pub const MAX_STORY_SHOW_SENTENCE_CHARS: usize = 240;
+/// Maximum UTF-8 characters retained for a `show` value.
+pub const MAX_STORY_SHOW_VALUE_CHARS: usize = 1_024;
 /// Length of a random hexadecimal story or piece identifier.
 pub const STORY_ID_HEX_LEN: usize = 32;
 
@@ -281,6 +287,7 @@ pub struct StoryPullRequest {
 pub enum StoryPieceKind {
     Step,
     PullRequest,
+    Show,
 }
 
 impl StoryPieceKind {
@@ -290,6 +297,7 @@ impl StoryPieceKind {
         match self {
             Self::Step => "step",
             Self::PullRequest => "pull_request",
+            Self::Show => "show",
         }
     }
 
@@ -299,9 +307,74 @@ impl StoryPieceKind {
         match raw {
             "step" => Some(Self::Step),
             "pull_request" => Some(Self::PullRequest),
+            "show" => Some(Self::Show),
             _ => None,
         }
     }
+}
+
+/// Kind of presentation declared by a `show` line stored in `story_shows`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StoryShowKind {
+    Film,
+    Number,
+    Try,
+    Question,
+    Pictures,
+}
+
+impl StoryShowKind {
+    /// Stable SQLite representation of this show kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Film => "film",
+            Self::Number => "number",
+            Self::Try => "try",
+            Self::Question => "question",
+            Self::Pictures => "pictures",
+        }
+    }
+
+    /// Parses a stored SQLite show kind string.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "film" => Some(Self::Film),
+            "number" => Some(Self::Number),
+            "try" => Some(Self::Try),
+            "question" => Some(Self::Question),
+            "pictures" => Some(Self::Pictures),
+            _ => None,
+        }
+    }
+}
+
+/// Structured before/after measurement encoded in `story_shows.value` for
+/// [`StoryShowKind::Number`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredShowNumber {
+    pub before: String,
+    pub after: String,
+    #[serde(default)]
+    pub unit: String,
+}
+
+/// One persisted `show` line belonging to a [`Story`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoryShow {
+    pub story_id: String,
+    pub show_key: String,
+    pub title: String,
+    pub kind: StoryShowKind,
+    pub value: String,
+    pub sentence: String,
+    pub step_key: Option<String>,
+    pub repository: Option<String>,
+    pub number: Option<u64>,
+    pub session_id: String,
+    pub folder: String,
+    pub shown_ms: i64,
 }
 
 /// One finished deliverable belonging to a [`Story`].
@@ -313,6 +386,7 @@ pub struct StoryPiece {
     pub step_key: Option<String>,
     pub repository: Option<String>,
     pub number: Option<u64>,
+    pub show_key: Option<String>,
     pub title: String,
     pub finished_ms: i64,
     pub tokens: Option<TokenTotals>,
@@ -370,6 +444,7 @@ pub struct Story {
     pub sessions: Vec<StorySession>,
     pub pull_requests: Vec<StoryPullRequest>,
     pub pieces: Vec<StoryPiece>,
+    pub shows: Vec<StoryShow>,
     pub tokens: Option<StoryTokens>,
     pub settings: Option<StoredStorySettings>,
     pub notes: Vec<StoryNoteRecord>,

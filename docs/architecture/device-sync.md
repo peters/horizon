@@ -4718,12 +4718,19 @@ change of `PROTOCOL_VERSION`.
   run (`has_closed` and `has_open` stay `false` until a source has two faces).
   A key from an earlier start returns `NOT_FOUND`.
 - Film source selection checks (1) a `show:` file inside the session folder
-  (source type and safety checks are present; no producer fills it yet), (2)
-  the first moving picture in the pull request description, and (3) none.
-  Only the bytes tell if a GIF moves. Thus the home tries at most 4 files of
-  the description in document order. It goes to the next file when one is not a
-  film or is too large. When GitHub does not give a file, the home stops and
-  tries again later, because that file can be the film.
+  from `story_shows`, (2) the first moving picture in the pull request
+  description, and (3) none. When the home cannot send a `show:` file for any
+  reason, `StoryFilmsNodeService` falls back to the pull request moving picture
+  under the same `film_key`. Only the bytes tell if a GIF moves. Thus the home
+  tries at most 4 files of the description in document order. It goes to the
+  next file when one is not a film or is too large. When GitHub does not give a
+  file, the home stops and tries again later, because that file can be the film.
+- `StoryPiece` adds wire field `try_address` (field `10`, string) without a
+  change of `PROTOCOL_VERSION`. Older devices ignore field `10`. Both sender
+  and receiver validate that `try_address` uses `http://` or `https://` on
+  `localhost`, `127.0.0.1`, or `[::1]` with an explicit port, optional path and
+  query, at most 512 bytes, no user name, and no control character; any invalid
+  value becomes an empty string.
 - `crates/horizon-core/src/sync/pull_requests_node/description.rs` shares the
   GraphQL `bodyHTML` query, host rule and bounded no-redirect download between
   `pull-request-pictures-v1` and `story-films-v1`. Measurement on public GitHub

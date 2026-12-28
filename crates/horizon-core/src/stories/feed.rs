@@ -94,6 +94,7 @@ pub struct StorySnapshot {
     pub rows: Vec<StoryRow>,
     pub loose: Vec<StoryLooseAgent>,
     pub film_sources: HashMap<String, StoryFilmSource>,
+    pub film_fallbacks: HashMap<String, StoryFilmSource>,
     pub story_prs: HashMap<(String, u64), StoryPrSnapshotMeta>,
 }
 

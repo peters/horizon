@@ -13,8 +13,10 @@ use crate::agent_work::{RepositoryName, TokenTotals};
 use super::StoryStore;
 use super::queries::{
     SessionRowWithTokens, load_existing_pr, load_session_rows_with_tokens, load_story_pieces, load_story_plan,
-    load_story_prs, load_story_steps, load_story_token_total, session_spans_for, to_existing_pr, token_u64_to_i64,
+    load_story_prs, load_story_shows, load_story_steps, load_story_token_total, session_spans_for, to_existing_pr,
+    token_u64_to_i64,
 };
+use super::shows::{apply_session_shows, enforce_story_show_cap};
 use crate::stories::model::{
     MAX_STORY_BRANCH_CHARS, MAX_STORY_PIECE_TITLE_CHARS, MAX_STORY_PULL_REQUESTS, MediaPresence, StoryPiece,
     StoryPullRequest, StoryPullRequestState, StoryStoreError, cut_chars, new_story_id, pull_request_source_as_str,
@@ -82,7 +84,12 @@ impl StoryStore {
             apply_session_pull_requests(&tx, &session_rows, facts, session_id, known_prs, other_work, &mut batch)?;
         }
 
-        // 3. Enforce per-story PR cap, reconcile pieces, and advance `updated_ms`.
+        // 2b. Record `show` lines for stories of this session whose slug matches.
+        if !facts.shows.is_empty() {
+            apply_session_shows(&tx, &session_rows, facts, session_id, &mut batch)?;
+        }
+
+        // 3. Enforce per-story show/PR caps, reconcile pieces, and advance `updated_ms`.
         finish_work_tx_batch(&tx, &mut batch, facts.now_ms)?;
 
         tx.commit()?;
@@ -173,11 +180,12 @@ impl StoryStore {
 }
 
 #[derive(Default)]
-struct WorkTxBatch {
-    db_changed: bool,
-    reconcile_stories: BTreeSet<String>,
-    cap_pr_stories: BTreeSet<String>,
-    bump_updated_stories: BTreeSet<String>,
+pub(super) struct WorkTxBatch {
+    pub(super) db_changed: bool,
+    pub(super) reconcile_stories: BTreeSet<String>,
+    pub(super) cap_pr_stories: BTreeSet<String>,
+    pub(super) cap_show_stories: BTreeSet<String>,
+    pub(super) bump_updated_stories: BTreeSet<String>,
     token_updated_story: Option<(String, i64)>,
 }
 
@@ -273,6 +281,12 @@ fn apply_session_pull_requests(
 }
 
 fn finish_work_tx_batch(tx: &Transaction<'_>, batch: &mut WorkTxBatch, now_ms: i64) -> Result<(), StoryStoreError> {
+    // Enforce the show cap before reconciling so evicted shows do not mint pieces.
+    for story_id in &batch.cap_show_stories {
+        if enforce_story_show_cap(tx, story_id)? {
+            batch.db_changed = true;
+        }
+    }
     for story_id in &batch.reconcile_stories {
         let refresh_same_pass = batch.token_updated_story.as_ref().is_some_and(|(id, _)| id == story_id);
         let reconcile_ms = batch
@@ -323,6 +337,7 @@ pub(super) fn reconcile_story_in_tx(
         });
     };
     let prs = load_story_prs(tx, story_id)?;
+    let shows = load_story_shows(tx, story_id)?;
     let existing_steps = load_story_steps(tx, story_id)?;
     let existing_pieces = load_story_pieces(tx, story_id)?;
     let story_total = load_story_token_total(tx, story_id)?;
@@ -331,6 +346,7 @@ pub(super) fn reconcile_story_in_tx(
         story_id,
         plan: &plan,
         pull_requests: &prs,
+        shows: &shows,
         existing_steps: &existing_steps,
         existing_pieces: &existing_pieces,
         story_total,
@@ -595,6 +611,7 @@ pub(super) fn absorb_stories(tx: &Transaction<'_>, absorbed: &[String], into: &s
             "UPDATE OR IGNORE story_sessions SET story_id = ?1 WHERE story_id = ?2",
             "UPDATE story_prs SET story_id = ?1 WHERE story_id = ?2",
             "UPDATE story_pieces SET story_id = ?1 WHERE story_id = ?2",
+            "UPDATE OR IGNORE story_shows SET story_id = ?1 WHERE story_id = ?2",
         ] {
             tx.execute(statement, params![into, story_id])?;
         }
@@ -666,10 +683,10 @@ fn replace_story_pieces(tx: &Transaction<'_>, story_id: &str, pieces: &[StoryPie
     tx.execute("DELETE FROM story_pieces WHERE story_id = ?1", params![story_id])?;
     let mut stmt = tx.prepare(
         "INSERT INTO story_pieces (
-             id, story_id, kind, step_key, repository, number, title, finished_ms,
+             id, story_id, kind, step_key, repository, number, show_key, title, finished_ms,
              tokens_input, tokens_cache_write, tokens_cache_read, tokens_output,
              tokens_known, position
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
     )?;
     for piece in pieces {
         let (ti, tcw, tcr, to, known) = match piece.tokens {
@@ -690,6 +707,7 @@ fn replace_story_pieces(tx: &Transaction<'_>, story_id: &str, pieces: &[StoryPie
             piece.step_key,
             piece.repository,
             number_i64,
+            piece.show_key,
             piece.title,
             piece.finished_ms,
             ti,

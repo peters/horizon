@@ -1,7 +1,7 @@
 //! Block and node renderers for person messages, agent prose, headings, lists, and quotes.
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
-use horizon_conversation::lane::is_lane_row_candidate;
+use horizon_conversation::is_quiet_row_candidate;
 use horizon_conversation::{Block, BlockBody, BlockId, ListItem, Node, questions_waiting_label};
 
 use crate::theme;
@@ -310,7 +310,7 @@ fn render_nodes(ui: &mut Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut Bl
     for (idx, node) in nodes.iter().enumerate() {
         match node {
             Node::Paragraph(inlines) => {
-                if layout.allow_lane_rows && layout.depth == 0 && is_lane_row_candidate(nodes, idx) {
+                if layout.allow_lane_rows && layout.depth == 0 && is_quiet_row_candidate(nodes, idx) {
                     render_lane_row_candidate(ui, nodes, idx, inlines, layout.wrap_width, ctx);
                 } else {
                     render_paragraph(ui, inlines, layout, ctx);

@@ -1,5 +1,5 @@
 use crate::agent_work::sync_why::{AgentLaneMark, AgentLaneState};
-use crate::agent_work::{PullRequestSource, RepositoryName, SessionPullRequests, TokenTotals};
+use crate::agent_work::{PullRequestSource, RepositoryName, SessionPullRequests, SessionShows, TokenTotals};
 
 use super::super::{
     KnownPullRequest, MAX_STORY_PIECE_TITLE_CHARS, MAX_STORY_PIECES, MAX_STORY_PULL_REQUESTS, PullRequestListSlot,
@@ -92,7 +92,9 @@ fn assert_pr_and_piece_bounds_and_cascade(store: &mut StoryStore) {
             panel: "panel-b".to_owned(),
             agent: "claude".to_owned(),
             session_id: "sess-b".to_owned(),
+            folder: "/example/board".to_owned(),
             pull_requests: batch_prs,
+            shows: SessionShows::default(),
             tokens: None,
             tokens_complete: false,
             now_ms: 5_000,
@@ -165,7 +167,9 @@ fn assert_opened_move_and_step_delta(
         panel: "panel-b".to_owned(),
         agent: "claude".to_owned(),
         session_id: "sess-b".to_owned(),
+        folder: "/example/board".to_owned(),
         pull_requests: prs_b,
+        shows: SessionShows::default(),
         tokens: None,
         tokens_complete: false,
         now_ms: 1_300,
@@ -269,7 +273,9 @@ fn store_joins_prs_tokens_and_pieces_and_enforces_case_insensitive_pk_and_bounds
         panel: "panel-a".to_owned(),
         agent: "claude".to_owned(),
         session_id: "sess-a".to_owned(),
+        folder: "/example/board".to_owned(),
         pull_requests: prs_a,
+        shows: SessionShows::default(),
         tokens: Some(TokenTotals {
             input: 100,
             cache_write: 200,
@@ -324,7 +330,9 @@ fn opened_work(panel: &str, session: &str, prs: &[(u64, i64)], now_ms: i64) -> S
         panel: panel.to_owned(),
         agent: "claude".to_owned(),
         session_id: session.to_owned(),
+        folder: "/example/board".to_owned(),
         pull_requests,
+        shows: SessionShows::default(),
         tokens: None,
         tokens_complete: false,
         now_ms,
@@ -442,7 +450,9 @@ fn equal_work_and_pr_list_events_write_nothing_and_updated_ms_rules() {
         panel: "panel-1".to_owned(),
         agent: "claude".to_owned(),
         session_id: "sess-1".to_owned(),
+        folder: "/example/board".to_owned(),
         pull_requests: SessionPullRequests::default(),
+        shows: SessionShows::default(),
         tokens: Some(TokenTotals {
             input: 500,
             cache_write: 0,
@@ -539,8 +549,8 @@ fn recent_loads_stories_with_fixed_number_of_queries() {
 
     assert_eq!(one.len(), 1);
     assert_eq!(twenty.len(), 20);
-    assert_eq!(count_for_1, 5, "recent(1) must use 5 fixed queries");
-    assert_eq!(count_for_20, 5, "recent(20) must use the same 5 fixed queries, not N+1");
+    assert_eq!(count_for_1, 6, "recent(1) must use 6 fixed queries");
+    assert_eq!(count_for_20, 6, "recent(20) must use the same 6 fixed queries, not N+1");
 }
 
 /// The ask after a clear makes a story of its own until the lane names the continued story.
@@ -567,7 +577,9 @@ fn an_absorbed_story_gives_its_pull_requests_pieces_and_tokens_to_the_continued_
             panel: "panel-a".to_owned(),
             agent: "claude".to_owned(),
             session_id: session.to_owned(),
+            folder: "/example/board".to_owned(),
             pull_requests,
+            shows: SessionShows::default(),
             tokens: Some(TokenTotals {
                 output,
                 ..TokenTotals::ZERO

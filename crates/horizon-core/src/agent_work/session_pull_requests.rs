@@ -14,7 +14,7 @@ use super::repository::{MAX_PULL_REQUEST_NUMBER, clean_branch_name};
 mod command;
 mod tracker;
 
-pub(super) use tracker::{PrCreateTracker, apply_jsonl_pull_requests};
+pub(super) use tracker::{PrCreateTracker, apply_jsonl_pull_requests, record_timestamp_ms};
 
 /// Maximum number of pull requests retained per session.
 pub const MAX_SESSION_PULL_REQUESTS: usize = 64;

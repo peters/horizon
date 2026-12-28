@@ -398,12 +398,7 @@ impl TurnLedger {
             branch: self.branch.clone(),
             pull_request: self.pull_request.map(|num| (num, self.pull_request_branch.clone())),
             pull_requests,
-            model_in_use: None,
-            context_use: None,
-            compaction_pace: None,
-            instructions: None,
-            tokens: None,
-            tokens_complete: false,
+            ..RawSessionGitFacts::default()
         }
     }
 

@@ -160,6 +160,9 @@ impl SessionFactsCache {
                     let mut merged_prs = rollout_scanned.facts.pull_requests;
                     merged_prs.merge_from(&facts.pull_requests);
                     facts.pull_requests = merged_prs;
+                    let mut merged_shows = rollout_scanned.facts.shows;
+                    merged_shows.merge_from(&facts.shows);
+                    facts.shows = merged_shows;
                     brief = rollout_scanned.brief;
                     prompt_detail = rollout_scanned.prompt_detail;
                     sent_pictures = rollout_scanned.sent_pictures;
@@ -281,16 +284,7 @@ impl SessionFactsCache {
                 .map_or_else(RawSessionGitFacts::default, |r| r.ledger.git_facts());
             let scanned = self.resolve_session_facts(user_home, target.kind, sid, owned_record.as_ref());
             let facts = resolve_panel_git_facts(folder_branch.as_deref(), &ledger_facts, &scanned.facts);
-            if facts.branch.is_some()
-                || facts.pull_request.is_some()
-                || !facts.pull_requests.is_empty()
-                || facts.model_in_use.is_some()
-                || facts.context_use.is_some()
-                || facts.compaction_pace.is_some()
-                || facts.instructions.is_some()
-                || facts.tokens.is_some()
-                || facts.tokens_complete
-            {
+            if facts.has_any() {
                 resolved.git_facts.insert(target.local_id.clone(), facts);
             }
             if !scanned.brief.is_empty() {
@@ -363,35 +357,16 @@ impl SessionFactsCache {
             && (scanned.facts.branch.is_none()
                 || scanned.facts.pull_request.is_none()
                 || scanned.facts.pull_requests.is_empty()
+                || scanned.facts.shows.is_empty()
                 || scanned.facts.model_in_use.is_none()
                 || scanned.brief.is_empty()
                 || scanned.prompt_detail.is_none())
             && let (Some(home), Some(sid)) = (user_home, sid)
         {
             let from_store = self.read_store_facts(home, kind, sid, preferred_prompt_id);
-            if scanned.facts.branch.is_none() {
-                scanned.facts.branch = from_store.facts.branch;
-            }
-            if scanned.facts.pull_request.is_none() {
-                scanned.facts.pull_request = from_store.facts.pull_request;
-            }
-            scanned.facts.pull_requests.merge_from(&from_store.facts.pull_requests);
-            if scanned.facts.model_in_use.is_none() {
-                scanned.facts.model_in_use = from_store.facts.model_in_use;
-            }
-            if scanned.facts.context_use.is_none() {
-                scanned.facts.context_use = from_store.facts.context_use;
-            }
-            if scanned.facts.compaction_pace.is_none() {
-                scanned.facts.compaction_pace = from_store.facts.compaction_pace;
-            }
-            if scanned.facts.instructions.is_none() {
-                scanned.facts.instructions = from_store.facts.instructions;
-            }
-            if !had_direct_transcript {
-                scanned.facts.tokens = from_store.facts.tokens;
-                scanned.facts.tokens_complete = from_store.facts.tokens_complete;
-            }
+            scanned
+                .facts
+                .fill_missing_from(from_store.facts, !had_direct_transcript);
             if scanned.brief.is_empty() {
                 scanned.brief = from_store.brief;
             }

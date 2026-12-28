@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/story_films.rs,crates/horizon-hub/src/repo_clone/story_films.rs,crates/horizon-core/src/stories/film_media.rs,crates/horizon-core/src/stories/film_cache.rs,crates/horizon-core/src/stories/film_source.rs,crates/horizon-core/src/sync/pull_requests_node/description.rs,crates/horizon-core/src/sync/pull_requests_node/film_check.rs,crates/horizon-core/src/sync/story_films_node.rs,crates/horizon-core/src/sync/story_films_node/job.rs"
+applyTo: "crates/horizon-conversation/src/show.rs,crates/horizon-sync-protocol/src/story_films.rs,crates/horizon-sync-protocol/src/stories.rs,crates/horizon-hub/src/repo_clone/story_films.rs,crates/horizon-core/src/agent_work/session_shows.rs,crates/horizon-core/src/stories/film_media.rs,crates/horizon-core/src/stories/film_cache.rs,crates/horizon-core/src/stories/film_source.rs,crates/horizon-core/src/stories/shows.rs,crates/horizon-core/src/stories/store/shows.rs,crates/horizon-core/src/sync/pull_requests_node/description.rs,crates/horizon-core/src/sync/pull_requests_node/film_check.rs,crates/horizon-core/src/sync/story_films_node.rs,crates/horizon-core/src/sync/story_films_node/job.rs"
 ---
 
 # Trust boundary of story films
@@ -18,8 +18,9 @@ picture of a finished story piece (`story-films-v1`). The decisions are in
 - Rendered `bodyHTML` and media bytes downloaded from GitHub pull requests.
   Media files can have lying box sizes, truncated headers, wrong extensions or
   redirects to foreign hosts.
-- Local paths from a future `show:` source. They can contain traversal segments
-  or symbolic links.
+- Untrusted `[show <slug>]` lines in agent session transcripts. They can carry
+  deceptive characters, foreign hosts in `try:`, traversal paths, or symbolic
+  links in `film:`.
 
 ## Guarantees of the protocol
 
@@ -27,6 +28,10 @@ picture of a finished story piece (`story-films-v1`). The decisions are in
   is a known enum value, `offset` is less than `24 MiB` and `known_sha256` is
   empty or 32 bytes.
 - A device never sends a path or an address.
+- `StoryPiece.try_address` (field `10`) accepts only `http://` or `https://` on
+  `localhost`, `127.0.0.1`, or `[::1]` with an explicit port, optional path and
+  query, at most 512 bytes, no user name, and no control character. Both sender
+  and receiver replace an invalid address with an empty string.
 - `StoryFilmReply` rejects unspecified or unknown statuses.
 - Non-`OK` replies carry empty bytes and zeroed fields.
 - An `OK` reply carries non-empty `data` of at most `256 KiB`, `offset +
@@ -69,10 +74,18 @@ picture of a finished story piece (`story-films-v1`). The decisions are in
 - Cache files live under `<horizon home>/story-films/` with directory mode
   `0700`, file mode `0600`, SHA-256 hex names, atomic temp-file rename and LRU
   limits of `500 MiB` and `200` files.
+- `show` lines are read only from agent prose in session transcripts (never
+  from tool calls, tool results, person messages, sidechains, quotes, or code
+  blocks). Every text field passes the shared sanitizer and bounds before
+  storage. No file is opened when a `show` line is parsed or stored.
 - Local `show:` files must resolve canonically inside the session folder, be
   regular files owned by the current user, traverse no symbolic link, open with
   `O_NOFOLLOW` and `O_NONBLOCK`, and pass owner and inode checks again after
-  open. The home serves a copy, and examines and hashes that copy.
+  open. The home serves a copy, and examines and hashes that copy. When the
+  home cannot send the file for any reason, it falls back to the pull request
+  film. That film passes the same checks as each pull request film.
+- Logs never record a `show` path, title, address, or sentence. A `show` line
+  never starts a process, opens a window, or sends a notice.
 - A repository name in the GraphQL query of `film_check.rs` is a parsed
   `RepositoryName`. It has letters, digits, `.`, `_` and `-` only, so it cannot
   end its string.

@@ -80,6 +80,7 @@ fn feed_with_versions(
         rows: Vec::new(),
         loose: Vec::new(),
         film_sources,
+        film_fallbacks: HashMap::new(),
         story_prs,
     }))
 }
@@ -505,5 +506,92 @@ mod pr_fetch {
         );
         assert_eq!(gate_svc.jobs.len(), MAX_FILM_JOBS);
         drop(held);
+    }
+
+    #[test]
+    fn sync_story_films_node_falls_back_to_pr_when_show_file_missing_outside_or_symlink() {
+        let tmp = TempDir::new().expect("tempdir");
+        let session_dir = tmp.path().join("session");
+        let outside_dir = tmp.path().join("outside");
+        fs::create_dir_all(&session_dir).expect("mkdir session");
+        fs::create_dir_all(&outside_dir).expect("mkdir outside");
+
+        let outside_mp4 = synthetic_mp4(640, 480, 1_024);
+        let outside_file = outside_dir.join("secret.mp4");
+        fs::write(&outside_file, &outside_mp4).expect("write outside");
+        let link_file = session_dir.join("link.mp4");
+        std::os::unix::fs::symlink(&outside_file, &link_file).expect("symlink");
+
+        let pr_gif = synthetic_gif(320, 240, &[10, 20]);
+        let hits = Arc::new(AtomicUsize::new(0));
+        let origin = http_server(pr_gif.clone(), "HTTP/1.1 200 OK", Arc::clone(&hits));
+        let html = format!("<img src=\"{origin}fallback.gif?jwt=secret-fb\">");
+        let json_out = serde_json::json!({
+            "data": { "repository": { "pullRequest": { "bodyHTML": html } } }
+        })
+        .to_string();
+        let gh = write_executable_script(tmp.path(), "gh-fb", &format!("#!/bin/sh\nprintf '%s' '{json_out}'\n"));
+
+        let fallback = StoryFilmSource::PullRequest {
+            repository: "example/board".into(),
+            number: 88,
+        };
+        let make_feed = |key: &str, path: PathBuf| {
+            let mut film_sources = HashMap::new();
+            let mut film_fallbacks = HashMap::new();
+            film_sources.insert(
+                key.to_owned(),
+                StoryFilmSource::ShowFile {
+                    session_folder: session_dir.clone(),
+                    path,
+                },
+            );
+            film_fallbacks.insert(key.to_owned(), fallback.clone());
+            StoryFeedState::Ready(Arc::new(StorySnapshot {
+                revision: 1,
+                rows: Vec::new(),
+                loose: Vec::new(),
+                film_sources,
+                film_fallbacks,
+                story_prs: HashMap::new(),
+            }))
+        };
+
+        let mut svc = StoryFilmsNodeService::with_cache_and_origins(
+            Some(gh),
+            Some(StoryFilmCache::under_horizon_root(tmp.path())),
+            vec![origin],
+        );
+        let now = Instant::now();
+
+        fs::write(session_dir.join("notes.txt"), "no film").expect("write notes");
+        // Missing file, outside path, symlink, and a file that is no film all fall back to the pull request film.
+        for (key, bad_path) in [
+            ("11111111111111111111111111111111", PathBuf::from("missing.mp4")),
+            (
+                "22222222222222222222222222222222",
+                PathBuf::from("../outside/secret.mp4"),
+            ),
+            ("33333333333333333333333333333333", PathBuf::from("link.mp4")),
+            ("55555555555555555555555555555555", PathBuf::from("notes.txt")),
+        ] {
+            let feed = make_feed(key, bad_path);
+            let reply = settle(&mut svc, &req(key, 0, Vec::new()), &feed, now);
+            assert_eq!(reply.status(), StoryFilmStatus::Ok);
+            assert_eq!(reply.mime, STORY_FILM_MIME_GIF);
+            assert_eq!(reply.data, pr_gif);
+        }
+
+        // Valid show file inside session folder wins without hitting GitHub again.
+        let hits_before = hits.load(Ordering::Acquire);
+        let local_mp4 = synthetic_mp4(800, 600, 2_048);
+        fs::write(session_dir.join("good.mp4"), &local_mp4).expect("write local");
+        let good_key = "44444444444444444444444444444444";
+        let good_feed = make_feed(good_key, PathBuf::from("good.mp4"));
+        let good_reply = settle(&mut svc, &req(good_key, 0, Vec::new()), &good_feed, now);
+        assert_eq!(good_reply.status(), StoryFilmStatus::Ok);
+        assert_eq!(good_reply.mime, STORY_FILM_MIME_MP4);
+        assert_eq!(good_reply.data, local_mp4);
+        assert_eq!(hits.load(Ordering::Acquire), hits_before);
     }
 }

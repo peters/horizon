@@ -491,7 +491,7 @@ fn extract_structured_pr_from_object(obj: &Value, is_pr_link: bool) -> Option<(O
     Some((repository, number))
 }
 
-fn record_timestamp_ms(val: &Value) -> Option<i64> {
+pub(in crate::agent_work) fn record_timestamp_ms(val: &Value) -> Option<i64> {
     match val.get("timestamp")? {
         Value::String(raw) => {
             let parsed = OffsetDateTime::parse(raw, &Rfc3339).ok()?;

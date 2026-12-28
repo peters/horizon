@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use horizon_core::agent_work::sync_why::{AgentLaneStep, AgentWhy};
-use horizon_core::agent_work::{SessionPullRequests, TokenTotals};
+use horizon_core::agent_work::{SessionPullRequests, SessionShows, TokenTotals};
 use horizon_core::stories::{
     PanelStoryFacts, SESSION_WORK_TOKEN_INTERVAL, STORY_EXIT_FLUSH_TIMEOUT, SessionWorkFacts, StoryActionHandle,
     StoryAgentPreset, StoryEvent, StoryFeed, StoryPullRequestSink, StoryRecorder, story_agent_kind,
@@ -36,7 +36,9 @@ struct CachedPanelStory {
 struct CachedSessionWork {
     agent: &'static str,
     session_id: String,
+    folder: String,
     pull_requests: SessionPullRequests,
+    shows: SessionShows,
     tokens: Option<TokenTotals>,
     tokens_complete: bool,
     token_gate: PeriodicGate,
@@ -59,6 +61,7 @@ struct SessionWorkTarget<'a> {
     kind: PanelKind,
     agent: &'static str,
     session_id: &'a str,
+    folder: &'a str,
     plan_changed: bool,
     now_ms: i64,
     now: Instant,
@@ -294,7 +297,7 @@ impl HorizonApp {
                 local_id: &local_id,
                 agent,
                 session_id: &session_id,
-                folder,
+                folder: folder.clone(),
                 why_fingerprint: why_fp,
                 live: session_ended_ms.is_none(),
             };
@@ -308,6 +311,7 @@ impl HorizonApp {
             kind,
             agent,
             session_id: &session_id,
+            folder: &folder,
             plan_changed,
             now_ms,
             now,
@@ -406,14 +410,16 @@ impl HorizonApp {
             kind,
             agent,
             session_id,
+            folder,
             plan_changed,
             now_ms,
             now,
         } = *target;
         let git_facts = self.attention.git_facts(local_id);
         let pull_requests = git_facts.map(|facts| facts.pull_requests.clone()).unwrap_or_default();
+        let shows = git_facts.map(|facts| facts.shows.clone()).unwrap_or_default();
         let (tokens, tokens_complete) = self.session_work_tokens(local_id, kind, git_facts);
-        let has_work = !pull_requests.is_empty() || tokens.is_some();
+        let has_work = !pull_requests.is_empty() || !shows.is_empty() || tokens.is_some();
 
         let should_send = match self.stories.work_cached.get(local_id) {
             None => has_work,
@@ -425,10 +431,12 @@ impl HorizonApp {
             }
             Some(prev) => {
                 let prs_changed = prev.pull_requests != pull_requests;
+                let shows_changed = prev.shows != shows || (!shows.is_empty() && prev.folder != folder);
                 let tokens_changed = prev.tokens != tokens || prev.tokens_complete != tokens_complete;
-                let plan_with_work =
-                    plan_changed && (has_work || !prev.pull_requests.is_empty() || prev.tokens.is_some());
+                let plan_with_work = plan_changed
+                    && (has_work || !prev.pull_requests.is_empty() || !prev.shows.is_empty() || prev.tokens.is_some());
                 prs_changed
+                    || shows_changed
                     || plan_with_work
                     || (tokens_changed
                         && prev
@@ -447,7 +455,9 @@ impl HorizonApp {
                 panel: local_id.to_owned(),
                 agent: agent.to_owned(),
                 session_id: session_id.to_owned(),
+                folder: folder.to_owned(),
                 pull_requests: pull_requests.clone(),
+                shows: shows.clone(),
                 tokens,
                 tokens_complete,
                 now_ms,
@@ -458,7 +468,9 @@ impl HorizonApp {
             CachedSessionWork {
                 agent,
                 session_id: session_id.to_owned(),
+                folder: folder.to_owned(),
                 pull_requests,
+                shows,
                 tokens,
                 tokens_complete,
                 token_gate,

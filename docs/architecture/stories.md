@@ -28,8 +28,8 @@ metadata in `crates/horizon-core/src/stories/` and
 - **Location and permissions.** The store lives at
   `<horizon home>/stories.sqlite` (`HorizonHome::stories_path`). Horizon creates
   the file with mode `0600` in a private directory, enables SQLite WAL mode and
-  sets `PRAGMA user_version = 3`.
-- **Newer schema version.** If `stories.sqlite` has `user_version > 3`, Horizon
+  sets `PRAGMA user_version = 5`.
+- **Newer schema version.** If `stories.sqlite` has `user_version > 5`, Horizon
   inspects the file read-only, logs one warning, disables story writes and
   never opens the file for writing or deletes it.
 - **Schema migrations.** Schema migrations run as an ordered list of
@@ -45,6 +45,9 @@ metadata in `crates/horizon-core/src/stories/` and
   The step from schema 3 to 4 (`apply_actions_migration`) adds
   `stories.settings`, `story_sessions.lane_slug`, `story_notes` and
   `story_action_results`.
+  The step from schema 4 to 5 (`migrate_add_story_shows`) adds table
+  `story_shows` and extends `story_pieces` to accept kind `show` with a
+  `show_key` column.
 - **Damaged file.** If `stories.sqlite` is corrupt or does not match a known
   schema version, Horizon moves the database and its journal files one time to
   `stories.sqlite.damaged-<unix seconds>` and starts an empty store at the
@@ -65,14 +68,17 @@ metadata in `crates/horizon-core/src/stories/` and
   `step_key`, `first_ms`, `title`, `branch`, `state`, `created_ms`,
   `updated_ms`, `finished_ms`, `has_film` and `has_picture`, with primary key
   `(repository, number)`.
-  Table `story_pieces` holds `id`, `story_id`, `kind` (`step` or
-  `pull_request`), `step_key`, `repository`, `number`, `title`, `finished_ms`,
-  `tokens_*`, `tokens_known` and `position`. Table `story_steps` holds
+  Table `story_pieces` holds `id`, `story_id`, `kind` (`step`,
+  `pull_request` or `show`), `step_key`, `repository`, `number`, `show_key`,
+  `title`, `finished_ms`, `tokens_*`, `tokens_known` and `position`. Table `story_steps` holds
   `story_id`, `step_key`, `started_ms` and `started_*` token columns. Table
   `story_notes` holds `panel`, `story_id`, `agent`, `state` (`waiting`, `sent`,
   `not_sent`), `note_text`, `queued_ms` and `updated_ms`. Table
   `story_action_results` holds `action_id` (16-byte BLOB primary key), `status`,
-  `story_id`, `panel_id` and `created_ms`. All child tables with `story_id` use
+  `story_id`, `panel_id` and `created_ms`. Table `story_shows` holds
+  `story_id`, `show_key`, `title`, `kind`, `value`, `sentence`, `step_key`,
+  `repository`, `number`, `session_id`, `folder` and `shown_ms`, with primary
+  key `(story_id, show_key)`. All child tables with `story_id` use
   `ON DELETE CASCADE`. Column `plan` stores the steps and marks as JSON. Each
   story `id` and piece `id` is 32 random lowercase hexadecimal characters made
   by the home.
@@ -245,8 +251,74 @@ map onto stories:
   repository names.
 - **Read API.** `StoryStore::recent(limit)` returns stories with their linked
   sessions (including per-session token totals and `lane_slug`), joined pull
-  requests, finished pieces, stored settings, queued note states and token
-  totals ordered by newest change first, using a fixed set of 5 SQLite queries.
+  requests, finished pieces, show entries, stored settings, queued note states
+  and token totals ordered by newest change first, using a fixed set of 6
+  SQLite queries.
+
+### Agent `show` lines
+
+An agent can write one plain `show` line, alone in its paragraph, to tell a
+story what a finished piece shows:
+
+```text
+[show <slug>] <title> | <kind>: <value> | says: <one sentence> | step: <n> | pr: #123
+```
+
+- **Pure parser.** `crates/horizon-conversation/src/show.rs` shares the slug
+  check and ` | ` field splitter of `lane.rs`. A valid line is at most 4,096
+  bytes, has a valid slug, a title of 1 to 120 characters, and one kind field
+  (`film: <path>`, `number: <before> -> <after> <unit>`, `try: <address>`,
+  `question: <one sentence>`, or `pictures` with no value). Optional fields are
+  `says`, `step`, and `pr`. Unknown fields are ignored. A line with no kind,
+  two kinds, a bad slug, or an invalid kind value stays normal prose.
+- **Address and field limits.** Every text field passes the shared sanitizer
+  and character limits before storage (title 120, sentence 240, each number
+  part 32, path 1,024 bytes). A `try:` address must use `http://` or `https://`
+  on host `localhost`, `127.0.0.1`, or `[::1]` with an explicit port, optional
+  path and query, at most 512 bytes, no user name, and no control character.
+- **Lines directly below each other.** An agent can write a `show` line
+  directly above the lane line or above one more `show` line, without a blank
+  row. The reader joins these rows to one paragraph. `split_adjacent_lines`
+  gives each line its own paragraph again, but only when the last paragraph
+  starts with a `show` line, each part is a valid line, and there are at most 8
+  parts. Without the split, the lane of the session would disappear. A `show`
+  line that wraps at the window edge stays one line, also when the next row
+  starts with `|`.
+- **Transcript scan.** `crates/horizon-core/src/agent_work/session_shows.rs`
+  scans agent prose only in Claude Code, Codex, and Pi `.jsonl` session files
+  at the same pass as `apply_jsonl_pull_requests` in `repository.rs`. A `[show `
+  byte gate runs before JSON decode. Tool calls, tool results, person messages,
+  sidechains, quotes, and code blocks are ignored. Each session keeps at most
+  the newest 32 entries with their record time. Equal lines collapse to one.
+  `SessionWorkFacts` carries `shows` and `folder` with zero allocation when
+  empty.
+- **Desktop view row.** The desktop conversation view draws a valid `show`
+  paragraph as one quiet row (`Shows <title> <kind>`), reusing the lane-row
+  layout cache, copy walk, and literal find path.
+- **Store and join order.** `story_shows` keeps at most 64 rows per story
+  (oldest `shown_ms` out first) and replaces an earlier row with the same
+  normalized title (`show_key`). A line counts only for the story of that
+  session whose recorded lane slug equals the slug of the line. A show joins a
+  finished piece in this order: `step: n` (the plan step at that time), a step
+  piece with the same normalized title, the piece of `pr`, or else its own
+  `show` piece with `shown_ms` as its time. A line for an unfinished step waits
+  and joins when that step finishes. If that step leaves the plan, the line does
+  not wait for it, and the next rules apply. The step keeps its title and time
+  while the show sets kind, sentence, and value.
+- **First context.** The scanner reads the same transcript many times. A line
+  that did not change keeps the step, the folder, and the time of its first
+  read. A new plan with the same step numbers thus does not move an old line to
+  a different step, and a new folder does not change where its file is.
+- **Snapshot and film fallback.** `StorySnapshot` maps `StoryPiece.kind`
+  (`FILM`, `PICTURES`, `NUMBER`, `TRY`, `QUESTION`), `sentence`, `number`,
+  `try_address` (wire field `10`, checked by sender and receiver; bad becomes
+  empty), and `film` (a random home key for `StoryFilmSource::ShowFile`; paths
+  never leave the home). A `film:` line wins over a pull request film; when the
+  home cannot send the local file for any reason (missing, refused, too large,
+  or no film), it falls back to the pull request film. A `question:` line sets
+  `sentence` to the question and does not change story state. A `show` line
+  starts no process, opens no file on parse, sends no notice, and writes no
+  path, title, address, or sentence to logs.
 
 ### In-memory feed, live facts and home publisher (`SYNC-228`)
 
@@ -334,7 +406,7 @@ cargo nextest run -p horizon-ui --test background_work_guard
 | STR-4 | When a store opens, stale live session rows end with `ended_ms = last_ms` in one transaction so gone panels can evict; surviving panels reopen their row and keep story text, `updated_ms` and `recent` order unchanged. | `stories::tests::store::open_ends_stale_live_sessions_and_reopening_keeps_story_order`, `stories::tests::identity::reopening_or_attaching_session_without_content_change_keeps_updated_ms` |
 | STR-5 | `updated_ms` changes only on content changes; new, reopened or ended session rows alone keep `updated_ms` and `recent` order unchanged and can update `last_ms`. | `stories::tests::store::session_lifecycle_alone_does_not_change_updated_ms_or_recent_order` |
 | STR-6 | A slug change in the same session (rule 4) ends the earlier story's live row so it can evict; when the session returns to an earlier slug (rule 3), its row reopens and the other live story row ends. | `stories::tests::identity::returning_to_earlier_slug_ends_active_story_and_reopens_earlier_row`, `stories::tests::store::slug_change_ends_earlier_story_row_and_returning_reopens_it` |
-| STR-7 | New store uses mode `0600`, WAL, `user_version = 3` and random 32-hex IDs; field bounds cut on UTF-8 character boundaries and set cut flags. | `stories::tests::store::store_creates_private_wal_v1_database_with_random_32_hex_id`, `stories::tests::store::bounds_cut_text_at_character_boundaries_and_set_cut_flags` |
+| STR-7 | New store uses mode `0600`, WAL, `user_version = 5` and random 32-hex IDs; field bounds cut on UTF-8 character boundaries and set cut flags. | `stories::tests::store::store_creates_private_wal_v1_database_with_random_32_hex_id`, `stories::tests::store::bounds_cut_text_at_character_boundaries_and_set_cut_flags` |
 | STR-8 | A newer schema version is never opened for writing, never deleted, logs once and records nothing; a damaged file moves one time to `stories.sqlite.damaged-<unix seconds>`. | `stories::tests::store::newer_schema_version_is_never_opened_for_writing_or_deleted`, `stories::tests::worker::worker_logs_newer_schema_version_once_and_records_nothing`, `stories::tests::store::damaged_file_is_moved_aside_once_and_replaced_by_empty_store` |
 | STR-9 | Eviction above the cap deletes oldest finished stories without a live session first, then oldest unfinished stories without a live session, and never deletes a story with a live session. | `stories::tests::store::eviction_drops_oldest_finished_then_oldest_without_live_session_and_keeps_live_stories` |
 | STR-10 | A full bounded channel marks the panel without a UI wait and persists its newest value; normal exit stops after the bounded timeout when the writer blocks. | `stories::tests::worker::full_channel_marks_panel_and_loses_no_last_value`, `stories::tests::worker::full_channel_drops_an_unsent_end_when_the_panel_is_observed_again`, `stories::tests::worker::exit_flush_respects_timeout_limit` |
@@ -344,7 +416,7 @@ cargo nextest run -p horizon-ui --test background_work_guard
 | STR-14 | Pure join rules (1 through 5) route PRs by session time span, enforce `Opened` over `Linked`, 10-minute `Linked` freshness, single owner, repository requirement and single `working` step link. | `stories::tests::pieces::rule_1_story_selection_table`, `stories::tests::pieces::rule_2_3_4_pr_join_table`, `stories::tests::pieces::rule_5_step_attachment_table` |
 | STR-15 | Pure piece and token rules (6 through 8) derive step and merged-PR pieces, keep stable IDs and plan order, handle decreasing totals and compute piece token deltas or `None`. | `stories::tests::pieces::rule_6_pieces_table`, `stories::tests::pieces::rule_7_story_tokens_table`, `stories::tests::pieces::rule_8_piece_tokens_table`, `stories::tests::pieces::pr_eviction_drops_oldest_finished_first_then_oldest_unfinished` |
 | STR-16 | Schema 1 to 2 migration creates a one-time mode `0600` backup `stories.sqlite.v1` through `VACUUM INTO`, preserves all v1 rows and rolls back cleanly on failure while disabling worker writes. | `stories::tests::migration::migration_from_real_schema_v1_creates_private_v1_backup_and_preserves_data`, `stories::tests::migration::migration_failure_leaves_database_at_v1_and_worker_records_nothing` |
-| STR-17 | Store enforces case-insensitive PR primary keys, 64-PR and 64-piece bounds, 200-character titles, `ON DELETE CASCADE`, a finished piece that stays when the cap removes its pull request, zero writes on equal work or PR list events, `updated_ms` rules and fixed 4-query `recent` loads. | `stories::tests::work::store_joins_prs_tokens_and_pieces_and_enforces_case_insensitive_pk_and_bounds`, `stories::tests::work::a_pull_request_that_the_cap_removed_keeps_its_piece`, `stories::tests::work::equal_work_and_pr_list_events_write_nothing_and_updated_ms_rules`, `stories::tests::work::recent_loads_stories_with_fixed_number_of_queries` |
+| STR-17 | Store enforces case-insensitive PR primary keys, 64-PR and 64-piece bounds, 200-character titles, `ON DELETE CASCADE`, a finished piece that stays when the cap removes its pull request, zero writes on equal work or PR list events, `updated_ms` rules and fixed 5-query `recent` loads. | `stories::tests::work::store_joins_prs_tokens_and_pieces_and_enforces_case_insensitive_pk_and_bounds`, `stories::tests::work::a_pull_request_that_the_cap_removed_keeps_its_piece`, `stories::tests::work::equal_work_and_pr_list_events_write_nothing_and_updated_ms_rules`, `stories::tests::work::recent_loads_stories_with_fixed_number_of_queries` |
 | STR-18 | `PullRequestListSlot` applies newest-wins semantics; `PullRequestsNodeService` queries `createdAt` and publishes loaded rows to the slot; full channels lose no PR list update and worker replays cached `SessionWorkFacts` (bounded to 256 panels) after `PanelObserved`. | `stories::tests::work::pull_request_list_slot_newest_wins_and_take_if_newer`, `sync::pull_requests_node::tests::gh_process::sync_pull_requests_node_publishes_loaded_rows_with_created_ms_to_story_slot`, `stories::tests::worker::full_channel_never_loses_pull_request_slot_update`, `stories::tests::worker::worker_caches_session_work_before_story_and_bounds_to_256_panels` |
 | STR-19 | UI pass sends `SessionWork` after `PanelObserved` with main and helper tokens, sends immediately on PR or plan change, throttles token-only updates to once in 60 seconds per panel and sends nothing on an unchanged board. | `app::stories::tests::session_work_sends_after_panel_observed_with_helpers_and_throttles_token_only_changes` |
 | STR-20 | Pure snapshot mapping sets `place` to the last path segment, maps `OPENED`/`LINKED` PRs and piece `pr_keys`, leaves piece `kind` unspecified and `film` empty, sets `tokens.known = false` when absent, clears `panel_id` on ended agents, omits `Exited` panels from `loose` while keeping each story row's lane state, overrides lane state with live board `NeedsYou`, respects protocol list bounds, and derives distinct 63-bit start revisions per process. | `stories::tests::snapshot::snapshot_maps_full_story_place_prs_pieces_tokens_live_facts_and_loose_agents`, `stories::tests::snapshot::live_needs_you_overrides_working_lane_state_but_ended_agent_does_not`, `stories::tests::snapshot::exited_panels_are_omitted_from_loose_agents_and_story_keeps_lane_state`, `stories::tests::snapshot::snapshot_respects_protocol_list_bounds_without_rejecting_story`, `stories::tests::snapshot::revision_counter_uses_distinct_63_bit_start_values_per_process_and_never_zero` |
@@ -357,3 +429,8 @@ cargo nextest run -p horizon-ui --test background_work_guard
 | STR-27 | Rule 8 joins the first ask and first lane of `start` and `hand_over` panels to their story even with a different slug; `hand_over` stores `newest_words` (with `newest_words_cut`) so words stay after `NOT_SENT`; `StorySnapshot` populates `StoryRow.settings` and `StoryAgent.note`. After a session of the panel named its work, a later session with other work gets its own story, and a session with the recorded slug stays. `make_from_panel` answers `NOT_FOUND` for a panel that has a live session or a note in any state (`waiting`, `sent`, `not_sent`), because that panel belongs to the story that opened it. | `stories::tests::actions::make_from_panel_refuses_a_panel_that_a_story_action_opened_in_every_note_state`, `stories::tests::actions::rule_8_joins_first_lane_of_action_and_hand_over_sessions_even_with_other_slug`, `stories::tests::identity::rule_8_takes_only_the_first_work_of_the_panel`, `stories::tests::identity::rule_5_joins_the_recorded_slug_of_an_earlier_session_and_keeps_the_slug_of_the_story`, `stories::tests::actions::store_actions_persist_settings_notes_once_waits_results_and_rule_8_identity` |
 | STR-28 | `StoryNoteDeliverer` waits through trust-folder prompts, commits `SENT` and clears `note_text` before writing Enter, resumes persisted waiting notes across home restart, asks again when the stories worker is busy, and marks `NOT_SENT` with `waits` on timeout, on an unreadable agent, and when Enter did not go out after the commit; end-to-end hub, publisher and UI caller handle all action statuses and shared panel creation. | `story_note::*`, `stories::tests::actions::a_sent_note_without_its_enter_becomes_not_sent_in_both_orders`, `sync::stories::sync_stories_actions_end_to_end_statuses_dedup_rate_and_restart`, `app::stories::tests::story_action_start_opens_panel_replaces_model_args_and_preserves_permission_flags`, `app::stories::tests::story_action_failed_open_keeps_story_waits_and_make_from_panel_uses_panel_name_and_newest_ask` |
 | STR-29 | Schema 3 to 4 migration step (`apply_actions_migration`) preserves all rows and the film and picture presence of schema 3, adds `settings`, `lane_slug`, `story_notes` and `story_action_results`, and rolls back cleanly on error. | `stories::tests::migration::migration_from_real_schema_v3_to_v4_preserves_all_rows_and_rolls_back_on_error` |
+| STR-30 | Pure `show` line parser accepts all five kinds (`film`, `number`, `try`, `question`, `pictures`), ignores unknown fields, rejects missing or duplicate kinds, bad slugs, foreign `try:` hosts, and over-4096-byte lines, and sanitizes untrusted text within lane limits. | `show::tests::parses_all_five_kinds_and_optional_fields`, `show::tests::rejects_missing_kind_two_kinds_bad_slug_empty_title_and_oversized_line`, `show::tests::validates_try_addresses_strictly`, `show::tests::bounds_and_sanitizes_untrusted_show_fields`, `a_show_line_that_wraps_before_a_field_stays_one_line` |
+| STR-31 | Desktop conversation view draws valid `show` lines (including directly before a lane line) as quiet `Shows <title> <kind>` rows while copy and find match the drawn text and keep quotes, person messages, and invalid lines raw. Lines without a blank row between them stay separate lines, and the lane of the session stays. | `show::tests::quiet_row_at_handles_show_before_lane_and_rejects_styled_or_inline_show`, `show::tests::split_adjacent_lines_gives_each_valid_line_its_own_paragraph`, `show::tests::split_adjacent_lines_leaves_other_paragraphs_as_they_are`, `a_show_line_directly_above_the_lane_line_keeps_both_lines`, `panel::conversation::tests::copy_text::show_rows_copy_as_the_view_shows_them`, `panel::conversation::tests::find::show_row_find_uses_drawn_text_and_ignores_quotes_and_person_messages`, `conversation_view::lane_row::tests::show_row_tests::show_row_renders_quietly_before_lane_row_copies_drawn_text_and_keeps_invalid_raw` |
+| STR-32 | Session transcript scanner extracts `show` lines only from Claude Code, Codex, and Pi agent prose through a `[show ` byte gate, ignores quotes, code blocks, tool calls, tool results, person messages, and sidechains, deduplicates equal lines, and caps at 32 newest entries. | `agent_work::session_shows::tests::extracts_shows_from_claude_codex_and_pi_agent_text_only`, `agent_work::session_shows::tests::ignores_quotes_code_blocks_tool_results_person_messages_and_sidechains`, `agent_work::session_shows::tests::deduplicates_repeated_lines_and_keeps_newest_32`, `agent_work::session_shows::tests::a_show_line_can_have_a_show_line_or_the_lane_line_directly_below_it` |
+| STR-33 | Schema 4 to 5 migration (`migrate_add_story_shows`) adds `story_shows` and extends `story_pieces` for kind `show` while preserving existing rows and rolling back cleanly on error; store ignores wrong slugs, joins pieces in the 4-way priority order, waits for unfinished steps in the plan, keeps the first step, folder and time of a line, replaces by normalized title, enforces the 64-show cap, and cascades deletes. | `stories::tests::migration::migration_step_adds_story_shows_preserves_pieces_and_rolls_back_on_error`, `stories::tests::shows::shows_ignore_wrong_slug_join_four_ways_wait_for_step_and_replace_by_title`, `stories::tests::shows::a_show_keeps_its_step_and_folder_when_the_plan_and_the_folder_change_later`, `stories::tests::shows::story_shows_enforce_64_cap_oldest_out_and_cascade_on_delete` |
+| STR-34 | Snapshot maps all five show kinds and `StoryPiece.try_address` (field 10, fixed wire bytes, loopback-only validation), never leaks file paths, prefers `show:` film over pull request film, and falls back to the pull request film when a `show:` file is missing, outside the session folder, a symbolic link, or no film. | `stories::tests::shows::show_film_wins_over_pr_film_and_registers_pr_fallback`, `sync::story_films_node::tests::pr_fetch::sync_story_films_node_falls_back_to_pr_when_show_file_missing_outside_or_symlink`, `sync_stories_v1_wire_bytes_are_fixed`, `sync_stories_v1_validates_piece_try_address_and_clears_invalid_hosts` |

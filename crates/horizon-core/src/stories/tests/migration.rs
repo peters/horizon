@@ -3,7 +3,10 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-use super::super::schema::{MIGRATE_V1_TO_V2, apply_migration_transaction, migrate_add_pr_media_presence};
+use super::super::schema::{
+    MIGRATE_ADD_STORY_SHOWS, MIGRATE_V1_TO_V2, apply_actions_migration, apply_migration_transaction,
+    migrate_add_pr_media_presence,
+};
 use super::super::worker::{WorkerState, handle_worker_event};
 use super::super::{
     KnownPullRequest, MediaPresence, PullRequestListSlot, PullRequestPresentFacts, SCHEMA_V1, SCHEMA_VERSION,
@@ -347,4 +350,60 @@ fn migration_from_real_schema_v3_to_v4_preserves_all_rows_and_rolls_back_on_erro
         .expect("still v3");
     assert_eq!(still_v3, 3);
     assert!(bad_conn.prepare("SELECT settings FROM stories").is_err());
+}
+
+/// Creates a real WAL-mode schema 4 database from the schema 3 database, with two pieces.
+fn create_real_v4_wal_db(path: &Path) {
+    create_real_v3_wal_db(path);
+    let mut conn = Connection::open(path).expect("open v4 db");
+    conn.pragma_update(None, "foreign_keys", "ON").expect("fk");
+    let tx = conn.transaction().expect("tx");
+    apply_actions_migration(&tx).expect("migrate v4");
+    tx.pragma_update(None, "user_version", 4).expect("v4");
+    tx.execute(
+        "INSERT INTO story_pieces (
+             id, story_id, kind, step_key, repository, number, title, finished_ms, position
+         ) VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', ?1, 'pull_request', NULL, 'example/board', 42, 'Add demo', 1500, 10)",
+        params!["0123456789abcdef0123456789abcdef"],
+    )
+    .expect("insert v4 piece");
+    tx.commit().expect("commit v4");
+}
+
+#[test]
+fn migration_step_adds_story_shows_preserves_pieces_and_rolls_back_on_error() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("stories.sqlite");
+    create_real_v4_wal_db(&path);
+
+    let store = StoryStore::open(&path).expect("migrate v4 to current");
+    let version: i32 = store
+        .connection_for_test()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("user_version");
+    assert_eq!(version, SCHEMA_VERSION);
+
+    let recent = store.recent(10).expect("recent");
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].pull_requests.len(), 1);
+    let titles: Vec<_> = recent[0].pieces.iter().map(|piece| piece.title.as_str()).collect();
+    assert_eq!(titles, ["Done step", "Add demo"]);
+    assert_eq!(recent[0].pieces[1].id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    assert!(recent[0].shows.is_empty());
+
+    // The complete step rolls back when a later statement fails, and version 4 stays.
+    let bad_path = temp.path().join("bad-v4.sqlite");
+    create_real_v4_wal_db(&bad_path);
+    let mut bad_conn = Connection::open(&bad_path).expect("open bad v4");
+    let half_step = format!("{MIGRATE_ADD_STORY_SHOWS} BAD SQL;");
+    assert!(apply_migration_transaction(&mut bad_conn, &half_step).is_err());
+    let still_v4: i32 = bad_conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("still v4");
+    assert_eq!(still_v4, 4);
+    assert!(bad_conn.prepare("SELECT title FROM story_shows").is_err());
+    let pieces: i64 = bad_conn
+        .query_row("SELECT COUNT(*) FROM story_pieces", [], |row| row.get(0))
+        .expect("pieces stay");
+    assert_eq!(pieces, 2);
 }
