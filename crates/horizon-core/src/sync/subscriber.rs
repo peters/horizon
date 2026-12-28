@@ -18,6 +18,8 @@ pub use self::message_submit::SyncSubmitResult;
 mod node_health;
 pub use self::node_health::HomeHealthWake;
 mod offline_history;
+mod paired_devices;
+pub use self::paired_devices::{HomeAwayDevice, HomeAwayDevices, PairedDevicesView, RemoveDeviceProblem};
 mod panel_files;
 mod question_answer;
 pub use self::question_answer::SyncAnswerResult;
@@ -119,6 +121,7 @@ struct SubscriberMem {
     panel_files: panel_files::PanelFileTransfers,
     folder_list: folder_list::FolderListSubState,
     settings: home_settings::Client,
+    paired_devices: paired_devices::Client,
     repo_clone: repo_clone::RepoCloneSubState,
     conversation: conversation::ConversationSubState,
     node_health: node_health::NodeHealthSubState,

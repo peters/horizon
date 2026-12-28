@@ -1,5 +1,8 @@
 //! An authenticated away device can revoke its own pairing on the hub (`SYNC-95`).
 
+#[path = "device_self_revoke/paired_devices.rs"]
+mod paired_devices;
+
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};

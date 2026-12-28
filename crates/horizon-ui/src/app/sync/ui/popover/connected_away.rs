@@ -1,6 +1,7 @@
 //! Guided screen `A3`: **Connected away device** (`SYNC-48`, `SYNC-49`).
 
 mod dismissed;
+mod paired_devices;
 
 use egui::{
     Align, Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Id, Label, Layout, Margin, Pos2, Rect,
@@ -107,6 +108,7 @@ enum AwayAction {
     StopSimulatedLink,
     ReopenAll,
     ReopenOne(String, String),
+    PairedDevice(paired_devices::Choice),
     Unpair(String),
 }
 
@@ -189,18 +191,14 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
                 render_start_local_home_confirmation(ui, &act.home.name, board_desc, &mut action);
             }
             if let Some(act) = &active_snap {
-                if let Some(sub) = &app.sync.pub_sub.1 {
-                    if let Some(home_health) = app.away_active_home_health().filter(|_| act.online && !act.busy) {
-                        paint_thin_divider(ui);
-                        health::show_section(ui, &home_health);
-                    }
-                    paint_thin_divider(ui);
-                    latency::show_compact(ui, &sub.hub_latency(), &sub.input_latency(), &act.home.name);
-                }
+                show_health_and_latency(app, ui, act);
                 if render_predict_typing_toggle(ui, app.template_config.sync.predictive_echo) {
                     action = Some(AwayAction::TogglePredictiveEcho);
                 }
                 dismissed::render_dismissed_mirrors_row(ui, &dismissed_rows, &mut action);
+                if let Some(choice) = paired_devices::show(app, ui, &act.home.name) {
+                    action = Some(AwayAction::PairedDevice(choice));
+                }
                 paint_thin_divider(ui);
                 if render_this_device_row(ui, &device_label, act, now_ms) {
                     action = Some(AwayAction::Unpair(act.home.id.clone()));
@@ -215,6 +213,18 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
     } else if clicked_outside {
         close_guided_popover(app);
     }
+}
+
+fn show_health_and_latency(app: &HorizonApp, ui: &mut Ui, act: &ActiveHomeSnapshot) {
+    let Some(sub) = &app.sync.pub_sub.1 else {
+        return;
+    };
+    if let Some(home_health) = app.away_active_home_health().filter(|_| act.online && !act.busy) {
+        paint_thin_divider(ui);
+        health::show_section(ui, &home_health);
+    }
+    paint_thin_divider(ui);
+    latency::show_compact(ui, &sub.hub_latency(), &sub.input_latency(), &act.home.name);
 }
 
 fn detect_outside_click(ctx: &Context, popover_rect: Rect) -> bool {
@@ -276,6 +286,7 @@ fn apply_away_action(app: &mut HorizonApp, ctx: &Context, local_nid: &str, confi
         }
         AwayAction::ReopenAll => app.reopen_all_dismissed_mirrors(ctx),
         AwayAction::ReopenOne(nid, pid) => app.reopen_dismissed_mirror(&nid, &pid, ctx),
+        AwayAction::PairedDevice(choice) => paired_devices::apply(app, choice),
         AwayAction::Unpair(id) => app.unpair_saved_sync_home(&id, ctx),
     }
 }

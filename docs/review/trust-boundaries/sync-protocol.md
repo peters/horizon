@@ -527,6 +527,20 @@ The capability `panel-file-discard-v1` adds `PanelFileDiscard` (field `46`) and 
 
 `CAPABILITY_DEVICE_SELF_REVOKE_V1` (`"device-self-revoke-v1"`) declares support for `DeviceSelfRevoke` (field `70`) and `DeviceSelfRevokeResult` (field `71`). `DeviceSelfRevoke` carries no `device_id`, so a peer cannot name another device on the wire. `DeviceSelfRevokeResult` carries one `bool revoked` field. An older peer that does not know field `70` skips the unknown tag, decodes an empty `SyncEnvelope`, and refuses the frame with `WireCodecError::EmptyEnvelope`.
 
+## Paired away devices
+
+`CAPABILITY_PAIRED_DEVICES_V1` (`"paired-devices-v1"`) declares support for
+`PairedDevicesRequest` (field `127`) and `PairedDevicesReply` (field `128`).
+Treat the device IDs, the names, the times and the outcome as untrusted.
+`sanitize_paired_devices_request` needs a request ID above zero. It accepts a
+pairing time only together with a valid `remove_device_id`.
+`sanitize_paired_devices_reply` accepts at most `MAX_PAIRED_DEVICES` (`128`)
+devices with different valid IDs, cleans each name with `sanitize_label`, and
+maps an unknown role or outcome to `Unspecified`. `BUSY`, `FAILED` and an unknown
+outcome have no devices. A valid envelope gives no access by itself: the hub
+checks the role. An older peer decodes an empty `SyncEnvelope` and refuses the
+frame with `WireCodecError::EmptyEnvelope`.
+
 ## Network share
 
 `CAPABILITY_NETWORK_SHARE_V1` (`"network-share-v1"`) declares support for `NetworkShareOffer` (field `80`), `NetworkStreamOpen` (field `81`), `NetworkStreamResult` (field `82`), `NetworkStreamData` (field `83`), `NetworkStreamWindow` (field `84`), and `NetworkStreamClose` (field `85`). Every frame, CIDR string, host string, and payload byte is untrusted input.

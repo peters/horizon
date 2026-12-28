@@ -1134,6 +1134,47 @@ message DeviceSelfRevokeResult {
   bool revoked = 1;
 }
 
+// Full-access away-device request to list the away devices that are paired with the hub, or to
+// remove one other away device. An empty `remove_device_id` only lists.
+message PairedDevicesRequest {
+  uint64 request_id = 1;
+  string remove_device_id = 2;
+  // `PairedDevice.paired_at_ms` of the pairing that the person saw. A later pairing stays.
+  uint64 remove_paired_at_ms = 3;
+}
+
+enum PairedDevicesOutcome {
+  PAIRED_DEVICES_OUTCOME_UNSPECIFIED = 0;
+  // The list is current. After a removal, the device is no longer in it.
+  PAIRED_DEVICES_OUTCOME_OK = 1;
+  // The pairing to remove is not there. The list is current.
+  PAIRED_DEVICES_OUTCOME_NOT_FOUND = 2;
+  // This device cannot remove itself with this request. The list is current.
+  PAIRED_DEVICES_OUTCOME_REFUSED = 3;
+  PAIRED_DEVICES_OUTCOME_BUSY = 4;
+  PAIRED_DEVICES_OUTCOME_FAILED = 5;
+}
+
+// One away device with an active pairing.
+message PairedDevice {
+  string device_id = 1;
+  string display_name = 2;
+  DeviceRole role = 3;
+  bool online = 4;
+  uint64 paired_at_ms = 5;
+  // 0 when the device never connected.
+  uint64 last_seen_ms = 6;
+  bool this_device = 7;
+}
+
+// Hub reply to a `PairedDevicesRequest`.
+message PairedDevicesReply {
+  uint64 request_id = 1;
+  PairedDevicesOutcome outcome = 2;
+  repeated PairedDevice devices = 3;
+  uint64 server_time_ms = 4;
+}
+
 // Away-device statement that it shares, or stops sharing, the local network that it is on.
 // The hub also sends `NetworkShareOffer { active: false }` with an empty `label` and no `cidrs`
 // to the sharing device (after `NetworkStreamClose` for its streams) when the hub ends the share
@@ -2274,7 +2315,10 @@ message SyncEnvelope {
     // RAM-only signalling, gated by direct-desktop-v1 on both connections.
     DirectDesktopRequest direct_desktop_request = 125;
     DirectDesktopReply direct_desktop_reply = 126;
-    // Fields 127 to 130 are free.
+    // Capability-gated by `paired-devices-v1`. The hub answers; it never relays these to a node.
+    PairedDevicesRequest paired_devices_request = 127;
+    PairedDevicesReply paired_devices_reply = 128;
+    // Fields 129 and 130 are free.
     // Capability-gated by `stories-v1`. Fields 133 to 136 are for the actions and films of stories.
     StoryListRequest story_list_request = 131;
     StoryListReply story_list_reply = 132;

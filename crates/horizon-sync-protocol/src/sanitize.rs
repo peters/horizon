@@ -36,6 +36,7 @@ use crate::network_share::{
     sanitize_network_stream_open, sanitize_network_stream_result, sanitize_network_stream_window,
 };
 use crate::osc8;
+use crate::paired_devices::sanitize_paired;
 use crate::panel_file::{sanitize_panel_file_chunk, sanitize_panel_file_chunk_ack, sanitize_panel_file_request};
 use crate::prompt_detail::{sanitize_prompt_detail, sanitize_prompt_tool};
 use crate::pull_requests::{
@@ -270,14 +271,9 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
             EnvelopePayload::Pong(p)
         }
         p @ (EnvelopePayload::DeviceSelfRevoke(_) | EnvelopePayload::DeviceSelfRevokeResult(_)) => p,
-        EnvelopePayload::HomeSettingsRequest(m) => {
-            m.validate()?;
-            EnvelopePayload::HomeSettingsRequest(m)
-        }
-        EnvelopePayload::HomeSettingsReply(m) => {
-            m.validate()?;
-            EnvelopePayload::HomeSettingsReply(m)
-        }
+        p @ (EnvelopePayload::PairedDevicesRequest(_) | EnvelopePayload::PairedDevicesReply(_)) => sanitize_paired(p)?,
+        EnvelopePayload::HomeSettingsRequest(m) => m.validate().map(|()| EnvelopePayload::HomeSettingsRequest(m))?,
+        EnvelopePayload::HomeSettingsReply(m) => m.validate().map(|()| EnvelopePayload::HomeSettingsReply(m))?,
         EnvelopePayload::Error(mut m) => {
             validate_sync_id(&m.code, "protocol_error.code")?;
             m.message = sanitize_label(&m.message, MAX_LABEL_CHARS);

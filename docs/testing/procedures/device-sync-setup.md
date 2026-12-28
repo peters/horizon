@@ -440,10 +440,57 @@ separate-hub upgrade continuity (`SYNC-53`), and `horizon home join` (`SYNC-47`)
 
    Result: The test passes.
 
+### 6.13 SETUP-13 — Remove another away device from an away device (`SYNC-235`)
+
+> **CAUTION:** THIS TASK REMOVES TEST DEVICES. Run it only against a temporary
+> home with synthetic device names.
+
+1. Run the automated checks:
+
+   ```bash
+   cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- paired_devices a3_removes a3_shows_no_other
+   ```
+
+   Result: All tests pass.
+
+2. Pair three away devices with a test home: **A** and **B** with
+   **Full access**, and **C** with **View & approve**. Close Horizon on **B**.
+
+   Result: The home shows three devices. **B** is not online.
+
+3. On **A**, click the Sync chip.
+
+   Result: The row **Other devices** shows the number `2`. The list is closed.
+
+4. Click **Other devices**.
+
+   Result: The list shows **B** with the time when it was last seen, and **C** as
+   **Online**. It does not show **A** or the home.
+
+5. Click **Remove** in the row of **B**. Then click **Cancel**.
+
+   Result: A confirmation shows the names of **B** and of the home. After
+   **Cancel**, **B** stays in the list.
+
+6. Click **Remove** in the row of **B**. Then click **Remove device**.
+
+   Result: **B** goes out of the list, and the number is `1`. **A** and **C** stay
+   connected. `horizon home devices` on the home does not show **B**.
+
+7. Open Horizon on **B**.
+
+   Result: **B** shows that the home removed the device. It pairs again only with
+   a new code.
+
+8. Click the Sync chip on **C**.
+
+   Result: The row **Other devices** does not show.
+
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.12` pass with zero errors and zero regressions across
-  `SYNC-01` through `SYNC-53`, `SYNC-68`, `SYNC-85`, and `SYNC-95`.
+- Tasks `6.1` through `6.13` pass with zero errors and zero regressions across
+  `SYNC-01` through `SYNC-53`, `SYNC-68`, `SYNC-85`, `SYNC-95`, and
+  `SYNC-235`.
 - Blocking and strict Clippy tiers and `./scripts/check-maintainability.sh`
   pass on the candidate commit.
 

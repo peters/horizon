@@ -282,11 +282,7 @@ fn apply_worker_event(
         StoryEvent::PanelObserved(facts) => apply_panel_observed(state, facts),
         StoryEvent::SessionWork(facts) => apply_session_work(state, facts),
         StoryEvent::PullRequestsUpdated => {
-            if !slot_applied && !state.known_prs.is_empty() {
-                apply_known_prs_to_state(state, current_unix_millis())
-            } else {
-                false
-            }
+            !slot_applied && !state.known_prs.is_empty() && apply_known_prs_to_state(state, current_unix_millis())
         }
         StoryEvent::SessionEnded {
             panel,

@@ -138,10 +138,10 @@ pub use self::subscriber::{
     ConversationFileFetchHandle, ConversationFileFetchRequest, ConversationFileWake, ConversationPictureAbortReason,
     ConversationPictureClientHandle, ConversationPictureDelivery, ConversationPictureFetchRequest,
     ConversationPictureRequestRefusal, ConversationPictureResult, DEAD_LINK_PROBE_RTT_MULTIPLIER,
-    DEAD_LINK_REASON_MESSAGE, DeadLinkReason, HomeHealthWake, MAX_ACK_PROBE_AFTER, MAX_OUTBOUND_PICTURE_FRAMES,
-    MAX_SCHEDULE_STEPS, MIN_ACK_PROBE_AFTER, ScheduleStep, ScheduleStepStatus, SimulatedLinkRequest,
-    SimulatedLinkStatus, SyncAnswerResult, SyncInputDelivery, SyncInputDispatch, SyncInputReceipt, SyncSubmitResult,
-    SyncSubscriber, away_picture_content_transition,
+    DEAD_LINK_REASON_MESSAGE, DeadLinkReason, HomeAwayDevice, HomeAwayDevices, HomeHealthWake, MAX_ACK_PROBE_AFTER,
+    MAX_OUTBOUND_PICTURE_FRAMES, MAX_SCHEDULE_STEPS, MIN_ACK_PROBE_AFTER, PairedDevicesView, RemoveDeviceProblem,
+    ScheduleStep, ScheduleStepStatus, SimulatedLinkRequest, SimulatedLinkStatus, SyncAnswerResult, SyncInputDelivery,
+    SyncInputDispatch, SyncInputReceipt, SyncSubmitResult, SyncSubscriber, away_picture_content_transition,
 };
 pub use crate::config::{
     DeviceMirrorConfig, DeviceMirrorVideoCodec, MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url,

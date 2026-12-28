@@ -176,6 +176,49 @@ field `70` decodes an empty envelope, sends a fatal `invalid_frame` error, and
 keeps the device active. After self-revoke, the old token fails and the device
 can pair again with a new code (`SYNC-68`).
 
+**List and remove another away device from an away device (`SYNC-235`).**
+
+A home can run without a window, for example on a rented computer. Then a person
+who erased a computer has only the shell of the home to remove its pairing. Thus
+an away device with **Full access** can do it.
+
+- **Rule.** `PairedDevicesRequest` (field `127`) asks for the list. With
+  `remove_device_id` and `remove_paired_at_ms`, it first removes that pairing.
+  `PairedDevicesReply` (field `128`) always has the list after the operation. The
+  hub answers from its store and sends nothing to a node. The capability is
+  `paired-devices-v1`. The hub puts it in `Welcome` only when the device names
+  it, the role is **Full access**, and the device has no node and no node publish
+  grant.
+- **Reason for the role.** A device with **Full access** can type
+  `horizon home revoke` in a terminal of the home. The list thus gives no new
+  right. A **View & approve** device cannot type there, and it does not get the
+  list or the names of the other devices.
+- **Reason for the pairing time.** The same device ID can pair again while an old
+  list shows. The hub removes the pairing only when its time agrees with the
+  list, so it never ends a pairing that the person did not see.
+- **Limits.** The list has only away devices: no node publisher and not
+  `HOME_LOCAL_DEVICE_ID`. A device cannot remove itself here, because **Unpair**
+  also deletes its local data. A session gets 8 answers in one second, then
+  `BUSY`. A repeated request ID, or a request without the capability, ends the
+  session.
+- **On the desktop.** The Sync menu shows the row **Other devices** when the home
+  has one or more. **Remove** asks for a confirmation. The request belongs to one
+  connection and never waits in the input outbox: after a disconnect, the person
+  sees a new list and decides again.
+- **Older versions.** A home without the capability shows no row, and the device
+  sends nothing. `horizon home revoke` and **Revoke** on the home stay correct.
+- **No CLI command or MCP tool.** `horizon home devices` and `horizon home revoke`
+  on the home have the same function.
+
+Verify the normal case with
+`sync_paired_devices_full_access_lists_and_removes_another_device` and
+`a3_removes_another_device_of_the_home_after_a_confirmation`. Verify the limits
+with `sync_paired_devices_never_removes_itself_a_publisher_or_a_later_pairing`,
+`sync_paired_devices_refuses_other_roles_publishers_and_unnamed_use`,
+`sync_paired_devices_limits_a_flood_and_refuses_a_repeated_request` and
+`a3_shows_no_other_devices_with_view_and_approve_access`. The manual check is
+[`SETUP-13`](../testing/procedures/device-sync-setup.md).
+
 **Recover an away device with a trusted computer (`SYNC-168`).**
 
 A lost away device can still have an open terminal and its bearer. A
