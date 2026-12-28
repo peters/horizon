@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use horizon_conversation::{BlockId, LaneMark, LaneState, LaneStep, LaneSummary, WhyAsk, WhySummary};
 use horizon_core::agent_work::TurnLedger;
-use horizon_core::stories::{StoryState, StoryStore};
-use horizon_core::{PanelKind, PanelOptions, SyncMode};
+use horizon_core::stories::{StoryRecorder, StoryState, StoryStore};
+use horizon_core::{BackgroundWork, PanelKind, PanelOptions, SyncMode};
 
 use crate::app::test_support::test_app;
 
@@ -304,4 +304,76 @@ fn replacing_the_board_ends_the_live_sessions_of_its_panels() {
         .query_row("SELECT ended_ms FROM story_sessions", [], |row| row.get(0))
         .expect("one session row");
     assert!(ended_ms.is_some(), "the replaced board must end its sessions");
+}
+
+#[test]
+fn a_replaced_session_ends_one_time_before_the_first_ask_of_the_next_session() {
+    let (temp, mut app) = test_app();
+    app.template_config.sync.mode = SyncMode::Home;
+    let ws = app.board.create_workspace("Work");
+    let pid = app
+        .board
+        .create_panel(
+            PanelOptions {
+                name: Some("Agent".to_owned()),
+                kind: PanelKind::Claude,
+                command: Some("/bin/sh".to_owned()),
+                ..PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("create panel");
+    let local_id = app.board.panel(pid).expect("panel").local_id.clone();
+    let ctx = egui::Context::default();
+    let ledger = |session: &str, updated_at_millis: i64| {
+        let mut ledger = TurnLedger::default();
+        ledger.session_id = session.to_owned();
+        ledger.updated_at_millis = updated_at_millis;
+        Some(ledger)
+    };
+    app.apply_attention_values(vec![(pid, local_id.clone(), ledger("sess-first", 1_000))], &ctx);
+    app.sync
+        .published
+        .agent_why
+        .observe_for_test(&local_id, Some(ask_only_summary("Fix example/board")));
+    app.record_stories_from_board();
+
+    // The next session has no ask yet, so its fingerprint is zero.
+    app.sync.published.agent_why.observe_for_test(&local_id, None);
+    assert_eq!(app.sync.published.agent_why.fingerprint(&local_id), 0);
+    app.apply_attention_values(vec![(pid, local_id.clone(), ledger("sess-next", 2_000))], &ctx);
+    app.record_stories_from_board();
+    assert!(app.stories.shutdown());
+    let path = app.session_store.home().stories_path();
+    let live_sessions = |path: &std::path::Path| -> i64 {
+        rusqlite::Connection::open(path)
+            .expect("open database")
+            .query_row(
+                "SELECT COUNT(*) FROM story_sessions WHERE ended_ms IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count live sessions")
+    };
+    assert_eq!(live_sessions(&path), 0, "the replaced session must end");
+
+    // A recorder starts its worker with the first event. An idle worker shows
+    // that the later passes send nothing.
+    let quiet_path = temp.path().join("quiet.sqlite");
+    app.stories.recorder = StoryRecorder::new(quiet_path, BackgroundWork::new());
+    app.record_stories_from_board();
+    app.record_story_for_panel(&local_id);
+    app.record_stories_from_board();
+    assert!(!app.stories.is_worker_started(), "the end must go out one time");
+
+    // The first session comes back without a new ask and opens its row again.
+    app.stories.recorder = StoryRecorder::new(path.clone(), BackgroundWork::new());
+    app.apply_attention_values(vec![(pid, local_id.clone(), ledger("sess-first", 3_000))], &ctx);
+    app.sync
+        .published
+        .agent_why
+        .observe_for_test(&local_id, Some(ask_only_summary("Fix example/board")));
+    app.record_stories_from_board();
+    assert!(app.stories.shutdown());
+    assert_eq!(live_sessions(&path), 1, "the first session must be live again");
 }

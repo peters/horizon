@@ -97,6 +97,8 @@ touch `<horizon home>/stories.sqlite`. No step starts a network service.
      keeps stories across a store restart.
    - A desktop home waits until a panel has a non-empty session ID, so an early
      ask without a lane creates no duplicate story.
+   - A replaced session ends one time, also before the first ask of the next
+     session. It opens again when the panel returns to it.
 
 2. Run the background work source guard:
 

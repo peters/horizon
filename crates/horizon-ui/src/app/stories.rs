@@ -23,6 +23,17 @@ struct CachedPanelStory {
     session_ended: bool,
 }
 
+/// What the UI thread sees now for one agent panel with a known session.
+struct ObservedPanel<'a> {
+    local_id: &'a str,
+    agent: &'static str,
+    session_id: &'a str,
+    folder: String,
+    why_fingerprint: u64,
+    /// The session did not end, so an ended row of it opens again.
+    live: bool,
+}
+
 /// UI-thread cache and non-blocking handle to the stories writer thread.
 pub(in crate::app) struct StoriesController {
     recorder: StoryRecorder,
@@ -170,20 +181,25 @@ impl HorizonApp {
             return;
         };
 
-        if let Some(prev) = self.stories.cached.get(&local_id)
-            && prev.session_id != session_id
-            && !prev.session_ended
-        {
-            self.stories.recorder.send(StoryEvent::SessionEnded {
-                panel: local_id.clone(),
-                agent: prev.agent.to_owned(),
-                session_id: prev.session_id.clone(),
-                ended_ms: now_ms,
-            });
+        let session_replaced = self
+            .stories
+            .cached
+            .get(&local_id)
+            .is_some_and(|prev| prev.session_id != session_id);
+        if session_replaced {
+            self.end_cached_story_session(&local_id, now_ms);
         }
 
         if why_fp != 0 {
-            self.send_observed_story_if_changed(&local_id, agent, &session_id, folder, why_fp, now_ms);
+            let observed = ObservedPanel {
+                local_id: &local_id,
+                agent,
+                session_id: &session_id,
+                folder,
+                why_fingerprint: why_fp,
+                live: session_ended_ms.is_none(),
+            };
+            self.send_observed_story_if_changed(observed, now_ms);
         }
 
         if let Some(ended_ms) = session_ended_ms
@@ -201,6 +217,8 @@ impl HorizonApp {
         }
     }
 
+    /// Ends the session of the cached story one time. The entry keeps the ended
+    /// session until a story of the next session replaces it.
     fn end_cached_story_session(&mut self, local_id: &str, ended_ms: i64) {
         if let Some(entry) = self.stories.cached.get_mut(local_id)
             && !entry.session_ended
@@ -215,23 +233,24 @@ impl HorizonApp {
         }
     }
 
-    fn send_observed_story_if_changed(
-        &mut self,
-        local_id: &str,
-        agent: &'static str,
-        session_id: &str,
-        folder: String,
-        why_fp: u64,
-        now_ms: i64,
-    ) {
+    fn send_observed_story_if_changed(&mut self, observed: ObservedPanel<'_>, now_ms: i64) {
+        let ObservedPanel {
+            local_id,
+            agent,
+            session_id,
+            folder,
+            why_fingerprint,
+            live,
+        } = observed;
         let current_why = self.sync.published.agent_why.get(local_id);
         let changed = match self.stories.cached.get(local_id) {
             Some(prev) => {
                 prev.agent != agent
                     || prev.session_id != session_id
                     || prev.folder != folder
-                    || prev.why_fingerprint != why_fp
+                    || prev.why_fingerprint != why_fingerprint
                     || prev.why.as_ref() != current_why
+                    || (live && prev.session_ended)
             }
             None => true,
         };
@@ -255,7 +274,7 @@ impl HorizonApp {
                 agent,
                 session_id: session_id.to_owned(),
                 folder,
-                why_fingerprint: why_fp,
+                why_fingerprint,
                 why: cloned_why,
                 session_ended: false,
             },
