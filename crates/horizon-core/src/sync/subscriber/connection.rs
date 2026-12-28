@@ -231,7 +231,7 @@ pub(super) fn run_connected(
 }
 
 pub(super) fn on_session_disconnected(shared: &SharedSub) {
-    let (disconnect_browser_handles, fl_wakes, rc_wakes, health_wakes) = {
+    let (disconnect_browser_handles, desktops, fl_wakes, rc_wakes, health_wakes) = {
         let mut m = shared.lock();
         if m.core.0 {
             m.hub_pings.disconnected(Instant::now());
@@ -251,11 +251,19 @@ pub(super) fn on_session_disconnected(shared: &SharedSub) {
                 .values_mut()
                 .flat_map(super::browser_video::live_browser_handles)
                 .collect(),
+            m.device_mirrors
+                .values_mut()
+                .flat_map(super::live_device_handles)
+                .filter(super::SyncDeviceMirrorHandle::is_desktop_stream)
+                .collect::<Vec<_>>(),
             fl_wakes,
             rc_wakes,
             health_wakes,
         )
     };
+    for handle in desktops {
+        handle.apply_synced_meta(horizon_sync_protocol::DevicePanelMeta::default());
+    }
     crate::sync::folder_list_client::fire_wakes(fl_wakes);
     crate::sync::repo_clone_client::fire_wakes(rc_wakes);
     super::node_health::fire_health_wakes(health_wakes);

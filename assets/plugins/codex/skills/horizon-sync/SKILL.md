@@ -603,6 +603,14 @@ An invalid output, a capture error or a panel ID conflict disables the share.
 Use a separate VNC Device if the compositor does not support capture or
 the person needs remote input. There is no automatic switch to VNC.
 
+### Disconnect a shared desktop
+
+On an away desktop, the last image must disappear when a shared
+desktop disconnects or the Home revokes the viewer. Control must
+turn off. A restored connection needs a new frame. Never use a
+cached image as evidence that a share is live. See DESK-05 in
+`docs/testing/procedures/native-desktop.md`.
+
 ### Attended desktop worker
 
 `horizon-desktop-host --stdio` runs only behind an authenticated client.

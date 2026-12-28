@@ -449,19 +449,31 @@ rules. The home never selects it automatically.
 
 A display source must not start a second Home. It has no pairing endpoint,
 publisher identity or listener. A desktop is a Device in the current Home.
-The Home retains its normal access checks. The host of the display must
-also get local permission. On GNOME, the portal can restore a
+The Home retains its normal access checks. The host of the display
+requires local permission for attended sharing or a separate
+[administrator grant](native-desktop.md#managed-desktop-worker-on-gnome-50)
+for managed sharing. On GNOME, the portal can restore a
 [control grant](native-desktop.md#remember-control-on-gnome-wayland)
 for the same desktop user. The Home cannot enable this option.
 Do not copy the Home credentials to the display machine.
 
-For an attended share, issue a fresh panel ID with the prefix
+For each conversation share, issue a fresh panel ID with the prefix
 `desktop-stream-` and a lower-case UUID. Keep `desktop-stream-screen`
 for the foreground source. Publish the owner panel ID on the same node.
 End the frame cache on loss of the registration, a disconnect or the last
 watch. After zero demand, wait for the publisher to acknowledge a Ping
 before another watch can supply pictures. This excludes frames that were
 already in transit on the old watch. See the [attended desktop tests](../testing/procedures/attended-desktop.md).
+
+On an away desktop, only the subscriber can update the live state of
+a shared desktop. A cached board can still show the old status after
+a disconnect. Clear the decoded image and disable interaction when
+the source, its metadata or the connection is lost. Discard frames
+while the desktop is offline. On the next paint remove the image
+from the panel. Wait for a new frame before showing the desktop
+or the **Interact** button again.
+This rule applies to the reserved desktop IDs. Keep the existing
+behavior of ordinary VNC panels.
 
 Field 6 of `DevicePanelMeta` is `desktop_control`. The hub keeps the flag
 only for the connected desktop with `view_only` clear. A missing flag
@@ -4443,6 +4455,10 @@ The [attended host](native-desktop.md) accepts no Home listener options.
 Run its tests in the [host procedure](../testing/procedures/attended-desktop.md).
 In HOST-04, a restored GNOME grant must not change viewer roles.
 A lock must remove the picture and control from a connected viewer.
+Run `cargo nextest run -p horizon-core -p horizon-ui -- synced_desktop_`.
+Revocation must clear the decoded image, the visible texture and control.
+A late frame must not restore the picture while the source is offline.
+Repeat [DESK-05](../testing/procedures/native-desktop.md) with the viewer open.
 
 ### The painted document during a network break
 

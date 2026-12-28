@@ -886,21 +886,41 @@ pub(crate) fn deliver_decoded_device_frame(
     }
 }
 
-pub(crate) fn collect_device_meta_updates(
+pub(super) fn remote_device_meta(summary: &BoardSummary, node_id: &str, panel_id: &str) -> Option<DevicePanelMeta> {
+    let meta = summary
+        .panels
+        .iter()
+        .find(|p| p.node_id == node_id && p.panel_id == panel_id)
+        .and_then(|p| p.device_meta.clone());
+    if !horizon_sync_protocol::is_desktop_stream_panel(panel_id) {
+        return meta;
+    }
+    // A disconnected publisher can leave a cached panel with connected metadata on the board.
+    let online = summary.nodes.iter().any(|n| n.node_id == node_id && n.online);
+    Some(meta.filter(|_| online).unwrap_or_default())
+}
+
+#[derive(Default)]
+pub(super) struct DeviceMetaUpdates {
+    pub(super) disconnected_desktops: Vec<(SyncDeviceMirrorHandle, DevicePanelMeta)>,
+    pub(super) remaining: Vec<(SyncDeviceMirrorHandle, DevicePanelMeta)>,
+}
+
+pub(super) fn collect_device_meta_updates(
     mirrors: &mut HashMap<(String, String), Vec<WeakDeviceMirrorHandle>>,
     summary: &BoardSummary,
-) -> Vec<(SyncDeviceMirrorHandle, DevicePanelMeta)> {
-    let mut updates = Vec::new();
+) -> DeviceMetaUpdates {
+    let mut updates = DeviceMetaUpdates::default();
     for ((nid, pid), hs) in mirrors.iter_mut() {
-        let meta = summary
-            .panels
-            .iter()
-            .find(|p| p.node_id == *nid && p.panel_id == *pid)
-            .and_then(|p| p.device_meta.clone());
-        if let Some(m) = meta {
-            updates.extend(live_device_handles(hs).into_iter().map(|h| (h, m.clone())));
-        } else {
-            let _ = live_device_handles(hs);
+        let handles = live_device_handles(hs);
+        if let Some(meta) = remote_device_meta(summary, nid, pid) {
+            for handle in handles {
+                if !meta.connected && handle.is_desktop_stream() {
+                    updates.disconnected_desktops.push((handle, meta.clone()));
+                } else {
+                    updates.remaining.push((handle, meta.clone()));
+                }
+            }
         }
     }
     mirrors.retain(|_, hs| !hs.is_empty());

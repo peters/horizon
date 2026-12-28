@@ -1,4 +1,4 @@
-//! Away-device rendering and safe opt-in input forwarding for synced VNC panels.
+//! Rendering and opt-in input for shared desktops and VNC panels on an away device.
 use std::sync::Arc;
 
 use appctl_vnc::{InputEvent, InputState, SCROLL_NOTCH_POINTS};
@@ -31,9 +31,10 @@ impl DeviceUiState {
             mirror.set_waker(Arc::new(move || ctx.request_repaint_of(viewport)));
         }
         let _ = mirror.take_dirty();
-        self.sync_mirror_texture(ui.ctx(), device);
-
         let meta = mirror.meta().unwrap_or_default();
+        let desktop = mirror.is_desktop_stream().then_some(&meta);
+        self.sync_mirror_texture(ui.ctx(), device, desktop);
+
         let role_allows = mirror.role() == SyncDeviceRole::Full;
         let policy_allows = role_allows && !meta.view_only;
 
@@ -43,10 +44,11 @@ impl DeviceUiState {
         let body = ui.available_rect_before_wrap();
         let Some(texture) = self.texture.as_ref() else {
             self.release_mirror_input(mirror);
-            let msg = if meta.connected {
-                "Waiting for device frames from home…"
-            } else {
-                "The remote device desktop is not connected."
+            let msg = match (desktop.is_some(), meta.connected) {
+                (true, false) => "The screen is hidden and control is off.",
+                (true, true) => "Waiting for a fresh desktop image…",
+                (false, true) => "Waiting for device frames from home…",
+                (false, false) => "The remote device desktop is not connected.",
             };
             ui.label(RichText::new(msg).color(theme::FG_SOFT()));
             return;
@@ -76,10 +78,22 @@ impl DeviceUiState {
 
     /// Upload the latest decoded frame from [`horizon_core::DeviceFrameSlot`] only when
     /// its sequence number changes so steady-state static frames perform zero allocations.
-    fn sync_mirror_texture(&mut self, ctx: &Context, device: &DevicePanelState) {
-        let Some(frame) = device.bridge().frame_slot().latest() else {
+    fn sync_mirror_texture(
+        &mut self,
+        ctx: &Context,
+        device: &DevicePanelState,
+        desktop: Option<&horizon_core::sync::SyncDevicePanelMeta>,
+    ) {
+        let frame = device.bridge().frame_slot().latest();
+        // An offline-to-online transition can finish between paints, before a fresh frame arrives.
+        if desktop.is_some_and(|meta| !meta.connected || frame.is_none()) {
+            self.texture = None;
+            self.desktop = None;
+            self.image = super::ImageDisplay::default();
+            self.mirror_frame_seq = 0;
             return;
-        };
+        }
+        let Some(frame) = frame else { return };
         if frame.seq == self.mirror_frame_seq && self.texture.is_some() {
             return;
         }
@@ -143,7 +157,9 @@ impl DeviceUiState {
                     );
                 }
             });
-            self.mirror_interact_row(ui, meta, mirror, interactive);
+            if !mirror.is_desktop_stream() || self.texture.is_some() {
+                self.mirror_interact_row(ui, meta, mirror, interactive);
+            }
             ui.add_space(4.0);
         });
     }
@@ -163,10 +179,12 @@ impl DeviceUiState {
                     self.release_mirror_input(mirror);
                     let _ = mirror.set_interactive(false);
                 }
-                let reason = if role_allows {
-                    REMOTE_VIEW_ONLY_REASON
-                } else {
+                let reason = if !role_allows {
                     ROLE_VIEW_ONLY_REASON
+                } else if mirror.is_desktop_stream() {
+                    "This desktop is shared for viewing only."
+                } else {
+                    REMOTE_VIEW_ONLY_REASON
                 };
                 ui.add_enabled_ui(false, |ui| ui.toggle_value(&mut false, "Interact"))
                     .inner
@@ -518,6 +536,8 @@ fn publish_mirror_ime_output(ui: &Ui, image: egui::Rect) {
 
 #[cfg(test)]
 mod tests {
+    mod desktop;
+
     use std::sync::Mutex;
 
     use egui::TextureHandle;

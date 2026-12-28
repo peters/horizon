@@ -20,6 +20,7 @@ struct SyncDeviceMirrorInner {
     frame_slot: Arc<DeviceFrameSlot>,
     role: DeviceRole,
     meta: Mutex<Option<DevicePanelMeta>>,
+    desktop_stream: AtomicBool,
     interactive_enabled: AtomicBool,
     action_sink: Mutex<Option<SyncDeviceActionSink>>,
     dirty: AtomicBool,
@@ -63,6 +64,7 @@ impl SyncDeviceMirrorHandle {
             frame_slot,
             role,
             meta: Mutex::new(initial_meta),
+            desktop_stream: AtomicBool::new(false),
             interactive_enabled: AtomicBool::new(false),
             action_sink: Mutex::new(None),
             dirty: AtomicBool::new(true),
@@ -93,16 +95,42 @@ impl SyncDeviceMirrorHandle {
         self.0.frame_slot.needs_waker()
     }
 
-    /// Apply updated remote [`DevicePanelMeta`]; forces local interaction off when `view_only = true`.
-    pub fn apply_synced_meta(&self, meta: DevicePanelMeta) {
-        if meta.view_only {
-            self.0.interactive_enabled.store(false, Ordering::Release);
+    /// Bind before publishing the handle to the subscriber worker. Do not wake under its lock.
+    pub(crate) fn bind_desktop_stream(&self, meta: DevicePanelMeta) {
+        self.0.desktop_stream.store(true, Ordering::Release);
+        self.replace_meta(meta, true);
+    }
+
+    #[must_use]
+    pub fn is_desktop_stream(&self) -> bool {
+        self.0.desktop_stream.load(Ordering::Acquire)
+    }
+
+    fn replace_meta(&self, mut meta: DevicePanelMeta, reset_interaction: bool) -> bool {
+        if self.is_desktop_stream() {
+            meta.desktop_control &= meta.connected && !meta.view_only;
+            meta.view_only = !meta.desktop_control;
         }
         let mut guard = self.0.meta.lock().unwrap_or_else(PoisonError::into_inner);
-        if guard.as_ref() != Some(&meta) {
-            *guard = Some(meta);
-            self.0.dirty.store(true, Ordering::Release);
-            drop(guard);
+        if reset_interaction || meta.view_only {
+            self.0.interactive_enabled.store(false, Ordering::Release);
+        }
+        if guard.as_ref() == Some(&meta) {
+            return false;
+        }
+        *guard = Some(meta);
+        self.0.dirty.store(true, Ordering::Release);
+        true
+    }
+
+    /// The subscriber worker applies board changes and decoded frames in wire order.
+    pub fn apply_synced_meta(&self, meta: DevicePanelMeta) {
+        let offline = self.is_desktop_stream() && !meta.connected;
+        let changed = self.replace_meta(meta, false);
+        if offline {
+            self.0.frame_slot.clear();
+        }
+        if changed {
             self.0.frame_slot.notify_waker();
         }
     }
@@ -125,8 +153,11 @@ impl SyncDeviceMirrorHandle {
     /// Toggle interactive input; succeeds only for [`DeviceRole::Full`] when `!remote_view_only()`.
     #[must_use]
     pub fn set_interactive(&self, enabled: bool) -> bool {
-        let allowed = enabled && self.0.role == DeviceRole::Full && !self.remote_view_only();
+        // Serialize an opt-in with a disconnect so a stale click cannot restore the flag.
+        let meta = self.0.meta.lock().unwrap_or_else(PoisonError::into_inner);
+        let allowed = enabled && self.0.role == DeviceRole::Full && meta.as_ref().is_none_or(|m| !m.view_only);
         self.0.interactive_enabled.store(allowed, Ordering::Release);
+        drop(meta);
         allowed
     }
 
@@ -142,6 +173,12 @@ impl SyncDeviceMirrorHandle {
 
     #[must_use]
     pub fn apply_decoded_rgb(&self, width: u32, height: u32, rgb: &[u8]) -> bool {
+        if self.is_desktop_stream() {
+            let meta = self.0.meta.lock().unwrap_or_else(PoisonError::into_inner);
+            if meta.as_ref().is_none_or(|meta| !meta.connected) {
+                return false;
+            }
+        }
         if !self.0.frame_slot.store_rgb(width, height, rgb) {
             return false;
         }

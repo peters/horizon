@@ -623,6 +623,8 @@ fn sync_existing_device_mirror(
     }
     if let Some(meta) = &ps.device_meta
         && let Some(mirror) = panel.device().and_then(DevicePanelState::sync_mirror)
+        // The worker has the latest desktop connection state. A UI snapshot can predate disconnect.
+        && !mirror.is_desktop_stream()
         && mirror.meta().as_ref() != Some(meta)
     {
         mirror.apply_synced_meta(meta.clone());
