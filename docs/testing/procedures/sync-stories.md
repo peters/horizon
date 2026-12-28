@@ -148,7 +148,7 @@ real tailnet or a real home.
    all panels, live `NeedsYou` and loose panels reach `StoryFeed`, and no raw
    wall-clock timer or raw thread spawn bypasses `BackgroundWork`.
 
-### 6.4 STORIES-04: End-to-end hub, publisher and restart across two processes
+### 6.4 STORIES-04: End-to-end hub, publisher and restart of the home
 
 1. Run the end-to-end `stories-v1` integration test:
 
@@ -156,14 +156,14 @@ real tailnet or a real home.
    cargo nextest run --locked -p horizon-core --test sync stories
    ```
 
-   Result: The test passes. It proves these results with a synthetic home and
-   two sequential home processes:
+   Result: The test passes. It uses synthetic stories. It starts two homes one
+   after the other in the test process, and proves these results:
 
    - A peer with `stories-v1` receives `OK` with the story row, last-segment
      `place`, live `NEEDS_YOU` state, live context tokens and loose open agent.
    - A repeat request with matching `known_revision` returns `unchanged = true`
      with empty rows and empty loose agents.
-   - After the panel closes and a second home process starts against the same
+   - After the panel closes and a second home starts with the same
      `stories.sqlite`, the first request returns `LOADING`, the retry returns
      `OK` with a different `revision`, and the closed panel's story stays with
      an empty `panel_id`.
