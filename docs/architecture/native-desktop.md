@@ -139,7 +139,11 @@ On Linux, try the installed GStreamer H.264 encoders. On macOS, use
 VideoToolbox. Request 4 Mbit/s and no reordered frames. This value
 does not limit the rate of the connection.
 
-After each start or resume, require parameter sets and an IDR picture.
+On Linux, set the frame rate in the encoder input caps. Start a new
+sequence on a rate change. The encoder uses the rate to set the bit
+budget of each picture. Limit the group to one second or 30 pictures,
+whichever is shorter. After each start or resume, require parameter sets
+and an IDR picture.
 Send one Annex B access unit per record. Limit it to 512 KiB.
 Discard obsolete raw samples before compression. Never discard a
 reference picture and continue the same compressed sequence.

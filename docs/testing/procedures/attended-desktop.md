@@ -263,6 +263,9 @@ Use the synthetic tests. They do not need a display grant.
    The first picture and the first picture after a pause contain
    SPS, PPS and IDR. Check that the encoder test ran without a skip.
    A missing encoder gives a raw image at the same size.
+   Check the test that changes the rate from 1 to 60 to 5 frames per second.
+   Each rate must match the encoder input caps. Each new sequence must
+   start with a key frame of at most 524288 bytes.
 
 2. On macOS, run the build and test commands in the
    [adapter procedure](../../../crates/horizon-desktop-host/platform/macos/VERIFY.md).

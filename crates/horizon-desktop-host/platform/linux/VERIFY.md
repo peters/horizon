@@ -43,6 +43,9 @@ and at least one of these GStreamer encoders on the isolated computer.
    A 2048 × 512 source gives 1920 × 480 frames.
    After each start the first Annex B access unit contains SPS, PPS and IDR data.
    Each unit has at most 524288 bytes.
+   Check that the rate change test also runs. It changes the rate from 1 to 60
+   and then to 5 frames per second without a pause. Each new rate starts with
+   a key frame and matching input caps. The same size limit applies.
    Without the two plugins this test skips. A skip gives no proof of H.264 output.
 
 2. Check `test_video_fallback_keeps_the_same_display_geometry`.

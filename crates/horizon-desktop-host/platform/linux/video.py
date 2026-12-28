@@ -1,13 +1,13 @@
 """Optional GStreamer encoders for an approved desktop. Embedded before host.py."""
 
 MAX_ACCESS_UNIT = 512 * 1024
-# A GOP spans at most one second at 30–60 fps. Do not buffer lookahead or B frames.
+# Limit the GOP to one second at the selected rate. Do not buffer lookahead or B frames.
 VIDEO_ENCODERS = (
-    ("nvh264enc", "NV12", "bitrate=4000 rc-mode=cbr gop-size=30 bframes=0 rc-lookahead=0 zerolatency=true"),
-    ("vah264enc", "NV12", "bitrate=4000 rate-control=cbr key-int-max=30 b-frames=0"),
-    ("vah264lpenc", "NV12", "bitrate=4000 rate-control=cbr key-int-max=30 b-frames=0"),
+    ("nvh264enc", "NV12", "bitrate=4000 rc-mode=cbr gop-size={gop} bframes=0 rc-lookahead=0 zerolatency=true"),
+    ("vah264enc", "NV12", "bitrate=4000 rate-control=cbr key-int-max={gop} b-frames=0"),
+    ("vah264lpenc", "NV12", "bitrate=4000 rate-control=cbr key-int-max={gop} b-frames=0"),
     ("openh264enc", "I420", "bitrate=4000000 max-bitrate=5000000 rate-control=bitrate "
-     "gop-size=30 usage-type=screen complexity=low enable-frame-skip=false"),
+     "gop-size={gop} usage-type=screen complexity=low enable-frame-skip=false"),
 )
 
 
@@ -34,7 +34,7 @@ class VideoEncoder:
 
     def __init__(self):
         self.pipeline = self.source = self.sink = None
-        self.size = None
+        self.size = self.rate = None
         self.candidates = iter(VIDEO_ENCODERS)
 
     def close(self):
@@ -44,6 +44,7 @@ class VideoEncoder:
 
     def start(self, factory, layout, settings, rate):
         w, h = self.size
+        settings = settings.format(gop=min(rate, 30))
         self.pipeline = Gst.parse_launch(
             "appsrc name=raw format=time is-live=true max-buffers=1 ! "
             f"videoconvert ! video/x-raw,format={layout} ! {factory} {settings} ! "
@@ -56,9 +57,11 @@ class VideoEncoder:
         require(self.pipeline.set_state(Gst.State.PLAYING) != Gst.StateChangeReturn.FAILURE)
 
     def encode(self, buffer, size, rate, active):
-        if self.size != size:
+        # The encoder assigns its bit budget from the caps. Rebuild before
+        # the next picture so its rate and reference chain change together.
+        if self.size != size or self.rate != rate:
             self.close()
-            self.size = size
+            self.size, self.rate = size, rate
             self.candidates = iter(VIDEO_ENCODERS)
         while active():
             first = self.pipeline is None
