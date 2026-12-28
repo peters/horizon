@@ -67,6 +67,7 @@ use super::browser::{SyncBrowserMirrorHandle, WeakBrowserMirrorHandle};
 use super::cache::{DismissedOp, MAX_DISMISSED_PANELS, StagedInput, prepare_input};
 use super::device::{
     clamp_device_watch_targets, collect_device_meta_updates, deliver_decoded_device_frame, live_device_handles,
+    remote_device_meta,
 };
 use super::ws_poll::WsWakeSlot;
 use super::{
@@ -362,14 +363,18 @@ impl SyncSubscriber {
             let payload = ClientInputPayload::DeviceAction(action);
             enqueue_mem(&sh, (&nid, &pid), payload, DEFAULT_DEVICE_ACTION_TTL_MS).is_ok()
         })));
+        let desktop = horizon_sync_protocol::is_desktop_stream_panel(panel_id);
+        if desktop {
+            handle.frame_slot().clear();
+        }
         let mut st = self.0.lock();
         let key = (node_id.to_string(), panel_id.to_string());
-        let meta = st.core.3.as_ref().and_then(|b| {
-            b.panels
-                .iter()
-                .find(|p| p.node_id == node_id && p.panel_id == panel_id)
-                .and_then(|p| p.device_meta.clone())
-        });
+        let board = st.core.3.as_ref();
+        let mut meta = board.and_then(|b| remote_device_meta(b, node_id, panel_id));
+        if desktop {
+            let live = st.core.0 && st.live_board_session.is_some();
+            handle.bind_desktop_stream(meta.take().filter(|_| live).unwrap_or_default());
+        }
         let slot = st.device_mirrors.entry(key).or_default();
         slot.retain(|w| w.strong_count() > 0 && !w.matches(handle));
         slot.push(handle.downgrade());
@@ -917,7 +922,7 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         .iter()
         .map(|p| (p.node_id.as_str(), p.panel_id.as_str()))
         .collect();
-    let device_meta_updates = {
+    let (device_meta_updates, stripped, health_wakes) = {
         let mut st = sh.lock();
         if !prunable_nodes.is_empty() {
             st.dismissed.retain(|(nid, pid)| {
@@ -966,7 +971,10 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         st.core.3 = Some(stripped.clone());
         (dev_updates, stripped, health_wakes)
     };
-    let (device_meta_updates, stripped, health_wakes) = device_meta_updates;
+    // Invalidate disconnected desktops before a potentially slow cache write.
+    for (handle, meta) in device_meta_updates.disconnected_desktops {
+        handle.apply_synced_meta(meta);
+    }
     let _ = cache
         .save_board_summary(&stripped, &gone)
         .inspect_err(|e| tracing::warn!("{e}"));
@@ -980,7 +988,7 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
     for (h, m) in browser_meta_updates {
         h.apply_meta(m);
     }
-    for (h, m) in device_meta_updates {
+    for (h, m) in device_meta_updates.remaining {
         h.apply_synced_meta(m);
     }
     true
@@ -988,6 +996,8 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
 
 #[cfg(test)]
 mod tests {
+    mod desktop;
+
     use tempfile::tempdir;
 
     use super::*;

@@ -1,10 +1,10 @@
 ---
 procedure: native-desktop
-feature: Read-only desktop source
+feature: Desktop source and shared desktop disconnect
 platforms: [linux]
 cost: none
-destructive: no
-secrets: temporary pairing code inside the test process
+destructive: yes
+secrets: disposable pairing or temporary test code
 owner: peters
 ---
 
@@ -14,11 +14,14 @@ owner: peters
 
 Check SYNC-207. A paired viewer must get a complete image from one
 explicit output. The viewer must have no input to that desktop.
+Check SYNC-210 separately. A stopped desktop must leave no picture
+or input on the away desktop.
 
 ## 2. Applicability
 
-Use Linux with a headless Sway output. This procedure does not cover
-GNOME, KDE or capture on macOS.
+Use Linux with a headless Sway output for DESK-01 through DESK-03.
+For DESK-04 and DESK-05, use the test platform in the linked host
+procedure. Use a disposable away desktop for DESK-05.
 
 ## 3. Safety
 
@@ -106,11 +109,47 @@ The live test uses temporary credentials and a local hub on a free port.
 3. Follow the [host procedure](attended-desktop.md) to check that the
    helper cannot issue a pairing code or start a listener.
 
+### 6.5 DESK-05 — Check the open viewer after a disconnect
+
+1. Run the tests on the isolated build machine.
+
+   ```sh
+   cargo nextest run -p horizon-core -p horizon-ui -- synced_desktop_
+   ```
+
+   Result: Revocation removes the decoded picture and the texture.
+   A late frame cannot enable input or restore the picture.
+
+   > **CAUTION:** SHARE ONLY AN ISOLATED TEST MONITOR. Use disposable
+   > test accounts and synthetic content. All paired viewers can see it.
+
+2. Open an authorized desktop as in [HOST-03](attended-desktop.md)
+   or [PANEL-03](managed-desktop-panel.md). Use an away desktop
+   with **Full access**. Keep the panel open.
+3. Put a visible mark in the test document. Confirm the mark on
+   the away desktop. Make the panel smaller. Select **Fit active workspace**.
+4. Stop sharing on the target. Leave the viewer open.
+
+   Result: The desktop shows **Disconnected**. The image and
+   the mark disappear. The panel says that control is off.
+   The viewer cannot send input. The **Interact** button must
+   stay hidden until the viewer receives a new image.
+
+   > **CAUTION:** REPEAT ONLY WITH A DISPOSABLE PAIRING. The next
+   > action removes access for that device.
+
+5. Start a new authorized test share. Revoke the test device on the Home
+   while the mark is visible.
+
+   Result: The viewer has no picture or input. A cached board cannot
+   restore either one. After the test, remove the disposable profiles.
+
 ## 7. Pass criteria
 
-All tasks give the specified results. The fixed panel ID is
-`desktop-stream-screen`. The output name and the socket path stay
-on the home. A restart needs a new explicit selection.
+All tasks give the specified results. The foreground panel ID is
+`desktop-stream-screen`. Each conversation request gets a new ID.
+The output name and the socket path stay on the home. A restart of
+the foreground source needs a new explicit selection.
 
 ## 8. Cleanup
 

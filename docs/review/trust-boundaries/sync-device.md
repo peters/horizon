@@ -297,6 +297,13 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   actions with `InputOutcome::RoleDenied` whenever `SyncDeviceHandle::is_view_only`
   is `true`, and `DeviceSessionBridge::detach_live_source` clears any
   registered input dispatcher.
+- **A stopped desktop must leave no visible image.** For the reserved
+  desktop IDs, treat a missing source or missing metadata as a disconnect.
+  Disable interaction and clear the frame on the subscriber worker.
+  A saved board must never enable a desktop again. The viewer must
+  discard its old texture even if the connection returns between paints.
+  Require a fresh image and a new choice to interact. See
+  [DESK-05](../../testing/procedures/native-desktop.md).
 - **UI mirror defaults to View only, gates watches by visibility, and never exposes endpoints.**
   In `crates/horizon-ui/src/app/sync/catalog.rs`, local VNC panels publish only
   non-secret `DevicePanelMeta` and `SyncDeviceHandle`. In
