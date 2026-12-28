@@ -76,12 +76,29 @@ durable input queue. Do not describe the input path as memory only.
 The host runs on a private pair of pipes. It has no network listener,
 pairing code, account store or publisher credentials. The process that
 starts it must authenticate the remote machine. The person at that machine
-must select a display. Only the installed executables are trusted. Use an
-absolute interpreter path in isolated mode on Linux. On macOS keep the
-companion beside the host in a directory that only its owner can write.
+must select a display unless the GNOME portal restores that user's grant.
+Only the installed executables are trusted. Use an absolute interpreter
+path in isolated mode on Linux. On macOS keep the companion beside the
+host in a directory that only its owner can write.
 The host accepts only the expected consent mode. Check the frame header,
 dimensions, length and pause count before publishing pixels. A process
 failure ends the share. Never log input or pixels.
+
+The GNOME grant applies to one desktop account. Trust every SSH caller
+who can run the helper as that user. A new request can share the screen
+with the Home without a new prompt. The setup command only sets a
+preference. A control request in the picker needs local approval.
+
+Use the home directory from the system account record. Require mode
+`0700` on `.horizon-desktop` and `0600` on its regular file `control`.
+Check the owner. Reject links. For a saved preference, lock the directory
+until the portal returns the `Start` result or the request ends.
+Remove the old token before use. Save a new token only after a valid grant.
+Never send a token through SSH, Sync or MCP. Never log it.
+
+Do not use the token in view mode. On each control request, require
+a live portal session for one monitor with pointer and keyboard.
+A lock must stop the session. A saved grant cannot unlock the screen.
 
 Treat all viewer commands as untrusted. Only the local control grant can
 install an input dispatcher. Accept commands only after a frame in this

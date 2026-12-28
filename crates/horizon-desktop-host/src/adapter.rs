@@ -5,14 +5,51 @@ use std::time::{Duration, Instant};
 
 pub struct Adapter(Child);
 
+#[cfg(target_os = "linux")]
+fn linux_host() -> Command {
+    let script = concat!(
+        include_str!("../platform/linux/remember.py"),
+        "\n",
+        include_str!("../platform/linux/host.py")
+    );
+    let mut command = Command::new("/usr/bin/python3");
+    command.args(["-I", "-B", "-c", script]);
+    command
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum ControlPreference {
+    Remember,
+    Forget,
+}
+
+#[cfg(target_os = "linux")]
+impl ControlPreference {
+    pub fn command(self) -> Command {
+        let flag = match self {
+            Self::Remember => "--remember-control",
+            Self::Forget => "--forget-control",
+        };
+        let mut command = linux_host();
+        // Settings use the account's home directory, never the caller's desktop or input.
+        command.arg(flag).env_clear().stdin(Stdio::null());
+        command
+    }
+
+    pub fn apply(self) -> io::Result<()> {
+        if self.command().status()?.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other("GNOME control settings were not updated"))
+        }
+    }
+}
+
 impl Adapter {
     pub fn start(control: bool) -> io::Result<(Self, ChildStdin, ChildStdout)> {
         #[cfg(target_os = "linux")]
-        let mut cmd = {
-            let mut process = Command::new("/usr/bin/python3");
-            process.args(["-I", "-B", "-c", include_str!("../platform/linux/host.py")]);
-            process
-        };
+        let mut cmd = linux_host();
         #[cfg(target_os = "macos")]
         let mut cmd = Command::new(std::env::current_exe()?.with_file_name("horizon-desktop-macos"));
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]

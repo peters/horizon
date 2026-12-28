@@ -598,21 +598,40 @@ The first watcher starts capture. Even **Full access** permits only a view
 of this Device. The usual Device codec setting applies. In automatic mode,
 the home can download the verified OpenH264 library.
 
+Ctrl+C stops the home and the share. A restart does not restore the share.
+An invalid output, a capture error or a panel ID conflict disables the share.
+Use a separate VNC Device if the compositor does not support capture or
+the person needs remote input. There is no automatic switch to VNC.
+
 ### Attended desktop worker
 
 `horizon-desktop-host --stdio` runs only behind an authenticated client.
 It has no network listener, separate Home or pairing step. It uses
 standard input for commands and standard output for bounded JPEG frames.
-Do not start it from an interactive terminal. Only the person on GNOME
-Wayland or macOS 15.2 or later can select the display. The optional
-`--control` request requires separate local permission for input.
-Control can affect any focused app. A lock or closed connection ends
-the session. See `docs/testing/procedures/attended-desktop.md`.
+Do not run `--stdio` from an interactive terminal. The desktop user
+selects the display on GNOME Wayland or macOS 15.2 or later.
+`--control` requires local permission for input. Control can affect
+any focused app.
 
-Ctrl+C stops the home and the share. A restart does not restore the share.
-An invalid output, a capture error or a panel ID conflict disables the share.
-Use a separate VNC Device if the compositor does not support capture or
-the person needs remote input. There is no automatic switch to VNC.
+On GNOME only, the desktop user can opt in locally with
+`horizon-desktop-host --remember-control`. On the next control request,
+the user selects one monitor and enables **Allow Remote Interaction**
+and **Remember This Selection** in the system picker. Any SSH caller
+who can run the helper as that user can then request a new share
+without a prompt. Trust all such callers and all viewers of the Home.
+
+View mode always needs a new selection. An older portal or a withdrawn
+grant can cause another prompt. If the user cancels or declines, the
+helper clears the preference. An approval without a new restore token
+applies only to this session. The user must opt in again to save a choice.
+Never copy the token. No MCP operation can enable reuse.
+
+To remove the choice for future requests, the desktop user first stops
+the share and then runs `horizon-desktop-host --forget-control` locally.
+Use either setup command only at the explicit request of the desktop
+owner. A lock or closed connection ends the session. Unlock locally
+before a new request.
+See `docs/testing/procedures/attended-desktop.md`.
 
 ## Pair an away device from a shell
 

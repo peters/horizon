@@ -1,5 +1,6 @@
 """One private GNOME portal session. The parent owns transport and authorization."""
 from collections import deque
+from contextlib import ExitStack
 import os
 import re
 import secrets
@@ -390,6 +391,8 @@ class Host:
         self.login = login
         self.control = control
         self.api = REMOTE if control else SCREEN
+        self.preferences = ExitStack()
+        self.remember = None
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.bus.set_exit_on_close(False)
         self.loop = GLib.MainLoop()
@@ -488,13 +491,22 @@ class Host:
         self.session = result["session_handle"]
         self.watch(PORTAL, "org.freedesktop.portal.Session", "Closed", self.session, lambda *_: self.stop())
         if self.control:
-            self.request(REMOTE, "SelectDevices", "o", (self.session,),
-                         {"types": GLib.Variant("u", 3)}, self.choose)
+            options = {"types": GLib.Variant("u", 3)}
+            state = self.preferences.enter_context(ControlState.open())
+            token = state.take() if state else None
+            if token is not None:
+                self.remember = state
+                options["persist_mode"] = GLib.Variant("u", 2)
+                if token:
+                    options["restore_token"] = GLib.Variant("s", token)
+            else:
+                self.preferences.close()
+            self.request(REMOTE, "SelectDevices", "o", (self.session,), options, self.choose)
         else:
             self.choose(None)
 
     def choose(self, _result):
-        # The default persistence is zero. No restore token or clipboard permission.
+        # Only RemoteDesktop owns the grant for a combined session.
         self.request(SCREEN, "SelectSources", "o", (self.session,), {
             "types": GLib.Variant("u", 1),
             "multiple": GLib.Variant("b", False),
@@ -508,7 +520,14 @@ class Host:
         self.unlocked()
         self.node, size, self.serial = monitor(result, self.control)
         if self.control:
+            require(not result.get("clipboard_enabled"))
             self.inputs = Input(self.notify, self.node, size)
+            if self.remember is not None:
+                token = result.get("restore_token")
+                if token:
+                    self.remember.write(token)
+                self.preferences.close()
+                self.remember = None
         self.worker = threading.Thread(target=self.capture.run, args=(self.control,), daemon=True)
         self.worker.start()
 
@@ -578,7 +597,8 @@ class Host:
             add_signal(GLib.PRIORITY_HIGH, sig, self.stop)
         GLib.idle_add(self.start)
         GLib.timeout_add_seconds(120, lambda: False if self.worker else self.stop("Desktop consent timed out"))
-        self.loop.run()
+        with self.preferences:
+            self.loop.run()
         if self.worker:
             self.worker.join(.5)
         return int(self.failed)

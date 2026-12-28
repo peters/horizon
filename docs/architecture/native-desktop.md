@@ -82,7 +82,8 @@ On macOS 15.2 or later, use the system display picker and ScreenCaptureKit.
 Control also requires Accessibility access and a local confirmation.
 For composed text, release the remote modifiers, send the text and
 restore the modifiers. Keep physical shortcuts as separate key events.
-Neither adapter uses a saved selection or an automatic fallback.
+The macOS picker requires a fresh selection for each request.
+Neither adapter can select another display as a fallback.
 
 The adapter uses private RGBA frames. To bound network traffic, send
 a JPEG with a byte count on standard output. Limit a JPEG to 16 MiB.
@@ -108,7 +109,46 @@ to prevent a stuck drag. The portal gives the logical size at selection.
 Select the display again if its logical size changes.
 
 A screen lock, a stopped adapter, a closed pipe or the one-hour limit
-ends sharing. A restart always requires local selection.
+ends sharing. Unlock the desktop locally before a new request.
+A restart cannot open a panel or resume a session.
+
+### Remember control on GNOME Wayland
+
+A person who often shares the same monitor can let the GNOME portal
+restore the selection. By default, the helper asks for local selection
+on each request. View-only sessions never save or use a control grant.
+
+The desktop user opts in locally with `horizon-desktop-host --remember-control`.
+This command sets a preference. It does not start a share or grant control.
+On the next control request, the user selects one monitor in the system picker.
+The user enables **Allow Remote Interaction** and **Remember This Selection**.
+The helper keeps the preference and the portal restore token in the
+private file `~/.horizon-desktop/control`. The Home and its viewers never
+receive the token.
+
+The grant applies to the desktop account. Trust every SSH caller who can
+run the helper as that user. A caller can request a new share without
+another prompt. All authorized viewers in the Home can see that share.
+The grant does not apply to another desktop user.
+
+A control request still runs `horizon-desktop-host --stdio --control`.
+The portal can restore the grant or ask the user to select again.
+An old portal can ask each time. Before it sends a saved choice to
+the portal, the helper removes the file. It saves only the replacement
+from the portal.
+If the request fails or the user cancels, the file stays absent. If the portal supplies no new token, the approved session
+works only for this request. The desktop user must opt in again to retry.
+
+Require a live portal session with one monitor, pointer and keyboard
+before the worker replies. A missing or withdrawn grant cannot give
+control. The viewer still needs **Full access** and must choose control.
+Neither the transport nor an MCP operation can change the preference.
+
+The desktop user stops the active share and runs
+`horizon-desktop-host --forget-control` locally. This removes the saved
+choice for future requests. The helper refuses a change while a request
+uses the saved choice. A lock ends the session even with a saved selection.
+The helper cannot unlock the desktop.
 
 ## Verification
 
@@ -122,6 +162,12 @@ Run the [attended desktop procedure](../testing/procedures/attended-desktop.md).
 A positive rate must give a bounded JPEG after local selection.
 The host must reject the old listener flag and refuse input in view mode.
 A zero rate releases controls before the pause reply.
+
+Run HOST-04 on a GNOME portal that supports a saved selection.
+A fresh control request can use the grant after local setup.
+A view-only request must still show the picker. After the user removes
+the grant, a control request must require local approval again.
+A locked desktop must supply neither a picture nor input.
 
 Run the [GNOME adapter tests](../../crates/horizon-desktop-host/platform/linux/VERIFY.md).
 Shift with A and Alt with @ must each produce one character.
