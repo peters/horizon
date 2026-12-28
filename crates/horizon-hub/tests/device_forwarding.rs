@@ -202,6 +202,7 @@ fn device_panel(node_id: &str, panel_id: &str) -> PanelSummary {
             framebuffer_height: 1_080,
             connected: true,
             desktop_name: "Lab desktop".into(),
+            desktop_control: false,
             view_only: false,
         }),
         ..Default::default()

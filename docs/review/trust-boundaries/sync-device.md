@@ -42,6 +42,14 @@ to watch the Device can start capture only for that output. Zero demand
 cancels the copy. A capture error ends the share. A closed source cannot
 start again through an old handle. There is no automatic switch to VNC.
 
+## Separate desktop grant
+
+For `desktop-stream-screen`, require `desktop_control`, a live connection
+and `view_only = false` together. A missing flag is a denial. Clear this
+flag on other panels. A remote publisher controls its metadata. Never use
+this flag to start local capture or to grant a role. Check the sender role
+and the local handle for each action.
+
 ## Untrusted: device frames, watch demands, desktop names, and device actions
 
 Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
@@ -49,7 +57,7 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
 
 - **Metadata carries no secrets or network endpoints.** `DevicePanelMeta`
   (`PanelSummary` field `26`) contains only `framebuffer_width`,
-  `framebuffer_height`, `connected`, `desktop_name`, and `view_only`. It never
+  `framebuffer_height`, `connected`, `desktop_name`, `view_only` and `desktop_control`. It never
   contains a VNC host, port, password, or SSH target.
   `sanitize_device_panel_meta` clamps framebuffer dimensions to `3_840` by
   `2_160` (`MAX_DEVICE_PIXELS = 8_294_400`) and strips control and

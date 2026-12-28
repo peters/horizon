@@ -313,6 +313,8 @@ message DevicePanelMeta {
   bool connected = 3;
   string desktop_name = 4;
   bool view_only = 5;
+  // Explicit local consent for this desktop session. Absence never permits control.
+  bool desktop_control = 6;
 }
 
 // Why a panel whose agent program was updated on the home still runs the older program.

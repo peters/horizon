@@ -598,6 +598,11 @@ The first watcher starts capture. Even **Full access** permits only a view
 of this Device. The usual Device codec setting applies. In automatic mode,
 the home can download the verified OpenH264 library.
 
+A separate desktop Home can restrict a viewer to one desktop. A pairing
+code for that Home cannot publish a node. **Full access** alone does not
+permit input. A connected source must also grant control. Missing control
+metadata keeps the shared desktop read-only.
+
 Ctrl+C stops the home and the share. A restart does not restore the share.
 An invalid output, a capture error or a panel ID conflict disables the share.
 Use a separate VNC Device if the compositor does not support capture or

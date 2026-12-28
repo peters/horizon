@@ -716,6 +716,7 @@ mod tests {
                 framebuffer_height: 1_440,
                 connected: true,
                 desktop_name: "Desktop".into(),
+                desktop_control: false,
                 view_only: false,
             }),
             SyncDeviceRole::Full,

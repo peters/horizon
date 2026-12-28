@@ -421,6 +421,7 @@ fn device_panel_meta_and_backward_compat_with_older_peers() {
             connected: true,
             desktop_name: format!("Lab\x07\u{202e}\nDesktop {}", "a".repeat(MAX_LABEL_CHARS)),
             view_only: true,
+            desktop_control: false,
         }),
         ..Default::default()
     };
@@ -631,4 +632,45 @@ fn device_h264_watch_demand_and_key_frame_epoch() {
     };
     let mixed = aggregate_device_watch_demand("node-a", "dev-1", [&t1, &t_jpeg]);
     assert_eq!(mixed.format, DeviceFrameFormat::Jpeg as i32);
+}
+
+#[test]
+fn sync_desktop_control_requires_an_explicit_live_grant_on_the_reserved_panel() {
+    for (desktop, connected, view_only, grant, expected) in [
+        (true, true, false, false, false),
+        (true, false, false, true, false),
+        (true, true, true, true, false),
+        (true, true, false, true, true),
+        (false, true, false, true, false),
+    ] {
+        let panel_id = if desktop {
+            horizon_sync_protocol::DESKTOP_STREAM_PANEL_ID
+        } else {
+            "regular"
+        };
+        let payload = EnvelopePayload::NodePublish(NodePublish {
+            node_id: "sender".into(),
+            catalog_rev: 1,
+            panels: vec![PanelSummary {
+                node_id: "sender".into(),
+                panel_id: panel_id.into(),
+                workspace_id: "workspace".into(),
+                kind: PanelKind::Device as i32,
+                device_meta: Some(DevicePanelMeta {
+                    connected,
+                    view_only,
+                    desktop_control: grant,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let EnvelopePayload::NodePublish(clean) = roundtrip(payload).expect("publish") else {
+            panic!("expected NodePublish");
+        };
+        let meta = clean.panels[0].device_meta.as_ref().expect("metadata");
+        assert_eq!(meta.desktop_control, expected);
+        assert_eq!(meta.view_only, if desktop { !expected } else { view_only });
+    }
 }

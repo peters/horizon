@@ -284,6 +284,7 @@ impl DevicePanelState {
             framebuffer_height: fb_h.min(MAX_DEVICE_FRAMEBUFFER_HEIGHT),
             connected,
             desktop_name: clean_name,
+            desktop_control: false,
             view_only: self.input == DeviceInput::ViewOnly,
         }
     }

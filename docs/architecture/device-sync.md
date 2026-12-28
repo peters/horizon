@@ -445,6 +445,24 @@ the foreground terminal, an unavailable workspace or a panel ID conflict
 ends the share. A separate VNC panel keeps its own connection and access
 rules. The home never selects it automatically.
 
+#### One desktop in a separate Home (SYNC-210)
+
+A temporary Home can set `desktop_only` before it starts. Only the local
+publisher can register the selected node. The Home must have a new data
+directory and a catalog with one workspace and one Device. A viewer code
+cannot replace the local publisher, grant a node or recover a publisher.
+The hub limits the viewer to session control, subscriptions and the Device
+protocol for this node and `desktop-stream-screen`. Even a **Full access**
+viewer cannot send terminal input or request other Home operations.
+This restriction is necessary because the role alone permits other actions.
+
+Field 6 of `DevicePanelMeta` is `desktop_control`. The hub keeps the flag
+only for the connected desktop with `view_only` clear. A missing flag
+means **View only** for this ID. For every other ID the hub clears the flag
+and keeps the normal Device policy. The flag describes the source. It
+does not give a viewer a role or override the local input dispatcher.
+The foreground home in SYNC-207 never requests control.
+
 ### 7. Opt-in panel file fetch with home-side checks
 
 An away device with the **Full access** role can fetch a PNG, JPEG, GIF, WebP,
@@ -4372,6 +4390,11 @@ in **Device Sync**.
   cross-machine checks below are mandatory.
 
 ## Verification
+
+For SYNC-210, run [DESK-04](../testing/procedures/native-desktop.md).
+A viewer can use the Device protocol. A request to publish another node
+fails before it consumes the code. A terminal input closes the connection.
+The desktop stays read-only if the live grant is absent.
 
 ### The painted document during a network break
 

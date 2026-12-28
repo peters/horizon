@@ -590,7 +590,7 @@ fn sanitize_panel_summary(
         p.browser_meta = Some(sanitize_browser_panel_meta(meta)?);
     }
     if let Some(meta) = p.device_meta.take() {
-        p.device_meta = Some(sanitize_device_panel_meta(meta));
+        p.device_meta = Some(sanitize_device_panel_meta(meta, &p.panel_id));
     }
     if !is_valid_agent_model_id(&p.agent_model) {
         p.agent_model.clear();

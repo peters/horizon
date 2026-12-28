@@ -903,6 +903,7 @@ mod tests {
                 framebuffer_height: 480,
                 connected: true,
                 desktop_name: "Lab".into(),
+                desktop_control: false,
                 view_only: false,
             }),
             SyncDeviceRole::Full,

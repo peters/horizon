@@ -1,5 +1,6 @@
 mod client_info;
 mod connection;
+mod desktop;
 mod input_status;
 mod outbound;
 mod panel_cursor;
@@ -237,6 +238,11 @@ fn register_session(
         return None;
     }
     let node_opt = (!hello.node_id.is_empty()).then(|| hello.node_id.clone());
+    if !desktop::accepts_identity(st.config.desktop_node.as_deref(), &dev.device_id, node_opt.as_deref()) {
+        drop(st);
+        refuse(ws, "policy_violation", "desktop session accepts viewers only");
+        return None;
+    }
     if let Some(nid) = &node_opt
         && let Err(err) =
             st.store
@@ -278,8 +284,7 @@ fn register_session(
         waker,
     );
     slot.client_run = client_run;
-    crate::home_settings::negotiate(&mut slot, &mut caps, st.config.home_settings.is_some());
-    crate::push_target::negotiate(&mut slot, &mut caps, st.config.push_target.is_some());
+    negotiate_services(&st.config, &mut slot, &mut caps);
     client_info::log_connected(&slot);
     slot.push_control(EnvelopePayload::Welcome(Welcome {
         protocol_version: PROTOCOL_VERSION,
@@ -315,6 +320,12 @@ fn register_session(
         send_board_summary(&mut st, conn_id);
     }
     Some(conn_id)
+}
+
+fn negotiate_services(config: &crate::HubConfig, slot: &mut SessionSlot, caps: &mut Vec<String>) {
+    crate::home_settings::negotiate(slot, caps, config.home_settings.is_some());
+    crate::push_target::negotiate(slot, caps, config.push_target.is_some());
+    desktop::limit_capabilities(config.desktop_node.as_deref(), caps);
 }
 
 /// Makes this connection the one of the node. The result is `true` when it ends an older connection.
@@ -369,6 +380,12 @@ fn handle_inbound_binary(shared: &Arc<SharedHub>, conn_id: u64, bytes: &[u8]) ->
         // A revoke or a later pairing of the device ID ends the token of this session.
         if closing || !st.store.holds_credential(&dev_id, &token_sha256).unwrap_or(false) {
             return ControlFlow::Break(None);
+        }
+        if let Some(desktop) = st.config.desktop_node.as_deref()
+            && node_id.is_none()
+            && !desktop::accepts(&payload, desktop)
+        {
+            return ControlFlow::Break(Some(fatal_error("policy_violation", "desktop session only")));
         }
         if let EnvelopePayload::HomeSettingsRequest(request) = payload {
             return go_on_if(crate::home_settings::dispatch(&mut st, conn_id, request));

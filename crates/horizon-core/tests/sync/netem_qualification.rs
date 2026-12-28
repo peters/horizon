@@ -610,6 +610,7 @@ fn spawn_pty_and_device_node(
             framebuffer_height: 180,
             connected: true,
             desktop_name: "Lab VNC".into(),
+            desktop_control: false,
             view_only: false,
         },
         dev_handle,

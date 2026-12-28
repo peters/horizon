@@ -694,6 +694,7 @@ fn synced_device_panel_reconciles_upgrades_placeholder_and_watches_by_visibility
         framebuffer_height: 720,
         connected: true,
         desktop_name: "Lab Desktop".into(),
+        desktop_control: false,
         view_only: false,
     });
     let mut sum = SyncBoardSummary {
