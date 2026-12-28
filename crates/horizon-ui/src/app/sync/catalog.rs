@@ -443,6 +443,7 @@ impl HorizonApp {
             meta.framebuffer_height,
             meta.connected,
             meta.desktop_name.as_str(),
+            meta.desktop_control,
             meta.view_only,
         )
             .hash(h);

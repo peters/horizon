@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-desktop-host/**,crates/horizon-desktop/src/**,crates/horizon-core/src/device/desktop.rs,crates/horizon-ui/src/home_cli/desktop.rs,crates/horizon-ui/src/home_cli/mod.rs,crates/horizon-ui/src/home_cli/daemon.rs,crates/horizon-ui/src/app/sync/home_ctrl/desktop.rs,crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
+applyTo: "crates/horizon-desktop-host/**,crates/horizon-desktop/src/**,crates/horizon-core/src/device/desktop.rs,crates/horizon-ui/src/home_cli/desktop.rs,crates/horizon-ui/src/home_cli/mod.rs,crates/horizon-ui/src/home_cli/daemon.rs,crates/horizon-ui/src/app/sync/home_ctrl/desktop.rs,crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/device/attended.rs,crates/horizon-core/src/device/attended.rs,crates/horizon-core/src/device/attended/**,crates/horizon-ui/src/device_widget/attended.rs,crates/horizon-ui/src/app/device_requests/desktop.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
 ---
 
 # Trust boundary of synced Device panels
@@ -44,11 +44,32 @@ start again through an old handle. There is no automatic switch to VNC.
 
 ## Desktop grant
 
-For `desktop-stream-screen`, require `desktop_control`, a live connection
+For `desktop-stream-screen` or `desktop-stream-` with a canonical lower-case
+UUID, require `desktop_control`, a live connection
 and `view_only = false` together. A missing flag is a denial. Clear this
 flag on other panels. A remote publisher controls its metadata. Never use
 this flag to start local capture or to grant a role. Check the sender role
 and the local handle for each action.
+
+## Conversation requests
+
+A panel actor can request a desktop only in its workspace. The actor can
+supply labels, a direct host, a user, a port and a request for control.
+Validate these fields. Do not accept a command, SSH options, forwarding
+or caller credentials. Require the existing host key and batch mode.
+Send only the fixed command and the optional control switch. Never try
+VNC after an error. The owner link selects the conversation. It does not
+change which paired viewers can see panels. Do not allow agent capture,
+video or reconnect on an attended panel.
+
+Only a live registration on the current publisher connection and positive
+watch demand permit frame storage for an attended ID. Remove cached
+pictures when the registration ends or the last watch stops. Send zero
+demand and a Ping to the publisher. Discard frames until its matching
+Pong, even if another viewer starts a watch. The publisher clears the
+local frame and input queue on pause. It waits for a pause reply and a
+new frame before it accepts input. Device actions use the existing
+durable input queue. Do not describe the input path as memory only.
 
 ## Attended host and native adapters
 

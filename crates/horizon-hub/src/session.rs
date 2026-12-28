@@ -459,6 +459,7 @@ fn dispatch_payload(
         }
         EnvelopePayload::Pong(pong) => {
             if let Some(slot) = st.sessions.get_mut(&cid) {
+                crate::device::attended::confirm(slot, &pong);
                 return slot.input_status.confirm(&mut st.store, dev_id, &pong).is_ok();
             }
         }
@@ -469,6 +470,7 @@ fn dispatch_payload(
             let first_health = crate::node_health::record_node_publish_health(st, cid, &m.node_id, m.health);
             if changed {
                 refresh_panel_heads(st);
+                crate::device::attended::published(st, cid, &m.node_id, &m.panels);
             }
             if changed || first_health {
                 broadcast_board_summary(st);

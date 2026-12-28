@@ -231,6 +231,9 @@ The guard applies the claim with three rules.
   It runs in a separate foreground process. It sends no result or
   repaint request to a Horizon window. The guard counts two hits at
   `run`, one builder and one spawn.
+  The panel calls `AttendedDesktop::start` once for a new desktop.
+  Its SSH worker has class `PanelOutput` and two hits. Only the worker
+  waits for SSH or decodes images. Closing the panel cancels the worker.
 - **G3 (Wall-clock gates).** In every G1 UI file, every `horizon-core` file
   that has a `Ticketed` site, every `horizon-core` file that names
   `BackgroundWork`, `WorkSource`, `WorkTicket` or `PeriodicGate`,

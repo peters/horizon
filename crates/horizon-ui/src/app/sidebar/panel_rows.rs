@@ -172,6 +172,7 @@ pub(super) fn paint_panel_row(
     }
 
     let (icon, icon_color) = panel_kind_icon(panel.kind, workspace.color, true);
+    let icon = if panel.shared_desktop { "DESK" } else { icon };
     let icon = text::mono(ui, icon, 9.5, icon_color);
     let title_left = left + icon.size().x.max(18.0) + 6.0;
     painter.galley(pos2(left, center_y - icon.size().y / 2.0), icon, icon_color);
@@ -270,6 +271,7 @@ mod tests {
             title: "Claude".into(),
             label: "Claude".into(),
             kind: PanelKind::Claude,
+            shared_desktop: false,
             is_focused: false,
             attention,
             brief,

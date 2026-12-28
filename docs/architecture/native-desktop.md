@@ -37,6 +37,30 @@ A terminal failure or a dropped source disables the bridge. A retained
 panel handle cannot restart it. The bridge has no input dispatcher.
 The catalog and handle both specify **View only**.
 
+### Conversation desktop
+
+Use `device_panel` with the `desktop` operation to request one panel
+in the current agent workspace. Bind it to the caller. The panel title
+comes from the optional machine label. Use **Shared desktop** when
+the label is absent. Never publish the SSH destination as the title.
+The owner link controls placement. All authorized watchers in this
+Home can see the selected display.
+
+The client uses a direct SSH connection to the installed worker.
+Require an existing trusted host key. Ignore SSH configuration files.
+Do not start a shell supplied by the caller or forward ports or agents.
+Run the transport, bounded JPEG decoder and shutdown on the panel worker.
+Start local capture demand only when the panel is visible. A headless
+home uses demand from the remote watchers. Pause when demand ends.
+The first new frame after a pause enables input for a granted session.
+The viewer must explicitly select control. Use the existing Device input
+path and role checks. Never turn on control from a tool request.
+
+Do not save or reconnect an attended panel. A new request has a new
+identity. A restored workspace cannot grant access. A lock, disconnect
+or local stop must end the session and remove its frames. A VNC viewer
+remains a separate choice.
+
 ### Attended display worker
 
 The display machine must not run a separate Home for a viewer.
@@ -74,6 +98,11 @@ causes the same pause and restart. This limits a stuck drag if the viewer
 loses its input permission but continues to watch.
 
 On GNOME, temporarily release Shift and Alt for composed text.
+A seat without a keyboard can lose the first characters while an app
+gets keyboard focus. On the first valid text or key press, send a
+`NoSymbol` pair. Wait 120 ms before the first character. Keep the queue
+in order and let a pause or lock cancel the input during this interval.
+A pointer action alone must not start this process.
 Ignore pointer positions outside a resized frame. Accept button releases
 to prevent a stuck drag. The portal gives the logical size at selection.
 Select the display again if its logical size changes.
@@ -83,6 +112,12 @@ ends sharing. A restart always requires local selection.
 
 ## Verification
 
+Run `sync_attended_desktop_belongs_to_the_conversation_and_is_not_saved`.
+The panel must have its calling agent as its owner. A restart must not
+restore the panel or its SSH route. Run
+`captured_keyboard_hint_does_not_widen_a_shared_desktop`.
+The keyboard controls must fit in the narrow panel.
+
 Run the [attended desktop procedure](../testing/procedures/attended-desktop.md).
 A positive rate must give a bounded JPEG after local selection.
 The host must reject the old listener flag and refuse input in view mode.
@@ -90,6 +125,8 @@ A zero rate releases controls before the pause reply.
 
 Run the [GNOME adapter tests](../../crates/horizon-desktop-host/platform/linux/VERIFY.md).
 Shift with A and Alt with @ must each produce one character.
+The first text must arrive in full on a seat without a keyboard.
+A pause during keyboard setup must discard the first key.
 An old pointer position must not cause a click or stop the session.
 
 

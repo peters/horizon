@@ -45,6 +45,20 @@ pub enum Operation {
         )]
         ssh: Option<SshRoute>,
     },
+    /// Ask for one locally approved, non-persistent desktop over direct SSH.
+    Desktop {
+        #[serde(deserialize_with = "super::mcp_input::deserialize_object_or_json_string")]
+        ssh: SshRoute,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_option_object_or_json_string"
+        )]
+        identity: Option<DeviceIdentity>,
+        /// Ask the host for input permission. People must still opt in at both ends.
+        #[serde(default)]
+        request_control: bool,
+    },
     List,
     Inspect {
         panel_id: String,

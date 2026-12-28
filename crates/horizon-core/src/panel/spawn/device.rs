@@ -16,6 +16,26 @@ pub(super) fn spawn_device(
     if ssh_tunnel.as_ref().is_some_and(|connection| !connection.is_valid()) {
         return Err(Error::Config("Device SSH tunnel requires a host".into()));
     }
+    if horizon_sync_protocol::is_attended_desktop_id(&seed.local_id) {
+        if is_restore || command.is_some() {
+            return Err(Error::Config("Shared desktops require a new request".into()));
+        }
+        let ssh = ssh_tunnel.ok_or_else(|| Error::Config("Shared desktops require a direct SSH host".into()))?;
+        let (title, custom) = seed.take_title(|| "Shared desktop".into());
+        let mut state = DevicePanelState::new(DeviceViewTarget::mirror_placeholder());
+        state.identity = identity;
+        state.input = input;
+        state.attended_ssh = Some(ssh);
+        // Only the creating request can start a session. No reconnectable command or endpoint.
+        return Ok(seed.into_panel(
+            title,
+            PanelKind::Device,
+            PanelContent::Device(state),
+            None,
+            None,
+            custom,
+        ));
+    }
     let target =
         DeviceViewTarget::parse(command.ok_or_else(|| {
             Error::Config("Device panel requires an explicit numeric loopback address and port".into())

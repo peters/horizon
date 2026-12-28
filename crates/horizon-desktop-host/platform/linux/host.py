@@ -143,6 +143,7 @@ class Input:
         self.mask = 0
         self.keys = set()
         self.queued = deque()
+        self.keyboard_ready_at = None
 
     def buttons(self, mask):
         for bit, evdev in BUTTONS:
@@ -175,15 +176,32 @@ class Input:
             require(len(words) == 2)
             # Validate the entire command before the first keystroke.
             self.queued.extend(tuple(keysyms(words[1])))
+        elif words[0] == "key":
+            require(len(words) == 3 and words[1].isdecimal() and len(words[1]) <= 10)
+            require(0 < int(words[1]) <= 0x7fffffff and words[2] in ("0", "1"))
+            self.queued.append(words)
         else:
             self.queued.append(words)
         require(len(self.queued) <= 8192)
+
+    def keyboard_ready(self):
+        if self.keyboard_ready_at is None:
+            # On a seat without a keyboard GNOME creates one on the first press.
+            # NoSymbol gives the focused client time to bind it without typing.
+            self.notify("NotifyKeyboardKeysym", "iu", 0, 1)
+            self.notify("NotifyKeyboardKeysym", "iu", 0, 0)
+            self.keyboard_ready_at = time.monotonic() + .120
+        return time.monotonic() >= self.keyboard_ready_at
 
     def dispatch(self, frame):
         # Yield to portal revocation, lock and pause even during a long text command.
         deadline = time.monotonic() + .006
         for _ in range(min(16, len(self.queued))):
-            item = self.queued.popleft()
+            item = self.queued[0]
+            if isinstance(item, int) or (item[0] == "key" and item[2] == "1"):
+                if not self.keyboard_ready():
+                    return True
+            self.queued.popleft()
             if isinstance(item, int):
                 # Text already includes the keyboard layout and active modifiers.
                 # Preserve other held chords for explicit key events.
@@ -207,9 +225,7 @@ class Input:
         require(all(len(s) <= 10 and s.removeprefix("-").isdecimal() for s in args))
         values = tuple(map(int, args))
         if op == "key":
-            symbol, down = values
-            require(0 < symbol <= 0x7fffffff and down in (0, 1))
-            self.key(symbol, down)
+            self.key(*values)
             return
         x, y, *action = values
         w, h = frame

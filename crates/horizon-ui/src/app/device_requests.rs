@@ -14,6 +14,7 @@ use horizon_core::{
 use super::{HorizonApp, browser_requests::actor_panel};
 
 pub(in crate::app) mod claim;
+mod desktop;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum HostCaller {
@@ -218,6 +219,14 @@ impl HorizonApp {
                 identity,
                 ssh,
             } => self.create_device_viewer(endpoint, identity.clone(), ssh.clone(), caller, &request.actor, ctx),
+            Operation::Desktop {
+                ssh,
+                identity,
+                request_control,
+            } => match desktop::options(caller, ssh.clone(), identity.clone(), *request_control) {
+                Ok(options) => self.open_device_viewer(options, caller, &request.actor, ctx),
+                Err(outcome) => *outcome,
+            },
             Operation::List => {
                 let ids: Vec<_> = self
                     .board
@@ -332,6 +341,9 @@ impl HorizonApp {
             if state.owner.as_deref().is_some_and(|claim| claim != owner) {
                 return Outcome::failed("not_owner", "Another agent owns this Device viewer");
             }
+            if panel.device().is_some_and(|device| device.attended_ssh.is_some()) {
+                return Outcome::failed("unsupported", "Shared desktops do not allow agent capture");
+            }
             state.screenshot_image().and_then(|image| {
                 state
                     .screenshots
@@ -382,6 +394,11 @@ impl HorizonApp {
             ssh_connection,
             ..PanelOptions::default()
         };
+        self.open_device_viewer(options, caller, owner, ctx)
+    }
+
+    fn open_device_viewer(&mut self, options: PanelOptions, caller: HostCaller, owner: &str, ctx: &Context) -> Outcome {
+        let desktop = options.command.is_none();
         let focused = self.board.focused;
         let created = match caller {
             HostCaller::Panel { panel_id, workspace_id } => {
@@ -393,6 +410,12 @@ impl HorizonApp {
             }
         };
         let Ok(id) = created else {
+            if desktop {
+                return Outcome::failed(
+                    "desktop_unavailable",
+                    "Cannot open the shared desktop in this workspace",
+                );
+            }
             return Outcome::failed(
                 "invalid_endpoint",
                 "Device viewer requires a numeric loopback address and nonzero port",
@@ -445,6 +468,12 @@ impl HorizonApp {
         let state = self.panel_render_caches.device_ui_state.entry(id).or_default();
         if matches!(operation, Operation::Inspect { .. }) {
             return self.single_device_observation(id, owner);
+        }
+        if device.attended_ssh.is_some() && matches!(operation, Operation::Reconnect { .. } | Operation::Video { .. }) {
+            return Outcome::failed(
+                "unsupported",
+                "Shared desktops require a new request and do not allow recording",
+            );
         }
         let can_acquire = state.owner.is_none() && matches!(operation, Operation::Reconnect { .. });
         if state.owner.as_deref() != Some(owner) && !can_acquire {
@@ -647,6 +676,7 @@ impl HorizonApp {
 #[cfg(test)]
 mod tests {
     mod claimed_requests;
+    mod desktop_share;
     mod reveal;
     mod reveal_wait;
 

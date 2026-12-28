@@ -1,11 +1,11 @@
 ---
 name: horizon-device
-description: Manage Horizon native VNC Device panels through the device_panel MCP tool. Device panels work on every platform and are read-only for agents; desktop input uses separate standalone tools. Browser pages use horizon-browser.
+description: Open attended desktops and manage Horizon native VNC Device panels through the device_panel MCP tool. Device panels work on every platform and are read-only for agents; desktop input uses separate standalone tools. Browser pages use horizon-browser.
 ---
 
-# Horizon native VNC Device panel
+# Horizon desktop and VNC Device panels
 
-Use this skill for Horizon native VNC Device panels (`device_panel`). Browser
+Use this skill for attended desktops and VNC panels (`device_panel`). Browser
 pages use the `horizon-browser` skill and `browser_*` tools. Never drive a
 browser with device input.
 
@@ -24,6 +24,35 @@ The viewer sees the entire output, including other windows. The source
 is always read-only. No MCP operation can start it or select an output.
 Use only an isolated output and trusted devices for a test.
 See `docs/testing/procedures/native-desktop.md` in the source checkout.
+
+### Open a shared desktop in this conversation
+
+When a person asks to see a computer screen, use `device_panel` with
+`operation: "desktop"`. Use the current agent panel. No second Home,
+address entry on the viewer or pairing code is necessary. For example:
+
+```json
+{"operation":"desktop","ssh":{"host":"lab.example","user":"viewer"},"identity":{"machine_name":"Lab desktop"}}
+```
+
+Ask for control only when the person asks to operate the computer.
+Set `request_control` to true for that request. The person at the
+computer selects the monitor and approves input. Only a viewer with
+**Full access** can choose **Take control** or **Interact**. An agent
+cannot enable interaction, take a screenshot or record the share.
+
+The Horizon host must already trust the direct SSH destination.
+Use a host, optional user and optional port. SSH configuration aliases,
+jump hosts, passwords and custom options are unavailable. Install the
+worker in `~/.local/lib/horizon/horizon-desktop-host` on the target.
+On macOS put `horizon-desktop-macos` beside it. Do not copy software
+or start sharing without permission.
+
+Use `inspect` to check the connection, `reveal` to show the panel and
+`close` to end it. A headless host cannot report a local draw.
+A disconnect or a lock ends sharing. Request a new session to retry.
+A new share is visible to authorized viewers of the current Home.
+Never publish private host names, session codes or screen contents.
 
 ### Attended desktop worker
 
@@ -46,8 +75,9 @@ panel in the user's current workspace**. Use a task-owned isolated desktop and
 private application state. Do not use noVNC or a browser viewer, or substitute
 screenshots or recordings for the live panel.
 
-`device_panel` operations are `create`, `list`, `inspect`, `screenshot`,
-`video`, `visibility`, `reveal`, `reconnect`, and `close`.
+The `device_panel` operations are `desktop`, `create`, `list`, `inspect`, `screenshot`,
+`video`, `visibility`, `reveal`, `reconnect`, and `close`. The VNC instructions
+below apply to viewers made with `create`.
 Use the public `device_panel` MCP tool for viewer lifecycle. Call
 `operation: "list"` to discover panels in the caller's workspace. Create a
 task-owned viewer with `operation: "create"` and the fixture's numeric loopback

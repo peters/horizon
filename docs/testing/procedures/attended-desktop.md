@@ -113,6 +113,52 @@ If the system requests screen recording access, use only the test account.
 3. Close the parent process during selection. Check that the picker closes.
    Lock the test session after selection. The host must stop.
 
+### 6.3 HOST-03 — Open a desktop from a conversation
+
+1. Build Horizon on a private test machine. Use an isolated Home with a
+   test agent panel and a paired viewer. Check that the ordinary Device
+   viewer and the browser remain separate.
+
+   > **CAUTION:** Use only a disposable display user on a test host.
+   > The selected screen becomes visible to authorized viewers in this Home.
+
+2. Install the worker in `~/.local/lib/horizon/horizon-desktop-host`
+   for that user. On macOS install the companion beside it.
+   Use a trusted direct host name and an existing SSH key. Check that
+   `ssh -F none -o BatchMode=yes -o StrictHostKeyChecking=yes lab.example true`
+   works. Replace `lab.example` with the test host.
+
+   > **CAUTION:** Do not use a private screen or enter a password.
+   > The input queue can store actions on disk.
+
+3. In the agent panel call `device_panel` with this input:
+
+   ```json
+   {"operation":"desktop","ssh":{"host":"lab.example"},"identity":{"machine_name":"Lab desktop"}}
+   ```
+
+4. Check for **Lab desktop** in the same workspace before selection.
+   Cancel the picker. Check that the panel shows no frame. A reconnect,
+   recording or agent screenshot must fail. Close the panel.
+5. Repeat step 3. Select the synthetic screen. Check for **View only**,
+   an updated picture, correct proportions after resize and a correct
+   **Fit** view. Check that the sidebar says **DESK**. The VNC label
+   must stay on VNC panels. Hide the panel and open it on the paired viewer only.
+   Check that the picture updates. Close the panel.
+
+   > **CAUTION:** Control can operate any focused app of this test user.
+
+6. Repeat with `"request_control":true`. Allow local interaction.
+   The new ID must differ. Check that an initial tap sends no input.
+   Choose **Interact** or **Take control**. Click and type in the test
+   document. Check that the keyboard hint and image fit in a narrow
+   panel. A read-only viewer must not have this option.
+7. Close the last view. Change the document and open a view again.
+   Check that no old picture or held key returns. Lock the display.
+   The viewer must lose its picture and input. Restart the Home.
+   The panel must not return. Check that no new pairing was necessary.
+8. Run `cargo nextest run --locked -p horizon-core -p horizon-hub -p horizon-sync-protocol -p horizon-ui -- attended_desktop device::attended`.
+
 ## 7. Pass criteria
 
 All tasks give the specified results. No separate Home or code appears.

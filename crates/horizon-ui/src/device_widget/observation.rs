@@ -18,6 +18,9 @@ impl DeviceUiState {
         visible: bool,
         actor: &str,
     ) -> PanelState {
+        if self.attended.is_some() {
+            self.sync_attended_status();
+        }
         if let Some(session) = &self.session {
             let observation = session.observation();
             self.image.received_sequence = observation.received_frame_sequence;
@@ -45,10 +48,17 @@ impl DeviceUiState {
                 host_key.as_ref().map(connection_failure),
             ),
         };
-        let (stream, paused) = self.session.as_ref().map_or_else(
+        let (mut stream, mut paused) = self.session.as_ref().map_or_else(
             || (super::session::StreamEvidence::default(), true),
             super::Session::stream_evidence,
         );
+        if let Some(desktop) = &self.attended {
+            let progress = desktop.progress();
+            stream.sequence = progress.sequence;
+            stream.last_frame = progress.last_frame;
+            paused = progress.paused;
+            self.image.received_sequence = progress.sequence;
+        }
         let displayed =
             visible && self.image.received && self.image.previous_displayed && connection == Connection::Connected;
         let presentation = match connection {
@@ -63,13 +73,21 @@ impl DeviceUiState {
         };
         PanelState {
             panel_id,
-            endpoint: device.target.address().to_string(),
+            endpoint: if device.attended_ssh.is_some() {
+                device.endpoint_label()
+            } else {
+                device.target.address().to_string()
+            },
             identity: device.identity.clone(),
-            ssh: device.ssh_tunnel.as_ref().map(|connection| SshRoute {
-                host: connection.host.clone(),
-                user: connection.user.clone(),
-                port: connection.port,
-            }),
+            ssh: device
+                .attended_ssh
+                .as_ref()
+                .or(device.ssh_tunnel.as_ref())
+                .map(|connection| SshRoute {
+                    host: connection.host.clone(),
+                    user: connection.user.clone(),
+                    port: connection.port,
+                }),
             server: self.server.clone(),
             visible,
             owned_by_caller: self.owner.as_deref() == Some(actor),

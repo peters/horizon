@@ -842,3 +842,24 @@ fn text_right(output: &egui::FullOutput, label: &str) -> f32 {
         })
         .unwrap_or_else(|| panic!("missing label {label}"))
 }
+
+#[test]
+fn captured_keyboard_hint_does_not_widen_a_shared_desktop() {
+    let ctx = egui::Context::default();
+    let mut state = DeviceUiState {
+        interact: true,
+        captured: true,
+        ..Default::default()
+    };
+    let _ = ctx
+        .run_ui(egui::RawInput::default(), |ui| {
+            ui.set_max_width(360.0);
+            let width = ui.available_width();
+            ui.horizontal(|ui| {
+                state.controls.zoom_dropdown(ui, true);
+                state.interact_toggle(ui, DeviceInput::Accepted);
+            });
+            assert!(ui.min_rect().width() <= width + 1.0, "controls overflow a narrow panel");
+        })
+        .discard_textures();
+}

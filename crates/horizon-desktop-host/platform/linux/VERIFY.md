@@ -70,8 +70,9 @@ The portal supplies the PipeWire connection. Do not copy session variables from 
 13. Enable **Allow Remote Interaction** and share one display.
     Result: The viewer receives `READY control`. Input has no effect before the first image.
 14. Send `rate 15`. Wait for the first image.
-15. In the synthetic document, click, scroll and type five characters.
-    Result: The input reaches the correct location. The document contains five characters.
+15. On a seat without a physical keyboard, click the test field and send `Sketch 28`
+    as the first text. Repeat on a seat with an active keyboard. Scroll the document.
+    Result: Each field contains all nine characters once. Scrolling moves the document.
 16. Send 121 left arrow keystrokes to a test window with an event counter.
     Result: The counter shows 121 key presses and 121 key releases.
 17. Send `rate 0` twice with a key and a mouse button down.

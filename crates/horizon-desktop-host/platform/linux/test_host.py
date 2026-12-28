@@ -128,13 +128,16 @@ class PortalTest(unittest.TestCase):
         service.command(b"key 65505 1")
         self.assertFalse(service.inputs.queued)
         service.capture.frame = (1280, 720)
-        with patch.object(host.GLib, "timeout_add"), patch.object(host.time, "monotonic", return_value=0):
+        with patch.object(host.GLib, "timeout_add"), patch.object(host.time, "monotonic", return_value=0) as now:
             service.command(b"key 65505 1")
             service.command(b"pointer 110 75 1")
+            self.assertTrue(service.dispatch())
+            now.return_value = .2
             self.assertFalse(service.dispatch())
         service.bus.call_sync.side_effect = lambda *_: self.assertEqual(service.capture.epoch, 0)
         service.command(b"rate 0")
         self.assertEqual([call.args[3] for call in service.bus.call_sync.call_args_list], [
+            "NotifyKeyboardKeysym", "NotifyKeyboardKeysym",
             "NotifyKeyboardKeysym", "NotifyPointerMotionAbsolute", "NotifyPointerButton",
             "NotifyPointerButton", "NotifyKeyboardKeysym",
         ])
@@ -167,12 +170,45 @@ class InputTest(unittest.TestCase):
     def setUp(self):
         self.events = []
         self.inputs = host.Input(lambda *event: self.events.append(event), 17, (960, 540))
+        self.inputs.keyboard_ready_at = 0
         self.frame = (1920, 1080)
 
     def send(self, command):
         self.inputs.enqueue(command.split(), self.frame)
         while self.inputs.dispatch(self.frame):
             pass
+
+    def test_first_keyboard_input_waits_for_focus_and_keeps_order(self):
+        self.inputs.keyboard_ready_at = None
+        self.inputs.enqueue(["text", "41"], None)
+        with self.assertRaises(ValueError):
+            self.inputs.enqueue(["key", "0", "1"], self.frame)
+        self.send("key 97 0")
+        self.assertEqual(self.events, [])
+        with patch.object(host.time, "monotonic", return_value=1) as now:
+            for cmd in ("pointer 1 101 0", "text 536b", "key 97 1", "key 97 0"):
+                self.inputs.enqueue(cmd.split(), self.frame)
+            self.assertTrue(self.inputs.dispatch(self.frame))
+            self.assertEqual(self.events, [
+                ("NotifyPointerMotionAbsolute", "udd", 17, .75, 50.75),
+                ("NotifyKeyboardKeysym", "iu", 0, 1), ("NotifyKeyboardKeysym", "iu", 0, 0)])
+            now.return_value = 1.1
+            self.assertTrue(self.inputs.dispatch(self.frame))
+            self.assertEqual(len(self.events), 3)
+            now.return_value = 1.2
+            self.assertFalse(self.inputs.dispatch(self.frame))
+            self.assertEqual([e[2:] for e in self.events[3:]], [
+                (83, 1), (83, 0), (107, 1), (107, 0), (97, 1), (97, 0)])
+
+    def test_pause_cancels_the_first_key_while_waiting_for_focus(self):
+        self.inputs.keyboard_ready_at = None
+        with patch.object(host.time, "monotonic", return_value=0) as now:
+            self.inputs.enqueue(["key", "97", "1"], self.frame)
+            self.assertTrue(self.inputs.dispatch(self.frame))
+            self.inputs.release()
+            now.return_value = 1
+            self.assertFalse(self.inputs.dispatch(self.frame))
+            self.assertEqual([e[2:] for e in self.events], [(0, 1), (0, 0)])
 
     def test_frame_gate_hidpi_wheel_and_release(self):
         self.inputs.enqueue(["key", "97", "1"], None)

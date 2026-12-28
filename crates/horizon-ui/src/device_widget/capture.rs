@@ -30,11 +30,12 @@ impl DeviceUiState {
                 self.release_input();
             }
             if self.interact {
-                ui.weak(if self.captured {
-                    "Keyboard captured, Escape included; click outside the image to release it"
+                let hint = if self.captured {
+                    "Keyboard captured, including Escape. Click outside to release."
                 } else {
                     "Click the image to type into it"
-                });
+                };
+                ui.add(egui::Label::new(egui::RichText::new(hint).weak()).wrap());
             }
         });
     }
@@ -90,6 +91,14 @@ impl DeviceUiState {
         }
         if let Some(session) = &self.session {
             session.send_input(events);
+        } else if let Some(desktop) = &self.attended {
+            for event in events {
+                if !desktop.input(super::attended::input_command(event)) {
+                    self.interact = false;
+                    self.release_input();
+                    break;
+                }
+            }
         }
     }
 
@@ -285,6 +294,11 @@ impl DeviceUiState {
         let events = self.input.release_all();
         self.captured = false;
         self.pointer_global = None;
+        if !events.is_empty()
+            && let Some(desktop) = &self.attended
+        {
+            desktop.release_input();
+        }
         if let Some(session) = &self.session
             && !events.is_empty()
         {

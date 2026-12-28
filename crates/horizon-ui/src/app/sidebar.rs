@@ -70,6 +70,7 @@ struct SidebarPanelEntry {
     /// does not show.
     label: String,
     kind: PanelKind,
+    shared_desktop: bool,
     is_focused: bool,
     attention: Attention,
     brief: Option<AgentBrief>,
@@ -262,6 +263,13 @@ impl HorizonApp {
             title,
             label,
             kind: panel.kind,
+            shared_desktop: shows && panel.kind == PanelKind::Device && {
+                let key = self
+                    .sync
+                    .remote_state(panel.id)
+                    .map_or(panel.local_id.as_str(), |remote| remote.remote_panel_id.as_str());
+                horizon_core::sync::is_desktop_stream_panel(key)
+            },
             is_focused: self.board.focused == Some(panel.id),
             attention: self.panel_attention_of(panel),
             brief,

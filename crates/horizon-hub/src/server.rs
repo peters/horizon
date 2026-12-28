@@ -693,11 +693,13 @@ pub(crate) fn disconnect_device_sessions(st: &mut HubState, shared: &SharedHub, 
 fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) -> bool) {
     let mut device_ids = Vec::new();
     let mut node_ids = Vec::new();
+    let mut attended = Vec::new();
     for (&cid, slot) in &st.sessions {
         if is_target(&slot.device_id) {
             slot.disconnect.store(true, Ordering::Release);
             slot.wake();
             device_ids.push(slot.device_id.clone());
+            attended.extend(slot.device.attended_watches());
             if let Some(nid) = &slot.node_id
                 && st.active_node_conn.get(nid) == Some(&cid)
             {
@@ -706,6 +708,7 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
             }
         }
     }
+    crate::device::recompute_device_demands(st, attended);
     for dev_id in device_ids {
         on_device_revoked(st, &dev_id);
         on_folder_list_device_revoked(st, &dev_id);
@@ -715,6 +718,7 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
     }
     // The session cleanup later skips these nodes, because they are no longer active.
     for nid in node_ids {
+        crate::device::attended::revoked(st, &nid);
         crate::node_health::on_node_disconnect(st, &nid);
         on_panel_file_node_disconnect(st, &nid);
         on_folder_list_node_disconnect(st, &nid);

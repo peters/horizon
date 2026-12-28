@@ -277,8 +277,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 89;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 157;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 90;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 159;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -346,6 +346,13 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         2,
         SpawnClass::Ticketed,
         "conversation image probe/decode worker (pending worker migration)",
+    ),
+    (
+        "crates/horizon-core/src/device/attended.rs",
+        "impl AttendedDesktop / fn start",
+        2,
+        SpawnClass::PanelOutput,
+        "an attended session owns its SSH child and streams only to its panel until stop",
     ),
     (
         "crates/horizon-core/src/dir_search.rs",

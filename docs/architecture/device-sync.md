@@ -452,6 +452,14 @@ publisher identity or listener. A desktop is a Device in the current Home.
 The Home retains its normal access checks. The host of the display must
 also obtain local permission. Do not copy the Home credentials to it.
 
+For an attended share, issue a fresh panel ID with the prefix
+`desktop-stream-` and a lower-case UUID. Keep `desktop-stream-screen`
+for the foreground source. Publish the owner panel ID on the same node.
+End the frame cache on loss of the registration, a disconnect or the last
+watch. After zero demand, wait for the publisher to acknowledge a Ping
+before another watch can supply pictures. This excludes frames that were
+already in transit on the old watch. See the [attended desktop tests](../testing/procedures/attended-desktop.md).
+
 Field 6 of `DevicePanelMeta` is `desktop_control`. The hub keeps the flag
 only for the connected desktop with `view_only` clear. A missing flag
 means **View only** for this ID. For every other ID the hub clears the flag

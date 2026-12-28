@@ -48,6 +48,7 @@ fn sidebar_entry(id: horizon_core::PanelId, is_focused: bool) -> SidebarPanelEnt
         title: "panel".to_string(),
         label: "panel".to_string(),
         kind: horizon_core::PanelKind::Device,
+        shared_desktop: false,
         is_focused,
         attention: horizon_core::Attention::Idle,
         brief: None,
