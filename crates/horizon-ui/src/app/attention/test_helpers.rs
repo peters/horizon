@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use horizon_core::AttentionBoard;
-use horizon_core::agent_work::{AgentBrief, AgentContextUse, PromptDetail, SessionHelpers, TokenTotals};
+use horizon_core::agent_work::{
+    AgentBrief, AgentContextUse, PromptDetail, SessionHelpers, SessionPullRequests, TokenTotals,
+};
 
 use super::super::panel_chrome::{HelpersReadout, context_readouts};
 use super::AttentionState;
@@ -31,7 +33,12 @@ impl AttentionState {
         entry.tokens_complete = tokens_complete;
     }
 
+    pub(in crate::app) fn set_pull_requests_for_test(&mut self, panel: &str, pull_requests: SessionPullRequests) {
+        self.git_facts.entry(panel.to_owned()).or_default().pull_requests = pull_requests;
+    }
+
     pub(in crate::app) fn set_helpers_for_test(&mut self, panel: &str, helpers: &SessionHelpers) {
+        self.helpers.insert(panel.to_owned(), helpers.clone());
         if let Some(readout) = HelpersReadout::from_session_helpers(helpers) {
             self.helpers_readouts.insert(panel.to_owned(), readout);
         } else {

@@ -659,23 +659,34 @@ untrusted input.
   worker and never creates `stories.sqlite`.
   - **Contents:** story ID (32 random hex characters), title, first and newest
     words of the person, truncation flags, lane slug, folder path, lane state,
-    `next`, `waits`, JSON plan steps and marks, timestamps, and linked session
-    rows (`agent`, `session_id`, `panel`, timestamps).
+    `next`, `waits`, JSON plan steps and marks, timestamps, linked session rows
+    (`agent`, `session_id`, `panel`, timestamps, session token counters and
+    completeness flag), joined pull request metadata (`repository`, `number`,
+    `source`, `step_key`, `title`, `branch`, `state`, timestamps), step start
+    token snapshots (`story_steps`) and finished pieces (`story_pieces` with
+    random IDs, titles, completion times and token deltas).
   - **Access and mode:** the file uses mode `0600` in the private Horizon home
     folder (`0700`), and refuses symlinks or non-regular paths. Only the OS user
-    of the home can read it. No story text enters logs, errors or crash
-    reports; logs carry IDs and counts only.
-  - **Bounds:** title 120 characters, `words` and `newest_words` 2,000
+    of the home can read it. No story text, pull request title, branch name or
+    repository name enters logs, errors or crash reports; logs carry IDs and
+    counts only.
+  - **Bounds:** story title 120 characters, pull request and piece title 200
+    characters, head branch 96 characters, `words` and `newest_words` 2,000
     characters each (cut on a character boundary with a cut flag), 10 plan
-    steps of 120 characters, `next` and `waits` 400 characters, and at most
-    2,000 stories (evicts oldest finished without a live session first, then
-    oldest without a live session; never evicts a story with a live session).
-  - **Schema safety:** a file with `user_version > 1` is never opened for
-    writing, never deleted and disables writes after one log warning. A damaged
-    file moves one time to `stories.sqlite.damaged-<unix seconds>`.
+    steps of 120 characters, `next` and `waits` 400 characters, at most 64 pull
+    requests and 64 finished pieces per story (oldest finished leave first), at
+    most 256 cached panel work snapshots in worker memory, and at most 2,000
+    stories (evicts oldest finished without a live session first, then oldest
+    without a live session; never evicts a story with a live session).
+  - **Schema safety:** a file with `user_version > 2` is never opened for
+    writing, never deleted and disables writes after one log warning. Migrating
+    from schema 1 to schema 2 writes a one-time mode `0600` backup
+    `stories.sqlite.v1` through SQLite `VACUUM INTO` and runs in one
+    transaction; any failure leaves the file at schema 1 and disables writes. A
+    damaged file moves one time to `stories.sqlite.damaged-<unix seconds>`.
   - **How to delete:** stop Horizon or `horizon home`, then remove
-    `<horizon home>/stories.sqlite` and any `-wal`, `-shm` or `.damaged-*`
-    files beside it (see [the ADR](../../architecture/stories.md)).
+    `<horizon home>/stories.sqlite` and any `-wal`, `-shm`, `.v1` or
+    `.damaged-*` files beside it (see [the ADR](../../architecture/stories.md)).
 - **Session helper scans stay bounded, read-only, same-user, and in memory.**
   For open local `Claude` panels only, `HelpersCache`
   (`crates/horizon-core/src/agent_work/helpers/`) reads

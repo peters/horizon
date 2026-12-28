@@ -104,6 +104,7 @@ pub struct SyncHomeConfig {
     pub device_mirror: DeviceMirrorConfig,
     pub enable_conversation_sync: bool,
     pub client_software: String,
+    pub story_pull_requests: Option<crate::stories::StoryPullRequestSink>,
 }
 
 impl SyncHomeConfig {
@@ -135,6 +136,7 @@ impl SyncHomeConfig {
             device_mirror: DeviceMirrorConfig::default(),
             enable_conversation_sync: false,
             client_software: super::CLIENT_SOFTWARE_DESKTOP.to_string(),
+            story_pull_requests: None,
         }
     }
 
@@ -167,6 +169,12 @@ impl SyncHomeConfig {
     #[must_use]
     pub fn with_client_software(mut self, software: impl Into<String>) -> Self {
         self.client_software = software.into();
+        self
+    }
+
+    #[must_use]
+    pub fn with_story_pull_requests(mut self, sink: crate::stories::StoryPullRequestSink) -> Self {
+        self.story_pull_requests = Some(sink);
         self
     }
 
@@ -297,6 +305,7 @@ impl SyncHomeService {
         pub_cfg.horizon_root = Some(cfg.horizon_root.clone());
         pub_cfg.enable_conversation_sync = cfg.enable_conversation_sync;
         pub_cfg.client_software = cfg.client_software;
+        pub_cfg.story_pull_requests = cfg.story_pull_requests;
         let hub_lookup = Arc::clone(&hub);
         pub_cfg.panel_file_client_lookup = Some(Arc::new(move |relay_id| hub_lookup.panel_file_relay_client(relay_id)));
         let publisher = SyncPublisher::start(pub_cfg)?;

@@ -208,7 +208,7 @@ pub(super) fn init_home_services(rt: &mut PublisherRuntime, cfg: &SyncPublisherC
         rt.folder_lists = FolderListNodeService::new(Some(home_dir.clone()), DEFAULT_FOLDER_LIST_NODE_TIMEOUT);
     }
     let gh_program = cfg.repo_clone_node.as_ref().and_then(|repo| repo.gh_program.clone());
-    rt.pull_requests = PullRequestsNodeService::new(gh_program);
+    rt.pull_requests = PullRequestsNodeService::with_story_sink(gh_program, cfg.story_pull_requests.clone());
     rt.repo_clones = if let Some(repo_cfg) = &cfg.repo_clone_node {
         RepoCloneNodeService::new(repo_cfg.clone())
     } else if let Some(home_dir) = &cfg.folder_list_home_dir {

@@ -9,10 +9,14 @@ use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Metadata, Subscriber};
 
 use crate::agent_work::sync_why::{AgentLaneMark, AgentLaneState};
+use crate::agent_work::{PullRequestSource, RepositoryName, SessionPullRequests, TokenTotals};
 use crate::{BackgroundWork, WorkSource};
 
-use super::super::worker::{WorkerStore, handle_event};
-use super::super::{STORY_EXIT_FLUSH_TIMEOUT, StoryEvent, StoryRecorder, StoryStore};
+use super::super::worker::{WorkerState, handle_worker_event};
+use super::super::{
+    KnownPullRequest, MAX_CACHED_WORK_PANELS, PullRequestListSlot, STORY_EXIT_FLUSH_TIMEOUT, SessionWorkFacts,
+    StoryEvent, StoryPullRequestState, StoryRecorder, StoryStore,
+};
 use super::{make_facts, make_lane, make_step, make_why};
 
 fn capture_tracing<F: FnOnce()>(f: F) -> Vec<BTreeMap<String, String>> {
@@ -180,6 +184,189 @@ fn full_channel_drops_an_unsent_end_when_the_panel_is_observed_again() {
 }
 
 #[test]
+fn full_channel_never_loses_pull_request_slot_update() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("stories.sqlite");
+    let bg = BackgroundWork::new();
+    let mut recorder = StoryRecorder::with_limits(path.clone(), bg, 1, 100);
+    let sink = recorder.pull_request_sink();
+
+    let (release_tx, release_rx) = mpsc::channel();
+    assert!(recorder.hold_for_test(release_rx));
+
+    // Fill the single-slot channel with the story creation.
+    let lane = make_lane("slot-test", AgentLaneState::Working, "Slot test");
+    recorder.send(StoryEvent::PanelObserved(Box::new(make_facts(
+        "panel-slot",
+        "claude",
+        "sess-slot",
+        "/example/board",
+        Some(make_why("Slot test", "Slot test", Some(lane))),
+        1_000,
+    ))));
+
+    // Queue a linked PR (pending because channel is full).
+    let mut prs = SessionPullRequests::default();
+    prs.record(
+        RepositoryName::parse("example/board"),
+        77,
+        Some("feat/slot"),
+        Some(1_100),
+        PullRequestSource::Linked,
+    );
+    recorder.send(StoryEvent::SessionWork(Box::new(SessionWorkFacts {
+        panel: "panel-slot".to_owned(),
+        agent: "claude".to_owned(),
+        session_id: "sess-slot".to_owned(),
+        pull_requests: prs,
+        tokens: None,
+        tokens_complete: false,
+        now_ms: 1_200,
+    })));
+
+    // While channel is full, publish two PR lists; newest must win and nothing is lost.
+    sink.publish(vec![KnownPullRequest {
+        repository: RepositoryName::parse("example/board").expect("repo"),
+        number: 77,
+        title: "Stale title".to_owned(),
+        branch: "feat/slot".to_owned(),
+        state: StoryPullRequestState::Open,
+        created_ms: Some(1_050),
+        updated_ms: Some(1_150),
+        finished_ms: None,
+    }]);
+    sink.publish(vec![KnownPullRequest {
+        repository: RepositoryName::parse("example/board").expect("repo"),
+        number: 77,
+        title: "Merged slot title".to_owned(),
+        branch: "feat/slot".to_owned(),
+        state: StoryPullRequestState::Merged,
+        created_ms: Some(1_050),
+        updated_ms: Some(1_300),
+        finished_ms: Some(1_300),
+    }]);
+
+    drop(release_tx);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while recorder.has_pending() {
+        assert!(Instant::now() < deadline, "pending work never drained");
+        recorder.flush_pending();
+        std::thread::yield_now();
+    }
+    assert!(recorder.shutdown(STORY_EXIT_FLUSH_TIMEOUT));
+
+    let store = StoryStore::open(&path).expect("reopen");
+    let stories = store.recent(10).expect("recent");
+    assert_eq!(stories.len(), 1);
+    assert_eq!(stories[0].pull_requests.len(), 1);
+    assert_eq!(stories[0].pull_requests[0].title, "Merged slot title");
+    assert_eq!(stories[0].pull_requests[0].state, StoryPullRequestState::Merged);
+    assert_eq!(stories[0].pieces.len(), 1);
+    assert_eq!(stories[0].pieces[0].title, "Merged slot title");
+}
+
+fn make_work_event(
+    panel: &str,
+    session_id: &str,
+    pr: Option<(&str, u64, &str, i64)>,
+    tokens: Option<TokenTotals>,
+    now_ms: i64,
+) -> StoryEvent {
+    let mut prs = SessionPullRequests::default();
+    if let Some((repo, num, branch, seen_ms)) = pr {
+        prs.record(
+            RepositoryName::parse(repo),
+            num,
+            Some(branch),
+            Some(seen_ms),
+            PullRequestSource::Opened,
+        );
+    }
+    StoryEvent::SessionWork(Box::new(SessionWorkFacts {
+        panel: panel.to_owned(),
+        agent: "claude".to_owned(),
+        session_id: session_id.to_owned(),
+        pull_requests: prs,
+        tokens,
+        tokens_complete: tokens.is_some(),
+        now_ms,
+    }))
+}
+
+#[test]
+fn worker_caches_session_work_before_story_and_bounds_to_256_panels() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("stories.sqlite");
+    let slot = PullRequestListSlot::new();
+    let mut state = WorkerState::default();
+
+    let early = make_work_event(
+        "panel-early",
+        "sess-early",
+        Some(("example/board", 12, "feat/early", 1_000)),
+        Some(TokenTotals {
+            input: 400,
+            cache_write: 100,
+            cache_read: 500,
+            output: 50,
+        }),
+        1_000,
+    );
+    handle_worker_event(&path, 100, &slot, &mut state, &early);
+    assert_eq!(state.cached_work_len(), 1);
+
+    for idx in 0..(MAX_CACHED_WORK_PANELS + 15) {
+        let filler = make_work_event(
+            &format!("filler-panel-{idx}"),
+            &format!("sess-filler-{idx}"),
+            None,
+            None,
+            2_000 + i64::try_from(idx).unwrap_or(0),
+        );
+        handle_worker_event(&path, 100, &slot, &mut state, &filler);
+    }
+    assert_eq!(state.cached_work_len(), MAX_CACHED_WORK_PANELS);
+
+    let replay_work = make_work_event(
+        "panel-replay",
+        "sess-replay",
+        Some(("example/board", 42, "feat/replay", 5_000)),
+        Some(TokenTotals {
+            input: 1_000,
+            cache_write: 200,
+            cache_read: 3_000,
+            output: 300,
+        }),
+        5_000,
+    );
+    handle_worker_event(&path, 100, &slot, &mut state, &replay_work);
+    assert_eq!(state.cached_work_len(), MAX_CACHED_WORK_PANELS);
+
+    let mut lane = make_lane("replay-slug", AgentLaneState::Working, "Replay story");
+    lane.steps = vec![make_step("Build replay", AgentLaneMark::Working, "")];
+    let observed = StoryEvent::PanelObserved(Box::new(make_facts(
+        "panel-replay",
+        "claude",
+        "sess-replay",
+        "/example/board",
+        Some(make_why("Replay ask", "Replay ask", Some(lane))),
+        5_100,
+    )));
+    handle_worker_event(&path, 100, &slot, &mut state, &observed);
+
+    let store = StoryStore::open(&path).expect("reopen");
+    let stories = store.recent(10).expect("recent");
+    assert_eq!(stories.len(), 1);
+    assert_eq!(stories[0].pull_requests.len(), 1);
+    assert_eq!(stories[0].pull_requests[0].number, 42);
+    assert_eq!(stories[0].pull_requests[0].step_key.as_deref(), Some("build replay"));
+    assert_eq!(
+        stories[0].tokens.map(|t| (t.totals.total(), t.complete)),
+        Some((4_500, true))
+    );
+}
+
+#[test]
 fn exit_flush_respects_timeout_limit() {
     assert_eq!(STORY_EXIT_FLUSH_TIMEOUT, Duration::from_secs(2));
 
@@ -210,14 +397,14 @@ fn worker_logs_newer_schema_version_once_and_records_nothing() {
     let temp = tempfile::tempdir().expect("tempdir");
     let path = temp.path().join("stories.sqlite");
     {
-        let conn = Connection::open(&path).expect("create v2");
+        let conn = Connection::open(&path).expect("create v9");
         conn.execute_batch("PRAGMA user_version = 9;").expect("set v9");
     }
     let before = fs::read(&path).expect("before");
 
     let events = capture_tracing(|| {
-        let mut store = WorkerStore::Unopened;
-        let mut write_error_logged = false;
+        let slot = PullRequestListSlot::new();
+        let mut state = WorkerState::default();
         for idx in 0..5 {
             let facts = make_facts(
                 "panel-1",
@@ -227,11 +414,11 @@ fn worker_logs_newer_schema_version_once_and_records_nothing() {
                 Some(make_why("Ask", &format!("Ask {idx}"), None)),
                 1_000 + idx,
             );
-            handle_event(
+            handle_worker_event(
                 &path,
                 100,
-                &mut store,
-                &mut write_error_logged,
+                &slot,
+                &mut state,
                 &StoryEvent::PanelObserved(Box::new(facts)),
             );
         }
@@ -252,11 +439,77 @@ fn worker_logs_newer_schema_version_once_and_records_nothing() {
     assert_eq!(fs::read(&path).expect("after"), before);
 }
 
+fn run_canary_story_events(path: &std::path::Path) {
+    let slot = PullRequestListSlot::new();
+    let mut state = WorkerState::default();
+    let mut lane = make_lane("canary-slug-secret", AgentLaneState::NeedsYou, "CANARY_TITLE_SECRET");
+    lane.next = "CANARY_NEXT_SECRET".to_owned();
+    lane.waits = "CANARY_WAITS_SECRET".to_owned();
+    lane.steps = vec![make_step(
+        "CANARY_STEP_SECRET",
+        AgentLaneMark::Done,
+        "CANARY_NOTE_SECRET",
+    )];
+
+    let first = StoryEvent::PanelObserved(Box::new(make_facts(
+        "panel-1",
+        "claude",
+        "sess-1",
+        "/example/CANARY_FOLDER_SECRET",
+        Some(make_why("CANARY_WORDS_SECRET", "CANARY_NEWEST_SECRET", Some(lane))),
+        1_000,
+    )));
+    handle_worker_event(path, 1, &slot, &mut state, &first);
+
+    let work = make_work_event(
+        "panel-1",
+        "sess-1",
+        Some(("canary-owner/canary-repo", 99, "feat/canary-branch-secret", 1_050)),
+        Some(TokenTotals {
+            input: 10,
+            cache_write: 20,
+            cache_read: 30,
+            output: 40,
+        }),
+        1_100,
+    );
+    handle_worker_event(path, 1, &slot, &mut state, &work);
+    let _ = slot.replace(vec![KnownPullRequest {
+        repository: RepositoryName::parse("canary-owner/canary-repo").expect("repo"),
+        number: 99,
+        title: "CANARY_PR_TITLE_SECRET".to_owned(),
+        branch: "feat/canary-branch-secret".to_owned(),
+        state: StoryPullRequestState::Merged,
+        created_ms: Some(1_020),
+        updated_ms: Some(1_200),
+        finished_ms: Some(1_200),
+    }]);
+    handle_worker_event(path, 1, &slot, &mut state, &StoryEvent::PullRequestsUpdated);
+    handle_worker_event(
+        path,
+        1,
+        &slot,
+        &mut state,
+        &StoryEvent::PanelClosed {
+            panel: "panel-1".to_owned(),
+            ended_ms: 2_000,
+        },
+    );
+    let second = StoryEvent::PanelObserved(Box::new(make_facts(
+        "panel-2",
+        "claude",
+        "sess-2",
+        "/example/board",
+        Some(make_why("Second", "Second", None)),
+        3_000,
+    )));
+    handle_worker_event(path, 1, &slot, &mut state, &second);
+}
+
 #[test]
 fn no_story_text_appears_in_tracing_logs() {
     let temp = tempfile::tempdir().expect("tempdir");
     let path = temp.path().join("stories.sqlite");
-    // Write damaged bytes first so the recovery warning runs under tracing capture too.
     fs::write(&path, b"corrupt-bytes").expect("corrupt");
 
     let canaries = [
@@ -269,63 +522,12 @@ fn no_story_text_appears_in_tracing_logs() {
         "CANARY_WAITS_SECRET",
         "CANARY_STEP_SECRET",
         "CANARY_NOTE_SECRET",
+        "canary-owner/canary-repo",
+        "CANARY_PR_TITLE_SECRET",
+        "feat/canary-branch-secret",
     ];
 
-    let events = capture_tracing(|| {
-        let mut store = WorkerStore::Unopened;
-        let mut write_error_logged = false;
-        let mut lane = make_lane("canary-slug-secret", AgentLaneState::NeedsYou, "CANARY_TITLE_SECRET");
-        lane.next = "CANARY_NEXT_SECRET".to_owned();
-        lane.waits = "CANARY_WAITS_SECRET".to_owned();
-        lane.steps = vec![make_step(
-            "CANARY_STEP_SECRET",
-            AgentLaneMark::Waits,
-            "CANARY_NOTE_SECRET",
-        )];
-
-        let facts = make_facts(
-            "panel-1",
-            "claude",
-            "sess-1",
-            "/example/CANARY_FOLDER_SECRET",
-            Some(make_why("CANARY_WORDS_SECRET", "CANARY_NEWEST_SECRET", Some(lane))),
-            1_000,
-        );
-        handle_event(
-            &path,
-            1,
-            &mut store,
-            &mut write_error_logged,
-            &StoryEvent::PanelObserved(Box::new(facts)),
-        );
-        handle_event(
-            &path,
-            1,
-            &mut store,
-            &mut write_error_logged,
-            &StoryEvent::PanelClosed {
-                panel: "panel-1".to_owned(),
-                ended_ms: 2_000,
-            },
-        );
-        // Trigger eviction of the first story too.
-        let second = make_facts(
-            "panel-2",
-            "claude",
-            "sess-2",
-            "/example/board",
-            Some(make_why("Second", "Second", None)),
-            3_000,
-        );
-        handle_event(
-            &path,
-            1,
-            &mut store,
-            &mut write_error_logged,
-            &StoryEvent::PanelObserved(Box::new(second)),
-        );
-    });
-
+    let events = capture_tracing(|| run_canary_story_events(&path));
     assert!(
         !events.is_empty(),
         "test must capture actual tracing events from the store"

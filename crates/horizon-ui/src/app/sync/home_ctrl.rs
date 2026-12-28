@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::push_alerts::{PromptInput, PromptKindLabel};
+use horizon_core::stories::StoryPullRequestSink;
 use horizon_core::sync::{
     AgentModelReader, HomeTailnetDiscovery, SyncDeviceRole, SyncHomeService, SyncInputOutcome, TailscaleRecoveryAction,
     TailscaleRecoveryOutcome,
@@ -39,6 +40,10 @@ const POPOVER_TAILSCALE_PROBE_INTERVAL: Duration = Duration::from_millis(2_500);
 const BACKGROUND_TAILSCALE_PROBE_INTERVAL: Duration = Duration::from_secs(6);
 
 impl SyncController {
+    pub(in crate::app) fn set_story_pull_requests(&mut self, sink: StoryPullRequestSink) {
+        self.home.story_pull_requests = Some(sink);
+    }
+
     pub(in crate::app::sync) fn install_home_service(
         &mut self,
         service: Arc<Mutex<SyncHomeService>>,
@@ -274,6 +279,7 @@ impl SyncController {
             cfg: Box::new(cfg.clone()),
             explicit_setup,
             overrides: self.home.start_overrides.clone(),
+            story_pull_requests: self.home.story_pull_requests.clone(),
         };
         if !self.send_op(Some(ctx), CtrlOp::Home(op)) {
             self.home.start_gen = None;

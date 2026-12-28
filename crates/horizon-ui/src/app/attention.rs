@@ -16,8 +16,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::{
-    AgentBrief, PanelGitFacts, PromptDetail, ReconciledPanelSession, TITLE_SETTLE_MILLIS, TurnLedger, TurnState,
-    WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_shows_working_spinner,
+    AgentBrief, PanelGitFacts, PromptDetail, ReconciledPanelSession, SessionHelpers, TITLE_SETTLE_MILLIS, TurnLedger,
+    TurnState, WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_shows_working_spinner,
     watched_panel_git_targets,
 };
 use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, current_unix_millis};
@@ -65,6 +65,7 @@ pub(in crate::app) struct AttentionState {
     watched_panels: Vec<WatchedAgentPanel>,
     git_targets: Vec<WatchedPanelGitTarget>,
     git_facts: HashMap<String, PanelGitFacts>,
+    helpers: HashMap<String, SessionHelpers>,
     context_readouts: HashMap<String, ContextReadout>,
     helpers_readouts: HashMap<String, HelpersReadout>,
     briefs: HashMap<String, AgentBrief>,
@@ -105,6 +106,7 @@ impl AttentionState {
         self.watched_panels.clear();
         self.git_targets.clear();
         self.git_facts.clear();
+        self.helpers.clear();
         self.context_readouts.clear();
         self.helpers_readouts.clear();
         self.briefs.clear();
@@ -194,6 +196,11 @@ impl AttentionState {
     /// Cached worker-resolved Git branch and pull request for `panel`.
     pub(in crate::app) fn git_facts(&self, panel: &str) -> Option<&PanelGitFacts> {
         self.git_facts.get(panel)
+    }
+
+    /// Cached worker-resolved helper summary for `panel`.
+    pub(in crate::app) fn helpers(&self, panel: &str) -> Option<&SessionHelpers> {
+        self.helpers.get(panel)
     }
 
     /// The context readout of `panel`, when its transcript gives the context of its last request.
@@ -390,11 +397,13 @@ impl HorizonApp {
         let mut cleared = false;
         if git_targets.is_empty()
             && (!self.attention.git_facts.is_empty()
+                || !self.attention.helpers.is_empty()
                 || !self.attention.helpers_readouts.is_empty()
                 || !self.attention.briefs.is_empty()
                 || !self.attention.prompt_details.is_empty())
         {
             self.attention.git_facts.clear();
+            self.attention.helpers.clear();
             self.attention.context_readouts.clear();
             self.attention.helpers_readouts.clear();
             self.attention.briefs.clear();
@@ -469,6 +478,9 @@ impl HorizonApp {
             }
             let next_helpers = helpers_readouts(&result.helpers);
             let helpers_changed = self.attention.helpers_readouts != next_helpers;
+            if self.attention.helpers != result.helpers {
+                self.attention.helpers = result.helpers;
+            }
             if helpers_changed {
                 self.attention.helpers_readouts = next_helpers;
             }
@@ -747,6 +759,9 @@ impl HorizonApp {
         let before_facts = self.attention.git_facts.len();
         self.attention
             .git_facts
+            .retain(|local_id, _| self.attention.known_panels.contains(local_id));
+        self.attention
+            .helpers
             .retain(|local_id, _| self.attention.known_panels.contains(local_id));
         self.attention
             .helpers_readouts

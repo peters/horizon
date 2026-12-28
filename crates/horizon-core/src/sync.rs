@@ -339,6 +339,7 @@ pub struct SyncPublisherConfig {
     pub client_software: String,
     pub client_version: String,
     pub panel_file_client_lookup: Option<PanelFileClientLookup>,
+    pub story_pull_requests: Option<crate::stories::StoryPullRequestSink>,
 }
 
 impl fmt::Debug for SyncPublisherConfig {
@@ -380,6 +381,7 @@ impl SyncPublisherConfig {
             client_software: CLIENT_SOFTWARE_DESKTOP.into(),
             client_version: horizon_client_version(),
             panel_file_client_lookup: None,
+            story_pull_requests: None,
         }
     }
 

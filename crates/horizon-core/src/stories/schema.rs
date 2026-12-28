@@ -1,5 +1,5 @@
-//! SQLite schema, private file setup, version checks, and damaged-file handling
-//! for `stories.sqlite`.
+//! SQLite schema, private file setup, version checks, schema 1 to 2 migration,
+//! and damaged-file handling for `stories.sqlite`.
 
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
@@ -7,19 +7,19 @@ use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 
 use super::model::StoryStoreError;
 
 /// Current SQLite `PRAGMA user_version` for `stories.sqlite`.
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 2;
 
 /// Busy wait when opening or writing `stories.sqlite`.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 
-pub(super) const SCHEMA_V1: &str = "
+pub const SCHEMA_V1: &str = "
 CREATE TABLE stories (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -54,6 +54,69 @@ CREATE INDEX story_sessions_by_session ON story_sessions (agent, session_id, las
 CREATE INDEX story_sessions_live ON story_sessions (story_id) WHERE ended_ms IS NULL;
 ";
 
+pub(super) const MIGRATE_V1_TO_V2: &str = "
+ALTER TABLE story_sessions ADD COLUMN base_input INTEGER;
+ALTER TABLE story_sessions ADD COLUMN base_cache_write INTEGER;
+ALTER TABLE story_sessions ADD COLUMN base_cache_read INTEGER;
+ALTER TABLE story_sessions ADD COLUMN base_output INTEGER;
+ALTER TABLE story_sessions ADD COLUMN newest_input INTEGER;
+ALTER TABLE story_sessions ADD COLUMN newest_cache_write INTEGER;
+ALTER TABLE story_sessions ADD COLUMN newest_cache_read INTEGER;
+ALTER TABLE story_sessions ADD COLUMN newest_output INTEGER;
+ALTER TABLE story_sessions ADD COLUMN sum_input INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE story_sessions ADD COLUMN sum_cache_write INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE story_sessions ADD COLUMN sum_cache_read INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE story_sessions ADD COLUMN sum_output INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE story_sessions ADD COLUMN tokens_complete INTEGER NOT NULL DEFAULT 0 CHECK (tokens_complete IN (0, 1));
+CREATE TABLE story_prs (
+    story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    repository TEXT NOT NULL COLLATE NOCASE,
+    number INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    step_key TEXT,
+    first_ms INTEGER,
+    title TEXT NOT NULL DEFAULT '',
+    branch TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'unknown',
+    created_ms INTEGER,
+    updated_ms INTEGER,
+    finished_ms INTEGER,
+    PRIMARY KEY (repository, number)
+) STRICT;
+CREATE INDEX story_prs_by_story ON story_prs (story_id, finished_ms ASC, updated_ms ASC, number ASC);
+CREATE TABLE story_pieces (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('step', 'pull_request')),
+    step_key TEXT,
+    repository TEXT COLLATE NOCASE,
+    number INTEGER,
+    title TEXT NOT NULL,
+    finished_ms INTEGER NOT NULL,
+    tokens_input INTEGER NOT NULL DEFAULT 0,
+    tokens_cache_write INTEGER NOT NULL DEFAULT 0,
+    tokens_cache_read INTEGER NOT NULL DEFAULT 0,
+    tokens_output INTEGER NOT NULL DEFAULT 0,
+    tokens_known INTEGER NOT NULL DEFAULT 0 CHECK (tokens_known IN (0, 1)),
+    position INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX story_pieces_by_story ON story_pieces (story_id, finished_ms ASC, position ASC, id ASC);
+CREATE UNIQUE INDEX story_pieces_unique_step
+    ON story_pieces (story_id, step_key) WHERE kind = 'step' AND step_key IS NOT NULL;
+CREATE UNIQUE INDEX story_pieces_unique_pr
+    ON story_pieces (story_id, repository, number) WHERE kind = 'pull_request' AND repository IS NOT NULL AND number IS NOT NULL;
+CREATE TABLE story_steps (
+    story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    step_key TEXT NOT NULL,
+    started_ms INTEGER NOT NULL,
+    started_input INTEGER,
+    started_cache_write INTEGER,
+    started_cache_read INTEGER,
+    started_output INTEGER,
+    PRIMARY KEY (story_id, step_key)
+) STRICT;
+";
+
 /// Outcome of opening `stories.sqlite` with damaged-file recovery.
 pub(super) struct OpenedDatabase {
     pub(super) conn: Connection,
@@ -66,6 +129,9 @@ pub(super) struct OpenedDatabase {
 ///   and never moved or deleted.
 /// - A damaged existing file is moved aside once to
 ///   `stories.sqlite.damaged-<unix seconds>` and replaced by an empty store.
+/// - A valid schema 1 database is backed up once via `VACUUM INTO` to
+///   `stories.sqlite.v1` (mode `0600`) and migrated to schema 2 in one
+///   transaction. Any failure leaves the file at schema 1.
 pub(super) fn open_database(path: &Path) -> Result<OpenedDatabase, StoryStoreError> {
     check_parent_dir(path)?;
 
@@ -166,19 +232,22 @@ fn inspect_existing(path: &Path) -> Result<(), StoryStoreError> {
         return Err(StoryStoreError::Damaged("quick check failed"));
     }
 
-    if version == 0 {
-        let object_count: i64 = conn.query_row(
-            r"SELECT COUNT(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\'",
-            [],
-            |row| row.get(0),
-        )?;
-        if object_count != 0 {
-            return Err(StoryStoreError::Damaged("unexpected tables in version 0 database"));
+    match version {
+        0 => {
+            let object_count: i64 = conn.query_row(
+                r"SELECT COUNT(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\'",
+                [],
+                |row| row.get(0),
+            )?;
+            if object_count != 0 {
+                return Err(StoryStoreError::Damaged("unexpected tables in version 0 database"));
+            }
+            Ok(())
         }
-        return Ok(());
+        1 => check_schema_v1(&conn),
+        SCHEMA_VERSION => check_schema_v2(&conn),
+        _ => Err(StoryStoreError::Damaged("invalid schema version")),
     }
-
-    check_schema_v1(&conn)
 }
 
 /// Reads the big-endian `user_version` field (bytes 60..64) from a SQLite header
@@ -220,7 +289,7 @@ fn open_for_write(path: &Path) -> Result<Connection, StoryStoreError> {
     };
     conn.pragma_update(None, "synchronous", synchronous)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    migrate_v1(&mut conn)?;
+    migrate_to_current(&mut conn, path)?;
     set_unix_mode(path, 0o600)?;
     Ok(conn)
 }
@@ -242,7 +311,23 @@ fn prepare_private_file(path: &Path) -> Result<(), StoryStoreError> {
     Ok(())
 }
 
-fn migrate_v1(conn: &mut Connection) -> Result<(), StoryStoreError> {
+fn migrate_to_current(conn: &mut Connection, path: &Path) -> Result<(), StoryStoreError> {
+    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version > SCHEMA_VERSION {
+        return Err(StoryStoreError::NewerSchemaVersion {
+            found: version,
+            supported: SCHEMA_VERSION,
+        });
+    }
+    if version == 1 {
+        backup_v1_once(conn, path)?;
+    }
+    apply_migration_transaction(conn, MIGRATE_V1_TO_V2)
+}
+
+/// Runs schema initialization or schema 1 to 2 migration in a single `Immediate`
+/// transaction. On error, SQLite rolls back and `user_version` stays unchanged.
+pub(super) fn apply_migration_transaction(conn: &mut Connection, v1_to_v2_sql: &str) -> Result<(), StoryStoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version > SCHEMA_VERSION {
@@ -251,21 +336,76 @@ fn migrate_v1(conn: &mut Connection) -> Result<(), StoryStoreError> {
             supported: SCHEMA_VERSION,
         });
     }
-    if version == 0 {
-        tx.execute_batch(SCHEMA_V1)?;
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-    } else if version == SCHEMA_VERSION {
-        check_schema_v1(&tx)?;
-    } else {
-        return Err(StoryStoreError::Damaged("invalid schema version"));
+    match version {
+        0 => {
+            tx.execute_batch(SCHEMA_V1)?;
+            tx.execute_batch(v1_to_v2_sql)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
+        1 => {
+            check_schema_v1(&tx)?;
+            tx.execute_batch(v1_to_v2_sql)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
+        SCHEMA_VERSION => {
+            check_schema_v2(&tx)?;
+        }
+        _ => return Err(StoryStoreError::Damaged("invalid schema version")),
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// Copies a schema 1 database to `stories.sqlite.v1` (mode `0600`) one time
+/// through SQLite `VACUUM INTO`, never a plain file copy of a WAL database.
+fn backup_v1_once(conn: &Connection, path: &Path) -> Result<(), StoryStoreError> {
+    let backup = with_suffix(path, ".v1");
+    if let Ok(meta) = fs::symlink_metadata(&backup) {
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(StoryStoreError::UnsafePath(
+                "stories v1 backup path must be a regular file",
+            ));
+        }
+        return Ok(());
+    }
+    let tmp = with_suffix(path, ".v1.tmp");
+    if let Ok(meta) = fs::symlink_metadata(&tmp) {
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(StoryStoreError::UnsafePath(
+                "stories v1 backup temp path must be a regular file",
+            ));
+        }
+        fs::remove_file(&tmp)?;
+    }
+    let tmp_str = tmp
+        .to_str()
+        .ok_or(StoryStoreError::UnsafePath("stories v1 backup path must be UTF-8"))?;
+    // `VACUUM INTO` accepts an empty file, so the copy is private before it has content.
+    prepare_private_file(&tmp)?;
+    if let Err(err) = conn.execute("VACUUM INTO ?1", params![tmp_str]) {
+        let _ = fs::remove_file(&tmp);
+        return Err(StoryStoreError::Sqlite(err));
+    }
+    if let Err(err) = fs::rename(&tmp, &backup) {
+        let _ = fs::remove_file(&tmp);
+        return Err(StoryStoreError::Io(err));
+    }
     Ok(())
 }
 
 fn check_schema_v1(conn: &Connection) -> Result<(), StoryStoreError> {
     let expected = Connection::open_in_memory()?;
     expected.execute_batch(SCHEMA_V1)?;
+    if schema_objects(conn)? != schema_objects(&expected)? {
+        return Err(StoryStoreError::Damaged("schema mismatch"));
+    }
+    Ok(())
+}
+
+fn check_schema_v2(conn: &Connection) -> Result<(), StoryStoreError> {
+    let expected = Connection::open_in_memory()?;
+    expected.execute_batch(SCHEMA_V1)?;
+    expected.execute_batch(MIGRATE_V1_TO_V2)?;
     if schema_objects(conn)? != schema_objects(&expected)? {
         return Err(StoryStoreError::Damaged("schema mismatch"));
     }

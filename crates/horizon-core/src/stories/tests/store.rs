@@ -133,23 +133,23 @@ fn newer_schema_version_is_never_opened_for_writing_or_deleted() {
     let temp = tempfile::tempdir().expect("tempdir");
     let path = temp.path().join("stories.sqlite");
     {
-        let conn = Connection::open(&path).expect("create v2 db");
+        let conn = Connection::open(&path).expect("create v3 db");
         conn.execute_batch(
             "CREATE TABLE future_stories (id TEXT PRIMARY KEY) STRICT;
              INSERT INTO future_stories (id) VALUES ('keep-me');
-             PRAGMA user_version = 2;",
+             PRAGMA user_version = 3;",
         )
-        .expect("init v2");
+        .expect("init v3");
     }
     let before_bytes = fs::read(&path).expect("read before");
 
     let Err(err) = StoryStore::open(&path) else {
-        panic!("opening a v2 store must fail");
+        panic!("opening a v3 store must fail");
     };
     assert!(matches!(
         err,
         StoryStoreError::NewerSchemaVersion {
-            found: 2,
+            found: 3,
             supported: SCHEMA_VERSION
         }
     ));

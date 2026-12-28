@@ -1,8 +1,12 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use horizon_conversation::{BlockId, LaneMark, LaneState, LaneStep, LaneSummary, WhyAsk, WhySummary};
-use horizon_core::agent_work::TurnLedger;
-use horizon_core::stories::{StoryRecorder, StoryState, StoryStore};
+use horizon_core::agent_work::{
+    HelperState, PullRequestSource, RepositoryName, SessionHelper, SessionHelpers, SessionPullRequests, TokenTotals,
+    TurnLedger,
+};
+use horizon_core::stories::{SESSION_WORK_TOKEN_INTERVAL, StoryRecorder, StoryState, StoryStore};
 use horizon_core::{BackgroundWork, PanelKind, PanelOptions, SyncMode};
 
 use crate::app::test_support::test_app;
@@ -376,4 +380,200 @@ fn a_replaced_session_ends_one_time_before_the_first_ask_of_the_next_session() {
     app.record_stories_from_board();
     assert!(app.stories.shutdown());
     assert_eq!(live_sessions(&path), 1, "the first session must be live again");
+}
+
+fn join_step_summary(mark: LaneMark) -> Arc<WhySummary> {
+    Arc::new(WhySummary {
+        asks: vec![WhyAsk {
+            block: BlockId(1),
+            text: "Ship join".to_owned(),
+            answers: None,
+        }],
+        asked: None,
+        lane: Some(LaneSummary {
+            slug: "join-slug".to_owned(),
+            state: LaneState::Working,
+            title: Some("Ship join".to_owned()),
+            steps: vec![LaneStep {
+                text: "Wire pieces".to_owned(),
+                mark: Some(mark),
+                note: None,
+            }],
+            next: None,
+            waits: None,
+            block: BlockId(2),
+            fresh: true,
+        }),
+    })
+}
+
+fn sample_work_helpers() -> SessionHelpers {
+    SessionHelpers {
+        rows: vec![SessionHelper {
+            id: "h-1".to_owned(),
+            name: "helper".to_owned(),
+            kind: "subagent".to_owned(),
+            model: None,
+            state: HelperState::Running,
+            started_at_ms: Some(1_000),
+            last_activity_ms: 1_000,
+            tokens: Some(TokenTotals {
+                input: 100,
+                cache_write: 50,
+                cache_read: 400,
+                output: 50,
+            }),
+        }],
+        ended_count: 1,
+        ended_tokens: TokenTotals {
+            input: 200,
+            cache_write: 0,
+            cache_read: 100,
+            output: 100,
+        },
+        complete: true,
+    }
+}
+
+fn seed_session_work_panel() -> (tempfile::TempDir, crate::app::HorizonApp, String, SessionPullRequests) {
+    let (temp, mut app) = test_app();
+    app.template_config.sync.mode = SyncMode::Home;
+    let ws = app.board.create_workspace("Work");
+    let pid = app
+        .board
+        .create_panel(
+            PanelOptions {
+                name: Some("Agent".to_owned()),
+                kind: PanelKind::Claude,
+                command: Some("/bin/sh".to_owned()),
+                ..PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("create panel");
+    let local_id = app.board.panel(pid).expect("panel").local_id.clone();
+
+    let mut ledger = TurnLedger::default();
+    ledger.session_id = "sess-work-1".to_owned();
+    ledger.updated_at_millis = 1_000;
+    let ctx = egui::Context::default();
+    app.apply_attention_values(vec![(pid, local_id.clone(), Some(ledger))], &ctx);
+    app.sync
+        .published
+        .agent_why
+        .observe_for_test(&local_id, Some(join_step_summary(LaneMark::Working)));
+    app.attention.set_session_tokens_for_test(
+        &local_id,
+        Some(TokenTotals {
+            input: 1_000,
+            cache_write: 200,
+            cache_read: 5_000,
+            output: 300,
+        }),
+        true,
+    );
+    app.attention.set_helpers_for_test(&local_id, &sample_work_helpers());
+    let mut prs = SessionPullRequests::default();
+    prs.record(
+        RepositoryName::parse("example/board"),
+        88,
+        Some("feat/join"),
+        Some(10_000),
+        PullRequestSource::Opened,
+    );
+    app.attention.set_pull_requests_for_test(&local_id, prs.clone());
+    (temp, app, local_id, prs)
+}
+
+#[test]
+fn session_work_sends_after_panel_observed_with_helpers_and_throttles_token_only_changes() {
+    let (temp, mut app, local_id, mut prs) = seed_session_work_panel();
+
+    let t0 = Instant::now();
+    app.record_stories_from_board_at(10_000, t0);
+
+    app.attention.set_session_tokens_for_test(
+        &local_id,
+        Some(TokenTotals {
+            input: 1_500,
+            cache_write: 200,
+            cache_read: 5_000,
+            output: 400,
+        }),
+        true,
+    );
+    app.record_stories_from_board_at(70_000, t0 + SESSION_WORK_TOKEN_INTERVAL);
+
+    app.attention.set_session_tokens_for_test(
+        &local_id,
+        Some(TokenTotals {
+            input: 2_000,
+            cache_write: 200,
+            cache_read: 5_000,
+            output: 500,
+        }),
+        true,
+    );
+    app.sync
+        .published
+        .agent_why
+        .observe_for_test(&local_id, Some(join_step_summary(LaneMark::Done)));
+    app.record_stories_from_board_at(75_000, t0 + SESSION_WORK_TOKEN_INTERVAL + Duration::from_secs(5));
+
+    prs.record(
+        RepositoryName::parse("example/board"),
+        89,
+        Some("feat/second"),
+        Some(76_000),
+        PullRequestSource::Opened,
+    );
+    app.attention.set_pull_requests_for_test(&local_id, prs);
+    let last_send_ms = 76_000;
+    let last_send_instant = t0 + SESSION_WORK_TOKEN_INTERVAL + Duration::from_secs(6);
+    app.record_stories_from_board_at(last_send_ms, last_send_instant);
+    assert!(app.stories.shutdown());
+
+    let path = app.session_store.home().stories_path();
+    let store = StoryStore::open(&path).expect("open stories");
+    let stories = store.recent(10).expect("recent");
+    assert_eq!(stories.len(), 1);
+    assert_eq!(stories[0].pull_requests.len(), 2);
+    assert_eq!(stories[0].pull_requests[0].number, 88);
+    assert_eq!(stories[0].pull_requests[0].step_key.as_deref(), Some("wire pieces"));
+    assert_eq!(stories[0].pull_requests[1].number, 89);
+    assert_eq!(
+        stories[0].tokens.map(|t| (t.totals.total(), t.complete)),
+        Some((8_700, true))
+    );
+    assert_eq!(stories[0].pieces.len(), 1);
+    assert_eq!(stories[0].pieces[0].tokens.map(TokenTotals::total), Some(1_200));
+
+    let quiet_path = temp.path().join("quiet-unchanged.sqlite");
+    app.stories.recorder = StoryRecorder::new(quiet_path, BackgroundWork::new());
+    app.record_stories_from_board_at(last_send_ms + 5_000, last_send_instant + Duration::from_secs(5));
+    app.record_stories_from_board_at(
+        last_send_ms + 120_000,
+        last_send_instant + SESSION_WORK_TOKEN_INTERVAL * 2,
+    );
+    assert!(!app.stories.is_worker_started(), "unchanged board must send nothing");
+
+    app.attention.set_session_tokens_for_test(
+        &local_id,
+        Some(TokenTotals {
+            input: 2_500,
+            cache_write: 200,
+            cache_read: 5_000,
+            output: 600,
+        }),
+        true,
+    );
+    app.record_stories_from_board_at(last_send_ms + 59_999, last_send_instant + Duration::from_millis(59_999));
+    assert!(
+        !app.stories.is_worker_started(),
+        "tokens-only change under 60s must be throttled"
+    );
+
+    app.record_stories_from_board_at(last_send_ms + 60_000, last_send_instant + SESSION_WORK_TOKEN_INTERVAL);
+    assert!(app.stories.is_worker_started(), "tokens-only change must send at 60s");
+    assert!(app.stories.shutdown());
 }
