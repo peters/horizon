@@ -252,6 +252,9 @@ pub(super) fn handle_pull_requests(ctx: &mut SessionCtx<'_>, payload: EnvelopePa
         EnvelopePayload::PullRequestPictureRequest(req) if req.node_id == *node_id => {
             EnvelopePayload::PullRequestPictureReply(service.handle_picture(req, Instant::now()))
         }
+        EnvelopePayload::GithubReferenceRequest(req) if req.node_id == *node_id => {
+            EnvelopePayload::GithubReferenceReply(service.handle_reference(req, Instant::now()))
+        }
         _ => return true,
     };
     send_payload(ctx.ws, reply).is_ok()

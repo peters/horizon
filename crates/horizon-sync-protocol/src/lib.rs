@@ -25,6 +25,7 @@ mod client_info;
 mod conversation;
 mod device;
 mod folder_list;
+mod github_references;
 mod home_health;
 mod home_settings;
 mod input_modes;
@@ -62,6 +63,7 @@ pub use self::client_info::*;
 pub use self::conversation::*;
 pub use self::device::*;
 pub use self::folder_list::*;
+pub use self::github_references::*;
 pub use self::home_health::*;
 pub use self::home_settings::*;
 pub use self::input_modes::*;
@@ -73,6 +75,7 @@ pub use self::panel_upload::*;
 pub use self::pb::{
     board_action::Action as BoardActionKind, browser_action::Action as BrowserActionKind,
     client_input::Payload as ClientInputPayload, device_action::Action as DeviceActionKind,
+    github_reference_reply::Found as GithubReferenceFound, github_reference_request::Target as GithubReferenceTarget,
     home_settings_request::Action as HomeSettingsAction, sync_envelope::Payload as EnvelopePayload, *,
 };
 pub use self::prompt_detail::*;
@@ -136,6 +139,8 @@ pub const CAPABILITY_REPO_CLONE_V1: &str = "repo-clone-v1";
 pub const CAPABILITY_PULL_REQUESTS_V1: &str = "pull-requests-v1";
 /// A home node sends a small copy of the first picture in the description of a pull request that it listed.
 pub const CAPABILITY_PULL_REQUEST_PICTURES_V1: &str = "pull-request-pictures-v1";
+/// A home node tells what one pull request, issue, commit or workflow run on GitHub is, for a Full access away device.
+pub const CAPABILITY_GITHUB_REFERENCES_V1: &str = "github-references-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
 pub const SILENCE_TIMEOUT_MS: u64 = 25_000;
 pub const HELLO_TIMEOUT_MS: u64 = 5_000;
