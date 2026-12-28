@@ -50,6 +50,7 @@ pub mod session_pickup;
 mod session_store;
 mod shortcuts;
 mod ssh;
+pub mod stories;
 pub mod sync;
 mod terminal;
 mod transcript;

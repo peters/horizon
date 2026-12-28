@@ -1,12 +1,13 @@
 ---
-applyTo: "assets/plugins/pi/**,crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/panel/spawn/restart.rs,crates/horizon-core/src/panel/work_resume.rs,crates/horizon-ui/src/app/panel_restarts.rs,crates/horizon-ui/src/app/agent_updates.rs,crates/horizon-ui/src/app/work_resume.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/codex_hooks.rs,crates/horizon-ui/src/plugin_install/hook_lease.rs,crates/horizon-ui/src/plugin_install/codex_hooks/**,crates/horizon-ui/src/plugin_install/codex_trust.rs,crates/horizon-ui/src/plugin_install/json_member.rs,crates/horizon-ui/src/plugin_install/config_file.rs,crates/horizon-ui/src/app/restart_drain.rs,crates/horizon-ui/src/app/restart_wake.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs,crates/horizon-ui/src/agent_work_hook/**,crates/horizon-ui/src/plugin_install/agy_hooks.rs"
+applyTo: "assets/plugins/pi/**,crates/horizon-core/src/agent_work/**,crates/horizon-core/src/stories/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/panel/spawn/restart.rs,crates/horizon-core/src/panel/work_resume.rs,crates/horizon-ui/src/app/panel_restarts.rs,crates/horizon-ui/src/app/agent_updates.rs,crates/horizon-ui/src/app/stories.rs,crates/horizon-ui/src/app/stories/**,crates/horizon-ui/src/app/work_resume.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/codex_hooks.rs,crates/horizon-ui/src/plugin_install/hook_lease.rs,crates/horizon-ui/src/plugin_install/codex_hooks/**,crates/horizon-ui/src/plugin_install/codex_trust.rs,crates/horizon-ui/src/plugin_install/json_member.rs,crates/horizon-ui/src/plugin_install/config_file.rs,crates/horizon-ui/src/app/restart_drain.rs,crates/horizon-ui/src/app/restart_wake.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs,crates/horizon-ui/src/agent_work_hook/**,crates/horizon-ui/src/plugin_install/agy_hooks.rs"
 ---
 
 # Trust boundary of the agent work ledger and of the attention state
 
 Horizon gives an agent panel a way to report its turn state and its brief on
-Linux and on macOS. It writes no prompt text to disk and does not block the UI
-thread:
+Linux and on macOS. It does not block the UI thread. The work ledger and the
+attention marks store metadata only and no prompt text. On a Device Sync home,
+`<horizon home>/stories.sqlite` stores words that the person sent to an agent:
 
 - A **Claude** panel receives the work-hook plugin directory with
   `--plugin-dir` (`crates/horizon-core/src/agent_work/lifecycle.rs`). Each hook
@@ -636,6 +637,31 @@ untrusted input.
   damaged, too large or of another version costs only the mark: the panel shows
   its record, and old turns count as seen. A mark for another session has no
   effect (see [the ADR](../../architecture/agent-marks.md)).
+- **`stories.sqlite` holds words that the person sent to an agent.** On
+  a Device Sync home (desktop home or `horizon home`), `StoryRecorder`
+  (`crates/horizon-core/src/stories/worker.rs`) writes
+  `<horizon home>/stories.sqlite` from one worker thread registered in
+  `BackgroundWork` (`WorkSource::Stories`). An away device never starts this
+  worker and never creates `stories.sqlite`.
+  - **Contents:** story ID (32 random hex characters), title, first and newest
+    words of the person, truncation flags, lane slug, folder path, lane state,
+    `next`, `waits`, JSON plan steps and marks, timestamps, and linked session
+    rows (`agent`, `session_id`, `panel`, timestamps).
+  - **Access and mode:** the file uses mode `0600` in the private Horizon home
+    folder (`0700`), and refuses symlinks or non-regular paths. Only the OS user
+    of the home can read it. No story text enters logs, errors or crash
+    reports; logs carry IDs and counts only.
+  - **Bounds:** title 120 characters, `words` and `newest_words` 2,000
+    characters each (cut on a character boundary with a cut flag), 10 plan
+    steps of 120 characters, `next` and `waits` 400 characters, and at most
+    2,000 stories (evicts oldest finished without a live session first, then
+    oldest without a live session; never evicts a story with a live session).
+  - **Schema safety:** a file with `user_version > 1` is never opened for
+    writing, never deleted and disables writes after one log warning. A damaged
+    file moves one time to `stories.sqlite.damaged-<unix seconds>`.
+  - **How to delete:** stop Horizon or `horizon home`, then remove
+    `<horizon home>/stories.sqlite` and any `-wal`, `-shm` or `.damaged-*`
+    files beside it (see [the ADR](../../architecture/stories.md)).
 - **Session helper scans stay bounded, read-only, same-user, and in memory.**
   For open local `Claude` panels only, `HelpersCache`
   (`crates/horizon-core/src/agent_work/helpers/`) reads
@@ -723,11 +749,16 @@ untrusted input.
   check stops a confused program, not a hostile process of the same OS user;
   (3) a refused nested event still truncates the launch health marker to `0`
   bytes and vetoes automatic continuation.
-- **No secret redaction in agent briefs or prompt details.** Transcript text is
-  untrusted agent output and user prompts that can hold secrets the person
-  typed. Horizon bounds and sanitizes brief fields and prompt detail fields for
-  display, but it does not redact secrets in user prompts, assistant text,
-  command lines, or question text.
+- **No secret redaction in agent briefs, prompt details or stories.**
+  Transcript text is untrusted agent output and user prompts that can hold
+  secrets the person typed. Horizon bounds and sanitizes brief fields and
+  prompt detail fields for display and bounds story fields on disk in
+  `stories.sqlite`, but it does not redact secrets in user prompts, assistant
+  text, command lines, or question text.
+- **Same-user access and exit bound on `stories.sqlite`.** Another process of
+  the same OS user can read or alter `<horizon home>/stories.sqlite`. Normal
+  exit waits at most 2 seconds for queued story events to write; events still
+  in the channel after that limit, or on an abrupt crash, are not saved.
 - **Repository contents are outside `prompt_harmless`.** A build or test tool
   still reads its own configuration files and code from the repository, such as
   `.rsp`, `conftest.py`, `pytest.ini`, or `Cargo.toml`. The `prompt_harmless`

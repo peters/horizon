@@ -88,6 +88,12 @@ impl HorizonHome {
         self.root.join("recent-folders.json")
     }
 
+    /// The SQLite store of persisted stories on a Device Sync home.
+    #[must_use]
+    pub fn stories_path(&self) -> PathBuf {
+        self.root.join("stories.sqlite")
+    }
+
     #[must_use]
     pub fn sessions_dir(&self) -> PathBuf {
         self.root.join("sessions")
@@ -355,6 +361,7 @@ mod tests {
 
         assert_eq!(home.config_path(), PathBuf::from("/tmp/horizon-home/config.yaml"));
         assert_eq!(home.machines_path(), PathBuf::from("/tmp/horizon-home/machines.json"));
+        assert_eq!(home.stories_path(), PathBuf::from("/tmp/horizon-home/stories.sqlite"));
         assert_eq!(
             home.session_index_path(),
             PathBuf::from("/tmp/horizon-home/sessions/index.yaml")
