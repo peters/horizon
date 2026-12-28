@@ -57,10 +57,10 @@ Antigravity and Pi, do not expose compatible session token or helper records.
      conversation or when the context is full.
      Codex writes the copied records of a parent in one burst at the start of
      the file. Do not count a `token_count` event in the first second after the
-     first `session_meta` record. No request ends in that time. In 13,820 real
-     files, each burst ended in 0.11 seconds, and the fastest request ended
-     after 1.14 seconds. Read the start time from the 4 KiB prefix when the
-     `session_meta` line is above the limit of the scan.
+     first `session_meta` record. No request ends in that time: in a check of
+     more than 10,000 session files, each burst ended in 0.11 seconds, and the
+     fastest request ended after 1.14 seconds. Read the start time from the
+     4 KiB prefix when the `session_meta` line is above the limit of the scan.
    - **Unsupported agent kinds:** Antigravity, Pi, and all other agent kinds
      keep `tokens` as `None` and `tokens_complete` as `false`.
 4. **Classify Claude Code helpers from parent liveness, metadata, record
