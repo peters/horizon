@@ -10,6 +10,8 @@ fn linux_host() -> Command {
     let script = concat!(
         include_str!("../platform/linux/remember.py"),
         "\n",
+        include_str!("../platform/linux/managed.py"),
+        "\n",
         include_str!("../platform/linux/host.py")
     );
     let mut command = Command::new("/usr/bin/python3");
@@ -47,14 +49,19 @@ impl ControlPreference {
 }
 
 impl Adapter {
-    pub fn start(control: bool) -> io::Result<(Self, ChildStdin, ChildStdout)> {
+    pub(super) fn start(access: &super::Access) -> io::Result<(Self, ChildStdin, ChildStdout)> {
         #[cfg(target_os = "linux")]
         let mut cmd = linux_host();
         #[cfg(target_os = "macos")]
         let mut cmd = Command::new(std::env::current_exe()?.with_file_name("horizon-desktop-macos"));
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         compile_error!("desktop sharing requires Linux or macOS");
-        if control {
+        #[cfg(target_os = "linux")]
+        if let super::Access::Managed(session) = access {
+            // The desktop identity and bus come from the seat, never from an SSH environment.
+            cmd.env_clear().args(["--managed", session.operator()]);
+        }
+        if access.control() {
             cmd.arg("--control");
         }
         let mut adapter = Self(cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?);

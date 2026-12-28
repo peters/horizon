@@ -110,6 +110,41 @@ sharing locally. A control grant can operate any focused app as that user.
 The display selection does not isolate a single app or prevent changes to
 the account.
 
+## Managed desktop on GNOME 50
+
+An administrator must provision this mode separately. Deny by default.
+The site must restrict the assigned Home to the trusted operator.
+The target can identify only the local socket peer. Anyone who can use
+the same operator account or key has that account's authority. A Home
+role, panel owner, SSH command argument or label cannot prove identity.
+
+Require a separate key-only SSH account for each operator. The only SSH
+entry point is the administrator's forced command `/usr/libexec/horizon-desktop-host --managed-relay`.
+Do not permit a shell, PTY, agent, forwarding, user startup commands or
+other services on that account. Never evaluate the request in a shell.
+Use an exact command to choose the view or control socket. Reject all
+other requests. An ordinary SSH login must not enable managed access.
+Require a live, empty transport and a root listener at the fixed path.
+
+Keep the socket paths and policy under root control. The worker runs as
+the desktop user. Require the UID from the accepted socket, the correct
+socket for the requested mode and a valid policy for that desktop UID.
+Reject root and desktop accounts as operators. Enforce the maximum
+access and expiry on the target. Trust only the system clock of the
+managed computer. Never fall back to an attended grant or VNC.
+
+Stop if the policy changes or disappears, the grant expires or the
+socket no longer meets the ownership and mode requirements. Keep these
+checks active even when the viewer requests no frames. To revoke live
+access, the site must change the policy on the target. An SSH key or
+group change alone cannot close an accepted socket.
+
+A lock or **Stop sharing** must end capture and release input.
+Use the journal for target admission, denial and session end. Include
+the operator UID and requested mode when known. Never log key material,
+raw commands, input or frames. The [managed desktop procedure](../../testing/procedures/managed-desktop.md)
+gives the setup and failure cases.
+
 ## Untrusted: device frames, watch demands, desktop names, and device actions
 
 Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,

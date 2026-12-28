@@ -1,8 +1,10 @@
-//! A single desktop stream over standard I/O, or a local GNOME consent setting.
+//! A single desktop stream, a restricted local relay, or a GNOME consent setting.
 #![forbid(unsafe_code)]
 
 mod adapter;
 mod bridge;
+#[cfg(target_os = "linux")]
+mod managed;
 mod pipe;
 mod protocol;
 
@@ -33,7 +35,9 @@ fn print_usage() {
         "Usage: horizon-desktop-host --remember-control\n\
          Allow GNOME to remember future control permission.\n\
          Usage: horizon-desktop-host --forget-control\n\
-         Stop remembering control permission and forget the saved grant."
+         Stop remembering control permission and forget the saved grant.\n\
+         For administered installations only, --managed-session needs a system socket,\n\
+         and --managed-relay needs a restricted SSH account."
     );
 }
 
@@ -45,6 +49,10 @@ enum Mode {
     },
     #[cfg(target_os = "linux")]
     Preference(adapter::ControlPreference),
+    #[cfg(target_os = "linux")]
+    ManagedSession,
+    #[cfg(target_os = "linux")]
+    ManagedRelay,
 }
 
 fn parse(args: &[OsString]) -> Option<Mode> {
@@ -56,11 +64,39 @@ fn parse(args: &[OsString]) -> Option<Mode> {
         [flag] if flag == "--remember-control" => Some(Mode::Preference(adapter::ControlPreference::Remember)),
         #[cfg(target_os = "linux")]
         [flag] if flag == "--forget-control" => Some(Mode::Preference(adapter::ControlPreference::Forget)),
+        #[cfg(target_os = "linux")]
+        [flag] if flag == "--managed-session" => Some(Mode::ManagedSession),
+        #[cfg(target_os = "linux")]
+        [flag] if flag == "--managed-relay" => Some(Mode::ManagedRelay),
         _ => None,
     }
 }
 
-fn run(control: bool) -> io::Result<()> {
+enum Access {
+    Attended(bool),
+    #[cfg(target_os = "linux")]
+    Managed(managed::Session),
+}
+
+impl Access {
+    fn control(&self) -> bool {
+        match self {
+            Self::Attended(control) => *control,
+            #[cfg(target_os = "linux")]
+            Self::Managed(session) => session.control(),
+        }
+    }
+
+    fn check(&mut self) -> io::Result<()> {
+        match self {
+            Self::Attended(_) => Ok(()),
+            #[cfg(target_os = "linux")]
+            Self::Managed(session) => session.check(),
+        }
+    }
+}
+
+fn run(access: &mut Access) -> io::Result<()> {
     let input = io::stdin();
     let output = io::stdout();
     if !pipe::is_transport(&input)? || !pipe::is_transport(&output)? {
@@ -77,9 +113,9 @@ fn run(control: bool) -> io::Result<()> {
 
     let start = Instant::now();
     let viewer = Writer::new(output, Duration::from_secs(10))?;
-    let (mut picker, commands, frames) = adapter::Adapter::start(control)?;
+    let (mut picker, commands, frames) = adapter::Adapter::start(access)?;
     let native = Writer::new(commands, Duration::from_millis(500))?;
-    let bridge = Arc::new(Bridge::new(control));
+    let bridge = Arc::new(Bridge::for_access(access));
     let worker = {
         let source = Arc::clone(&bridge);
         let cancel = Arc::clone(&stopped);
@@ -92,6 +128,7 @@ fn run(control: bool) -> io::Result<()> {
         let mut line = Vec::new();
         let mut buf = [0; 4096];
         while !stopped.load(Ordering::Acquire) && start.elapsed() < SESSION_LIMIT {
+            access.check()?;
             if worker.is_finished() || picker.exited()? {
                 return Err(io::Error::other("desktop sharing ended"));
             }
@@ -122,7 +159,11 @@ fn run(control: bool) -> io::Result<()> {
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let result = match parse(&args) {
-        Some(Mode::Stdio { control }) => run(control),
+        Some(Mode::Stdio { control }) => run(&mut Access::Attended(control)),
+        #[cfg(target_os = "linux")]
+        Some(Mode::ManagedSession) => managed::serve(),
+        #[cfg(target_os = "linux")]
+        Some(Mode::ManagedRelay) => managed::relay::relay(),
         #[cfg(target_os = "linux")]
         Some(Mode::Preference(preference)) => preference.apply(),
         Some(Mode::Help) => {
