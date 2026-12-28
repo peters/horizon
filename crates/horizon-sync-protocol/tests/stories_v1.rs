@@ -511,7 +511,8 @@ fn sync_stories_v1_unknown_enum_values_become_unspecified() {
     row.steps[0].mark = 99;
     row.pieces[0].kind = 99;
     row.prs[0].match_kind = 99;
-    row.prs[0].row.as_mut().expect("pr").merge = 99;
+    let pr = row.prs[0].row.as_mut().expect("pr");
+    (pr.state, pr.merge, pr.finished_ms) = (99, 99, 0);
     row.agents[0].agent = 99;
     row.agents[0].helpers[0].state = 99;
     row.settings.as_mut().expect("settings").agent = 99;
@@ -532,10 +533,8 @@ fn sync_stories_v1_unknown_enum_values_become_unspecified() {
     assert_eq!(r.steps[0].mark(), StoryStepMark::Unspecified);
     assert_eq!(r.pieces[0].kind(), StoryPieceKind::Unspecified);
     assert_eq!(r.prs[0].match_kind(), StoryPullRequestMatch::Unspecified);
-    assert_eq!(
-        r.prs[0].row.as_ref().expect("pr").merge(),
-        PullRequestMerge::Unspecified
-    );
+    let pr = r.prs[0].row.as_ref().expect("pr");
+    assert_eq!((pr.state, pr.merge()), (0, PullRequestMerge::Unspecified));
     assert_eq!(r.agents[0].agent(), PanelKind::Unspecified);
     assert_eq!(r.agents[0].helpers[0].state(), StoryHelperState::Unspecified);
     assert_eq!(r.settings.as_ref().expect("settings").agent(), PanelKind::Unspecified);

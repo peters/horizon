@@ -5,6 +5,8 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use horizon_sync_protocol::{PullRequestChecks, PullRequestMerge, PullRequestReview};
+
 use crate::agent_work::{RepositoryName, SessionPullRequests, TokenTotals};
 
 use super::model::StoryPullRequestState;
@@ -39,6 +41,29 @@ pub struct KnownPullRequest {
     pub created_ms: Option<i64>,
     pub updated_ms: Option<i64>,
     pub finished_ms: Option<i64>,
+    pub present: PullRequestPresentFacts,
+}
+
+/// What the newest GitHub list says about a pull request and `stories.sqlite` does not keep.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestPresentFacts {
+    pub checks: PullRequestChecks,
+    pub review: PullRequestReview,
+    pub merge: PullRequestMerge,
+    pub summary: String,
+    pub has_picture: bool,
+}
+
+impl Default for PullRequestPresentFacts {
+    fn default() -> Self {
+        Self {
+            checks: PullRequestChecks::None,
+            review: PullRequestReview::None,
+            merge: PullRequestMerge::None,
+            summary: String::new(),
+            has_picture: false,
+        }
+    }
 }
 
 #[derive(Debug, Default)]

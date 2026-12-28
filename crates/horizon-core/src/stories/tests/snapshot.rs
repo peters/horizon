@@ -1,16 +1,18 @@
 use horizon_sync_protocol::{
     Attention as ProtoAttention, MAX_STORY_AGENTS, MAX_STORY_HELPERS, MAX_STORY_LOOSE_AGENTS, MAX_STORY_PIECES,
-    MAX_STORY_PULL_REQUESTS, MAX_STORY_STEPS, PanelKind as ProtoPanelKind, PullRequestState as ProtoPullRequestState,
-    StoryHelperState as ProtoStoryHelperState, StoryPieceKind as ProtoStoryPieceKind, StoryPullRequestMatch,
-    StoryState as ProtoStoryState, StoryStepMark as ProtoStoryStepMark,
+    MAX_STORY_PULL_REQUESTS, MAX_STORY_STEPS, PanelKind as ProtoPanelKind, PullRequestChecks, PullRequestMerge,
+    PullRequestReview, PullRequestState as ProtoPullRequestState, StoryHelperState as ProtoStoryHelperState,
+    StoryPieceKind as ProtoStoryPieceKind, StoryPullRequestMatch, StoryState as ProtoStoryState,
+    StoryStepMark as ProtoStoryStepMark,
 };
 
 use crate::PanelKind;
-use crate::agent_work::{HelperState, PullRequestSource, TokenTotals};
+use crate::agent_work::{HelperState, PullRequestSource, RepositoryName, TokenTotals};
 
 use super::super::{
-    LiveHelperFacts, LivePanelFacts, RevisionCounter, Story, StoryPiece, StoryPieceKind, StoryPullRequest,
-    StoryPullRequestState, StorySession, StoryState, StoryStep, StoryStepMark, StoryTokens, build_story_snapshot,
+    KnownPullRequest, LiveHelperFacts, LivePanelFacts, PullRequestPresentFacts, RevisionCounter, Story, StoryPiece,
+    StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession, StoryState, StoryStep, StoryStepMark,
+    StoryTokens, build_story_snapshot,
 };
 use super::sample_story;
 
@@ -206,7 +208,24 @@ fn snapshot_maps_full_story_place_prs_pieces_tokens_live_facts_and_loose_agents(
         },
     ];
 
-    let snap = build_story_snapshot(&[story], &live, 77);
+    let known = [KnownPullRequest {
+        repository: RepositoryName::parse("Example/Board").expect("repo"),
+        number: 15,
+        title: "Merged helper PR".to_owned(),
+        branch: "feat/helper".to_owned(),
+        state: StoryPullRequestState::Merged,
+        created_ms: Some(2_150),
+        updated_ms: Some(2_400),
+        finished_ms: Some(2_400),
+        present: PullRequestPresentFacts {
+            checks: PullRequestChecks::Passing,
+            review: PullRequestReview::Approved,
+            merge: PullRequestMerge::None,
+            summary: "Shows the helper".to_owned(),
+            has_picture: true,
+        },
+    }];
+    let snap = build_story_snapshot(&[story], &live, &known, 77);
     assert_eq!(snap.revision, 77);
     assert_eq!(snap.rows.len(), 1);
     let row = &snap.rows[0];
@@ -236,13 +255,23 @@ fn snapshot_maps_full_story_place_prs_pieces_tokens_live_facts_and_loose_agents(
     assert_eq!(row.prs[0].match_kind(), StoryPullRequestMatch::Opened);
     assert_eq!(row.prs[0].piece_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     let pr0 = row.prs[0].row.as_ref().expect("pr0 row");
-    assert_eq!(pr0.state(), ProtoPullRequestState::Open);
+    assert_eq!(
+        pr0.state(),
+        ProtoPullRequestState::Unspecified,
+        "a state that is not known must not read as open"
+    );
     assert_eq!(pr0.finished_ms, 0);
+    assert!(!pr0.has_picture);
+    assert_eq!(pr0.checks(), PullRequestChecks::None);
     assert_eq!(row.prs[1].match_kind(), StoryPullRequestMatch::Linked);
     assert_eq!(row.prs[1].piece_id, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
     let pr1 = row.prs[1].row.as_ref().expect("pr1 row");
     assert_eq!(pr1.state(), ProtoPullRequestState::Merged);
     assert_eq!(pr1.finished_ms, 2_400);
+    assert!(pr1.has_picture, "the picture fact comes from the GitHub list");
+    assert_eq!(pr1.summary, "Shows the helper");
+    assert_eq!(pr1.checks(), PullRequestChecks::Passing);
+    assert_eq!(pr1.review(), PullRequestReview::Approved);
 
     assert_eq!(row.agents.len(), 2);
     assert!(!row.agents[0].is_live);
@@ -306,7 +335,7 @@ fn live_needs_you_overrides_working_lane_state_but_ended_agent_does_not() {
         live_panel("panel-b", "sess-b", ProtoAttention::NeedsYou),
     ];
 
-    let snap = build_story_snapshot(&[working_live, working_ended], &live, 9);
+    let snap = build_story_snapshot(&[working_live, working_ended], &live, &[], 9);
     assert_eq!(snap.rows.len(), 2);
     assert_eq!(
         snap.rows[0].state(),
@@ -414,7 +443,7 @@ fn snapshot_respects_protocol_list_bounds_without_rejecting_story() {
         });
     }
 
-    let snap = build_story_snapshot(&[story], &all_live, 1);
+    let snap = build_story_snapshot(&[story], &all_live, &[], 1);
     assert_eq!(snap.rows.len(), 1);
     let row = &snap.rows[0];
     assert_eq!(row.steps.len(), MAX_STORY_STEPS);
@@ -449,4 +478,31 @@ fn revision_counter_uses_distinct_63_bit_start_values_per_process_and_never_zero
     let wrapped = wrap.next_revision();
     assert_ne!(wrapped, 0, "revision must never be zero");
     assert!(i64::try_from(wrapped).is_ok());
+}
+
+#[test]
+fn a_merge_state_of_another_pull_request_state_does_not_remove_the_row() {
+    let mut story = full_story_fixture();
+    story.pull_requests[1].state = StoryPullRequestState::Closed;
+    let known = [KnownPullRequest {
+        repository: RepositoryName::parse("example/board").expect("repo"),
+        number: 15,
+        title: String::new(),
+        branch: String::new(),
+        state: StoryPullRequestState::Open,
+        created_ms: None,
+        updated_ms: None,
+        finished_ms: None,
+        present: PullRequestPresentFacts {
+            merge: PullRequestMerge::Ready,
+            has_picture: true,
+            ..PullRequestPresentFacts::default()
+        },
+    }];
+
+    let snap = build_story_snapshot(&[story], &[], &known, 1);
+    let pr = snap.rows[0].prs[1].row.as_ref().expect("row stays");
+    assert_eq!(pr.state(), ProtoPullRequestState::Closed);
+    assert_eq!(pr.merge(), PullRequestMerge::None);
+    assert!(pr.has_picture);
 }

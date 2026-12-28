@@ -122,7 +122,9 @@ real tailnet or a real home.
    - `StorySnapshot` maps `place` to the last path segment, maps `OPENED` and
      `LINKED` pull requests with piece keys, keeps piece kind unspecified and
      `film` empty, marks unknown token totals with `known = false`, clears
-     `panel_id` on ended agents, lets live board `NeedsYou` override stored
+     `panel_id` on ended agents, sends an unspecified state for a pull request
+     that no GitHub list named, takes `has_picture` from the newest list, lets
+     live board `NeedsYou` override stored
      lane state, enforces protocol list limits and starts each process at a
      distinct 63-bit revision.
    - The stories worker builds zero snapshots while no reader holds the feed,

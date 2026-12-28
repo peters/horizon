@@ -15,7 +15,7 @@ use crate::sanitize::{ensure, validate_opt_id};
 use crate::{
     CAPABILITY_STORIES_V1, MAX_AGENT_CONTEXT_TOKENS, MAX_LABEL_CHARS, ProtocolValidationError, StoryAgent, StoryHelper,
     StoryListReply, StoryListRequest, StoryListStatus, StoryLooseAgent, StoryPiece, StoryPullRequest, StoryRow,
-    StorySettings, StoryStep, StoryTokens, sanitize_label, sanitize_pull_request_row, validate_sync_id,
+    StorySettings, StoryStep, StoryTokens, sanitize_label, sanitize_story_pull_request_row, validate_sync_id,
 };
 
 /// Maximum number of story rows carried in a [`StoryListReply`].
@@ -200,7 +200,7 @@ fn sanitize_story_pull_request(pr: &mut StoryPullRequest) -> VResult {
     let Some(row) = pr.row.as_mut() else {
         return Err(VErr::InvalidPayload("story_pull_request.row"));
     };
-    sanitize_pull_request_row(row)?;
+    sanitize_story_pull_request_row(row)?;
     validate_opt_id(&pr.piece_id, "story_pull_request.piece_id")?;
     pr.match_kind = pr.match_kind() as i32;
     Ok(())

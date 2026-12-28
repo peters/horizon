@@ -84,14 +84,25 @@ pub fn pull_request_picture_error_reply(
 /// Returns [`ProtocolValidationError`] if the repository is not a valid `owner/repo` pair, the number is zero, a state
 /// is unknown, or `finished_ms` or `merge` does not agree with the state.
 pub fn sanitize_pull_request_row(row: &mut PullRequestRow) -> VResult {
+    ensure(
+        row.state() != PullRequestState::Unspecified,
+        VErr::InvalidPayload("pull_request_row.state"),
+    )?;
+    sanitize_story_pull_request_row(row)
+}
+
+/// Like [`sanitize_pull_request_row`], but the state can be unspecified.
+///
+/// A session can name a pull request that GitHub gave no state for yet, or that is too old for the
+/// list of the home. The row says that the state is not known, and the device shows no state.
+pub fn sanitize_story_pull_request_row(row: &mut PullRequestRow) -> VResult {
     validate_repo_name_with_owner(&row.repository, "pull_request_row.repository")?;
     ensure(row.number > 0, VErr::InvalidPayload("pull_request_row.number"))?;
     row.title = sanitize_label(&row.title, MAX_PULL_REQUEST_TITLE_CHARS);
     row.head_branch = sanitize_label(&row.head_branch, MAX_PULL_REQUEST_BRANCH_CHARS);
     row.summary = sanitize_label(&row.summary, MAX_PULL_REQUEST_SUMMARY_CHARS);
     let finished = match row.state() {
-        PullRequestState::Unspecified => return Err(VErr::InvalidPayload("pull_request_row.state")),
-        PullRequestState::Open | PullRequestState::Draft => false,
+        PullRequestState::Unspecified | PullRequestState::Open | PullRequestState::Draft => false,
         PullRequestState::Merged | PullRequestState::Closed => true,
     };
     ensure(
@@ -106,6 +117,7 @@ pub fn sanitize_pull_request_row(row: &mut PullRequestRow) -> VResult {
         row.review() != PullRequestReview::Unspecified,
         VErr::InvalidPayload("pull_request_row.review"),
     )?;
+    row.state = row.state() as i32;
     // An older home does not send this field, and a newer one can send a value that this version does not know.
     // Both read as "not said": the row stays useful without it.
     row.merge = row.merge() as i32;

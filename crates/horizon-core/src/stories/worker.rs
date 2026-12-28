@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use crate::{BackgroundWork, WorkSource};
@@ -152,11 +152,11 @@ impl StoryRecorder {
         revisions: RevisionCounter,
     ) -> Self {
         let pr_slot = PullRequestListSlot::new();
-        let wake_slot: Arc<Mutex<Option<Arc<Mutex<WorkerLauncher>>>>> = Arc::new(Mutex::new(None));
+        // The launcher owns the feed writer, so its own wake callback must not keep it alive.
+        let wake_slot: Arc<OnceLock<Weak<Mutex<WorkerLauncher>>>> = Arc::new(OnceLock::new());
         let wake_ref = Arc::clone(&wake_slot);
         let wake = Arc::new(move || {
-            let launcher = wake_ref.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            let Some(launcher) = launcher else {
+            let Some(launcher) = wake_ref.get().and_then(Weak::upgrade) else {
                 return;
             };
             let sender = launcher.lock().unwrap_or_else(PoisonError::into_inner).ensure_started();
@@ -178,7 +178,7 @@ impl StoryRecorder {
             spawn_failed: false,
             shut_down: false,
         }));
-        *wake_slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&launcher));
+        let _ = wake_slot.set(Arc::downgrade(&launcher));
         Self {
             background,
             pr_slot,

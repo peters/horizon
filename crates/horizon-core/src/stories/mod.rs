@@ -43,8 +43,8 @@ pub use schema::{SCHEMA_V1, SCHEMA_VERSION};
 pub use snapshot::{build_story_snapshot, build_story_snapshot_content};
 pub use store::StoryStore;
 pub use work::{
-    KnownPullRequest, MAX_CACHED_WORK_PANELS, PullRequestListSlot, SESSION_WORK_TOKEN_INTERVAL, SessionWorkFacts,
-    StoryPullRequestSink,
+    KnownPullRequest, MAX_CACHED_WORK_PANELS, PullRequestListSlot, PullRequestPresentFacts,
+    SESSION_WORK_TOKEN_INTERVAL, SessionWorkFacts, StoryPullRequestSink,
 };
 pub use worker::{STORY_CHANNEL_CAPACITY, STORY_EXIT_FLUSH_TIMEOUT, StoryRecorder};
 

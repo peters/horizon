@@ -29,7 +29,7 @@ use self::summary::summary_of;
 use crate::agent_work::RepositoryName;
 use crate::current_unix_millis;
 use crate::repo_clone::{DEFAULT_GITHUB_HOST, GhCall, GhClient, GhError, classify_call_failure, spawn_gh_call};
-use crate::stories::{KnownPullRequest, StoryPullRequestSink, StoryPullRequestState};
+use crate::stories::{KnownPullRequest, PullRequestPresentFacts, StoryPullRequestSink, StoryPullRequestState};
 
 mod pictures;
 mod references;
@@ -363,6 +363,13 @@ fn known_pr_from_row(row: &PullRequestRow, created_ms: Option<u64>) -> Option<Kn
         finished_ms: (row.finished_ms > 0)
             .then(|| i64::try_from(row.finished_ms).ok())
             .flatten(),
+        present: PullRequestPresentFacts {
+            checks: row.checks(),
+            review: row.review(),
+            merge: row.merge(),
+            summary: row.summary.clone(),
+            has_picture: row.has_picture,
+        },
     })
 }
 

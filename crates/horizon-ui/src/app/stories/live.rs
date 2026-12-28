@@ -42,16 +42,16 @@ impl HorizonApp {
             self.stories.live.reset();
             return;
         }
-        let current = self.collect_live_panel_facts();
-        if self.stories.live.last_sent.as_deref() == Some(current.as_slice()) {
-            return;
-        }
         if !self
             .stories
             .live
             .send_gate
             .is_due(&self.stories.work, now, LIVE_PANELS_INTERVAL)
         {
+            return;
+        }
+        let current = self.collect_live_panel_facts();
+        if self.stories.live.last_sent.as_deref() == Some(current.as_slice()) {
             return;
         }
         self.stories.live.send_gate.record(&self.stories.work, now);

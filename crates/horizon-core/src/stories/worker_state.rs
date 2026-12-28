@@ -106,6 +106,15 @@ impl WorkerState {
         self.work_cache.insert(facts.panel.clone(), (seq, facts));
     }
 
+    /// Keeps the newest GitHub list and says if it differs from the list before it.
+    ///
+    /// A snapshot also shows facts of the list that the store does not keep.
+    fn take_known_prs(&mut self, next: Arc<Vec<KnownPullRequest>>) -> bool {
+        let changed = self.known_prs != next;
+        self.known_prs = next;
+        changed
+    }
+
     fn ensure_open(&mut self, path: &Path, max_stories: usize, feed_writer: Option<&StoryFeedWriter>) -> bool {
         if matches!(self.store, WorkerStore::Disabled) {
             if let Some(writer) = feed_writer {
@@ -264,7 +273,7 @@ fn apply_worker_event(
     // `SessionWork` and `PanelObserved` immediately see the newest list.
     let mut slot_applied = false;
     if let Some(next_prs) = pr_slot.take_if_newer() {
-        state.known_prs = next_prs;
+        wrote |= state.take_known_prs(next_prs);
         wrote |= apply_known_prs_to_state(state, event_time_ms(event));
         slot_applied = true;
     }
@@ -305,7 +314,7 @@ fn apply_worker_event(
     // If a new PR list arrived while handling the event (for example after a
     // full-channel wake was dropped), pick it up before going back to sleep.
     if let Some(next_prs) = pr_slot.take_if_newer() {
-        state.known_prs = next_prs;
+        wrote |= state.take_known_prs(next_prs);
         wrote |= apply_known_prs_to_state(state, current_unix_millis());
     }
 
@@ -385,7 +394,7 @@ pub(super) fn publish_snapshot_if_due(ctx: &WorkerContext<'_>, state: &mut Worke
         return;
     };
 
-    let (rows, loose) = build_story_snapshot_content(&stories, &state.live_panels);
+    let (rows, loose) = build_story_snapshot_content(&stories, &state.live_panels, &state.known_prs);
     let unchanged = state
         .last_snapshot
         .as_ref()

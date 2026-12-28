@@ -256,10 +256,17 @@ map onto stories:
   only `sanitize_story_place(&story.folder)` (last path segment). A live agent
   with board attention `NeedsYou` sets the row state to `NEEDS_YOU` even when
   its lane says `working`. An open agent keeps its `panel_id`, an ended agent
-  carries an empty `panel_id`, unknown token totals set `known = false`, pull
-  request state comes from `stories.sqlite` with no new `gh` call, and
+  carries an empty `panel_id`, unknown token totals set `known = false`, and
   `StoriesNodeService` logs only operation, status, counts and encoded byte
   size.
+- **Pull request facts.** The state of a pull request comes from
+  `stories.sqlite`. Checks, review, merge state, summary and `has_picture` come
+  from the newest GitHub list that the home has in memory, because they are only
+  correct for the present time. The story list starts no `gh` call. A pull
+  request that no list named has an unspecified state on the wire. The home does
+  not send "open" for it, because a pull request that is older than the list can
+  be merged. A list that changes only one of these facts gives a new revision
+  and no SQLite write.
 
 ### Limits
 

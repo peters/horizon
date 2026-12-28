@@ -4,11 +4,15 @@ use horizon_sync_protocol::{Attention as ProtoAttention, StoryState as ProtoStor
 use rusqlite::Connection;
 
 use crate::agent_work::sync_why::AgentLaneState;
+use crate::agent_work::{PullRequestSource, RepositoryName, SessionPullRequests};
 use crate::{BackgroundWork, PanelKind};
 
 use super::super::feed::{RevisionCounter, STORY_SNAPSHOT_INTERVAL, StoryFeed, StoryFeedState};
 use super::super::worker_state::{WorkerContext, WorkerState, handle_worker_event_with_feed, publish_snapshot_if_due};
-use super::super::{LivePanelFacts, PullRequestListSlot, STORY_EXIT_FLUSH_TIMEOUT, StoryEvent, StoryRecorder};
+use super::super::{
+    KnownPullRequest, LivePanelFacts, PullRequestListSlot, PullRequestPresentFacts, STORY_EXIT_FLUSH_TIMEOUT,
+    SessionWorkFacts, StoryEvent, StoryPullRequestState, StoryRecorder,
+};
 use super::{make_facts, make_lane, make_why};
 
 fn panel_observed(panel: &str, slug: &str, title: &str, now_ms: i64) -> StoryEvent {
@@ -268,4 +272,83 @@ fn restart_gives_different_revision_and_keeps_closed_panel_story() {
         "closed panel must have empty panel_id after restart"
     );
     assert!(recorder2.shutdown(STORY_EXIT_FLUSH_TIMEOUT));
+}
+
+#[test]
+fn a_picture_that_arrives_later_gives_a_new_revision_without_a_store_write() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("stories.sqlite");
+    let slot = PullRequestListSlot::new();
+    let bg = BackgroundWork::new();
+    let (feed, writer) = StoryFeed::channel(std::sync::Arc::new(|| {}));
+    let ctx = WorkerContext {
+        path: &path,
+        max_stories: 100,
+        pr_slot: &slot,
+        feed_writer: &writer,
+        background: &bg,
+    };
+    let mut state = WorkerState::with_revisions(RevisionCounter::from_seed(1_000));
+    let reader = feed.open_reader();
+    let t0 = Instant::now();
+    let known = |has_picture| KnownPullRequest {
+        repository: RepositoryName::parse("example/board").expect("repo"),
+        number: 7,
+        title: "Add board".to_owned(),
+        branch: "feat/board".to_owned(),
+        state: StoryPullRequestState::Open,
+        created_ms: Some(1_050),
+        updated_ms: Some(1_100),
+        finished_ms: None,
+        present: PullRequestPresentFacts {
+            has_picture,
+            ..PullRequestPresentFacts::default()
+        },
+    };
+    let shown = || match reader.state() {
+        StoryFeedState::Ready(snap) => {
+            let pr = snap.rows[0].prs[0].row.clone().expect("row");
+            (snap.revision, pr.has_picture)
+        }
+        other => panic!("expected Ready, got {other:?}"),
+    };
+
+    handle_worker_event_with_feed(&ctx, &mut state, &panel_observed("p-1", "s1", "V1", 1_000), t0);
+    let mut pull_requests = SessionPullRequests::default();
+    pull_requests.record(
+        RepositoryName::parse("example/board"),
+        7,
+        None,
+        Some(1_060),
+        PullRequestSource::Opened,
+    );
+    let work = StoryEvent::SessionWork(Box::new(SessionWorkFacts {
+        panel: "p-1".to_owned(),
+        agent: "claude".to_owned(),
+        session_id: "sess-1".to_owned(),
+        pull_requests,
+        tokens: None,
+        tokens_complete: false,
+        now_ms: 1_200,
+    }));
+    let _ = slot.replace(vec![known(false)]);
+    handle_worker_event_with_feed(&ctx, &mut state, &work, t0 + STORY_SNAPSHOT_INTERVAL);
+    let (before, has_picture) = shown();
+    assert!(!has_picture);
+
+    let writes = state.store_write_count();
+    let _ = slot.replace(vec![known(true)]);
+    let updated = StoryEvent::PullRequestsUpdated;
+    handle_worker_event_with_feed(&ctx, &mut state, &updated, t0 + STORY_SNAPSHOT_INTERVAL * 2);
+    assert_eq!(shown(), (before + 1, true));
+    assert_eq!(
+        state.store_write_count(),
+        writes,
+        "the picture fact is not in the store"
+    );
+
+    // The same list again changes nothing.
+    let _ = slot.replace(vec![known(true)]);
+    handle_worker_event_with_feed(&ctx, &mut state, &updated, t0 + STORY_SNAPSHOT_INTERVAL * 3);
+    assert_eq!(shown(), (before + 1, true));
 }

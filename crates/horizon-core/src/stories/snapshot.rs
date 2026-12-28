@@ -11,12 +11,12 @@ use horizon_conversation::is_deceptive_display_char;
 use horizon_sync_protocol::{
     Attention as ProtoAttention, MAX_LABEL_CHARS, MAX_STORY_AGENTS, MAX_STORY_HELPERS, MAX_STORY_LOOSE_AGENTS,
     MAX_STORY_PIECES, MAX_STORY_PULL_REQUESTS, MAX_STORY_ROWS, MAX_STORY_STEPS, PanelKind as ProtoPanelKind,
-    PullRequestChecks, PullRequestMerge, PullRequestReview, PullRequestRow, PullRequestState as ProtoPullRequestState,
-    StoryAgent as ProtoStoryAgent, StoryHelper as ProtoStoryHelper, StoryHelperState as ProtoStoryHelperState,
+    PullRequestMerge, PullRequestRow, PullRequestState as ProtoPullRequestState, StoryAgent as ProtoStoryAgent,
+    StoryHelper as ProtoStoryHelper, StoryHelperState as ProtoStoryHelperState,
     StoryLooseAgent as ProtoStoryLooseAgent, StoryPiece as ProtoStoryPiece, StoryPieceKind as ProtoStoryPieceKind,
     StoryPullRequest as ProtoStoryPullRequest, StoryPullRequestMatch, StoryRow, StoryState as ProtoStoryState,
     StoryStep as ProtoStoryStep, StoryStepMark as ProtoStoryStepMark, StoryTokens as ProtoStoryTokens, sanitize_label,
-    sanitize_pull_request_row, sanitize_story_place, sanitize_story_row, validate_sync_id,
+    sanitize_story_place, sanitize_story_pull_request_row, sanitize_story_row, validate_sync_id,
 };
 
 use crate::Config;
@@ -27,22 +27,33 @@ use super::model::{
     LiveHelperFacts, LivePanelFacts, Story, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState,
     StorySession, StoryState, StoryStep, StoryStepMark, StoryTokens,
 };
+use super::work::KnownPullRequest;
+
+type PresentByPullRequest<'a> = HashMap<(String, u64), &'a KnownPullRequest>;
 
 /// Builds a wire-ready [`StorySnapshot`] from recent stored stories and
 /// in-memory live panel facts.
 #[must_use]
-pub fn build_story_snapshot(stories: &[Story], live_panels: &[LivePanelFacts], revision: u64) -> StorySnapshot {
-    let (rows, loose) = build_story_snapshot_content(stories, live_panels);
+pub fn build_story_snapshot(
+    stories: &[Story],
+    live_panels: &[LivePanelFacts],
+    known_prs: &[KnownPullRequest],
+    revision: u64,
+) -> StorySnapshot {
+    let (rows, loose) = build_story_snapshot_content(stories, live_panels, known_prs);
     StorySnapshot { revision, rows, loose }
 }
 
 /// Pure function mapping stored `stories` (at most [`MAX_STORY_ROWS`]) and
-/// in-memory `live_panels` into sanitized `(rows, loose)`.
+/// in-memory `live_panels` into sanitized `(rows, loose)`. `known_prs` is the
+/// newest GitHub list: it gives the facts that the store does not keep.
 #[must_use]
 pub fn build_story_snapshot_content(
     stories: &[Story],
     live_panels: &[LivePanelFacts],
+    known_prs: &[KnownPullRequest],
 ) -> (Vec<StoryRow>, Vec<ProtoStoryLooseAgent>) {
+    let present_by_pr: PresentByPullRequest<'_> = known_prs.iter().map(|pr| (known_pull_request_key(pr), pr)).collect();
     let live_by_panel: HashMap<&str, &LivePanelFacts> = live_panels.iter().map(|lp| (lp.panel.as_str(), lp)).collect();
 
     let mut claimed_live_panels: HashSet<&str> = HashSet::new();
@@ -53,7 +64,7 @@ pub fn build_story_snapshot_content(
                 claimed_live_panels.insert(session.panel.as_str());
             }
         }
-        if let Some(row) = build_story_row(story, &live_by_panel) {
+        if let Some(row) = build_story_row(story, &live_by_panel, &present_by_pr) {
             rows.push(row);
         }
     }
@@ -62,9 +73,13 @@ pub fn build_story_snapshot_content(
     (rows, loose)
 }
 
-fn build_story_row(story: &Story, live_by_panel: &HashMap<&str, &LivePanelFacts>) -> Option<StoryRow> {
+fn build_story_row(
+    story: &Story,
+    live_by_panel: &HashMap<&str, &LivePanelFacts>,
+    present_by_pr: &PresentByPullRequest<'_>,
+) -> Option<StoryRow> {
     let (pieces, step_piece_ids, pr_piece_ids) = map_pieces(story);
-    let prs = map_pull_requests(&story.pull_requests, &step_piece_ids, &pr_piece_ids);
+    let prs = map_pull_requests(&story.pull_requests, &step_piece_ids, &pr_piece_ids, present_by_pr);
     let (agents, live_needs_you) = map_agents(&story.sessions, live_by_panel);
 
     let state = if live_needs_you {
@@ -176,20 +191,22 @@ fn map_pull_requests(
     prs: &[StoryPullRequest],
     step_piece_ids: &HashMap<String, String>,
     pr_piece_ids: &HashMap<(String, u64), String>,
+    present_by_pr: &PresentByPullRequest<'_>,
 ) -> Vec<ProtoStoryPullRequest> {
     let mut out = Vec::with_capacity(prs.len().min(MAX_STORY_PULL_REQUESTS));
     for pr in prs {
         if out.len() >= MAX_STORY_PULL_REQUESTS {
             break;
         }
-        let Some(row) = build_pull_request_row(pr) else {
+        let key = (pr.repository.to_ascii_lowercase(), pr.number);
+        let Some(row) = build_pull_request_row(pr, present_by_pr.get(&key).copied()) else {
             continue;
         };
         let piece_id = pr
             .step_key
             .as_deref()
             .and_then(|key| step_piece_ids.get(key))
-            .or_else(|| pr_piece_ids.get(&(pr.repository.to_ascii_lowercase(), pr.number)))
+            .or_else(|| pr_piece_ids.get(&key))
             .cloned()
             .unwrap_or_default();
         let match_kind = match pr.source {
@@ -205,9 +222,14 @@ fn map_pull_requests(
     out
 }
 
-fn build_pull_request_row(pr: &StoryPullRequest) -> Option<PullRequestRow> {
+fn known_pull_request_key(pr: &KnownPullRequest) -> (String, u64) {
+    (pr.repository.to_string().to_ascii_lowercase(), pr.number)
+}
+
+fn build_pull_request_row(pr: &StoryPullRequest, known: Option<&KnownPullRequest>) -> Option<PullRequestRow> {
     let proto_state = match pr.state {
-        StoryPullRequestState::Unknown | StoryPullRequestState::Open => ProtoPullRequestState::Open,
+        StoryPullRequestState::Unknown => ProtoPullRequestState::Unspecified,
+        StoryPullRequestState::Open => ProtoPullRequestState::Open,
         StoryPullRequestState::Draft => ProtoPullRequestState::Draft,
         StoryPullRequestState::Merged => ProtoPullRequestState::Merged,
         StoryPullRequestState::Closed => ProtoPullRequestState::Closed,
@@ -225,21 +247,28 @@ fn build_pull_request_row(pr: &StoryPullRequest) -> Option<PullRequestRow> {
     } else {
         0
     };
+    let present = known.map(|pr| pr.present.clone()).unwrap_or_default();
+    // A merge state belongs to the state that it came with.
+    let merge = if known.is_some_and(|known| known.state == pr.state) {
+        present.merge
+    } else {
+        PullRequestMerge::None
+    };
     let mut row = PullRequestRow {
         repository: pr.repository.clone(),
         number: pr.number,
         title: pr.title.clone(),
         head_branch: pr.branch.clone(),
         state: proto_state as i32,
-        checks: PullRequestChecks::None as i32,
-        review: PullRequestReview::None as i32,
+        checks: present.checks as i32,
+        review: present.review as i32,
         updated_ms,
         finished_ms,
-        summary: String::new(),
-        has_picture: false,
-        merge: PullRequestMerge::None as i32,
+        summary: present.summary,
+        has_picture: present.has_picture,
+        merge: merge as i32,
     };
-    sanitize_pull_request_row(&mut row).ok().map(|()| row)
+    sanitize_story_pull_request_row(&mut row).ok().map(|()| row)
 }
 
 fn map_agents(
