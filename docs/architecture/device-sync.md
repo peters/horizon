@@ -445,10 +445,39 @@ the foreground terminal, an unavailable workspace or a panel ID conflict
 ends the share. A separate VNC panel keeps its own connection and access
 rules. The home never selects it automatically.
 
+#### Direct desktop activation (SYNC-216)
+
+A conversation can stay open on a headless Home. It must not consume
+the one viewer slot. For each `desktop` or `managed_desktop` request,
+create a temporary Device with ID `desktop-direct-<uuid>`. Use a fresh
+canonical lower-case UUID. Publish the conversation owner on the same
+node. Keep the existing Device metadata. Publish this Device only with
+`direct-desktop-v1`. Attach a grant handle without a media or input bridge.
+An old hub cannot convert this panel to a relayed desktop.
+
+The owner panel starts one authenticated SSH worker per share. Require
+the exact profile and mode from the [display worker](native-desktop.md#conversation-desktop).
+Expose a control grant only during a live control session. Match each
+request to the current connection and handle. Use a fresh worker ID
+for each open. Discard a late reply after cancellation or reconnection.
+Close the outstanding remote grant when the publication ends.
+
+A paired viewer uses the grant in SYNC-215. The local **Open here**
+action uses the same worker directly. Both compete for one slot.
+Hiding the local panel or selecting **Close here** ends a local watch.
+**Stop sharing** ends the worker and any viewer. Send pictures and
+input only on the direct connection. Do not retry with a legacy helper,
+a relayed watch or VNC. This rule does not change SYNC-207.
+
+The local viewer and the focused direct away panel request the viewer's
+`sync.device_mirror.max_fps` limit, up to 60 frames per second.
+An unfocused visible direct mirror requests at most four frames per
+second. These limits are requests. They do not guarantee a frame rate.
+
 #### Desktop input grant (SYNC-210)
 
-A display source must not start a second Home. It has no pairing endpoint,
-publisher identity or listener. A desktop is a Device in the current Home.
+A display source must not start a second Home. It has no Home listener,
+pairing endpoint or publisher identity. A desktop is a Device in the current Home.
 The Home retains its normal access checks. The host of the display
 requires local permission for attended sharing or a separate
 [administrator grant](native-desktop.md#managed-desktop-worker-on-gnome-50)
@@ -456,14 +485,6 @@ for managed sharing. On GNOME, the portal can restore a
 [control grant](native-desktop.md#remember-control-on-gnome-wayland)
 for the same desktop user. The Home cannot enable this option.
 Do not copy the Home credentials to the display machine.
-
-For each conversation share, issue a fresh panel ID with the prefix
-`desktop-stream-` and a lower-case UUID. Keep `desktop-stream-screen`
-for the foreground source. Publish the owner panel ID on the same node.
-End the frame cache on loss of the registration, a disconnect or the last
-watch. After zero demand, wait for the publisher to acknowledge a Ping
-before another watch can supply pictures. This excludes frames that were
-already in transit on the old watch. See the [attended desktop tests](../testing/procedures/attended-desktop.md).
 
 On an away desktop, only the subscriber can update the live state of
 a shared desktop. A cached board can still show the old status after
@@ -476,16 +497,35 @@ This rule applies to the reserved desktop IDs. Keep the existing
 behavior of ordinary VNC panels.
 
 Field 6 of `DevicePanelMeta` is `desktop_control`. The hub keeps the flag
-only for the connected desktop with `view_only` clear. A missing flag
-means **View only** for this ID. For every other ID the hub clears the flag
-and keeps the normal Device policy. The flag describes the source. It
+only for a connected desktop with `view_only` clear. A missing flag
+means **View only** for that desktop. For ordinary Devices the hub
+clears the flag and keeps the normal policy. The flag describes the source. It
 does not give a viewer a role or override the local input dispatcher.
 The foreground home in SYNC-207 never requests control.
 
+#### Retired desktop relay (SYNC-218)
+
+The old conversation path sent each picture over SSH for a second
+encoding at the Home. These extra steps can delay the next picture.
+Use the direct path in SYNC-216 for all new conversation desktops.
+An older publisher can still list `desktop-stream-<uuid>` with a
+canonical lower-case UUID. Keep its title and owner for identification.
+Mark it offline with zero dimensions, `view_only` set and
+`desktop_control` clear. It cannot get a direct grant. After an
+upgrade, the owner must request a new share.
+
+Reserve both conversation ID formats in the Device and browser paths.
+Remove these IDs from mixed watches. Keep all other valid targets.
+Do not relay demand, pictures, frame acknowledgments or input for
+either ID. Refuse input before storage. Refuse a pending action from
+an older hub queue before dispatch. An upgraded subscriber must also
+refuse saved actions for either ID in its outbox. The hub needs no
+frame cache or pause handshake for these shares. The foreground
+`desktop-stream-screen` in SYNC-207 still uses the normal Device path.
+
 #### Direct desktop connection grant (SYNC-215)
 
-This is the wire contract for a direct desktop. This step adds only the
-protocol and the hub. It starts no listener and changes no existing share.
+The hub authorizes a connection. It opens no listener for desktop media.
 
 Both the viewer and the publisher must send `direct-desktop-v1` in
 `Hello` and receive it in `Welcome`. If the capability list is full,
@@ -4570,6 +4610,10 @@ an expired grant and an old publisher cannot use that grant.
 A revoke removes a queued reply before the write starts. No input
 for a direct panel reaches the hub store.
 
+For SYNC-218, run [DESK-08](../testing/procedures/native-desktop.md).
+An older peer can still watch the foreground source. Its retired
+conversation share must stay offline. No queued action can reach it.
+
 ### The painted document during a network break
 
 Run `cargo nextest run -p horizon-core -p horizon-ui -- sync_offline_reader_`.
@@ -4611,6 +4655,15 @@ takes an answer.
 | Normal case: the lines of a new epoch arrive before its screen | The mirror keeps the four kinds of modes, and shows no old text. A message of two lines goes as one input with paste marks, and the program at the home gets the same text. | `cargo nextest run -p horizon-core -- mirror_keeps_the_input_modes` and `cargo nextest run -p horizon-ui -- one_input::home_restart` |
 | Boundary case: the first screen of the new epoch has the paste mode off | The mirror turns it off, and the message goes without paste marks. | `cargo nextest run -p horizon-core -- mirror_keeps_the_input_modes` and `cargo nextest run -p horizon-ui -- one_input::home_restart` |
 | Boundary case: another panel, or a state without a home terminal | The mirror has no modes. | `cargo nextest run -p horizon-core -- mirror_keeps_the_input_modes` |
+
+### Direct desktop activation (SYNC-216)
+
+Run [DESK-07](../testing/procedures/native-desktop.md) and the
+`sync_direct_desktop_` tests in `horizon-core` and `horizon-ui`.
+A new share must stay idle until a viewer opens it. A second viewer
+must fail while the first holds the grant. After a publisher reconnect,
+an old reply must not start or renew a connection. A hub without the
+capability must receive no direct registration or desktop bytes.
 
 ### Classified mirror input
 

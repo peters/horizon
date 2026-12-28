@@ -695,13 +695,11 @@ pub(crate) fn disconnect_device_sessions(st: &mut HubState, shared: &SharedHub, 
 fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) -> bool) {
     let mut device_ids = Vec::new();
     let mut node_ids = Vec::new();
-    let mut attended = Vec::new();
     for (&cid, slot) in &st.sessions {
         if is_target(&slot.device_id) {
             slot.disconnect.store(true, Ordering::Release);
             slot.wake();
             device_ids.push(slot.device_id.clone());
-            attended.extend(slot.device.attended_watches());
             if let Some(nid) = &slot.node_id
                 && st.active_node_conn.get(nid) == Some(&cid)
             {
@@ -710,7 +708,7 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
             }
         }
     }
-    crate::device::on_slots_disconnected(st, attended);
+    crate::device::direct::sweep(st, Instant::now());
     for dev_id in device_ids {
         on_device_revoked(st, &dev_id);
         on_folder_list_device_revoked(st, &dev_id);
@@ -720,7 +718,6 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
     }
     // The session cleanup later skips these nodes, because they are no longer active.
     for nid in node_ids {
-        crate::device::attended::revoked(st, &nid);
         crate::node_health::on_node_disconnect(st, &nid);
         on_panel_file_node_disconnect(st, &nid);
         on_folder_list_node_disconnect(st, &nid);
@@ -940,33 +937,34 @@ pub(crate) fn dispatch_pending_inputs_to_node(st: &mut HubState, node_id: &str, 
     let Some(&cid) = st.active_node_conn.get(node_id) else {
         return;
     };
-    if !st.sessions.contains_key(&cid) {
-        return;
-    }
     let Ok(pending) = st.store.pending_inputs_for_node(node_id, now_ms) else {
         return;
     };
     for inp in pending {
-        let unsupported = required_node_capability(&inp).filter(|required| {
-            st.sessions
-                .get(&cid)
-                .is_none_or(|slot| !slot.capabilities.contains(required.capability))
-        });
-        if let Some(required) = unsupported {
+        let Some(slot) = st.sessions.get_mut(&cid) else {
+            return;
+        };
+        // Older hubs can leave unexpired desktop actions in SQLite across an upgrade.
+        let refusal = if horizon_sync_protocol::is_conversation_desktop_id(&inp.target_panel_id) {
+            Some((InputOutcome::Refused, "desktop sharing requires a direct connection"))
+        } else {
+            required_node_capability(&inp)
+                .filter(|required| !slot.capabilities.contains(required.capability))
+                .map(|required| (required.outcome, required.detail))
+        };
+        if let Some((outcome, detail)) = refusal {
             let status = InputStatus {
                 device_id: inp.device_id,
                 input_seq: inp.input_seq,
-                outcome: required.outcome as i32,
-                detail: required.detail.into(),
+                outcome: outcome as i32,
+                detail: detail.into(),
             };
             if let Ok(Some(recorded)) = st.store.record_input_status(node_id, &status) {
                 offer_status_to_device(st, &recorded);
             }
             continue;
         }
-        if let Some(slot) = st.sessions.get_mut(&cid)
-            && slot.dispatched_inputs.insert((inp.device_id.clone(), inp.input_seq))
-        {
+        if slot.dispatched_inputs.insert((inp.device_id.clone(), inp.input_seq)) {
             slot.push_control(EnvelopePayload::ClientInput(inp));
         }
     }

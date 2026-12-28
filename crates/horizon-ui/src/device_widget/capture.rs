@@ -91,14 +91,15 @@ impl DeviceUiState {
         }
         if let Some(session) = &self.session {
             session.send_input(events);
-        } else if let Some(desktop) = &self.attended {
-            for event in events {
-                if !desktop.input(super::attended::input_command(event)) {
-                    self.interact = false;
-                    self.release_input();
-                    break;
-                }
-            }
+        } else if let Some(viewer) = &self.local_viewer
+            && events
+                .into_iter()
+                .any(|event| !viewer.input(super::attended::input_command(event)))
+        {
+            // A rejected edge could leave a held key. End only this local grant.
+            viewer.close();
+            self.interact = false;
+            self.release_input();
         }
     }
 
@@ -294,15 +295,17 @@ impl DeviceUiState {
         let events = self.input.release_all();
         self.captured = false;
         self.pointer_global = None;
-        if !events.is_empty()
-            && let Some(desktop) = &self.attended
-        {
-            desktop.release_input();
+        if events.is_empty() {
+            return;
         }
-        if let Some(session) = &self.session
-            && !events.is_empty()
-        {
+        if let Some(session) = &self.session {
             session.send_input(events);
+        } else if let Some(viewer) = &self.local_viewer
+            && events
+                .into_iter()
+                .any(|event| !viewer.input(super::attended::input_command(event)))
+        {
+            viewer.close();
         }
     }
 }

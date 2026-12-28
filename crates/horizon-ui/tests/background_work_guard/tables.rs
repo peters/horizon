@@ -277,8 +277,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 91;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 161;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 92;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 163;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -348,11 +348,18 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         "conversation image probe/decode worker (pending worker migration)",
     ),
     (
-        "crates/horizon-core/src/device/attended.rs",
-        "impl AttendedDesktop / fn start",
+        "crates/horizon-core/src/device/attended/direct.rs",
+        "impl DirectDesktop / fn connect",
         2,
         SpawnClass::PanelOutput,
-        "an attended session owns its SSH child and streams only to its panel until stop",
+        "the sharing panel owns the SSH child and its grant channel until stop",
+    ),
+    (
+        "crates/horizon-core/src/device/attended/direct/local.rs",
+        "impl LocalDirectDesktop / fn spawn",
+        2,
+        SpawnClass::PanelOutput,
+        "an explicit local viewer owns the grant while the panel is visible",
     ),
     (
         "crates/horizon-core/src/device/viewer.rs",

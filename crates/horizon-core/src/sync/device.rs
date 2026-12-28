@@ -235,6 +235,9 @@ impl DeviceFrameExporter {
     }
 
     pub(crate) fn apply_demand(&mut self, demand: DeviceWatchDemand, budget: &mut EncodeBudgetController) {
+        if horizon_sync_protocol::is_conversation_desktop_id(&demand.panel_id) {
+            return;
+        }
         let h264_failures = self.panels.get(&demand.panel_id).map_or(0, |st| st.h264_failures);
         let use_h264 = self
             .panel_encode_decision(&demand, h264_failures, self.library_reason())
@@ -663,6 +666,9 @@ pub fn dispatch_device_action(handle: &SyncDeviceHandle, action: &DeviceAction) 
 pub(crate) fn clamp_device_watch_targets(targets: Vec<DeviceWatchTarget>) -> Vec<DeviceWatchTarget> {
     let (mut seen, mut clean) = (HashSet::new(), Vec::new());
     for mut t in targets {
+        if horizon_sync_protocol::is_conversation_desktop_id(&t.panel_id) {
+            continue;
+        }
         let valid = validate_sync_id(&t.node_id, "id").is_ok() && validate_sync_id(&t.panel_id, "id").is_ok();
         if valid && seen.insert((t.node_id.clone(), t.panel_id.clone())) && clean.len() < MAX_DEVICE_WATCH_TARGETS {
             t.max_width = t
@@ -927,7 +933,7 @@ pub(super) fn collect_device_meta_updates(
     for ((nid, pid), hs) in mirrors.iter_mut() {
         let handles = live_device_handles(hs);
         // Only a live TLS viewer can publish connected metadata for a direct screen.
-        if !horizon_sync_protocol::is_direct_desktop_id(pid)
+        if !horizon_sync_protocol::is_conversation_desktop_id(pid)
             && let Some(meta) = remote_device_meta(summary, nid, pid)
         {
             for handle in handles {
@@ -1114,6 +1120,37 @@ mod tests {
             format: DeviceFrameFormat::H264 as i32,
             key_frame_epoch: epoch,
         }
+    }
+
+    #[test]
+    fn sync_direct_desktop_home_rejects_retired_registrations_and_conversation_demand() {
+        use horizon_sync_protocol::DESKTOP_STREAM_PANEL_ID;
+
+        use crate::sync::catalog::{SyncNodeCatalog, published_panels};
+
+        const RETIRED: &str = "desktop-stream-11111111-1111-4111-8111-111111111111";
+        const DIRECT: &str = "desktop-direct-11111111-1111-4111-8111-111111111111";
+        let mut catalog = SyncNodeCatalog::default();
+        let mut exporter = DeviceFrameExporter::with_test_factory(DeviceMirrorConfig::default(), None);
+        let mut budget = EncodeBudgetController::default();
+        for id in [RETIRED, DIRECT, DESKTOP_STREAM_PANEL_ID, "vnc"] {
+            let device = SyncDeviceHandle::new(Arc::new(DeviceSessionBridge::new()), false);
+            let reg = SyncPanelRegistration::new_device(id, "ws", "Device", DevicePanelMeta::default(), device);
+            assert_eq!(reg.device.is_some(), matches!(id, DESKTOP_STREAM_PANEL_ID | "vnc"));
+            catalog.panels.push(reg);
+            exporter.apply_demand(h264_demand(id, 320, 180, 30, 0), &mut budget);
+        }
+        assert_eq!(exporter.panels.len(), 2);
+        assert!(exporter.panels.contains_key(DESKTOP_STREAM_PANEL_ID));
+        assert!(exporter.panels.contains_key("vnc"));
+        let ids = |enabled| {
+            published_panels(&catalog, enabled)
+                .into_iter()
+                .map(|p| p.summary.panel_id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(false), [DESKTOP_STREAM_PANEL_ID, "vnc"]);
+        assert_eq!(ids(true), [DIRECT, DESKTOP_STREAM_PANEL_ID, "vnc"]);
     }
 
     #[test]

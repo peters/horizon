@@ -59,7 +59,6 @@ input, take screenshots or record a shared desktop.
 Keep the returned `panel_id`. Use `inspect` to check the connection.
 The ID alone does not prove access. Tell the owner to open the linked
 panel in the conversation. A headless home draws no local image.
-Without a viewer, the stream can pause.
 
 Use `close` to end the share. Closing its conversation also ends it.
 A lock, local stop or loss of permission ends access. Never reconnect, change routes or retry with less access
@@ -93,7 +92,8 @@ or start sharing without permission.
 
 Use `inspect` to check the connection, `reveal` to show the panel and
 `close` to end it. A headless host cannot report a local draw.
-A disconnect or a lock ends sharing. Request a new session to retry.
+Loss of the SSH connection or a lock ends sharing. A new share
+needs a new request.
 A new share is visible to authorized viewers of the current Home.
 Never publish private host names, session codes or screen contents.
 
@@ -112,12 +112,33 @@ an access rule, start a service or send images through the Home when
 the direct connection fails. Use HOST-06 in
 `docs/testing/procedures/attended-desktop.md` for the isolated tests.
 
+### View a desktop from a conversation
+
+The `desktop` and `managed_desktop` operations create a fresh
+`desktop-direct-<uuid>` panel. Use a compatible helper. Each viewer
+needs existing access to the helper's Tailscale IPv4 address on TCP
+port 33589. Paired viewing requires `direct-desktop-v1`. The Home
+checks paired access. Pictures and input go directly between the viewer and
+the helper over TLS. Never open a port, change a policy or try an older
+helper or VNC to work around a refusal.
+
+Only one viewer can connect at a time. On a graphical Home select
+**Open here** to see the picture. **Close here** or hiding the local
+panel releases the local slot. On a paired phone or away desktop, open
+the linked panel in the conversation.
+**Stop sharing** ends the share for everyone. Inspection cannot start
+a viewer. A connected owner panel alone does not prove a live picture.
+
+A retired `desktop-stream-<uuid>` panel stays offline. Ask the owner
+to update the Home, viewer and helper. Request a new share only with
+explicit permission. Never retry through a relay. The separate
+`desktop-stream-screen` foreground share still permits viewing only.
+
 ### Attended desktop worker
 
-`horizon-desktop-host --stdio` runs only behind an authenticated client.
-It has no network listener, separate Home or pairing step. It uses
-standard input for commands and standard output for bounded JPEG frames.
-Do not run `--stdio` from an interactive terminal. The desktop user
+The authenticated client starts `horizon-desktop-host --direct`.
+The older `--stdio` profile cannot supply a direct panel. Do not start
+either mode manually from a terminal. The desktop user
 selects the display on GNOME Wayland or macOS 15.2 or later.
 `--control` requires local permission for input. Control can affect
 any focused app.
@@ -138,7 +159,7 @@ Never copy the token. No MCP operation can enable reuse.
 To remove the choice for future requests, the desktop user first stops
 the share and then runs `horizon-desktop-host --forget-control` locally.
 Use either setup command only at the explicit request of the desktop
-owner. A lock or closed connection ends the session. Unlock locally
+owner. A lock or loss of the SSH connection ends the session. Unlock locally
 before a new request.
 See `docs/testing/procedures/attended-desktop.md`.
 
@@ -150,7 +171,8 @@ Never open a different display automatically.
 This is a separate host protocol for an organization that has assigned
 a trusted operator a restricted account and a Home. The administrator
 must provision the SSH restriction, local sockets, service and expiring
-policy separately. The service must send standard error to the journal.
+policy separately. A direct panel needs `--managed-direct-session`.
+The service must send standard error to the journal.
 If the error channel shares a desktop descriptor, the worker exits
 silently. Check the administrator test procedure for the service units.
 No ordinary SSH login or saved portal selection

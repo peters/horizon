@@ -18,8 +18,10 @@ computer. Check the notification, **Stop sharing**, revocation and the service j
 ## 2. Applicability
 
 Use an isolated Ubuntu computer with GNOME 50 on Wayland.
-This test covers the host protocol. Use the [panel procedure](managed-desktop-panel.md)
-to test the conversation and the paired viewer. The site supplies
+Use `--managed-session` only for this private worker test over SSH.
+A conversation desktop cannot use this service profile.
+For a direct share, use the [panel procedure](managed-desktop-panel.md)
+and its separate service prerequisite. The site supplies
 the access policy, SSH accounts, sockets, service and log collection.
 The worker uses private GNOME interfaces. A result on GNOME 50 does
 not establish compatibility with another version.

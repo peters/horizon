@@ -662,6 +662,30 @@ untrusted input.
   - **How to delete:** stop Horizon or `horizon home`, then remove
     `<horizon home>/stories.sqlite` and any `-wal`, `-shm` or `.damaged-*`
     files beside it (see [the ADR](../../architecture/stories.md)).
+- **Session helper scans stay bounded, read-only, same-user, and in memory.**
+  For open local `Claude` panels only, `HelpersCache`
+  (`crates/horizon-core/src/agent_work/helpers/`) reads
+  `<project>/<session>/subagents/` (and nested folders such as
+  `workflows/<run>/`) on `AttentionWorker`, never on the UI thread. It lists a
+  session folder at most every 10 seconds, walks at most 3 folder levels and
+  2,000 directory entries, rejects symbolic links on folders and files, and opens
+  only regular files of the same OS user with `O_NOFOLLOW | O_NONBLOCK` and an
+  `fstat` re-check. Each `agent-<id>.meta.json` read is capped at 64 KiB. Each
+  `agent-<id>.jsonl` file scans incrementally from its last byte offset with
+  the 64 KiB line limit and a shared 16 MiB per-session per-pass budget, skips
+  re-opening unchanged files (by file identity, size, and mtime), resets when a
+  file shrinks or changes identity, and deduplicates repeated request usage by
+  `requestId` or `message.id`. For open local `Codex` panels, `CodexHelpersCache`
+  checks the regular same-user `state_5.sqlite` and `-wal` stat stamps before
+  opening SQLite read-only, returns `None` ("not known") when
+  `thread_spawn_edges` is absent, and caps recursive descendant queries to
+  depth 3 and 2,000 rows. Untrusted helper names (`name`, `description`,
+  `agentType`, `agent_nickname`, `agent_role`) are sanitized to one line with
+  control and Unicode direction characters removed and capped at 80 characters,
+  model IDs are checked with `is_valid_agent_model_id`, and no other helper
+  text is kept. Output rows cap at 64 (active rows first, then 20 newest ended
+  rows). Nothing writes to disk, and closed panels drop their cached helper
+  state (see [the ADR](../../architecture/session-helpers.md)).
 
 ## Does not guarantee
 
@@ -701,6 +725,14 @@ untrusted input.
   the request before it. The end of the cache lifetime comes from the time
   that Claude Code wrote and the lifetime that it asked for: Horizon does not
   ask the provider, and a clock that changed gives a wrong state.
+- **Session helper state is an estimate from agent files.** Helper transcripts,
+  metadata files, and Codex state rows are agent-written and untrusted. A
+  same-user process that modifies them can change displayed helper names,
+  running counts, or token totals; helper data never triggers actions, shell
+  commands, or restart decisions. When a helper transcript line exceeds 64 KiB,
+  token counts on that line are not read and turn state falls back to the line
+  prefix. Unsupported agent kinds (such as Antigravity) and Codex stores
+  without `thread_spawn_edges` report not known rather than zero.
 - **Manual shells do not register hooks.** When a user starts an agent binary
   inside a `Shell` panel, Horizon uses neither `WorkLaunch` nor
   `title_reports_state`.

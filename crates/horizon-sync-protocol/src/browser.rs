@@ -203,7 +203,9 @@ pub(crate) fn sanitize_browser_watch(mut watch: BrowserWatch) -> VResult<Browser
         watch.targets.len() <= MAX_BROWSER_WATCH_TARGETS,
         VErr::CountExceeded("browser_watch.targets", watch.targets.len(), MAX_BROWSER_WATCH_TARGETS),
     )?;
-    watch.targets.retain(|t| !crate::is_direct_desktop_id(&t.panel_id));
+    watch
+        .targets
+        .retain(|t| !crate::is_conversation_desktop_id(&t.panel_id));
     let mut seen = HashSet::with_capacity(watch.targets.len());
     for target in &mut watch.targets {
         validate_sync_id(&target.node_id, "browser_watch.node_id")?;
@@ -225,7 +227,7 @@ pub(crate) fn sanitize_browser_watch_demand(mut demand: BrowserWatchDemand) -> V
     validate_sync_id(&demand.node_id, "browser_watch_demand.node_id")?;
     validate_sync_id(&demand.panel_id, "browser_watch_demand.panel_id")?;
     ensure(
-        !crate::is_direct_desktop_id(&demand.panel_id),
+        !crate::is_conversation_desktop_id(&demand.panel_id),
         VErr::InvalidPayload("browser_watch_demand.panel_id"),
     )?;
     demand.format = BrowserFrameFormat::try_from(demand.format).map_or(0, |v| v as i32);
@@ -242,7 +244,7 @@ pub(crate) fn sanitize_browser_frame(frame: BrowserFrame) -> VResult<BrowserFram
     validate_sync_id(&frame.node_id, "browser_frame.node_id")?;
     validate_sync_id(&frame.panel_id, "browser_frame.panel_id")?;
     ensure(
-        !crate::is_direct_desktop_id(&frame.panel_id),
+        !crate::is_conversation_desktop_id(&frame.panel_id),
         VErr::InvalidPayload("browser_frame.panel_id"),
     )?;
     ensure(frame.frame_rev > 0, VErr::InvalidPayload("browser_frame.frame_rev"))?;
@@ -321,7 +323,7 @@ pub(crate) fn sanitize_browser_frame_ack(ack: BrowserFrameAck) -> VResult<Browse
     validate_sync_id(&ack.node_id, "browser_frame_ack.node_id")?;
     validate_sync_id(&ack.panel_id, "browser_frame_ack.panel_id")?;
     ensure(
-        !crate::is_direct_desktop_id(&ack.panel_id),
+        !crate::is_conversation_desktop_id(&ack.panel_id),
         VErr::InvalidPayload("browser_frame_ack.panel_id"),
     )?;
     ensure(ack.frame_rev > 0, VErr::InvalidPayload("browser_frame_ack.frame_rev"))?;

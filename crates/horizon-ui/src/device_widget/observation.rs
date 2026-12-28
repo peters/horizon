@@ -52,12 +52,15 @@ impl DeviceUiState {
             || (super::session::StreamEvidence::default(), true),
             super::Session::stream_evidence,
         );
-        if let Some(desktop) = &self.attended {
-            let progress = desktop.progress();
-            stream.sequence = progress.sequence;
-            stream.last_frame = progress.last_frame;
-            paused = progress.paused;
-            self.image.received_sequence = progress.sequence;
+        if self.attended.is_some() {
+            // A grant can belong to another device. Only this viewer can report a local frame.
+            paused = self.local_viewer.is_none();
+            stream.sequence = self
+                .local_viewer
+                .as_ref()
+                .and_then(horizon_core::LocalDirectDesktop::latest_frame)
+                .map_or(0, |frame| frame.seq);
+            self.image.received_sequence = stream.sequence;
         }
         let displayed =
             visible && self.image.received && self.image.previous_displayed && connection == Connection::Connected;

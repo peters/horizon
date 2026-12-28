@@ -641,3 +641,102 @@ fn details_drawer_keeps_conversation_view_keyboard_while_pointer_is_in_drawer() 
         "typed text must reach the conversation composer while the pointer is inside the Details drawer"
     );
 }
+
+fn sample_session_helpers(now_ms: u64) -> horizon_core::agent_work::SessionHelpers {
+    use horizon_core::agent_work::{HelperState, SessionHelper, SessionHelpers, TokenTotals};
+
+    let row = |id: &str, name: &str, state, age_ms: u64, tokens: Option<u64>| SessionHelper {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        kind: "Explore".to_owned(),
+        model: None,
+        state,
+        started_at_ms: None,
+        last_activity_ms: now_ms.saturating_sub(age_ms),
+        tokens: tokens.map(|input| TokenTotals {
+            input,
+            ..TokenTotals::ZERO
+        }),
+    };
+    SessionHelpers {
+        rows: vec![
+            row("h1", "Inspect build", HelperState::Running, 2 * 60_000, Some(42_000)),
+            row("h2", "Verify fixtures", HelperState::Running, 30_000, None),
+            row("h3", "Stalled audit", HelperState::Unknown, 2 * 3_600_000, None),
+        ],
+        ended_count: 18,
+        ended_tokens: TokenTotals {
+            input: 1_234_000,
+            ..TokenTotals::ZERO
+        },
+        complete: true,
+    }
+}
+
+#[test]
+fn details_drawer_shows_helpers_part_only_when_session_has_helpers() {
+    let (_tmp, mut app, ctx) = make_headless_app();
+    let ws = app.board.create_workspace("Subagents");
+    let claude_id = add_dummy_panel(
+        &mut app,
+        ws,
+        40,
+        PanelKind::Claude,
+        "Lead Agent",
+        [20.0, 20.0],
+        [560.0, 380.0],
+    );
+    let agy_id = add_dummy_panel(
+        &mut app,
+        ws,
+        41,
+        PanelKind::Agy,
+        "Agy Agent",
+        [600.0, 20.0],
+        [560.0, 380.0],
+    );
+
+    // Let the initial Watch poll finish and drain before injecting test helpers.
+    let _ = frame(&ctx, &mut app, Vec::new());
+    assert!(app.attention.wait_until_idle(Duration::from_secs(2)));
+    let _ = frame(&ctx, &mut app, Vec::new());
+
+    let claude_local = app.board.panel(claude_id).expect("claude panel").local_id.clone();
+    let now_ms = u64::try_from(horizon_core::current_unix_millis()).unwrap_or(0);
+    app.attention
+        .set_helpers_for_test(&claude_local, &sample_session_helpers(now_ms));
+
+    app.details_drawer.panel = Some(claude_id);
+    let claude_out = frame(&ctx, &mut app, Vec::new());
+    let claude_rect = *app.panel_screen_rects.get(&claude_id).expect("claude rect");
+    let claude_texts: Vec<String> = collect_texts(&claude_out)
+        .into_iter()
+        .filter(|(_, r)| claude_rect.contains(r.center()))
+        .map(|(t, _)| t)
+        .collect();
+    assert!(
+        claude_texts.iter().any(|t| t == "Helpers"),
+        "missing Helpers label in {claude_texts:?}"
+    );
+    let helpers_body = claude_texts
+        .iter()
+        .find(|t| t.contains("2 run now") && t.contains("18 ended (1.2M)"))
+        .expect("helpers body with running count, ended count, and 1.2M tokens");
+    assert!(helpers_body.contains("Inspect build"));
+    assert!(helpers_body.contains("Verify fixtures"));
+    assert!(helpers_body.contains("Stalled audit · no sign for 2 h"));
+
+    // An Antigravity panel (not known) shows no Helpers part and never zero.
+    app.details_drawer.panel = Some(agy_id);
+    let agy_out = frame(&ctx, &mut app, Vec::new());
+    let agy_rect = *app.panel_screen_rects.get(&agy_id).expect("agy rect");
+    let agy_texts: Vec<String> = collect_texts(&agy_out)
+        .into_iter()
+        .filter(|(_, r)| agy_rect.contains(r.center()))
+        .map(|(t, _)| t)
+        .collect();
+    assert!(
+        !agy_texts.iter().any(|t| t == "Helpers"),
+        "Agy panel must not show Helpers part: {agy_texts:?}"
+    );
+}

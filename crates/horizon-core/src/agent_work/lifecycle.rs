@@ -10,6 +10,7 @@ use crate::runtime_state::{AgentSessionCatalog, LiveClaudePanelProbe};
 use crate::{Board, PanelId, PanelKind};
 
 use super::brief::AgentBrief;
+use super::helpers::{HelperLookup, HelpersCache, SessionHelpers};
 use super::prompt_detail::PromptDetail;
 use super::repository::{
     JsonlGitScanState, PanelGitFacts, RawSessionGitFacts, ScannedSessionFacts, read_folder_branch,
@@ -55,13 +56,14 @@ enum CachedTranscriptPath {
     Missing(Instant),
 }
 
-/// Worker-resolved Git facts, in-memory agent briefs, and waiting prompt
-/// details per panel `local_id`.
+/// Worker-resolved Git facts, in-memory agent briefs, waiting prompt
+/// details, and session helpers per panel `local_id`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolvedSessionFacts {
     pub git_facts: HashMap<String, PanelGitFacts>,
     pub briefs: HashMap<String, AgentBrief>,
     pub prompt_details: HashMap<String, PromptDetail>,
+    pub helpers: HashMap<String, SessionHelpers>,
 }
 
 /// Worker-side cache of transcript and session-store Git metadata keyed by file
@@ -73,6 +75,7 @@ pub struct SessionFactsCache {
     session_paths: HashMap<(PanelKind, String), CachedTranscriptPath>,
     codex_stamp: Option<(Option<PathStamp>, Option<PathStamp>)>,
     codex_entries: HashMap<String, (RawSessionGitFacts, Option<PathBuf>)>,
+    helpers: HelpersCache,
 }
 
 impl SessionFactsCache {
@@ -211,8 +214,8 @@ impl SessionFactsCache {
         self.resolve_with_briefs(store, user_home, targets, poll).git_facts
     }
 
-    /// Resolves both Git facts and in-memory [`AgentBrief`]s for `targets` off
-    /// the UI thread in one transcript pass.
+    /// Resolves Git facts, in-memory [`AgentBrief`]s, prompt details, and
+    /// session helpers for `targets` off the UI thread.
     #[must_use]
     pub fn resolve_with_briefs(
         &mut self,
@@ -222,8 +225,11 @@ impl SessionFactsCache {
         poll: &WatchedAgentPoll,
     ) -> ResolvedSessionFacts {
         if targets.is_empty() {
+            self.helpers.retain_active(&HashSet::new(), &HashSet::new());
             return ResolvedSessionFacts::default();
         }
+        let now_ms = u64::try_from(current_unix_millis()).unwrap_or(0);
+        let now = Instant::now();
         let reconciled: HashMap<&str, &str> = poll
             .sessions
             .iter()
@@ -233,27 +239,22 @@ impl SessionFactsCache {
             let codex_ids: Vec<&str> = targets
                 .iter()
                 .filter(|t| t.kind == PanelKind::Codex)
-                .filter_map(|t| {
-                    reconciled
-                        .get(t.local_id.as_str())
-                        .copied()
-                        .or(t.session_id.as_deref())
-                        .filter(|sid| valid_observed_session_id(PanelKind::Codex, sid))
-                })
+                .filter_map(|t| observed_target_session_id(t, &reconciled))
                 .collect();
             self.refresh_codex_batch(home, &codex_ids);
         }
 
         let mut folder_branches: HashMap<PathBuf, Option<String>> = HashMap::new();
-        let mut git_facts = HashMap::with_capacity(targets.len());
-        let mut briefs = HashMap::with_capacity(targets.len());
-        let mut prompt_details = HashMap::with_capacity(targets.len());
+        let mut resolved = ResolvedSessionFacts {
+            git_facts: HashMap::with_capacity(targets.len()),
+            briefs: HashMap::with_capacity(targets.len()),
+            prompt_details: HashMap::with_capacity(targets.len()),
+            helpers: HashMap::with_capacity(targets.len()),
+        };
+        let mut active_claude: Vec<PathBuf> = Vec::new();
+        let mut active_codex: HashSet<&str> = HashSet::new();
         for target in targets {
-            let sid = reconciled
-                .get(target.local_id.as_str())
-                .copied()
-                .or(target.session_id.as_deref())
-                .filter(|s| valid_observed_session_id(target.kind, s));
+            let sid = observed_target_session_id(target, &reconciled);
             let owned_record = polled_owned_record(store, target, sid, poll);
             let effective_cwd = owned_record
                 .as_ref()
@@ -279,19 +280,54 @@ impl SessionFactsCache {
                 || facts.compaction_pace.is_some()
                 || facts.instructions.is_some()
             {
-                git_facts.insert(target.local_id.clone(), facts);
+                resolved.git_facts.insert(target.local_id.clone(), facts);
             }
             if !scanned.brief.is_empty() {
-                briefs.insert(target.local_id.clone(), scanned.brief);
+                resolved.briefs.insert(target.local_id.clone(), scanned.brief);
             }
             if let Some(detail) = scanned.prompt_detail.filter(|d| !d.is_empty()) {
-                prompt_details.insert(target.local_id.clone(), detail);
+                resolved.prompt_details.insert(target.local_id.clone(), detail);
+            }
+            let claude_transcript = (target.kind == PanelKind::Claude)
+                .then(|| self.claude_transcript_path(sid, owned_record.as_ref()))
+                .flatten();
+            if let Some(path) = &claude_transcript {
+                active_claude.push(path.clone());
+            }
+            if target.kind == PanelKind::Codex
+                && let Some(sid) = sid
+            {
+                active_codex.insert(sid);
+            }
+            let parent_lives = parent_session_lives(target, poll, owned_record.as_ref());
+            if let Some(session_helpers) = self.helpers.resolve(HelperLookup {
+                kind: target.kind,
+                user_home,
+                session_id: sid,
+                transcript_path: claude_transcript.as_deref(),
+                parent_lives,
+                now_ms,
+                now,
+            }) {
+                resolved.helpers.insert(target.local_id.clone(), session_helpers);
             }
         }
-        ResolvedSessionFacts {
-            git_facts,
-            briefs,
-            prompt_details,
+        let active_claude_refs: HashSet<&Path> = active_claude.iter().map(PathBuf::as_path).collect();
+        self.helpers.retain_active(&active_claude_refs, &active_codex);
+        resolved
+    }
+
+    fn claude_transcript_path(&self, sid: Option<&str>, owned_record: Option<&PolledWorkContext>) -> Option<PathBuf> {
+        if let Some(path) = owned_record
+            .map(|r| &r.transcript_path)
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            return Some(path.clone());
+        }
+        let sid = sid?;
+        match self.session_paths.get(&(PanelKind::Claude, sid.to_owned())) {
+            Some(CachedTranscriptPath::Found(path)) => Some(path.clone()),
+            _ => None,
         }
     }
 
@@ -347,6 +383,36 @@ impl SessionFactsCache {
         }
         scanned
     }
+}
+
+fn observed_target_session_id<'a>(
+    target: &'a WatchedPanelGitTarget,
+    reconciled: &HashMap<&str, &'a str>,
+) -> Option<&'a str> {
+    reconciled
+        .get(target.local_id.as_str())
+        .copied()
+        .or(target.session_id.as_deref())
+        .filter(|sid| valid_observed_session_id(target.kind, sid))
+}
+
+fn parent_session_lives(
+    target: &WatchedPanelGitTarget,
+    poll: &WatchedAgentPoll,
+    owned_record: Option<&PolledWorkContext>,
+) -> bool {
+    let panel_running = poll.entries.iter().any(|(_, local_id, _)| local_id == &target.local_id);
+    if !panel_running {
+        return false;
+    }
+    if poll
+        .sessions
+        .iter()
+        .any(|session| session.local_id == target.local_id && session.from_live_process)
+    {
+        return true;
+    }
+    owned_record.is_none_or(|record| !record.ledger.deliberate_exit)
 }
 
 fn polled_owned_record(

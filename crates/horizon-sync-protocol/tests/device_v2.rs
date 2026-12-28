@@ -661,7 +661,6 @@ fn sync_attended_desktop_id_requires_the_exact_prefix_and_canonical_uuid_shape()
 fn sync_desktop_control_requires_an_explicit_live_grant_on_the_reserved_panel() {
     for panel_id in [
         horizon_sync_protocol::DESKTOP_STREAM_PANEL_ID,
-        ATTENDED,
         "desktop-direct-0aef348b-2395-4513-bab8-c987123456ef",
     ] {
         for (connected, view_only, grant, expected) in [
@@ -689,30 +688,11 @@ fn sync_attended_desktop_lookalikes_keep_normal_device_policy() {
 }
 
 #[test]
-fn sync_attended_desktop_grant_cannot_override_the_viewer_role() {
-    let mut input = mk_device_input(
-        Some(DeviceActionKind::Key(DeviceKeyAction {
-            keysym: 0xff0d,
-            down: true,
-        })),
-        DEFAULT_DEVICE_ACTION_TTL_MS,
-    );
-    input.target_panel_id = ATTENDED.into();
-    let EnvelopePayload::ClientInput(clean) = roundtrip(EnvelopePayload::ClientInput(input)).expect("input") else {
-        panic!("expected client input");
-    };
-    let grant = desktop_meta(ATTENDED, true, false, true);
-    assert!(grant.desktop_control);
-    for role in [DeviceRole::Unspecified, DeviceRole::ViewAndApprove] {
-        assert_eq!(
-            evaluate_node_input(role, &clean, 11_000, grant.connected, None),
-            InputOutcome::RoleDenied
-        );
-    }
-    assert_eq!(
-        evaluate_node_input(DeviceRole::Full, &clean, 11_000, grant.connected, None),
-        InputOutcome::Delivered
-    );
+fn sync_attended_desktop_retired_metadata_stays_visible_but_offline() {
+    let clean = desktop_meta(ATTENDED, true, false, true);
+    assert_eq!(clean.desktop_name, "Sample");
+    assert!(!clean.connected && !clean.desktop_control && clean.view_only);
+    assert_eq!((clean.framebuffer_width, clean.framebuffer_height), (0, 0));
 }
 
 fn desktop_meta(panel_id: &str, connected: bool, view_only: bool, grant: bool) -> DevicePanelMeta {
@@ -728,7 +708,9 @@ fn desktop_meta(panel_id: &str, connected: bool, view_only: bool, grant: bool) -
                 connected,
                 view_only,
                 desktop_control: grant,
-                ..Default::default()
+                desktop_name: "Sample".into(),
+                framebuffer_width: 640,
+                framebuffer_height: 360,
             }),
             ..Default::default()
         }],

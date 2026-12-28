@@ -53,7 +53,10 @@ pub(crate) struct DeviceUiState {
     /// `session` so drop detaches the live source before joining the worker.
     bridge: Option<BridgeGuard>,
     session: Option<Session>,
-    attended: Option<horizon_core::AttendedDesktop>,
+    attended: Option<horizon_core::DirectDesktop>,
+    pub(crate) local_video: Option<horizon_core::LocalDirectVideo>,
+    local_viewer: Option<horizon_core::LocalDirectDesktop>,
+    local_view_failed: bool,
     /// Last `sync_demanded_fps` value applied to `session` (`0` = no watcher).
     applied_sync_demanded_fps: u32,
     /// Last full desktop from the worker. View controls crop/scale this locally.
@@ -195,16 +198,15 @@ impl DeviceUiState {
     }
 
     pub(crate) fn sync_framebuffer_size(&self) -> Option<(u32, u32)> {
-        if self.attended.is_some() {
-            // The worker owns these dimensions even if only remote viewers request frames.
-            return None;
-        }
         let [width, height] = self.desktop.or(self.server.desktop_size)?;
         Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?))
     }
 
     pub(crate) fn sync_connected(&self) -> bool {
-        matches!(self.status, Status::Connected)
+        self.attended.as_ref().map_or_else(
+            || matches!(self.status, Status::Connected),
+            horizon_core::DirectDesktop::connected,
+        )
     }
 
     pub(crate) fn set_home_mirror_picture(&mut self, picture: Option<&horizon_core::sync::HomeDevicePicture>) {
@@ -240,11 +242,8 @@ impl DeviceUiState {
         // workspace, another panel fullscreen) cannot see a release, so let go
         // of everything now rather than leave a key or button held remotely.
         if !self.rendered {
-            if self.previous_rendered
-                && let Some(desktop) = &self.attended
-            {
-                desktop.set_local_fps(0);
-                self.forget_attended_frame();
+            if self.local_viewer.is_some() {
+                self.close_here();
             }
             if let Some(mirror) = self.mirror_handle.take() {
                 self.release_mirror_input(&mirror);
@@ -716,7 +715,7 @@ impl DeviceUiState {
             self.zoom_anchor = None;
             self.pending_scroll = None;
         }
-        self.empty_desktop = picture::looks_empty(&image);
+        self.empty_desktop = self.local_viewer.is_none() && picture::looks_empty(&image);
         let limit = ctx.input(|input| input.max_texture_side);
         if image.resolution().iter().any(|side| *side == 0 || *side > limit) {
             self.disconnect();
@@ -807,8 +806,8 @@ impl DeviceUiState {
 
     pub(crate) fn disconnect(&mut self) {
         if let Some(desktop) = self.attended.take() {
-            desktop.stop();
-            self.forget_attended_frame();
+            self.close_here();
+            desktop.close();
         }
         self.recording.stop();
         if let Some(full) = self.session.as_ref().and_then(Session::latest_full) {

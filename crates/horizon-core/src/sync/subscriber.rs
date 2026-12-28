@@ -313,7 +313,7 @@ impl SyncSubscriber {
     pub fn set_visible_panels(&self, panels: Vec<PanelRef>) {
         let (mut seen, mut clean) = (HashSet::new(), Vec::new());
         for r in panels {
-            if horizon_sync_protocol::is_direct_desktop_id(&r.panel_id) {
+            if horizon_sync_protocol::is_conversation_desktop_id(&r.panel_id) {
                 continue;
             }
             let valid = validate_sync_id(&r.node_id, "id").is_ok() && validate_sync_id(&r.panel_id, "id").is_ok();
@@ -331,7 +331,7 @@ impl SyncSubscriber {
     pub fn set_browser_watches(&self, targets: Vec<BrowserWatchTarget>) {
         let (mut seen, mut clean) = (HashSet::new(), Vec::new());
         for mut t in targets {
-            if horizon_sync_protocol::is_direct_desktop_id(&t.panel_id) {
+            if horizon_sync_protocol::is_conversation_desktop_id(&t.panel_id) {
                 continue;
             }
             let valid = validate_sync_id(&t.node_id, "id").is_ok() && validate_sync_id(&t.panel_id, "id").is_ok();
@@ -550,8 +550,8 @@ fn enqueue_locked(
     ttl_ms: u32,
     live_generation: Option<u64>,
 ) -> PubResult<u64> {
-    if horizon_sync_protocol::is_direct_desktop_id(dst.1) {
-        return Err(ProtocolValidationError::InvalidPayload("direct_desktop.input").into());
+    if horizon_sync_protocol::is_conversation_desktop_id(dst.1) {
+        return Err(ProtocolValidationError::InvalidPayload("desktop.input").into());
     }
     if m.outbox.2.iter().filter(|r| r.outcome.is_none()).count() >= MAX_PENDING_INPUTS_PER_DEVICE {
         m.outbox.3 = Some(SyncError::OutboxFull.to_string());
@@ -860,6 +860,9 @@ fn panel_history_meta(b: &BoardSummary, nid: &str, pid: &str) -> Option<(u64, u6
 }
 
 fn apply_device_frame(ctx: &mut SubRun<'_>, frame: &DeviceFrame) -> bool {
+    if horizon_sync_protocol::is_conversation_desktop_id(&frame.panel_id) {
+        return false;
+    }
     let key = (frame.node_id.clone(), frame.panel_id.clone());
     let handles = ctx
         .2

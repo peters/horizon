@@ -1,0 +1,97 @@
+# ADR for session helpers
+
+Accepted on 2026-12-28. This decision applies to local agent panels on Linux
+and macOS.
+
+## Context
+
+An agent session can start other agents ("helpers" or subagents). Horizon
+showed only a background count at the end of a turn. A person could not see
+which helpers ran, how long ago they gave a sign, or how many tokens they
+used.
+
+Claude Code stores helper transcripts in `<project>/<session>/subagents/` and
+in nested folders such as `workflows/<run>/`. Each helper has an
+`agent-<id>.jsonl` file and an optional `agent-<id>.meta.json` file. Codex
+stores spawn edges and child thread rows in its SQLite state database. Other
+agent kinds, such as Antigravity, do not expose helper records.
+
+## Decision
+
+1. **Report known sources only; report unknown sources as not known.**
+   Horizon reads helpers for `Claude` and `Codex` panels only. For Antigravity
+   and all other agent kinds, the lookup returns `None` ("not known"), never
+   zero. A Codex state database without the `thread_spawn_edges` table also
+   returns `None`.
+2. **Share saturating token totals in `agent_work/tokens.rs`.** `TokenTotals`
+   holds `input`, `cache_write`, `cache_read`, and `output` counts with
+   saturating sums. Future session token totals use the same type.
+3. **Classify Claude Code helpers from parent liveness, metadata, record
+   state, and age.** A helper is `Ended` when `meta.json` sets `finished: true`,
+   when the parent session does not live, or when the last `user`, `assistant`,
+   or `result` record closed the turn (`assistant` with `stop_reason`
+   `end_turn` or `stop_sequence`, or `result`). Otherwise work is open: the
+   helper is `Running` when the file changed in the last 60 minutes, and
+   `Unknown` when it is older. A helper that answered and then receives a new
+   `user` record becomes `Running` again.
+4. **Classify Codex helpers from parent liveness and `updated_at_ms`.** The
+   `status` column stays `open` on most old rows, so Horizon ignores it. A
+   Codex helper is `Running` when the parent session lives and `updated_at_ms`
+   is in the last 10 minutes, and `Ended` otherwise.
+   Horizon does not show tokens for a Codex helper. Codex can copy the
+   conversation of the parent into a helper, and then `threads.tokens_used`
+   starts with the tokens of the parent. That count is too large, so the tokens
+   of a Codex helper are not known.
+5. **Sanitize untrusted helper names and bound output rows.** For Claude Code,
+   Horizon picks `name`, else `description`, else `agentType`, else the file
+   ID. For Codex, Horizon picks `agent_nickname`, else `agent_role`, else the
+   row ID. Sanitization collapses whitespace to one line, removes control and
+   Unicode direction characters, and caps the result at 80 characters. Output
+   rows list all `Running` helpers, then all `Unknown` helpers, then the 20
+   newest `Ended` helpers, up to 64 rows total. All ended helpers count toward
+   `ended_count` and `ended_tokens`.
+6. **Keep all scans bounded, incremental, and off the UI thread.** The
+   `AttentionWorker` reads helper files only for open panels. It lists each
+   Claude Code `subagents/` folder at most every 10 seconds, up to 3 folder
+   levels and 2,000 entries, with no symbolic links and regular files of the
+   same user only. It reads from the last byte offset up to 16 MiB per session
+   in one pass, reuses the 64 KiB line limit and `requestId` or `message.id`
+   deduplication rules, and sets `complete` to `false` until all bytes are
+   read or when limits truncate discovery. A pass with less than one full line
+   of budget left does not start on the next file, because it would cut a
+   normal line. A helper has no row until its file is read to the end one time,
+   because the start of a file does not show a later answer. Unchanged files and unchanged Codex
+   databases are not opened again. A shrunk or replaced file resets to byte 0.
+   Nothing writes to disk, and no helper text enters a field except the name.
+7. **Draw a cached model in the desktop Details drawer.** `AttentionState`
+   builds `HelpersReadout` only when worker helper facts change. The activity
+   time in it has steps of 15 seconds, so a busy helper does not ask for a frame
+   on each write. Frames with a closed drawer do no work. When a session has helpers, the drawer shows one
+   **Helpers** part with active counts (such as `2 run now`), active names and
+   ages (such as `no sign for 2 h`), ended counts (such as `18 ended`), and
+   compact tokens (such as `1.2M`).
+
+## Verification
+
+| Check | Expected result | Test |
+| --- | --- | --- |
+| Token sums and overflow | Categories sum and saturate without panic. | `totals_sum_and_saturate_without_overflow`, `max_fields_keeps_the_larger_count_in_each_category` |
+| Name sanitization and direction characters | Control and direction characters drop; text fits one line and 80 characters. | `name_sanitization_removes_control_and_direction_chars_flattens_and_caps_at_80` |
+| Claude Code nested folders, name priority, and state rules | Nested `workflows/<run>/` scans; depth above 3 drops; `Running`, `Unknown`, and `Ended` match parent liveness, `finished`, `stop_reason`, `result`, and age. | `claude_discovers_nested_workflows_picks_name_priority_and_classifies_states` |
+| Helper that answers and starts again | State returns from `Ended` to `Running` when a new `user` record arrives. | `a_helper_that_answers_and_starts_again_returns_to_running` |
+| Half-written last line | Partial trailing line does not advance offset or double-count once completed. | `half_written_last_line_is_completed_on_the_next_poll_without_double_counting` |
+| Line above 64 KiB limit | Oversized line skips safely; later lines still scan. | `oversized_line_is_skipped_and_following_lines_still_scan` |
+| Repeated request usage across three lines | One `requestId` or `message.id` counts once. | `one_request_on_three_lines_counts_one_time_by_request_id_or_message_id` |
+| Folder with 2,500 files | Walk stops at 2,000 entries and sets `complete` to `false`. | `folder_with_2500_files_stops_at_limit_and_marks_incomplete` |
+| Symbolic links | Symlinked files, metadata, and directories are ignored. | `symbolic_links_are_ignored_for_files_meta_and_directories` |
+| File that shrinks | Offset and sums reset and scan starts again from byte 0. | `file_that_shrinks_or_is_replaced_starts_again_from_zero` |
+| Session without a `subagents/` folder | Returns empty `SessionHelpers` with `complete` equal to `true`. | `session_without_subagents_folder_returns_empty_complete` |
+| Per-pass scan budget | Returns `complete` equal to `false` and no row for the helper until a pass reaches the end of its file. | `multi_pass_budget_continues_from_offset_and_sets_complete_only_when_all_read` |
+| Small rest of the scan budget | A normal line is not cut and not skipped; the next pass reads it. | `a_small_rest_of_the_budget_never_skips_a_normal_line` |
+| Frequent activity of a helper | The readout changes one time in each step of 15 seconds. | `frequent_activity_of_a_helper_changes_the_readout_only_once_in_each_step` |
+| Many polls without file change | Subsequent polls open zero files. | `many_polls_without_a_change_open_no_file`, `folder_listing_respects_10_second_interval` |
+| Row order and 64-row cap | Active rows first, then 20 newest ended, capped at 64; `ended_count` and `ended_tokens` include all ended rows. | `rows_keep_running_unknown_then_20_newest_ended_and_cap_at_64` |
+| Codex database query, `updated_at_ms`, and cache | `status` is ignored; 10-minute window and parent liveness decide state; tokens are not known; unchanged DB is not re-opened. | `codex_helpers_use_updated_at_ms_ignore_status_and_cache_unchanged_db` |
+| Codex database without `thread_spawn_edges` | Returns `None` ("not known"), never zero. | `codex_database_without_spawn_edges_table_returns_not_known` |
+| Antigravity and other agent kinds | Returns `None` ("not known"), never zero. | `antigravity_and_other_agents_report_not_known_never_zero`, `session_facts_cache_resolves_open_panels_and_omits_unsupported_kinds` |
+| Details drawer formatting and rendering | Shows **Helpers** with active counts, names, ages, ended count, and `1.2M` tokens only when a session has helpers. | `running_unknown_and_ended_helpers_format_names_ages_and_tokens`, `details_drawer_shows_helpers_part_only_when_session_has_helpers`, [`SHP-01` to `SHP-04`](../testing/procedures/session-helpers.md) |

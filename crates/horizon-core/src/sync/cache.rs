@@ -6,7 +6,7 @@ use horizon_sync_protocol::{
     BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputAck, InputOutcome, InputStatus,
     LineLogBatch, PRUNED_INPUT_STATUS_DETAIL, PanelMirrorState, ProtocolValidationError, RetentionPolicy, SyncEnvelope,
     Welcome, authorize_input_for_role, decode_and_sanitize_envelope, effective_input_ttl_ms, encode_envelope,
-    is_input_expired, validate_sync_id,
+    is_conversation_desktop_id, is_input_expired, validate_sync_id,
 };
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 
@@ -185,6 +185,7 @@ impl SyncSubscriberCache {
                 set_meta(&tx, "device_id", device_id)?;
             }
         }
+        refuse_legacy_desktop_inputs(&tx)?;
         tx.commit()?;
         Ok(Self(conn, device_id.into(), retention, HashMap::new()))
     }
@@ -559,6 +560,29 @@ fn imm_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
     conn.transaction_with_behavior(TransactionBehavior::Immediate)
 }
 
+// An old desktop row would fail envelope validation and prevent unrelated replay.
+// Keep the sequence and local refusal without claiming a hub acknowledgment.
+fn refuse_legacy_desktop_inputs(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let mut retired = Vec::new();
+    {
+        let mut pending =
+            tx.prepare("SELECT input_seq, target_panel_id FROM input_outbox WHERE outcome IS NULL AND acked=0")?;
+        let mut rows = pending.query([])?;
+        while let Some(row) = rows.next()? {
+            if is_conversation_desktop_id(&row.get::<_, String>(1)?) {
+                retired.push(row.get::<_, i64>(0)?);
+            }
+        }
+    }
+    for seq in retired {
+        tx.execute(
+            "UPDATE input_outbox SET outcome=?1, detail='desktop relay retired', input_proto=NULL WHERE input_seq=?2",
+            params![InputOutcome::Refused as i32, seq],
+        )?;
+    }
+    Ok(())
+}
+
 fn prune_stale_dismissed_rows(tx: &Transaction<'_>, summary: &BoardSummary) -> rusqlite::Result<()> {
     let nodes_with_panels: HashSet<&str> = summary.panels.iter().map(|p| p.node_id.as_str()).collect();
     let prunable_nodes: HashSet<&str> = summary
@@ -714,6 +738,68 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+
+    #[test]
+    fn sync_direct_desktop_subscriber_refuses_retired_actions_after_upgrade() {
+        use horizon_sync_protocol::{DeviceAction, DeviceActionKind, DeviceTextAction};
+
+        const RETIRED: &str = "desktop-stream-11111111-1111-4111-8111-111111111111";
+        const DIRECT: &str = "desktop-direct-11111111-1111-4111-8111-111111111111";
+        let dir = tempdir().expect("private cache");
+        let path = dir.path().join("away.sqlite");
+        let open = || SyncSubscriberCache::open(&path, "viewer", RetentionPolicy::default()).expect("open cache");
+        let row = |seq, panel: &str| {
+            let action = DeviceAction {
+                action: Some(DeviceActionKind::Text(DeviceTextAction { text: "sample".into() })),
+            };
+            let input = ClientInput {
+                device_id: "viewer".into(),
+                input_seq: seq,
+                target_node_id: "home".into(),
+                target_panel_id: panel.into(),
+                created_at_ms: 100,
+                ttl_ms: 500,
+                payload: Some(ClientInputPayload::DeviceAction(action)),
+                ..Default::default()
+            };
+            StagedInput::new(input, None)
+        };
+        {
+            // Persist the envelopes that an older subscriber staged before the relay was retired.
+            let mut cache = open();
+            let staged = [row(1, RETIRED), row(2, RETIRED), row(3, "vnc"), row(4, DIRECT)];
+            cache.persist_inputs(&staged, 100).expect("old outbox");
+            cache
+                .apply_input_ack(&InputAck {
+                    device_id: "viewer".into(),
+                    acked_input_seq: 1,
+                })
+                .expect("hub ack");
+        }
+        let mut cache = open();
+        let (next, records) = cache.outbox_view().expect("records");
+        assert_eq!(next, 5);
+        assert!(records[0].acked && records[0].outcome.is_none());
+        for record in [&records[1], &records[3]] {
+            assert_eq!(record.outcome, Some(InputOutcome::Refused));
+            assert!(!record.acked);
+        }
+        let cleared: i64 = cache
+            .0
+            .query_row(
+                "SELECT count(*) FROM input_outbox WHERE input_seq IN (2,4) AND input_proto IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .expect("removed bytes");
+        assert_eq!(cleared, 2);
+        cache.persist_inputs(&[row(next, "vnc")], 101).expect("next input");
+        drop(cache);
+        let mut cache = open();
+        let replay = cache.collect_unacked_replay(102, &[]).expect("ordinary replay");
+        assert_eq!(replay.iter().map(|i| i.input_seq).collect::<Vec<_>>(), [3, 5]);
+        assert_eq!(cache.outbox_view().expect("reopen").0, 6);
+    }
 
     #[test]
     fn dismissed_panels_persist_reopen_and_reset_on_store_id_change() {

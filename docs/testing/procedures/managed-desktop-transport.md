@@ -18,10 +18,10 @@ for more access than the profile permits.
 
 ## 2. Applicability
 
-Use the client library on Linux or macOS and the
-[managed desktop worker](managed-desktop.md) on Linux. These tests
-cover the private SSH channel. They do not prove that a viewer displays
-a panel or that an installed service restarts correctly.
+Use a graphical Home on Linux or macOS and the
+[managed desktop worker](managed-desktop.md) on Linux. Use the
+direct service for all requests. See the [panel procedure](managed-desktop-panel.md)
+for layout, paired viewers and a headless Home.
 
 ## 3. Safety
 
@@ -43,8 +43,10 @@ A panel link determines placement. It does not isolate a viewer.
   that the operator or the administrator controls.
 - `/usr/bin/ssh` with Ed25519 support. The test SSH account must use
   the restricted relay. Do not use a normal login account.
-- A test client that can call `AttendedDesktop::start` with
-  `DesktopTarget::Managed`. Use a new bridge for each start.
+- An isolated Home with a live agent conversation and `device_panel`.
+  Each request in this procedure uses that conversation.
+- Existing access to the target's Tailscale IPv4 address on TCP port
+  33589 from the graphical Home. Keep network policy unchanged.
 - A synthetic target with an input field, an unlocked local session
   and an administrator who can observe the worker journal.
 
@@ -62,7 +64,9 @@ A panel link determines placement. It does not isolate a viewer.
    > A valid profile can start a share without a local screen picker.
 
 2. Prepare the isolated worker as specified in the
-   [worker procedure](managed-desktop.md). Allow only the test operator.
+   [worker procedure](managed-desktop.md). For both sockets, use
+   `ExecStart=/usr/libexec/horizon-desktop-host --managed-direct-session`.
+   Keep the forced SSH command. Give only the test operator view access.
    Get the public host key from the administrator by a trusted route.
 
    > **CAUTION:** PROTECT THE OPERATOR KEY. Do not copy it to a
@@ -103,22 +107,38 @@ A panel link determines placement. It does not isolate a viewer.
 
 ### 6.1 ROUTE-01 — Verify a view request
 
-1. Parse `lab-1` with `ManagedTargetId::parse`. Start a managed
-   session with control set to false. Call `set_local_fps(15)`.
-   Wait for `connected()` and `latest_frame()`.
+> **CAUTION:** SHARE ONLY THE SYNTHETIC DISPLAY.
+> Every authorized viewer of this Home can request the screen.
 
-   Result: The worker records admission. The frame dimensions agree
-   with the test display. A pointer command returns false.
+1. Call `device_panel` with these arguments.
 
-2. Set the local rate to zero with no other watchers. Resume at 15 fps.
-   Stop the session and drop its owner.
+   ```json
+   {"operation":"managed_desktop","target_id":"lab-1"}
+   ```
 
-   Result: Pause clears the frame. Resume supplies a new frame.
-   Stop clears the frame, rejects input and closes the SSH child.
+   Result: The worker records admission. The panel shows the alias
+   and **Open here**. There is no picture yet.
+
+2. Select **Open here**. Click the test field in the picture.
+
+   Result: The panel shows the selected display. The field receives
+   no click. The panel offers no **Interact** control.
+
+3. Select **Close here**. Change the test display locally.
+   Select **Open here** again.
+
+   Result: The first picture shows the change. No old image appears.
+
+4. Select **Stop sharing**.
+
+   Result: The picture disappears and the worker exits.
 
 ### 6.2 ROUTE-02 — Test refusal
 
-1. Request control with the view profile. Repeat with an unknown alias.
+> **CAUTION:** USE ONLY THE VIEW PROFILE AND AN UNREGISTERED TEST ID.
+
+1. Repeat ROUTE-01 step 1 with `"request_control":true`.
+   Repeat the view request with an unknown alias.
 
    Result: Both requests fail before SSH starts. No new profile appears.
 
@@ -126,7 +146,7 @@ A panel link determines placement. It does not isolate a viewer.
    > prevents access until the operator restores the verified value.
 
 2. Replace the test host key with a different disposable public key.
-   Start a view session. Restore the verified pin after the test.
+   Repeat ROUTE-01 step 1. Restore the verified pin after the test.
 
    Result: The channel closes before worker admission. There is no
    prompt, key update, fallback or automatic retry.
@@ -144,8 +164,9 @@ A panel link determines placement. It does not isolate a viewer.
    > **CAUTION:** USE ONLY SYNTHETIC INPUT. A control grant gives the
    > operator the desktop user's access.
 
-2. Allow control in the target policy. Start a new control session.
-   After the first frame, click the test field and send a short string.
+2. Allow control in the target policy. Request control again.
+   Select **Open here**. After the first frame, select **Interact**.
+   Click the test field and send a short string.
 
    Result: The test application receives the click and the exact text.
    The worker identifies the correct operator and access.
@@ -153,7 +174,8 @@ A panel link determines placement. It does not isolate a viewer.
    > **CAUTION:** REVOKE ONLY THE TEST GRANT. A policy change can
    > terminate all managed sessions on this target.
 
-3. Remove the operator from the target policy while the client is paused.
+3. Select **Close here**. Keep the owner panel open.
+   Remove the operator from the target policy.
 
    Result: The session stops. A new request fails. An edit to the
    client profile alone would affect only a new connection.
@@ -162,9 +184,9 @@ A panel link determines placement. It does not isolate a viewer.
 
 All applicable results match. The channel accepts only the versioned
 reply for the requested mode. The tests
-`managed_never_accepts_attended_or_mismatched_grants` and
-`managed_grant_starts_only_the_requested_access_after_ready` check this
-boundary without a live host.
+`managed_ssh_uses_only_the_named_private_key_pin_and_exact_access` and
+`sync_direct_desktop_requires_exact_profile_and_permission` check the
+SSH command and the reply without a live host.
 
 ## 8. Cleanup
 

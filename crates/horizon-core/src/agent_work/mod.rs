@@ -7,6 +7,7 @@ mod command;
 mod compaction;
 mod context_use;
 mod discovery;
+mod helpers;
 mod hook_input;
 mod instructions;
 mod ledger;
@@ -22,6 +23,7 @@ mod startup;
 mod store;
 pub mod sync_why;
 mod title;
+mod tokens;
 mod transcript;
 
 pub use startup::resume_brief;
@@ -32,11 +34,15 @@ pub use brief::{AgentBrief, MAX_BRIEF_HEAD_BYTES, MAX_BRIEF_HEAD_LINE_BYTES, MAX
 pub use codex_session::codex_hook_is_from_its_panel;
 pub use compaction::CompactionPace;
 pub use context_use::{AgentContextUse, MAX_CONTEXT_TOKENS};
+pub use helpers::{
+    HelperState, MAX_ENDED_HELPER_ROWS, MAX_HELPER_NAME_CHARS, MAX_HELPER_ROWS, SessionHelper, SessionHelpers,
+};
 pub use lifecycle::{
     ReconciledPanelSession, ResolvedSessionFacts, SessionFactsCache, WatchedAgentPanel, WatchedAgentPoll,
     WatchedPanelGitTarget, poll_watched_agent_panels, user_home_for_horizon_root, watched_panel_git_targets,
 };
 pub(crate) use lifecycle::{WorkLaunch, WorkOwner, valid_observed_session_id};
+pub use tokens::TokenTotals;
 
 pub use instructions::InstructionUse;
 pub use ledger::{BlockedCause, BlockedKind, HookEvent, RestingTurn, TurnLedger, WaitNotification};

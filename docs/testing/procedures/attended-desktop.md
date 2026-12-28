@@ -18,10 +18,13 @@ access, picture updates and the release of held input.
 ## 2. Applicability
 
 Use the source build on GNOME Wayland or macOS 15.2 or later.
-HOST-01 and HOST-02 use a private pair of pipes.
+Use `--stdio` over private pipes only for HOST-01 and HOST-02.
+A conversation desktop cannot use this test profile.
 HOST-03 and HOST-04 use a separate test home with paired viewers.
 HOST-04 needs a GNOME portal that can remember control.
-The helper has no network listener and cannot unlock a screen.
+Use a helper with `--direct` support for both conversation tests.
+Each viewer must already have private access to TCP port 33589 at the
+helper's Tailscale IPv4 address. The helper cannot unlock a screen.
 
 ## 3. Safety
 
@@ -133,7 +136,7 @@ If the system requests screen recording access, use only the test account.
    works. Replace `lab.example` with the test host.
 
    > **CAUTION:** Do not use a private screen or enter a password.
-   > The input queue can store actions on disk.
+   > Use only synthetic text in the test document.
 
 3. In the agent panel call `device_panel` with this input:
 
@@ -144,7 +147,8 @@ If the system requests screen recording access, use only the test account.
 4. Check for **Lab desktop** in the same workspace before selection.
    Cancel the picker. Check that the panel shows no frame. A reconnect,
    recording or agent screenshot must fail. Close the panel.
-5. Repeat step 3. Select the synthetic screen. Check for **View only**,
+5. Repeat step 3. Select the synthetic screen. Select **Open here**.
+   Check for **View only**,
    an updated picture, correct proportions after resize and a correct
    **Fit** view. Check that the sidebar says **DESK**. The VNC label
    must stay on VNC panels. Hide the panel and open it on the paired viewer only.
@@ -153,7 +157,8 @@ If the system requests screen recording access, use only the test account.
    > **CAUTION:** Control can operate any focused app of this test user.
 
 6. Repeat with `"request_control":true`. Allow local interaction.
-   The new ID must differ. Check that an initial tap sends no input.
+   Check for a fresh `desktop-direct-` ID. Open the panel on the paired
+   viewer. Check that an initial tap sends no input.
    Choose **Interact** or **Take control**. Click and type in the test
    document. Check that the keyboard hint and image fit in a narrow
    panel. A read-only viewer must not have this option.
@@ -197,7 +202,7 @@ Keep one viewer with **Full access** and one read-only viewer.
 4. Select one monitor.
 5. Enable **Allow Remote Interaction**.
 6. Enable **Remember This Selection**.
-7. Click **Share**.
+7. Click **Share**. Open the panel on one paired viewer.
 
    Result: The viewer shows the selected desktop.
 
@@ -211,7 +216,7 @@ Keep one viewer with **Full access** and one read-only viewer.
     > **CAUTION:** CHECK THE VIEWERS IN THE HOME. The next request can
     > show the monitor without another local prompt.
 
-11. Repeat step 2.
+11. Repeat step 2. Open the new panel on the viewer with **Full access**.
 
     Result: The portal restores the selected monitor. The panel has a new ID.
     No viewer has control at first. The read-only viewer cannot select control.

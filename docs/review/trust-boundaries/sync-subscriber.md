@@ -851,6 +851,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
 
 ## Direct desktop on an away device (SYNC-217)
 
+- Treat a retired `desktop-stream-<uuid>` panel as offline, even on
+  a cached board. Never send an action for that panel from an old
+  outbox. A cached picture and a claimed control flag cannot start
+  a viewer. Require a new direct share after an
+  upgrade. See [SYNC-218](../../architecture/device-sync.md#retired-desktop-relay-sync-218).
 - A panel ID, the cached board and the owner link give no access.
   Require the negotiated capability, the current live board, a
   connected Device on an online node and an explicit watch.
