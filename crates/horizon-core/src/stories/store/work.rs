@@ -273,12 +273,6 @@ fn apply_session_pull_requests(
 }
 
 fn finish_work_tx_batch(tx: &Transaction<'_>, batch: &mut WorkTxBatch, now_ms: i64) -> Result<(), StoryStoreError> {
-    for story_id in &batch.cap_pr_stories {
-        if enforce_story_pr_cap(tx, story_id)? {
-            batch.db_changed = true;
-            batch.reconcile_stories.insert(story_id.clone());
-        }
-    }
     for story_id in &batch.reconcile_stories {
         let refresh_same_pass = batch.token_updated_story.as_ref().is_some_and(|(id, _)| id == story_id);
         let reconcile_ms = batch
@@ -292,6 +286,12 @@ fn finish_work_tx_batch(tx: &Transaction<'_>, batch: &mut WorkTxBatch, now_ms: i
         }
         if rec.has_new_piece {
             batch.bump_updated_stories.insert(story_id.clone());
+        }
+    }
+    // The cap comes last, so a pull request that merged in this event has its piece before its row can leave.
+    for story_id in &batch.cap_pr_stories {
+        if enforce_story_pr_cap(tx, story_id)? {
+            batch.db_changed = true;
         }
     }
     for story_id in &batch.bump_updated_stories {
@@ -492,6 +492,9 @@ fn evaluate_and_apply_pr(
                 return Ok(outcome);
             }
             write_story_pr(tx, &merged)?;
+            if is_new_for_story {
+                delete_pr_piece_of_other_stories(tx, &merged)?;
+            }
             outcome.changed = true;
             outcome.reconcile_stories.push(story_id.clone());
             outcome.cap_pr_stories.push(story_id.clone());
@@ -622,6 +625,16 @@ fn enforce_story_pr_cap(tx: &Transaction<'_>, story_id: &str) -> Result<bool, St
         )?;
     }
     Ok(true)
+}
+
+/// A pull request has one owner, and its piece belongs to that story only.
+fn delete_pr_piece_of_other_stories(tx: &Transaction<'_>, pr: &StoryPullRequest) -> Result<(), StoryStoreError> {
+    tx.execute(
+        "DELETE FROM story_pieces
+         WHERE kind = 'pull_request' AND repository = ?1 AND number = ?2 AND story_id <> ?3",
+        params![pr.repository, token_u64_to_i64(pr.number), pr.story_id],
+    )?;
+    Ok(())
 }
 
 fn replace_story_steps(tx: &Transaction<'_>, story_id: &str, steps: &[StepStartRecord]) -> Result<(), StoryStoreError> {

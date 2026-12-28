@@ -308,6 +308,109 @@ fn store_joins_prs_tokens_and_pieces_and_enforces_case_insensitive_pk_and_bounds
     assert_pr_and_piece_bounds_and_cascade(&mut store);
 }
 
+fn opened_work(panel: &str, session: &str, prs: &[(u64, i64)], now_ms: i64) -> SessionWorkFacts {
+    let mut pull_requests = SessionPullRequests::default();
+    for &(number, seen_ms) in prs {
+        pull_requests.record(
+            RepositoryName::parse("example/board"),
+            number,
+            None,
+            Some(seen_ms),
+            PullRequestSource::Opened,
+        );
+    }
+    SessionWorkFacts {
+        panel: panel.to_owned(),
+        agent: "claude".to_owned(),
+        session_id: session.to_owned(),
+        pull_requests,
+        tokens: None,
+        tokens_complete: false,
+        now_ms,
+    }
+}
+
+fn piece_and_pr_numbers(store: &StoryStore, slug: &str) -> (Vec<u64>, Vec<u64>) {
+    let found = story_by_slug(store, slug);
+    let mut pull_requests: Vec<u64> = found.pull_requests.iter().map(|pr| pr.number).collect();
+    pull_requests.sort_unstable();
+    (
+        found.pieces.iter().filter_map(|piece| piece.number).collect(),
+        pull_requests,
+    )
+}
+
+#[test]
+fn a_pull_request_that_the_cap_removed_keeps_its_piece() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut store = StoryStore::open(&temp.path().join("stories.sqlite")).expect("open");
+    for (panel, session, slug) in [("panel-a", "sess-a", "story-a"), ("panel-b", "sess-b", "story-b")] {
+        let lane = make_lane(slug, AgentLaneState::Working, slug);
+        let facts = make_facts(
+            panel,
+            "claude",
+            session,
+            "/example/board",
+            Some(make_why("Ask", "Ask", Some(lane))),
+            1_000,
+        );
+        assert!(store.record_panel_observed(&facts).expect("story"));
+    }
+    let merged = |number: u64| known_pr("example/board", number, "Merged", StoryPullRequestState::Merged, 2_000);
+
+    let full: Vec<(u64, i64)> = (1..=64).map(|number| (number, 1_100)).collect();
+    assert!(
+        store
+            .record_session_work(&opened_work("panel-a", "sess-a", &full, 1_200))
+            .expect("64 open pull requests")
+    );
+
+    // Number 1 merges in the same event that brings number 65.
+    let event = opened_work("panel-a", "sess-a", &[(1, 1_100), (65, 1_300)], 2_200);
+    assert!(
+        store
+            .record_session_work_with_context(&event, &[merged(1)], &[], None)
+            .expect("merge and join in one event")
+    );
+    assert_eq!(
+        piece_and_pr_numbers(&store, "story-a"),
+        (vec![1], (2..=65).collect::<Vec<u64>>())
+    );
+
+    // Number 2 merges first, and number 66 comes later.
+    assert!(
+        store
+            .apply_known_pull_requests(&[merged(2)], &[], 2_300)
+            .expect("merge")
+    );
+    let event = opened_work("panel-a", "sess-a", &[(1, 1_100), (2, 1_100), (66, 1_400)], 2_400);
+    let list = [merged(1), merged(2)];
+    assert!(
+        store
+            .record_session_work_with_context(&event, &list, &[], None)
+            .expect("join")
+    );
+    let expected = (vec![1, 2], (3..=66).collect::<Vec<u64>>());
+    let mut found = piece_and_pr_numbers(&store, "story-a");
+    found.0.sort_unstable();
+    assert_eq!(found, expected);
+    assert!(
+        !store
+            .record_session_work_with_context(&event, &list, &[], None)
+            .expect("the same event writes nothing")
+    );
+
+    // Another story opened number 2, so the piece goes there and leaves the first story.
+    let other = opened_work("panel-b", "sess-b", &[(2, 1_050)], 2_500);
+    assert!(
+        store
+            .record_session_work_with_context(&other, &list, &[], None)
+            .expect("other story")
+    );
+    assert_eq!(piece_and_pr_numbers(&store, "story-a").0, vec![1]);
+    assert_eq!(piece_and_pr_numbers(&store, "story-b"), (vec![2], vec![2]));
+}
+
 #[test]
 fn equal_work_and_pr_list_events_write_nothing_and_updated_ms_rules() {
     let temp = tempfile::tempdir().expect("tempdir");

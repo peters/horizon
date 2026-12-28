@@ -4,7 +4,7 @@
 //! Performs no I/O and starts no threads.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::agent_work::{PullRequestSource, SessionPullRequest, TokenTotals};
 
@@ -472,7 +472,9 @@ pub struct ReconcilePiecesInput<'a> {
 ///   `done`, removes its piece. If the step left the plan, keeps its piece.
 /// - A merged PR with `step_key == None` creates or keeps one `pull_request`
 ///   piece. A merged PR with `step_key == Some(_)` belongs to that step's piece.
-///   A closed (unmerged) PR creates no piece.
+///   A closed (unmerged) PR creates no piece. The piece of a PR that is no
+///   longer in the story stays; the store removes it when the PR moves to
+///   another story.
 /// - Orders pieces by `(finished_ms, position, id)` and drops the oldest
 ///   finished pieces above [`MAX_STORY_PIECES`], but never the piece of a step
 ///   that is in the plan.
@@ -490,7 +492,7 @@ where
 
     record_working_step_starts(&plan_entries, &mut step_map, input);
 
-    let mut partitioned = partition_existing_pieces(input.existing_pieces, &plan_key_set);
+    let mut partitioned = partition_existing_pieces(input.existing_pieces, input.pull_requests, &plan_key_set);
 
     let mut has_new_piece = append_step_pieces(
         &plan_entries,
@@ -569,8 +571,13 @@ fn record_working_step_starts(
 
 fn partition_existing_pieces<'a>(
     existing_pieces: &'a [StoryPiece],
+    pull_requests: &[StoryPullRequest],
     plan_key_set: &HashMap<String, usize>,
 ) -> PartitionedPieces<'a> {
+    let story_prs: HashSet<(String, u64)> = pull_requests
+        .iter()
+        .map(|pr| (pr.repository.to_ascii_lowercase(), pr.number))
+        .collect();
     let mut kept = Vec::new();
     let mut step_pieces = HashMap::new();
     let mut pr_pieces = HashMap::new();
@@ -588,7 +595,13 @@ fn partition_existing_pieces<'a>(
             }
             StoryPieceKind::PullRequest => {
                 if let (Some(repo), Some(num)) = (piece.repository.as_deref(), piece.number) {
-                    pr_pieces.insert((repo.to_ascii_lowercase(), num), piece);
+                    let key = (repo.to_ascii_lowercase(), num);
+                    if story_prs.contains(&key) {
+                        pr_pieces.insert(key, piece);
+                    } else {
+                        // Rule 6b: the cap removed the pull request, so its piece stays.
+                        kept.push(piece.clone());
+                    }
                 }
             }
         }
