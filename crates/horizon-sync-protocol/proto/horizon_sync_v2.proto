@@ -1781,6 +1781,69 @@ message PullRequestPictureReply {
   bytes jpeg = 4;
 }
 
+// Delivery status carried on `GithubReferenceReply`.
+enum GithubReferenceStatus {
+  GITHUB_REFERENCE_STATUS_UNSPECIFIED = 0;
+  GITHUB_REFERENCE_STATUS_OK = 1;
+  // The home asks GitHub now. The away device sends the request again.
+  GITHUB_REFERENCE_STATUS_LOADING = 2;
+  // GitHub has no such item, or the person signed in to `gh` cannot see it.
+  GITHUB_REFERENCE_STATUS_NOT_FOUND = 3;
+  GITHUB_REFERENCE_STATUS_GH_MISSING = 4;
+  GITHUB_REFERENCE_STATUS_GH_SIGNED_OUT = 5;
+  GITHUB_REFERENCE_STATUS_GH_FAILED = 6;
+  GITHUB_REFERENCE_STATUS_ROLE_DENIED = 7;
+  GITHUB_REFERENCE_STATUS_UNAVAILABLE = 8;
+}
+
+// State of an issue, of the checks of a commit, or of a workflow run. Unspecified when GitHub gives none.
+enum GithubItemState {
+  GITHUB_ITEM_STATE_UNSPECIFIED = 0;
+  GITHUB_ITEM_STATE_OPEN = 1;
+  GITHUB_ITEM_STATE_COMPLETED = 2;
+  GITHUB_ITEM_STATE_NOT_PLANNED = 3;
+  GITHUB_ITEM_STATE_RUNNING = 4;
+  GITHUB_ITEM_STATE_SUCCEEDED = 5;
+  GITHUB_ITEM_STATE_FAILED = 6;
+  GITHUB_ITEM_STATE_CANCELLED = 7;
+}
+
+// Away-device request for one item on GitHub that a text or link names.
+message GithubReferenceRequest {
+  string node_id = 1;
+  uint64 request_id = 2;
+  string repository = 3;
+  oneof target {
+    // Pull requests and issues of a repository share one series of numbers.
+    uint64 number = 4;
+    // The full or short hexadecimal ID of a commit.
+    string commit = 5;
+    uint64 workflow_run = 6;
+  }
+}
+
+// An issue, a commit or a workflow run. `title` and `summary` are untrusted text.
+message GithubItem {
+  // The name that GitHub uses now. It differs from the request after a rename.
+  string repository = 1;
+  string title = 2;
+  // One plain sentence of the description, or the name of the workflow of a run. Can be empty.
+  string summary = 3;
+  GithubItemState state = 4;
+  uint64 updated_ms = 5;
+}
+
+// Home-node or hub reply to a `GithubReferenceRequest`. `found` is set only when the status is `OK`.
+message GithubReferenceReply {
+  string node_id = 1;
+  uint64 request_id = 2;
+  GithubReferenceStatus status = 3;
+  oneof found {
+    PullRequestRow pull_request = 4;
+    GithubItem item = 5;
+  }
+}
+
 // Delivery outcome carried on `RepoCloneProbeReply`.
 enum RepoCloneProbeOutcome {
   REPO_CLONE_PROBE_OUTCOME_UNSPECIFIED = 0;
@@ -2205,5 +2268,8 @@ message SyncEnvelope {
     PullRequestListReply pull_request_list_reply = 120;
     PullRequestPictureRequest pull_request_picture_request = 121;
     PullRequestPictureReply pull_request_picture_reply = 122;
+    // Capability-gated by `github-references-v1`.
+    GithubReferenceRequest github_reference_request = 123;
+    GithubReferenceReply github_reference_reply = 124;
   }
 }

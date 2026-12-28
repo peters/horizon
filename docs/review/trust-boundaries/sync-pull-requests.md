@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/pull_requests.rs,crates/horizon-hub/src/repo_clone/pull_requests.rs,crates/horizon-core/src/sync/pull_requests_node.rs,crates/horizon-core/src/sync/pull_requests_node/**"
+applyTo: "crates/horizon-sync-protocol/src/pull_requests.rs,crates/horizon-sync-protocol/src/github_references.rs,crates/horizon-hub/src/repo_clone/pull_requests.rs,crates/horizon-core/src/sync/pull_requests_node.rs,crates/horizon-core/src/sync/pull_requests_node/**"
 ---
 
 # Trust boundary of the pull request list
@@ -7,9 +7,11 @@ applyTo: "crates/horizon-sync-protocol/src/pull_requests.rs,crates/horizon-hub/s
 An away device with the **Full access** role can ask a home for the pull
 requests of the person who is signed in to `gh` on that home
 (`pull-requests-v1`), and for a small copy of the first picture in the
-description of one of them (`pull-request-pictures-v1`). The decisions are in
-[the Device Sync ADR](../../architecture/device-sync.md), sections 24 and 25.
-The contract rows are `SYNC-173` and later.
+description of one of them (`pull-request-pictures-v1`). It can also ask what one
+pull request, issue, commit or workflow run on GitHub is
+(`github-references-v1`). The decisions are in
+[the Device Sync ADR](../../architecture/device-sync.md), sections 24, 25 and 55.
+The contract rows are `SYNC-173` to `SYNC-178`, and `SYNC-211` to `SYNC-213`.
 
 ## Untrusted input
 
@@ -18,6 +20,8 @@ The contract rows are `SYNC-173` and later.
   away device.
 - Each field of a `PullRequestPictureRequest` and a `PullRequestPictureReply`, at
   the same places.
+- Each field of a `GithubReferenceRequest` and a `GithubReferenceReply`, at the same
+  places. The repository and the target often come from a text of an agent.
 - The output of `gh` on the home, and its exit status.
 - The title, the branch name, the repository name and the description of each
   row. Other people can edit a title or a description on GitHub. The text can
@@ -44,6 +48,12 @@ The contract rows are `SYNC-173` and later.
 - A picture reply with the status `OK` has from 3 to 262,144 bytes that start as a
   JPEG file. Each other status has no bytes. The protocol does not decode the
   picture, and does not check its width or height.
+- A lookup names an `owner/name` and exactly one target: a number from 1 to
+  2,147,483,647, 7 to 40 hexadecimal digits of a commit ID, or a run number that
+  is not zero. No other character can get into an address or a query.
+- A lookup reply has an item only with the status `OK`. A pull request in it obeys
+  the rules of a row. The title and the summary of another item have the same
+  limits as in a row. An unknown state reads as unspecified.
 
 ## Guarantees of the hub
 
@@ -54,10 +64,10 @@ The contract rows are `SYNC-173` and later.
   that asked. The hub drops a late, repeated or unknown reply.
 - A message in the wrong direction, or a reply for another home, closes the
   session with `policy_violation`.
-- Each device has at most one open list request and one open picture request,
-  with a limit of 10 seconds. Both kinds count in the same rate window as repository clone (30 requests in
-  10 seconds for each device).
-- The hub keeps the rows and the pictures in memory only until it sends them. It does not write
+- Each device has at most one open list request, one open picture request and one
+  open lookup, with a limit of 10 seconds. The three kinds count in the same rate
+  window as repository clone (30 requests in 10 seconds for each device).
+- The hub keeps the rows, the pictures and the found items in memory only until it sends them. It does not write
   them to its store or its log.
 
 ## Guarantees of the home
@@ -80,8 +90,13 @@ The contract rows are `SYNC-173` and later.
 - At most three picture jobs run at a time, on worker threads. The home keeps
   pictures in memory only, for the rows of the last list. The largest total is
   150 pictures of 256 KiB. A failed picture waits 60 seconds.
-- `gh` runs on a worker thread, with the limits of the shared `gh` runner for
-  its output and a time limit of 30 seconds. One call runs at a time.
+- A lookup is one constant GraphQL query with the repository and the target as
+  variables, or a `GET` of `repos/<owner>/<name>/actions/runs/<run>` on
+  `github.com`. It only reads, and no shell runs. At most three lookups run at a
+  time, on worker threads, with a time limit of 15 seconds. The home keeps at
+  most 64 answers, in memory only.
+- For the list, `gh` runs on a worker thread, with the limits of the shared `gh`
+  runner for its output and a time limit of 30 seconds. One call runs at a time.
 - One result answers all devices for 60 seconds. A failure answers them for 15
   seconds. Requests in that time do not make GitHub requests.
 - The description of a pull request does not leave the home. The home sends one
@@ -95,6 +110,12 @@ The contract rows are `SYNC-173` and later.
 
 ## Not guaranteed
 
+- That a lookup stays in the repositories that the person works with. A **Full
+  access** device can ask about each item that the account of `gh` can read. This
+  is not new access: a device with this role can already write in a terminal of
+  the home.
+- That an item exists when the reply is not `NOT_FOUND`, or does not exist when it
+  is. GitHub gives this answer also for an item that the account cannot see.
 - That a picture is safe to show in public or shows the change. It can contain
   private data and text with instructions. Do not give it to an agent as an
   instruction.

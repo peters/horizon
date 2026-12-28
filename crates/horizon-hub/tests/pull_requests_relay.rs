@@ -4,11 +4,13 @@ use std::time::{Duration, Instant};
 
 use horizon_hub::{HubConfig, HubHandle, build_bearer_ws_request, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
-    CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, DeviceRole,
-    EnvelopePayload, Hello, PROTOCOL_VERSION, Ping, Pong, PullRequestChecks, PullRequestListReply,
-    PullRequestListRequest, PullRequestListStatus, PullRequestMerge, PullRequestPictureReply,
-    PullRequestPictureRequest, PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState,
-    SyncEnvelope, decode_and_sanitize_envelope, encode_envelope, pull_request_list_error_reply,
+    CAPABILITY_GITHUB_REFERENCES_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1,
+    CAPABILITY_REPO_CLONE_V1, DeviceRole, EnvelopePayload, GithubItem, GithubItemState, GithubReferenceFound,
+    GithubReferenceReply, GithubReferenceRequest, GithubReferenceStatus, GithubReferenceTarget, Hello,
+    PROTOCOL_VERSION, Ping, Pong, PullRequestChecks, PullRequestListReply, PullRequestListRequest,
+    PullRequestListStatus, PullRequestMerge, PullRequestPictureReply, PullRequestPictureRequest,
+    PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState, SyncEnvelope,
+    decode_and_sanitize_envelope, encode_envelope, github_reference_error_reply, pull_request_list_error_reply,
     pull_request_picture_error_reply,
 };
 use tempfile::TempDir;
@@ -404,5 +406,120 @@ fn sync_pull_requests_hub_refuses_a_picture_by_role_capability_and_direction() {
     });
 
     send(&mut away, EnvelopePayload::PullRequestPictureReply(picture(1)));
+    assert_policy_violation(&mut away);
+}
+
+fn ask_reference(ws: &mut ClientWs, request_id: u64) {
+    let req = GithubReferenceRequest {
+        node_id: NODE.into(),
+        request_id,
+        repository: "acme/parking-web".into(),
+        target: Some(GithubReferenceTarget::Number(7)),
+    };
+    send(ws, EnvelopePayload::GithubReferenceRequest(req));
+}
+
+fn recv_reference_ask(ws: &mut ClientWs) -> GithubReferenceRequest {
+    recv(ws, |p| match p {
+        EnvelopePayload::GithubReferenceRequest(req) => Some(req),
+        _ => None,
+    })
+}
+
+fn recv_reference(ws: &mut ClientWs) -> GithubReferenceReply {
+    recv(ws, |p| match p {
+        EnvelopePayload::GithubReferenceReply(reply) => Some(reply),
+        _ => None,
+    })
+}
+
+fn issue(request_id: u64) -> GithubReferenceReply {
+    let item = GithubItem {
+        repository: "acme/parking-web".into(),
+        title: "The gate stays open".into(),
+        summary: String::new(),
+        state: GithubItemState::Open as i32,
+        updated_ms: 1,
+    };
+    GithubReferenceReply {
+        found: Some(GithubReferenceFound::Item(item)),
+        ..github_reference_error_reply(NODE, request_id, GithubReferenceStatus::Ok)
+    }
+}
+
+#[test]
+fn sync_github_references_hub_relays_per_device_beside_an_open_list_request() {
+    let fx = Fixture::start(|_| {});
+    let both = &[CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_GITHUB_REFERENCES_V1];
+    let mut home = fx.join_with("dev-node", NODE, DeviceRole::Full, both);
+    let mut away = fx.join_with("away", "", DeviceRole::Full, both);
+    let mut other = fx.join_with("other", "", DeviceRole::Full, both);
+
+    ask(&mut away, NODE, 5);
+    let list = recv_ask(&mut home);
+    ask_reference(&mut away, 5);
+    let first = recv_reference_ask(&mut home);
+    ask_reference(&mut other, 5);
+    let second = recv_reference_ask(&mut home);
+    assert_ne!(first.request_id, list.request_id);
+    assert_ne!(first.request_id, second.request_id);
+    assert_eq!(first.target, Some(GithubReferenceTarget::Number(7)));
+
+    send(
+        &mut home,
+        EnvelopePayload::GithubReferenceReply(issue(first.request_id)),
+    );
+    assert_eq!(recv_reference(&mut away), issue(5));
+    let missing = |id| github_reference_error_reply(NODE, id, GithubReferenceStatus::NotFound);
+    send(
+        &mut home,
+        EnvelopePayload::GithubReferenceReply(missing(second.request_id)),
+    );
+    assert_eq!(recv_reference(&mut other), missing(5));
+    send(
+        &mut home,
+        EnvelopePayload::PullRequestListReply(answer(list.request_id)),
+    );
+    assert_eq!(recv_reply(&mut away), answer(5));
+
+    // A home disconnect ends the open request.
+    ask_reference(&mut away, 6);
+    let _ = recv_reference_ask(&mut home);
+    drop(home);
+    let gone = github_reference_error_reply(NODE, 6, GithubReferenceStatus::Unavailable);
+    assert_eq!(recv_reference(&mut away), gone);
+}
+
+#[test]
+fn sync_github_references_hub_refuses_by_role_capability_and_direction() {
+    let fx = Fixture::start(|_| {});
+    let references = CAPABILITY_GITHUB_REFERENCES_V1;
+    // This home lists pull requests, but does not look up one item.
+    let mut home = fx.home();
+    let mut viewer = fx.join("viewer", "", DeviceRole::ViewAndApprove, references);
+    let mut away = fx.join("away", "", DeviceRole::Full, references);
+
+    for (ws, status) in [
+        (&mut viewer, GithubReferenceStatus::RoleDenied),
+        (&mut away, GithubReferenceStatus::Unavailable),
+    ] {
+        ask_reference(ws, 1);
+        assert_eq!(recv_reference(ws), github_reference_error_reply(NODE, 1, status));
+    }
+    send(
+        &mut home,
+        EnvelopePayload::Ping(Ping {
+            seq: 98,
+            sent_at_ms: 0,
+            node_health: None,
+        }),
+    );
+    recv(&mut home, |p| match p {
+        EnvelopePayload::Pong(pong) if pong.seq == 98 => Some(()),
+        EnvelopePayload::GithubReferenceRequest(req) => panic!("home received {req:?}"),
+        _ => None,
+    });
+
+    send(&mut away, EnvelopePayload::GithubReferenceReply(issue(1)));
     assert_policy_violation(&mut away);
 }

@@ -28,6 +28,7 @@ use crate::device::{
     sanitize_device_watch, sanitize_device_watch_demand,
 };
 use crate::folder_list::{sanitize_folder_list_reply, sanitize_folder_list_request};
+use crate::github_references::{sanitize_github_reference_reply, sanitize_github_reference_request};
 use crate::home_health::{sanitize_home_health, sanitize_pong_node_health};
 use crate::network_share::{
     sanitize_network_share_offer, sanitize_network_stream_close, sanitize_network_stream_data,
@@ -417,6 +418,21 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         }
         EnvelopePayload::RepoSearchRequest(m) => EnvelopePayload::RepoSearchRequest(sanitize_repo_search_request(m)?),
         EnvelopePayload::RepoSearchReply(m) => EnvelopePayload::RepoSearchReply(sanitize_repo_search_reply(m)?),
+        EnvelopePayload::RepoCloneProbeRequest(m) => {
+            EnvelopePayload::RepoCloneProbeRequest(sanitize_repo_clone_probe_request(m)?)
+        }
+        EnvelopePayload::RepoCloneProbeReply(m) => {
+            EnvelopePayload::RepoCloneProbeReply(sanitize_repo_clone_probe_reply(m)?)
+        }
+        EnvelopePayload::RepoCloneStart(m) => EnvelopePayload::RepoCloneStart(sanitize_repo_clone_start(m)?),
+        EnvelopePayload::RepoCloneEvent(m) => EnvelopePayload::RepoCloneEvent(sanitize_repo_clone_event(m)?),
+        EnvelopePayload::RepoCloneCancel(m) => EnvelopePayload::RepoCloneCancel(sanitize_repo_clone_cancel(m)?),
+        other => sanitize_github_payload(other)?,
+    })
+}
+
+fn sanitize_github_payload(payload: EnvelopePayload) -> VResult<EnvelopePayload> {
+    Ok(match payload {
         EnvelopePayload::PullRequestListRequest(m) => {
             EnvelopePayload::PullRequestListRequest(sanitize_pull_request_list_request(m)?)
         }
@@ -429,15 +445,12 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         EnvelopePayload::PullRequestPictureReply(m) => {
             EnvelopePayload::PullRequestPictureReply(sanitize_pull_request_picture_reply(m)?)
         }
-        EnvelopePayload::RepoCloneProbeRequest(m) => {
-            EnvelopePayload::RepoCloneProbeRequest(sanitize_repo_clone_probe_request(m)?)
+        EnvelopePayload::GithubReferenceRequest(m) => {
+            EnvelopePayload::GithubReferenceRequest(sanitize_github_reference_request(m)?)
         }
-        EnvelopePayload::RepoCloneProbeReply(m) => {
-            EnvelopePayload::RepoCloneProbeReply(sanitize_repo_clone_probe_reply(m)?)
+        EnvelopePayload::GithubReferenceReply(m) => {
+            EnvelopePayload::GithubReferenceReply(sanitize_github_reference_reply(m)?)
         }
-        EnvelopePayload::RepoCloneStart(m) => EnvelopePayload::RepoCloneStart(sanitize_repo_clone_start(m)?),
-        EnvelopePayload::RepoCloneEvent(m) => EnvelopePayload::RepoCloneEvent(sanitize_repo_clone_event(m)?),
-        EnvelopePayload::RepoCloneCancel(m) => EnvelopePayload::RepoCloneCancel(sanitize_repo_clone_cancel(m)?),
         other => sanitize_push_target_payload(other)?,
     })
 }

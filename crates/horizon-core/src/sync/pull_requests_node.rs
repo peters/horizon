@@ -1,5 +1,6 @@
 //! Home-side `pull-requests-v1` service: the pull requests of the person signed in to `gh` on this home. The child
-//! module `pictures` answers `pull-request-pictures-v1` for the rows of the list.
+//! module `pictures` answers `pull-request-pictures-v1` for the rows of the list. The child module `references` answers
+//! `github-references-v1` for one item on GitHub.
 //!
 //! One `gh api graphql` call runs at a time on a worker thread. Its result serves every away device for
 //! [`LIST_TTL`], so more devices do not make more GitHub requests. Titles, branch names and
@@ -12,21 +13,24 @@ use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    MAX_FINISHED_PULL_REQUESTS, MAX_OPEN_PULL_REQUESTS, PullRequestChecks, PullRequestListReply,
-    PullRequestListRequest, PullRequestListStatus, PullRequestMerge, PullRequestPictureReply,
-    PullRequestPictureRequest, PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState,
-    pull_request_list_error_reply, pull_request_picture_error_reply, sanitize_pull_request_row,
+    GithubReferenceReply, GithubReferenceRequest, GithubReferenceStatus, MAX_FINISHED_PULL_REQUESTS,
+    MAX_OPEN_PULL_REQUESTS, PullRequestChecks, PullRequestListReply, PullRequestListRequest, PullRequestListStatus,
+    PullRequestMerge, PullRequestPictureReply, PullRequestPictureRequest, PullRequestPictureStatus, PullRequestReview,
+    PullRequestRow, PullRequestState, github_reference_error_reply, pull_request_list_error_reply,
+    pull_request_picture_error_reply, sanitize_pull_request_row,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use self::pictures::{PullRequestPictures, has_picture};
+use self::references::{GithubReferences, Reference};
 use self::summary::summary_of;
 use crate::current_unix_millis;
 use crate::repo_clone::{DEFAULT_GITHUB_HOST, GhCall, GhClient, GhError, classify_call_failure, spawn_gh_call};
 
 mod pictures;
+mod references;
 mod summary;
 
 /// How long one successful list answers requests before the home asks GitHub again.
@@ -74,12 +78,14 @@ enum ListState {
     },
 }
 
-/// Answers [`PullRequestListRequest`] and [`PullRequestPictureRequest`] without blocking the publisher loop.
+/// Answers [`PullRequestListRequest`], [`PullRequestPictureRequest`] and [`GithubReferenceRequest`] without blocking the
+/// publisher loop.
 #[derive(Default)]
 pub(crate) struct PullRequestsNodeService {
     gh_program: Option<PathBuf>,
     state: ListState,
     pictures: PullRequestPictures,
+    references: GithubReferences,
 }
 
 impl PullRequestsNodeService {
@@ -96,6 +102,7 @@ impl PullRequestsNodeService {
     pub(crate) fn poll(&mut self, now: Instant) {
         self.poll_list(now);
         self.pictures.poll(now);
+        self.references.poll(now);
     }
 
     fn poll_list(&mut self, now: Instant) {
@@ -162,6 +169,29 @@ impl PullRequestsNodeService {
                 jpeg,
             },
             Err(status) => pull_request_picture_error_reply(req.node_id, req.request_id, status),
+        }
+    }
+
+    /// Answers for one item on GitHub. The device asks again while the answer is [`GithubReferenceStatus::Loading`].
+    pub(crate) fn handle_reference(&mut self, req: GithubReferenceRequest, now: Instant) -> GithubReferenceReply {
+        let answer = match req.target {
+            Some(target) => {
+                let reference = Reference {
+                    repository: req.repository,
+                    target,
+                };
+                self.references.answer(reference, self.gh_program.as_deref(), now)
+            }
+            None => Err(GithubReferenceStatus::NotFound),
+        };
+        match answer {
+            Ok(found) => GithubReferenceReply {
+                node_id: req.node_id,
+                request_id: req.request_id,
+                status: GithubReferenceStatus::Ok as i32,
+                found: Some(found),
+            },
+            Err(status) => github_reference_error_reply(req.node_id, req.request_id, status),
         }
     }
 }

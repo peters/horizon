@@ -4382,6 +4382,45 @@ read-only `horizon home status` command over `ctl.sock`.
 only; a desktop window in Home mode has no control socket and shows home health
 in **Device Sync**.
 
+### 55. One item on GitHub that a text names (`SYNC-211`..`SYNC-213`)
+
+An agent writes links to GitHub in its text: pull requests, issues, commits and
+workflow runs. A device wants to show what a link is before the person leaves
+the conversation. The list of section 24 cannot give this. It has only the pull
+requests of one person, and at most 100 finished ones. A person who merges many
+pull requests each day fills these 100 rows in about two days.
+
+**Decision.** `github-references-v1` lets a **Full access** device ask a home
+about one item: a repository and a number, a commit ID or a workflow run.
+
+- The home asks GitHub only when a device asks, thus when a person opens a link.
+  A longer list would cost more for each refresh, and would still not have the
+  issues, the commits, the runs and the pull requests of other people.
+- One number names a pull request or an issue, because GitHub uses one series
+  for the two. The home finds out which one it is. A device cannot know it from
+  a text such as `parking-web#7`.
+- A pull request comes as the row of the list, so a device shows it in the same
+  way. `has_picture` is always false in it, because the home makes pictures only
+  for the rows of its list.
+- An issue, a commit and a run come as one `GithubItem` with a title, one
+  sentence, a state and a time. An unknown state is unspecified and does not
+  make the reply invalid.
+- `NOT_FOUND` is not a failure. GitHub gives the same answer for an item that
+  does not exist and for one that the person cannot see.
+- The home keeps at most 64 answers in memory for 60 seconds, and a failure for
+  15 seconds. At most three calls run at a time. While one is necessary, the
+  answer is `LOADING`, and the device asks again.
+- The hub uses the relay of the list with a third table, so that a lookup does
+  not replace an open list or picture request.
+- The hub names `github-references-v1` in its `Welcome` only to a device that
+  named it in its `Hello`, and only while the list has fewer than 32 names
+  (`MAX_CAPABILITIES`). A device refuses a longer list and cannot connect. A
+  device works without a lookup, so this name gives way.
+
+**Limits.** The home reads GitHub with the account of `gh`. An address of a
+file, a release or a settings page has no lookup. A device shows its address.
+Horizon desktop does not use this capability yet.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -4829,6 +4868,31 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   `sync_pull_requests_node_picture_errors_do_not_contain_the_signed_address`
   examines the text of a failure.
   `sync_pull_requests_node_picture_copy_is_small_and_opaque` shows the size limit.
+
+### One item on GitHub that a text names (`SYNC-211`..`SYNC-213`)
+
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- github_references longest_welcome`
+and [the procedure](../testing/procedures/sync-pull-requests.md).
+
+- Normal case: `sync_github_references_v1_wire_bytes_are_fixed` fixes the wire
+  format. `sync_github_references_hub_relays_per_device_beside_an_open_list_request`
+  shows that two devices with the same request ID each get their own answer.
+  `sync_github_references_node_finds_a_pull_request_outside_the_list` shows the
+  row and the arguments of `gh`. One test for each of the other kinds shows the
+  states of an issue, a commit and a run.
+- Failure and boundary cases:
+  `sync_github_references_v1_rejects_invalid_requests` refuses a number, a commit
+  ID or a repository that could select a different address.
+  `sync_github_references_v1_has_an_item_only_with_ok_and_bounds_its_text` shows
+  the text limits and an unknown state.
+  `sync_github_references_hub_refuses_by_role_capability_and_direction` shows that
+  the home gets no request from a device that must not ask.
+  `sync_longest_welcome_stays_within_the_capability_limit` shows that a full
+  `Welcome` leaves the name out and that a device that did not name it does not get it.
+  `sync_github_references_node_tells_a_missing_item_from_a_failure` shows the
+  statuses. `sync_github_references_node_keeps_an_answer_for_its_time` and
+  `sync_github_references_node_limits_the_calls_and_the_kept_answers` show the
+  limits.
 
 ### Back pressure in a session of the hub (`SYNC-179`)
 
