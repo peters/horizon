@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
@@ -354,19 +355,18 @@ fn sync_story_films_hub_coexists_with_story_list_and_pr_picture() {
         }),
     );
 
-    let film_answer = recv_film_reply(&mut away);
-    assert_eq!(film_answer.request_id, 3);
-    assert_eq!(film_answer.status(), StoryFilmStatus::Ok);
-    let pic_answer = recv(&mut away, |p| match p {
-        EnvelopePayload::PullRequestPictureReply(r) => Some(r),
-        _ => None,
+    // The hub sends a part of a film after each other frame that waits, so the order of the answers is not fixed.
+    let mut answers = BTreeSet::new();
+    recv(&mut away, |p| {
+        answers.insert(match p {
+            EnvelopePayload::StoryFilmReply(r) if r.status() == StoryFilmStatus::Ok => ("film", r.request_id),
+            EnvelopePayload::PullRequestPictureReply(r) => ("picture", r.request_id),
+            EnvelopePayload::StoryListReply(r) => ("list", r.request_id),
+            _ => return None,
+        });
+        (answers.len() == 3).then_some(())
     });
-    assert_eq!(pic_answer.request_id, 2);
-    let story_answer = recv(&mut away, |p| match p {
-        EnvelopePayload::StoryListReply(r) => Some(r),
-        _ => None,
-    });
-    assert_eq!(story_answer.request_id, 1);
+    assert_eq!(answers, BTreeSet::from([("film", 3), ("picture", 2), ("list", 1)]));
 }
 
 #[test]
