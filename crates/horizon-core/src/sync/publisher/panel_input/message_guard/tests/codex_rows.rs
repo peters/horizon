@@ -86,7 +86,7 @@ fn sync_submitted_message_gets_its_enter_above_each_row_of_codex() {
                     let mut home = typed(columns, &below);
                     home.show(&screen(columns, above, TEXT, &below));
                     assert_eq!(home.pass(SETTLE_TIME), [delivered()], "{columns} columns: {below:?}");
-                    assert!(home.pass(LONG_AFTER).is_empty());
+                    assert_eq!(home.pass(LONG_AFTER), []);
                     assert_eq!(home.writes(), paste_and_enter(TEXT), "{columns} columns: {below:?}");
                 }
             }

@@ -93,7 +93,7 @@ The checks of a slower link for `SYNC-113` use the candidate based on `cf9e0dcb4
 The shared scaler checks for `SYNC-102` and `SYNC-116` use the candidate based on `5ce27b8ce`.
 The home health telemetry checks for `SYNC-208` use this change on `main`.
 The home health UI and `horizon home status` checks for `SYNC-209` use this change on `main`.
-The checks of a message to Codex for `SYNC-214` use the candidate based on `2fcd67ce2`.
+The checks of a message to Codex for `SYNC-214` use the candidate based on `1969dc5d0`.
 
 ## Check values
 
