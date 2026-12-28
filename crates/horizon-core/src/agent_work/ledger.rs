@@ -402,6 +402,8 @@ impl TurnLedger {
             context_use: None,
             compaction_pace: None,
             instructions: None,
+            tokens: None,
+            tokens_complete: false,
         }
     }
 

@@ -88,6 +88,21 @@ impl SessionHelpers {
     pub fn unknown_count(&self) -> usize {
         self.rows.iter().filter(|row| row.state == HelperState::Unknown).count()
     }
+
+    /// Saturating sum of tokens across all running, unknown, and ended helpers
+    /// without double-counting ended helpers that also appear in `rows`.
+    #[must_use]
+    pub fn total_tokens(&self) -> TokenTotals {
+        let mut total = self.ended_tokens;
+        for row in &self.rows {
+            if row.state != HelperState::Ended
+                && let Some(tokens) = row.tokens
+            {
+                total.add_assign(tokens);
+            }
+        }
+        total
+    }
 }
 
 /// Worker-side incremental cache for session helper discovery and transcript scanning.

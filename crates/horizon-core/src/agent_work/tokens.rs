@@ -27,6 +27,13 @@ impl TokenTotals {
             .saturating_add(self.output)
     }
 
+    /// Sum of newly processed token categories (`input + cache_write + output`),
+    /// excluding `cache_read`, saturating at `u64::MAX`.
+    #[must_use]
+    pub const fn new_tokens(self) -> u64 {
+        self.input.saturating_add(self.cache_write).saturating_add(self.output)
+    }
+
     /// Whether every token category is zero.
     #[must_use]
     pub const fn is_zero(self) -> bool {
@@ -47,6 +54,17 @@ impl TokenTotals {
     /// Adds `other` into `self` category by category, saturating on overflow.
     pub fn add_assign(&mut self, other: Self) {
         *self = self.saturating_add(other);
+    }
+
+    /// Subtracts `other` from `self` category by category, saturating at zero.
+    #[must_use]
+    pub const fn saturating_sub(self, other: Self) -> Self {
+        Self {
+            input: self.input.saturating_sub(other.input),
+            cache_write: self.cache_write.saturating_sub(other.cache_write),
+            cache_read: self.cache_read.saturating_sub(other.cache_read),
+            output: self.output.saturating_sub(other.output),
+        }
     }
 
     /// Takes the category-wise maximum of two snapshots of the same request.
@@ -94,8 +112,11 @@ mod tests {
             }
         );
         assert_eq!(sum.total(), 62_950);
+        assert_eq!(sum.new_tokens(), 2_950);
         assert!(!sum.is_zero());
         assert!(TokenTotals::ZERO.is_zero());
+        assert_eq!(sum.saturating_sub(b), a);
+        assert_eq!(b.saturating_sub(sum), TokenTotals::ZERO);
 
         let maxed = TokenTotals {
             input: u64::MAX,
@@ -105,6 +126,7 @@ mod tests {
         };
         assert_eq!(maxed.saturating_add(a), maxed);
         assert_eq!(maxed.total(), u64::MAX);
+        assert_eq!(maxed.new_tokens(), u64::MAX);
     }
 
     #[test]

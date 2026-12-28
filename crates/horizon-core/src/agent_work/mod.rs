@@ -19,6 +19,7 @@ mod prompt_detail;
 mod prompt_harmless;
 mod repository;
 mod session_pull_requests;
+mod session_tokens;
 mod startup;
 mod store;
 pub mod sync_why;

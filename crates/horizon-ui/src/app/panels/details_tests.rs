@@ -740,3 +740,92 @@ fn details_drawer_shows_helpers_part_only_when_session_has_helpers() {
         "Agy panel must not show Helpers part: {agy_texts:?}"
     );
 }
+
+#[test]
+fn details_drawer_shows_session_tokens_for_complete_helpers_counting_and_not_known() {
+    use horizon_core::agent_work::{HelperState, SessionHelper, SessionHelpers, TokenTotals};
+
+    let (_tmp, mut app, ctx) = make_headless_app();
+    let ws = app.board.create_workspace("Tokens");
+    let claude_id = add_dummy_panel(
+        &mut app,
+        ws,
+        50,
+        PanelKind::Claude,
+        "Main Session",
+        [20.0, 20.0],
+        [600.0, 380.0],
+    );
+    let agy_id = add_dummy_panel(
+        &mut app,
+        ws,
+        51,
+        PanelKind::Agy,
+        "Agy Session",
+        [640.0, 20.0],
+        [440.0, 380.0],
+    );
+
+    let _ = frame(&ctx, &mut app, Vec::new());
+    assert!(app.attention.wait_until_idle(Duration::from_secs(2)));
+    let _ = frame(&ctx, &mut app, Vec::new());
+
+    let claude_local = app.board.panel(claude_id).expect("claude panel").local_id.clone();
+    let totals = TokenTotals {
+        input: 200_000,
+        cache_write: 1_200_000,
+        cache_read: 39_300_000,
+        output: 500_000,
+    };
+
+    // 1. Counting while scan is running.
+    app.attention
+        .set_session_tokens_for_test(&claude_local, Some(totals), false);
+    app.details_drawer.panel = Some(claude_id);
+    let counting_out = frame(&ctx, &mut app, Vec::new());
+    let claude_rect = *app.panel_screen_rects.get(&claude_id).expect("claude rect");
+    assert!(find_text_rect_in(&counting_out, "Tokens", claude_rect).is_some());
+    assert!(find_text_rect_in(&counting_out, "counting", claude_rect).is_some());
+
+    // 2. Complete without helpers.
+    app.attention
+        .set_session_tokens_for_test(&claude_local, Some(totals), true);
+    let complete_out = frame(&ctx, &mut app, Vec::new());
+    assert!(find_text_rect_in(&complete_out, "41.2M (1.9M new)", claude_rect).is_some());
+
+    // 3. Complete with helpers (12.0M across helpers).
+    let now_ms = u64::try_from(horizon_core::current_unix_millis()).unwrap_or(0);
+    app.attention.set_helpers_for_test(
+        &claude_local,
+        &SessionHelpers {
+            rows: vec![SessionHelper {
+                id: "h1".to_owned(),
+                name: "Review".to_owned(),
+                kind: "Explore".to_owned(),
+                model: None,
+                state: HelperState::Running,
+                started_at_ms: None,
+                last_activity_ms: now_ms,
+                tokens: Some(TokenTotals {
+                    input: 2_000_000,
+                    ..TokenTotals::ZERO
+                }),
+            }],
+            ended_count: 5,
+            ended_tokens: TokenTotals {
+                input: 10_000_000,
+                ..TokenTotals::ZERO
+            },
+            complete: true,
+        },
+    );
+    let with_helpers_out = frame(&ctx, &mut app, Vec::new());
+    assert!(find_text_rect_in(&with_helpers_out, "41.2M (1.9M new) and helpers 12.0M", claude_rect).is_some());
+
+    // 4. Unsupported agent kind shows "not known".
+    app.details_drawer.panel = Some(agy_id);
+    let agy_out = frame(&ctx, &mut app, Vec::new());
+    let agy_rect = *app.panel_screen_rects.get(&agy_id).expect("agy rect");
+    assert!(find_text_rect_in(&agy_out, "Tokens", agy_rect).is_some());
+    assert!(find_text_rect_in(&agy_out, "not known", agy_rect).is_some());
+}

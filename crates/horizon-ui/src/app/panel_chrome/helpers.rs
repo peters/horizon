@@ -36,6 +36,7 @@ pub(in crate::app) struct HelpersReadout {
     active_rows: Vec<CachedActiveHelper>,
     extra_active: usize,
     ended_only_pair: Option<DetailsPair>,
+    total_tokens_text: Option<String>,
 }
 
 impl HelpersReadout {
@@ -100,12 +101,22 @@ impl HelpersReadout {
             ..DetailsPair::plain("Helpers", summary_line.clone())
         });
 
+        let total_helper_tokens = helpers.total_tokens().total();
+        let total_tokens_text = (total_helper_tokens > 0).then(|| format_context_tokens(total_helper_tokens));
+
         Some(Self {
             summary_line,
             active_rows,
             extra_active,
             ended_only_pair,
+            total_tokens_text,
         })
+    }
+
+    /// Compact formatted total tokens across all running, unknown, and ended helpers.
+    #[must_use]
+    pub(in crate::app) fn total_tokens_text(&self) -> Option<&str> {
+        self.total_tokens_text.as_deref()
     }
 
     /// Returns the Details drawer pair for this readout at `now_ms`.
@@ -210,6 +221,8 @@ mod tests {
         assert_eq!(pair.label, "Helpers");
         assert!(pair.multiline);
         assert!(!pair.warns);
+        // 42_100 + 180_000 + 1_234_000 = 1_456_100 -> 1.5M.
+        assert_eq!(readout.total_tokens_text(), Some("1.5M"));
         assert_eq!(
             pair.value,
             "2 run now, 1 unknown, 18 ended (1.2M)\n\
@@ -248,6 +261,8 @@ mod tests {
         let pair = readout.details_pair(NOW_MS);
         assert_eq!(pair.label, "Helpers");
         assert!(!pair.multiline);
+        // Ended row in `rows` must not be double-counted on top of `ended_tokens`.
+        assert_eq!(readout.total_tokens_text(), Some("1.2M"));
         assert_eq!(pair.value, "18 ended (1.2M)");
     }
 

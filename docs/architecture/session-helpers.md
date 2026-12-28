@@ -1,20 +1,27 @@
-# ADR for session helpers
+# ADR for session tokens and helpers
 
 Accepted on 2026-12-28. This decision applies to local agent panels on Linux
 and macOS.
 
 ## Context
 
-An agent session can start other agents ("helpers" or subagents). Horizon
+Horizon showed only the context size of the last request of an agent session.
+A person could not see which session used the most tokens across all requests.
+
+An agent session can also start other agents ("helpers" or subagents). Horizon
 showed only a background count at the end of a turn. A person could not see
 which helpers ran, how long ago they gave a sign, or how many tokens they
 used.
 
-Claude Code stores helper transcripts in `<project>/<session>/subagents/` and
-in nested folders such as `workflows/<run>/`. Each helper has an
-`agent-<id>.jsonl` file and an optional `agent-<id>.meta.json` file. Codex
-stores spawn edges and child thread rows in its SQLite state database. Other
-agent kinds, such as Antigravity, do not expose helper records.
+Claude Code stores the main transcript in `<project>/<session>.jsonl`. A
+resumed or forked session copies older parent records into the new file with
+the old `sessionId`. Claude Code stores helper transcripts in
+`<project>/<session>/subagents/` and in nested folders such as
+`workflows/<run>/`. Each helper has an `agent-<id>.jsonl` file and an optional
+`agent-<id>.meta.json` file. Codex stores main-session `token_count` events
+and `session_meta` records in its rollout JSONL file, and stores spawn edges
+and child thread rows in its SQLite state database. Other agent kinds, such as
+Antigravity and Pi, do not expose compatible session token or helper records.
 
 ## Decision
 
@@ -25,8 +32,31 @@ agent kinds, such as Antigravity, do not expose helper records.
    returns `None`.
 2. **Share saturating token totals in `agent_work/tokens.rs`.** `TokenTotals`
    holds `input`, `cache_write`, `cache_read`, and `output` counts with
-   saturating sums. Future session token totals use the same type.
-3. **Classify Claude Code helpers from parent liveness, metadata, record
+   saturating sums and `new_tokens` (`input + cache_write + output`). Both
+   main-session totals and helper totals use this type. Horizon shows no price,
+   because price tables go stale and subscriptions have none.
+3. **Count main-session tokens in the existing transcript scan in memory only.**
+   `SessionTokenTracker` (`agent_work/session_tokens.rs`) runs inside the
+   existing `JsonlGitScanState` scan in `agent_work/repository.rs`, not in a
+   second reader. `PanelGitFacts` carries `tokens: Option<TokenTotals>` and
+   `tokens_complete: bool` (`false` until a pass reaches the end of the file).
+   - **Claude Code:** Add `input_tokens`, `cache_creation_input_tokens`,
+     `cache_read_input_tokens`, and `output_tokens` one time for each request.
+     Request identity uses `requestId`, else `message.id`. Keep the newest
+     request separate, replace its counts while the identity stays the same,
+     and commit it when the identity changes. Ignore sidechain records
+     (`isSidechain: true`), `recordType` records, and records whose `sessionId`
+     does not match the file stem.
+   - **Codex:** Read `payload.info.total_token_usage` on `token_count` events.
+     Set `input` to `input_tokens - cached_input_tokens` (saturating),
+     `cache_read` to `cached_input_tokens`, and `output` to `output_tokens`.
+     When a running total goes down, commit the earlier part and start a new
+     part. When `session_meta` sets `forked_from_id` (also read from the 4 KiB
+     prefix of an oversized `session_meta` line), subtract the copied parent
+     `token_count` base from the first part.
+   - **Unsupported agent kinds:** Antigravity, Pi, and all other agent kinds
+     keep `tokens` as `None` and `tokens_complete` as `false`.
+4. **Classify Claude Code helpers from parent liveness, metadata, record
    state, and age.** A helper is `Ended` when `meta.json` sets `finished: true`,
    when the parent session does not live, or when the last `user`, `assistant`,
    or `result` record closed the turn (`assistant` with `stop_reason`
@@ -34,7 +64,7 @@ agent kinds, such as Antigravity, do not expose helper records.
    helper is `Running` when the file changed in the last 60 minutes, and
    `Unknown` when it is older. A helper that answered and then receives a new
    `user` record becomes `Running` again.
-4. **Classify Codex helpers from parent liveness and `updated_at_ms`.** The
+5. **Classify Codex helpers from parent liveness and `updated_at_ms`.** The
    `status` column stays `open` on most old rows, so Horizon ignores it. A
    Codex helper is `Running` when the parent session lives and `updated_at_ms`
    is in the last 10 minutes, and `Ended` otherwise.
@@ -42,7 +72,7 @@ agent kinds, such as Antigravity, do not expose helper records.
    conversation of the parent into a helper, and then `threads.tokens_used`
    starts with the tokens of the parent. That count is too large, so the tokens
    of a Codex helper are not known.
-5. **Sanitize untrusted helper names and bound output rows.** For Claude Code,
+6. **Sanitize untrusted helper names and bound output rows.** For Claude Code,
    Horizon picks `name`, else `description`, else `agentType`, else the file
    ID. For Codex, Horizon picks `agent_nickname`, else `agent_role`, else the
    row ID. Sanitization collapses whitespace to one line, removes control and
@@ -50,7 +80,7 @@ agent kinds, such as Antigravity, do not expose helper records.
    rows list all `Running` helpers, then all `Unknown` helpers, then the 20
    newest `Ended` helpers, up to 64 rows total. All ended helpers count toward
    `ended_count` and `ended_tokens`.
-6. **Keep all scans bounded, incremental, and off the UI thread.** The
+7. **Keep all scans bounded, incremental, and off the UI thread.** The
    `AttentionWorker` reads helper files only for open panels. It lists each
    Claude Code `subagents/` folder at most every 10 seconds, up to 3 folder
    levels and 2,000 entries, with no symbolic links and regular files of the
@@ -63,13 +93,18 @@ agent kinds, such as Antigravity, do not expose helper records.
    because the start of a file does not show a later answer. Unchanged files and unchanged Codex
    databases are not opened again. A shrunk or replaced file resets to byte 0.
    Nothing writes to disk, and no helper text enters a field except the name.
-7. **Draw a cached model in the desktop Details drawer.** `AttentionState`
+8. **Draw cached models in the desktop Details drawer.** For local agent
+   panels, the drawer shows one **Tokens** line formatted with
+   `format_context_tokens`. It shows `41.2M (1.9M new)` when complete, plus
+   `and helpers 12.0M` when helpers hold tokens. It shows `counting` while a
+   scan did not reach the end of the file, and `not known` for Antigravity,
+   Pi, or sessions with no usage. Non-agent panels omit **Tokens**. `AttentionState`
    builds `HelpersReadout` only when worker helper facts change. The activity
    time in it has steps of 15 seconds, so a busy helper does not ask for a frame
-   on each write. Frames with a closed drawer do no work. When a session has helpers, the drawer shows one
-   **Helpers** part with active counts (such as `2 run now`), active names and
-   ages (such as `no sign for 2 h`), ended counts (such as `18 ended`), and
-   compact tokens (such as `1.2M`).
+   on each write. Frames with a closed drawer do no work. When a session has
+   helpers, the drawer shows one **Helpers** part with active counts (such as
+   `2 run now`), active names and ages (such as `no sign for 2 h`), ended
+   counts (such as `18 ended`), and compact tokens (such as `1.2M`).
 
 ## Verification
 
@@ -95,3 +130,14 @@ agent kinds, such as Antigravity, do not expose helper records.
 | Codex database without `thread_spawn_edges` | Returns `None` ("not known"), never zero. | `codex_database_without_spawn_edges_table_returns_not_known` |
 | Antigravity and other agent kinds | Returns `None` ("not known"), never zero. | `antigravity_and_other_agents_report_not_known_never_zero`, `session_facts_cache_resolves_open_panels_and_omits_unsupported_kinds` |
 | Details drawer formatting and rendering | Shows **Helpers** with active counts, names, ages, ended count, and `1.2M` tokens only when a session has helpers. | `running_unknown_and_ended_helpers_format_names_ages_and_tokens`, `details_drawer_shows_helpers_part_only_when_session_has_helpers`, [`SHP-01` to `SHP-04`](../testing/procedures/session-helpers.md) |
+| Three lines of one Claude Code request | One request counts once with the final output count by `requestId` or `message.id`. | `three_lines_of_one_request_count_once_with_final_output_by_request_id_and_message_id` |
+| Claude Code request still open at pass end | Appended final line replaces the open request counts and does not count them twice. | `a_request_still_open_at_end_of_pass_replaces_without_double_counting` |
+| Copied parent record and sidechain record | Records with another `sessionId`, no `sessionId`, or `isSidechain: true` do not count. | `a_copied_record_of_a_parent_session_and_sidechain_do_not_count` |
+| Codex total that goes down | Downward running total commits the earlier part and starts a new part. | `a_codex_running_total_that_goes_down_starts_a_new_part_and_adds_earlier_part` |
+| Codex forked session | Copied parent `token_count` base subtracts from the first part, also with an oversized `session_meta` line. | `a_codex_fork_subtracts_copied_parent_base_including_oversized_session_meta` |
+| Main transcript line above 64 KiB limit | Oversized line skips safely; later lines still count. | `a_line_above_the_limit_skips_safely_and_later_lines_still_count` |
+| Main transcript file that shrinks | Offset and sums reset and scan starts again from byte 0. | `a_file_that_shrinks_or_is_replaced_resets_tokens_from_zero` |
+| Main session saturating token sums | Claude Code and Codex totals saturate at `u64::MAX` without overflow. | `saturating_sums_do_not_overflow_for_claude_or_codex` |
+| Multi-pass scan completion flag | `tokens_complete` stays `false` until the scan reaches EOF. | `multi_pass_scan_marks_tokens_complete_only_after_reaching_end_of_file` |
+| Supported and unsupported kinds in cache | Claude Code and Codex resolve totals; Pi and Antigravity return `None` and `tokens_complete` equal to `false`. | `session_facts_cache_counts_claude_and_codex_and_reports_none_for_pi_and_agy` |
+| Desktop Details drawer **Tokens** text | Formats complete, with helpers, `counting`, `not known`, and omits non-agents. | `desktop_tokens_text_covers_complete_with_helpers_counting_not_known_and_non_agents`, `details_drawer_shows_session_tokens_for_complete_helpers_counting_and_not_known`, [`PTB-13`](../testing/procedures/panel-title-bar.md) |

@@ -12,7 +12,7 @@ owner: horizon
 
 ## 1. Purpose
 
-This procedure proves that the panel head renders and behaves as specified in both themes, for one-row and two-row heads, for every attention and SSH state, across narrow and wide panels, across zoom levels, on mirrored panels, with the Linux Cast button, with the context readout of an agent panel, local and mirrored, and with the warning of an agent that compacts often.
+This procedure proves that the panel head renders and behaves as specified in both themes, for one-row and two-row heads, for every attention and SSH state, across narrow and wide panels, across zoom levels, on mirrored panels, with the Linux Cast button, with the context readout of an agent panel, local and mirrored, with the warning of an agent that compacts often, and with the session token total in the Details drawer.
 
 ## 2. Applicability
 
@@ -234,9 +234,58 @@ Use the Codex stand-in of `PTB-11`. The folder of the panel is the root of a Git
 
    Result: Row 1 shows no warning, and the drawer has no `Instructions` pair.
 
+### 5.13 `PTB-13` - Session tokens in the Details drawer
+
+Use synthetic transcripts in the private home of the run. Do not use personal session files.
+
+1. Open a Claude Code panel bound to a synthetic transcript with 41,200,000 total tokens and 1,900,000 new tokens.
+
+   Result: The panel opens and reads the synthetic transcript.
+
+2. Click **Details** in dark theme and then in light theme.
+
+   Result: The drawer shows a **Tokens** pair with `41.2M (1.9M new)` in both themes.
+
+3. Add synthetic helper files under `<session>/subagents/` with 12,000,000 tokens.
+
+   Result: In less than 2 seconds, **Tokens** updates to `41.2M (1.9M new) and helpers 12.0M`.
+
+4. Resize the panel to 330 wide while **Details** stays open.
+
+   Result: The **Tokens** pair stays inside the drawer padding and does not overlap other pairs.
+
+5. Open a Codex panel with a synthetic forked rollout file whose running total drops once.
+
+   Result: The panel opens and reads the synthetic rollout file.
+
+6. Click **Details** on the Codex panel.
+
+   Result: **Tokens** shows the net fork total plus the second part, without the parent base.
+
+7. Open an Antigravity (`Agy`) panel and click **Details**.
+
+   Result: **Tokens** shows `not known`.
+
+8. Open a Pi panel and click **Details**.
+
+   Result: **Tokens** shows `not known`.
+
+9. Open a Shell panel and click **Details**.
+
+   Result: The drawer shows no **Tokens** pair.
+
+10. Run the automated session token tests:
+
+    ```bash
+    cargo nextest run --locked -p horizon-core -- session_tokens
+    cargo nextest run --locked -p horizon-ui -- session_tokens
+    ```
+
+    Result: All tests pass. They prove multi-pass `counting`, copied parent records, oversized lines, shrunk files, and saturating sums.
+
 ## 6. Pass criteria
 
-- All tasks `PTB-01` through `PTB-12` produce the stated results in dark and light themes.
+- All tasks `PTB-01` through `PTB-13` produce the stated results in dark and light themes.
 - No text, status mark, chip, or button overlaps at any width from 320 to 2000.
 
 ## 7. Cleanup

@@ -460,7 +460,20 @@ untrusted input.
   100 `[A-Za-z0-9._-]` bytes other than `.` or `..`. URLs accept only
   `https://github.com/<owner>/<name>/pull/<n>` with no credentials, port, or
   other host. Sidechain records and records with `recordType` do not count, and
-  `WorkStore` still writes no repository name to disk. Horizon draws branch
+  `WorkStore` still writes no repository name to disk. In the same bounded
+  scan, `SessionTokenTracker`
+  (`crates/horizon-core/src/agent_work/session_tokens.rs`) sums main-session
+  token counts in memory only for local `Claude` and `Codex` panels with
+  saturating arithmetic. For Claude Code, it counts only non-sidechain
+  `assistant` records whose `sessionId` matches the file stem, deduplicates
+  multi-line requests by keeping the newest `requestId` or `message.id`
+  separate, and sets `tokens_complete` to `false` until the scan reaches the
+  end of the file. For Codex, it reads `payload.info.total_token_usage` on
+  `token_count` events, starts a new part when a running total drops, and
+  subtracts the copied parent base when `session_meta` declares
+  `forked_from_id` (also checked in the 4 KiB prefix of an oversized
+  `session_meta` line). Antigravity, Pi, and other agent kinds return `None`
+  ("not known"). Nothing writes token totals to disk. Horizon draws branch
   names and `PR #<number>` labels in egui only and never passes them to a shell
   or child command. When a folder switches to another branch, Horizon hides a
   pull request that was recorded on the old branch.
@@ -699,13 +712,14 @@ untrusted input.
   the request before it. The end of the cache lifetime comes from the time
   that Claude Code wrote and the lifetime that it asked for: Horizon does not
   ask the provider, and a clock that changed gives a wrong state.
-- **Session helper state is an estimate from agent files.** Helper transcripts,
-  metadata files, and Codex state rows are agent-written and untrusted. A
-  same-user process that modifies them can change displayed helper names,
-  running counts, or token totals; helper data never triggers actions, shell
-  commands, or restart decisions. When a helper transcript line exceeds 64 KiB,
-  token counts on that line are not read and turn state falls back to the line
-  prefix. Unsupported agent kinds (such as Antigravity) and Codex stores
+- **Session helper state and session tokens are estimates from agent files.**
+  Main transcripts, helper transcripts, metadata files, and Codex state rows
+  are agent-written and untrusted. A same-user process that modifies them can
+  change displayed helper names, running counts, or token totals; helper and
+  token data never trigger actions, shell commands, or restart decisions. When
+  a transcript line exceeds 64 KiB, token counts on that line are not read;
+  helper turn state and Codex `forked_from_id` fall back to the 4 KiB line
+  prefix. Unsupported agent kinds (such as Antigravity and Pi) and Codex stores
   without `thread_spawn_edges` report not known rather than zero.
 - **Manual shells do not register hooks.** When a user starts an agent binary
   inside a `Shell` panel, Horizon uses neither `WorkLaunch` nor
