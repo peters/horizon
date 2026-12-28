@@ -219,6 +219,17 @@ A write that started can finish. Each peer must stop on timeout.
 Reject direct input before the hub writes an input row.
 Do not pass media through the hub or the network share.
 
+## Retired desktop relay (SYNC-218)
+
+Reserve `desktop-stream-<uuid>` and `desktop-direct-<uuid>` for Devices.
+Require a canonical lower-case UUID. A retired panel stays offline
+even if an older publisher claims a live control grant. Only a direct
+panel can get a grant. Filter both ID formats from Device and browser
+watches. Keep other valid targets. Reject demand, pictures, frame
+acknowledgments and `ClientInput` for either ID. Refuse an unexpired
+action in the old queue before dispatch. Keep ordinary input intact.
+See [DESK-08](../../testing/procedures/native-desktop.md).
+
 ## Untrusted: multi-node publications, terminal logs, inputs, database paths, and deployment CLI inputs
 
 - **Each node owns only its granted `node_id`.** `Hello` must match the exact
@@ -574,6 +585,16 @@ code candidate on the home listeners is untrusted input.
   the node clears it too, so a home that comes back from the restart does not
   show the old deadline before its first publish. The column is added by
   the schema migration, and an older database gets it on the first start.
+
+## Direct desktop publication (SYNC-216)
+
+A publication can describe a share without an active viewer. Never infer
+a watch or live input permission from its owner link. Older hubs must
+receive no direct registration. A publisher cannot attach a frame source
+or a Device action queue to a direct grant. Check the current handle
+before each grant reply. A reconnect must close the remote grant and
+discard its pending offers. It cannot reopen the panel or a local viewer.
+See the [activation tests](../../testing/procedures/native-desktop.md).
 
 ## Panel file transfer
 

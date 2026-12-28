@@ -603,6 +603,28 @@ An invalid output, a capture error or a panel ID conflict disables the share.
 Use a separate VNC Device if the compositor does not support capture or
 the person needs remote input. There is no automatic switch to VNC.
 
+### View a desktop from a conversation
+
+The `desktop` and `managed_desktop` operations create a fresh
+`desktop-direct-<uuid>` panel. Use a compatible helper. Each viewer
+needs existing access to the helper's Tailscale IPv4 address on TCP
+port 33589. Paired viewing requires `direct-desktop-v1`. The Home
+checks paired access. Pictures and input go directly between the viewer and
+the helper over TLS. Never open a port, change a policy or try an older
+helper or VNC to work around a refusal.
+
+Only one viewer can connect at a time. On a graphical Home select
+**Open here** to see the picture. **Close here** or hiding the local
+panel releases the local slot. On a paired phone or away desktop, open
+the linked panel in the conversation.
+**Stop sharing** ends the share for everyone. Inspection cannot start
+a viewer. A connected owner panel alone does not prove a live picture.
+
+A retired `desktop-stream-<uuid>` panel stays offline. Ask the owner
+to update the Home, viewer and helper. Request a new share only with
+explicit permission. Never retry through a relay. The separate
+`desktop-stream-screen` foreground share still permits viewing only.
+
 ### Disconnect a shared desktop
 
 On an away desktop, the last image must disappear when a shared
@@ -622,10 +644,9 @@ See DESK-06 in `docs/testing/procedures/native-desktop.md`.
 
 ### Attended desktop worker
 
-`horizon-desktop-host --stdio` runs only behind an authenticated client.
-It has no network listener, separate Home or pairing step. It uses
-standard input for commands and standard output for bounded JPEG frames.
-Do not run `--stdio` from an interactive terminal. The desktop user
+The authenticated client starts `horizon-desktop-host --direct`.
+The older `--stdio` profile cannot supply a direct panel. Do not start
+either mode manually from a terminal. The desktop user
 selects the display on GNOME Wayland or macOS 15.2 or later.
 `--control` requires local permission for input. Control can affect
 any focused app.
@@ -652,7 +673,7 @@ Never copy the token. No MCP operation can enable reuse.
 To remove the choice for future requests, the desktop user first stops
 the share and then runs `horizon-desktop-host --forget-control` locally.
 Use either setup command only at the explicit request of the desktop
-owner. A lock or closed connection ends the session. Unlock locally
+owner. A lock or loss of the SSH connection ends the session. Unlock locally
 before a new request.
 See `docs/testing/procedures/attended-desktop.md`.
 

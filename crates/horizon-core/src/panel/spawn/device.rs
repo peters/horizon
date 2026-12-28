@@ -20,8 +20,8 @@ pub(super) fn spawn_device(
     if ssh_tunnel.as_ref().is_some_and(|connection| !connection.is_valid()) {
         return Err(Error::Config("Device SSH tunnel requires a host".into()));
     }
-    if horizon_sync_protocol::is_attended_desktop_id(&seed.local_id) {
-        if is_restore || command.is_some() {
+    if horizon_sync_protocol::is_desktop_stream_panel(&seed.local_id) {
+        if !horizon_sync_protocol::is_direct_desktop_id(&seed.local_id) || is_restore || command.is_some() {
             return Err(Error::Config("Shared desktops require a new request".into()));
         }
         let target = match (managed, ssh_tunnel) {

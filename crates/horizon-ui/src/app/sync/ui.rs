@@ -569,7 +569,7 @@ impl HorizonApp {
                             panel_id: pid.clone(),
                             max_width: w,
                             max_height: h,
-                            max_fps: if focused { 10 } else { 4 },
+                            max_fps: device_watch_fps(pid, focused, self.template_config.sync.device_mirror.max_fps),
                             quality: if focused { 75 } else { 55 },
                             preferred_format: horizon_core::sync::SyncDeviceFrameFormat::Jpeg as i32,
                             key_frame_epoch: 0,
@@ -639,6 +639,17 @@ fn root_panel_watch_rect(
         .flatten()
 }
 
+fn device_watch_fps(panel: &str, focused: bool, max_fps: u32) -> u32 {
+    use horizon_core::sync::home_settings::{MAX_DEVICE_H264_FPS, MIN_DEVICE_FPS};
+    if horizon_core::sync::is_direct_desktop_id(panel) {
+        max_fps.clamp(MIN_DEVICE_FPS, if focused { MAX_DEVICE_H264_FPS } else { 4 })
+    } else if focused {
+        10
+    } else {
+        4
+    }
+}
+
 fn sanitize_watch_scale(pixels_per_point: f32) -> f32 {
     if pixels_per_point.is_finite() && pixels_per_point > 0.0 {
         pixels_per_point.clamp(1.0, 4.0)
@@ -677,6 +688,23 @@ mod tests {
     use super::*;
     use crate::app::test_support::test_app;
     use crate::test_egui::DiscardTextures;
+
+    #[test]
+    fn sync_direct_desktop_watch_uses_the_configured_limit_without_raising_relay_rates() {
+        let direct = "desktop-direct-11111111-1111-4111-8111-111111111111";
+        assert_eq!(device_watch_fps(direct, true, 30), 30);
+        assert_eq!(device_watch_fps(direct, true, 90), 60);
+        assert_eq!(device_watch_fps(direct, false, 60), 4);
+        assert_eq!(device_watch_fps(direct, false, 2), 2);
+        for id in [
+            "vnc",
+            "desktop-stream-screen",
+            "desktop-stream-11111111-1111-4111-8111-111111111111",
+        ] {
+            assert_eq!(device_watch_fps(id, true, 60), 10);
+            assert_eq!(device_watch_fps(id, false, 60), 4);
+        }
+    }
 
     #[test]
     fn quantized_watch_size_scales_by_pixels_per_point_and_clamps_to_bounds() {

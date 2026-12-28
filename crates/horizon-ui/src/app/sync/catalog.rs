@@ -11,16 +11,17 @@ use horizon_core::browser::manifest::live_host;
 use horizon_core::conversation_assets::PanelConversationAssetSource;
 use horizon_core::sync::SyncPanelSummary;
 use horizon_core::sync::{
-    SyncAgentUpdateWait, SyncMachineSummary, SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary,
-    validate_sync_id,
+    SyncAgentUpdateWait, SyncDevicePanelMeta, SyncMachineSummary, SyncNodeCatalog, SyncPanelRegistration,
+    SyncWorkspaceSummary, validate_sync_id,
 };
 use horizon_core::{
-    Board, Config, Panel, PanelId, PanelKind, TitlePermission, WORKSPACE_COLORS, Workspace, WorkspaceId, browser_actor,
-    published_panel_activity_ms, workspace_panel_activity_millis,
+    Board, Config, DevicePanelState, Panel, PanelId, PanelKind, TitlePermission, WORKSPACE_COLORS, Workspace,
+    WorkspaceId, browser_actor, published_panel_activity_ms, workspace_panel_activity_millis,
 };
 
 use crate::app::HorizonApp;
 use crate::app::agent_updates::UpdateWait;
+use crate::device_widget::DeviceUiState;
 
 fn f32_hash_bits(val: f32) -> u32 {
     if !val.is_finite() || val == 0.0 {
@@ -434,10 +435,7 @@ impl HorizonApp {
             return;
         };
         let ui_state = self.panel_render_caches.device_ui_state.get(&panel.id);
-        let fb = ui_state.and_then(crate::device_widget::DeviceUiState::sync_framebuffer_size);
-        let connected = ui_state.is_some_and(crate::device_widget::DeviceUiState::sync_connected);
-        let desktop_name = ui_state.and_then(crate::device_widget::DeviceUiState::sync_desktop_name);
-        let meta = dev.sync_device_meta(fb, connected, desktop_name);
+        let meta = device_panel_meta(dev, ui_state);
         (
             meta.framebuffer_width,
             meta.framebuffer_height,
@@ -701,11 +699,24 @@ fn record_throttled_publish<T: Clone + PartialEq>(
 struct SyncPanelMetaInputs<'a> {
     local_node_id: &'a str,
     owner: Option<(&'a str, u64)>,
-    device_ui: Option<&'a crate::device_widget::DeviceUiState>,
+    device_ui: Option<&'a DeviceUiState>,
     brief: Option<&'a AgentBrief>,
     prompt_detail: Option<&'a PromptDetail>,
     available_browser_engines: &'a [i32],
     agent_update_wait: Option<UpdateWait>,
+}
+
+fn device_panel_meta(device: &DevicePanelState, ui: Option<&DeviceUiState>) -> SyncDevicePanelMeta {
+    let connected = ui.is_some_and(DeviceUiState::sync_connected);
+    if device.is_shared_desktop() {
+        // Local viewer dimensions belong to that grant only.
+        return device.sync_device_meta(None, connected, None);
+    }
+    device.sync_device_meta(
+        ui.and_then(DeviceUiState::sync_framebuffer_size),
+        connected,
+        ui.and_then(DeviceUiState::sync_desktop_name),
+    )
 }
 
 fn build_sync_panel_registration(
@@ -732,18 +743,13 @@ fn build_sync_panel_registration(
         let handle = br.sync_handle();
         SyncPanelRegistration::new_browser(&p.local_id, ws_id, &title, meta, handle)
     } else if let Some(dev) = p.device() {
-        let fb = inputs
-            .device_ui
-            .and_then(crate::device_widget::DeviceUiState::sync_framebuffer_size);
-        let connected = inputs
-            .device_ui
-            .is_some_and(crate::device_widget::DeviceUiState::sync_connected);
-        let desktop_name = inputs
-            .device_ui
-            .and_then(crate::device_widget::DeviceUiState::sync_desktop_name);
-        let meta = dev.sync_device_meta(fb, connected, desktop_name);
-        let handle = dev.sync_handle();
-        SyncPanelRegistration::new_device(&p.local_id, ws_id, &title, meta, handle)
+        let meta = device_panel_meta(dev, inputs.device_ui);
+        if dev.is_shared_desktop() {
+            let handle = inputs.device_ui.and_then(DeviceUiState::direct_desktop_handle);
+            SyncPanelRegistration::new_direct_desktop(&p.local_id, ws_id, &title, meta, handle)
+        } else {
+            SyncPanelRegistration::new_device(&p.local_id, ws_id, &title, meta, dev.sync_handle())
+        }
     } else {
         let kind = Config::to_sync_panel_kind(p.kind);
         let th = p.terminal().map(horizon_core::Terminal::sync_handle);

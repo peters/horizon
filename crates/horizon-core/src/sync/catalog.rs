@@ -1,13 +1,16 @@
 //! Home-side catalog types published over Device Sync.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+
+use horizon_sync_protocol::{MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, validate_sync_id};
 
 use super::{
     SyncActivePrompt, SyncBrowserHandle, SyncBrowserPanelMeta, SyncDeviceHandle, SyncDevicePanelMeta,
     SyncMachineSummary, SyncPanelKind, SyncPanelSummary, SyncPendingRestart, SyncTerminalHandle, SyncWorkspaceSummary,
 };
-use crate::TitlePermission;
 use crate::conversation_assets::PanelConversationAssetSource;
+use crate::{DirectDesktopHandle, TitlePermission};
 
 #[derive(Clone)]
 pub struct SyncPanelRegistration {
@@ -28,6 +31,8 @@ pub struct SyncPanelRegistration {
     pub conversation_assets: PanelConversationAssetSource,
     pub browser: Option<SyncBrowserHandle>,
     pub device: Option<SyncDeviceHandle>,
+    /// Connection grants only. A direct desktop has no frame exporter or relayed input.
+    pub direct_desktop: Option<DirectDesktopHandle>,
 }
 
 impl SyncPanelRegistration {
@@ -46,6 +51,7 @@ impl SyncPanelRegistration {
             conversation_assets: PanelConversationAssetSource::disallowed(),
             browser: None,
             device: None,
+            direct_desktop: None,
         }
     }
 
@@ -75,8 +81,32 @@ impl SyncPanelRegistration {
         reg
     }
 
+    /// Register a direct desktop without a media or input handle.
+    #[must_use]
+    pub fn new_direct_desktop(
+        id: &str,
+        ws: &str,
+        name: &str,
+        mut meta: SyncDevicePanelMeta,
+        handle: Option<DirectDesktopHandle>,
+    ) -> Self {
+        let mut reg = Self::new(id, ws, name, SyncPanelKind::Device, None);
+        if horizon_sync_protocol::is_direct_desktop_id(id) {
+            reg.direct_desktop = handle;
+        }
+        let status = reg.direct_desktop.as_ref().and_then(DirectDesktopHandle::progress);
+        meta.connected &= status.is_some_and(|s| s.connected);
+        meta.desktop_control &= meta.connected && !meta.view_only && status.is_some_and(|s| s.control);
+        meta.view_only = !meta.desktop_control;
+        reg.summary.device_meta = Some(meta);
+        reg
+    }
+
     #[must_use]
     pub fn new_device(id: &str, ws: &str, name: &str, meta: SyncDevicePanelMeta, device: SyncDeviceHandle) -> Self {
+        if horizon_sync_protocol::is_conversation_desktop_id(id) {
+            return Self::new_direct_desktop(id, ws, name, meta, None);
+        }
         device.set_cached_dims(meta.framebuffer_width, meta.framebuffer_height);
         let mut reg = Self::new(id, ws, name, SyncPanelKind::Device, None);
         reg.summary.device_meta = Some(meta);
@@ -113,4 +143,35 @@ pub struct SyncNodeCatalog {
     pub machines: Vec<SyncMachineSummary>,
     /// The planned restart that this home announced, for its away devices.
     pub pending_restart: Option<SyncPendingRestart>,
+}
+
+/// Only a negotiated direct desktop can occupy its reserved ID. It cannot have any media handles.
+pub(super) fn published_panels(cat: &SyncNodeCatalog, direct: bool) -> Vec<&SyncPanelRegistration> {
+    let (mut seen, mut per_ws, mut out) = (HashSet::new(), HashMap::new(), Vec::new());
+    for p in &cat.panels {
+        let s = &p.summary;
+        if horizon_sync_protocol::is_attended_desktop_id(&s.panel_id) {
+            continue;
+        }
+        if horizon_sync_protocol::is_direct_desktop_id(&s.panel_id)
+            && (!direct
+                || s.kind != SyncPanelKind::Device as i32
+                || s.device_meta.is_none()
+                || p.device.is_some()
+                || p.terminal.is_some()
+                || p.browser.is_some())
+        {
+            continue;
+        }
+        let valid = validate_sync_id(&s.panel_id, "id").is_ok() && validate_sync_id(&s.workspace_id, "id").is_ok();
+        if out.len() >= MAX_SYNC_TOTAL_PANELS || !valid || !seen.insert(s.panel_id.as_str()) {
+            continue;
+        }
+        let cnt = per_ws.entry(s.workspace_id.as_str()).or_insert(0usize);
+        if *cnt < MAX_SYNC_PANELS_PER_WORKSPACE {
+            *cnt += 1;
+            out.push(p);
+        }
+    }
+    out
 }

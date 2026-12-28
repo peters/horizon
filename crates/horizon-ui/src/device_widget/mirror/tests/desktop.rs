@@ -9,7 +9,7 @@ use horizon_core::sync::{
 
 use super::*;
 
-const PANEL: &str = "desktop-stream-11111111-1111-4111-8111-111111111111";
+const PANEL: &str = "desktop-stream-screen";
 
 fn wait_for(description: &str, ready: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(8);

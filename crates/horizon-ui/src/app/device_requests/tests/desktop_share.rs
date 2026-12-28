@@ -199,12 +199,24 @@ fn sync_managed_desktop_mirrors_cannot_be_acquired_or_recorded_as_local_viewers(
     assert!(app.panel_render_caches.device_ui_state[&id].owner.is_none());
 }
 
+#[test]
+fn sync_direct_desktop_reserved_ids_reject_local_vnc_and_legacy_routes() {
+    let (_temp, _, mut app) = app();
+    let ws = app.board.panels[0].workspace_id;
+    let mut legacy = options(false);
+    legacy.local_id = Some(format!("desktop-stream-{}", horizon_core::new_local_id()));
+    assert!(app.board.create_panel(legacy, ws).is_err());
+    let mut vnc = options(false);
+    vnc.command = Some("127.0.0.1:5900".into());
+    assert!(app.board.create_panel(vnc, ws).is_err());
+}
+
 fn assert_ephemeral_desktop(first: PanelOptions, title: &str, host: Option<&str>) {
     let (_temp, ctx, mut app) = app();
     let owner = app.board.panels[0].local_id.clone();
     let ws = app.board.panels[0].workspace_id;
     let id = first.local_id.clone().unwrap();
-    assert!(id.starts_with("desktop-stream-"));
+    assert!(horizon_core::sync::is_direct_desktop_id(&id));
     assert!(first.command.is_none());
     let panel_id = app.board.create_panel(first, ws).unwrap();
     let panel = app.board.panel(panel_id).unwrap();
@@ -230,6 +242,17 @@ fn assert_ephemeral_desktop(first: PanelOptions, title: &str, host: Option<&str>
         .owner = Some(actor);
     let catalog = app.next_sync_catalog().unwrap();
     let registration = catalog.panels.iter().find(|p| p.summary.panel_id == id).unwrap();
+    assert!(
+        registration.device.is_none(),
+        "a direct panel cannot export a Device bridge"
+    );
+    assert!(
+        registration.direct_desktop.is_none(),
+        "a panel alone cannot grant access"
+    );
+    let meta = registration.summary.device_meta.as_ref().unwrap();
+    assert!(meta.view_only && !meta.connected && !meta.desktop_control);
+    assert_eq!((meta.framebuffer_width, meta.framebuffer_height), (0, 0));
     assert_eq!(registration.summary.name, title);
     assert_eq!(registration.summary.owner_panel_id, owner);
     let snapshot = RuntimeState::from_board(&app.board, horizon_core::WindowConfig::default(), app.canvas_view);

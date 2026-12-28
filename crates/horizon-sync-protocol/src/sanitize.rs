@@ -583,7 +583,7 @@ fn sanitize_panel_summary(
     }
     p.kind = PanelKind::try_from(p.kind).map_or(0, |v| v as i32);
     ensure(
-        !crate::is_direct_desktop_id(&p.panel_id) || p.kind == PanelKind::Device as i32,
+        !crate::is_conversation_desktop_id(&p.panel_id) || p.kind == PanelKind::Device as i32,
         VErr::InvalidPayload("panel_summary.kind"),
     )?;
     p.attention = Attention::try_from(p.attention).map_or(0, |v| v as i32);
@@ -650,7 +650,7 @@ fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
     validate_sync_id(&input.device_id, "client_input.device_id")?;
     validate_sync_id(&input.target_node_id, "client_input.target")?;
     ensure(
-        !crate::is_direct_desktop_id(&input.target_panel_id),
+        !crate::is_conversation_desktop_id(&input.target_panel_id),
         VErr::InvalidPayload("client_input.target"),
     )?;
     if matches!(input.payload, Some(ClientInputPayload::BoardAction(_))) {

@@ -46,7 +46,7 @@ fn shared_options(caller: HostCaller, request_control: bool) -> Result<PanelOpti
     }
     Ok(PanelOptions {
         kind: PanelKind::Device,
-        local_id: Some(format!("desktop-stream-{}", horizon_core::new_local_id())),
+        local_id: Some(format!("desktop-direct-{}", horizon_core::new_local_id())),
         device_input: if request_control {
             DeviceInput::Accepted
         } else {
