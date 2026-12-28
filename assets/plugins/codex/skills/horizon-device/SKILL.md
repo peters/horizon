@@ -98,7 +98,12 @@ policy separately. No ordinary SSH login or saved portal selection
 enables it. The site must trust every person with access to the operator
 key. The target checks the local peer UID for view or control.
 
-The current Home and `device_panel` cannot select managed mode.
+The client library can resolve an approved target ID through a private
+profile. The current panel and `device_panel` cannot select managed mode.
+The administrator must verify the Home audience and provision a dedicated
+key and host pin. A client profile edit affects new requests only.
+See `docs/testing/procedures/managed-desktop-transport.md` for the
+profile format. Never read or return a key to check a profile.
 Do not pass managed commands as SSH options, change access or try
 another transport on failure. The worker requires one active unlocked
 local GNOME 50 Wayland seat and one logical monitor. GNOME shows a
