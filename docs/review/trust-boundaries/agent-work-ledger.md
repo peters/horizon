@@ -5,9 +5,9 @@ applyTo: "assets/plugins/pi/**,crates/horizon-core/src/agent_work/**,crates/hori
 # Trust boundary of the agent work ledger and of the attention state
 
 Horizon gives an agent panel a way to report its turn state and its brief on
-Linux and on macOS. It does not block the UI thread. `<horizon home>/stories.sqlite`
-is the only file of Horizon that stores words of the person (on a Device Sync
-home only); the work ledger and attention marks store metadata only:
+Linux and on macOS. It does not block the UI thread. The work ledger and the
+attention marks store metadata only and no prompt text. On a Device Sync home,
+`<horizon home>/stories.sqlite` stores words that the person sent to an agent:
 
 - A **Claude** panel receives the work-hook plugin directory with
   `--plugin-dir` (`crates/horizon-core/src/agent_work/lifecycle.rs`). Each hook
@@ -637,7 +637,7 @@ untrusted input.
   damaged, too large or of another version costs only the mark: the panel shows
   its record, and old turns count as seen. A mark for another session has no
   effect (see [the ADR](../../architecture/agent-marks.md)).
-- **`stories.sqlite` is the only file of Horizon with words of the person.** On
+- **`stories.sqlite` holds words that the person sent to an agent.** On
   a Device Sync home (desktop home or `horizon home`), `StoryRecorder`
   (`crates/horizon-core/src/stories/worker.rs`) writes
   `<horizon home>/stories.sqlite` from one worker thread registered in

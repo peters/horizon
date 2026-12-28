@@ -123,7 +123,7 @@ does not reorder `StoryStore::recent`.
 
 ### Limits
 
-- `stories.sqlite` is the only file of Horizon that stores words of the person.
+- `stories.sqlite` stores words that the person sent to an agent.
   `docs/review/trust-boundaries/agent-work-ledger.md` records this boundary,
   who can read the file and how to delete it.
 - An agent that never reports a session ID has no story.
