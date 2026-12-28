@@ -27,18 +27,24 @@ metadata in `crates/horizon-core/src/stories/` and
 - **Location and permissions.** The store lives at
   `<horizon home>/stories.sqlite` (`HorizonHome::stories_path`). Horizon creates
   the file with mode `0600` in a private directory, enables SQLite WAL mode and
-  sets `PRAGMA user_version = 2`.
-- **Newer schema version.** If `stories.sqlite` has `user_version > 2`, Horizon
+  sets `PRAGMA user_version = 3`.
+- **Newer schema version.** If `stories.sqlite` has `user_version > 3`, Horizon
   inspects the file read-only, logs one warning, disables story writes and
   never opens the file for writing or deletes it.
-- **Schema 1 to 2 migration.** Before migration, Horizon writes a one-time
-  backup `stories.sqlite.v1` with mode `0600` through SQLite `VACUUM INTO`
-  (never a plain copy of a WAL file). Then Horizon runs the schema 1 to 2
-  migration in one `Immediate` transaction. Any backup or SQL error leaves
-  `stories.sqlite` at schema 1 and disables recording.
-- **Damaged file.** If `stories.sqlite` is corrupt or does not match the v1 or
-  v2 schema, Horizon moves the database and its journal files one time to
-  `stories.sqlite.damaged-<unix seconds>` and starts an empty v2 store.
+- **Schema migrations.** Schema migrations run as an ordered list of
+  version-independent steps from version 1 onward. Before migrating from schema
+  1, Horizon writes a one-time backup `stories.sqlite.v1` with mode `0600`
+  through SQLite `VACUUM INTO` (never a plain copy of a WAL file). All pending
+  steps run in one `Immediate` transaction, and any error rolls back completely.
+  The step from schema 2 to 3 (`migrate_add_pr_media_presence`) adds
+  `has_film` and `has_picture` (`unknown`, `no`, `yes`) to `story_prs` so
+  finished stories keep film and still-picture presence after restarts or after
+  a pull request leaves the 14-day GitHub list. A GitHub list that knows more
+  (`yes` or `no`) replaces the stored value.
+- **Damaged file.** If `stories.sqlite` is corrupt or does not match a known
+  schema version, Horizon moves the database and its journal files one time to
+  `stories.sqlite.damaged-<unix seconds>` and starts an empty store at the
+  current schema version.
 - **Crash recovery on open.** When `StoryStore::open` opens the database, it
   ends every live session row with `ended_ms = last_ms` in one transaction and
   leaves `stories` untouched. A panel that disappeared during a crash no longer
@@ -52,8 +58,9 @@ metadata in `crates/horizon-core/src/stories/` and
   `sum_*` with suffixes `input`, `cache_write`, `cache_read`, `output`) and
   `tokens_complete`. Table `story_prs` holds `story_id`, `repository`
   (`COLLATE NOCASE`), `number`, `source`, `step_key`, `first_ms`, `title`,
-  `branch`, `state`, `created_ms`, `updated_ms` and `finished_ms`, with primary
-  key `(repository, number)`. Table `story_pieces` holds `id`, `story_id`,
+  `branch`, `state`, `created_ms`, `updated_ms`, `finished_ms`, `has_film` and
+  `has_picture`, with primary key `(repository, number)`. Table `story_pieces`
+  holds `id`, `story_id`,
   `kind` (`step` or `pull_request`), `step_key`, `repository`, `number`,
   `title`, `finished_ms`, `tokens_*`, `tokens_known` and `position`. Table
   `story_steps` holds `story_id`, `step_key`, `started_ms` and `started_*`
@@ -259,14 +266,19 @@ map onto stories:
   carries an empty `panel_id`, unknown token totals set `known = false`, and
   `StoriesNodeService` logs only operation, status, counts and encoded byte
   size.
-- **Pull request facts.** The state of a pull request comes from
-  `stories.sqlite`. Checks, review, merge state, summary and `has_picture` come
-  from the newest GitHub list that the home has in memory, because they are only
-  correct for the present time. The story list starts no `gh` call. A pull
-  request that no list named has an unspecified state on the wire. The home does
-  not send "open" for it, because a pull request that is older than the list can
-  be merged. A list that changes only one of these facts gives a new revision
-  and no SQLite write.
+- **Pull request facts.** The state, moving-picture presence (`has_film`) and
+  still-picture presence (`has_picture`) of a pull request live in
+  `stories.sqlite`. Checks, review, merge state, summary and fresh media flags
+  come from the newest GitHub list that the home holds in memory. The list
+  arrives before the home knows if each uploaded picture moves, so `has_film`
+  can become known a short time later. An unknown value does not replace a known
+  one. `has_picture` falls back to the store when the list does not hold the
+  row. `StoryPiece.film` carries a process-local 16-byte random hexadecimal key for
+  a moving picture (`has_closed = false`, `has_open = false`). The story list
+  starts no `gh` call and downloads no film. A pull request that no list named
+  has an unspecified state on the wire. The home does not send "open" for it,
+  because a pull request that is older than the list can be merged. A list that
+  changes only one of these facts gives a new revision and no SQLite write.
 
 ### Limits
 
@@ -299,7 +311,7 @@ cargo nextest run -p horizon-ui --test background_work_guard
 | STR-4 | When a store opens, stale live session rows end with `ended_ms = last_ms` in one transaction so gone panels can evict; surviving panels reopen their row and keep story text, `updated_ms` and `recent` order unchanged. | `stories::tests::store::open_ends_stale_live_sessions_and_reopening_keeps_story_order`, `stories::tests::identity::reopening_or_attaching_session_without_content_change_keeps_updated_ms` |
 | STR-5 | `updated_ms` changes only on content changes; new, reopened or ended session rows alone keep `updated_ms` and `recent` order unchanged and can update `last_ms`. | `stories::tests::store::session_lifecycle_alone_does_not_change_updated_ms_or_recent_order` |
 | STR-6 | A slug change in the same session (rule 4) ends the earlier story's live row so it can evict; when the session returns to an earlier slug (rule 3), its row reopens and the other live story row ends. | `stories::tests::identity::returning_to_earlier_slug_ends_active_story_and_reopens_earlier_row`, `stories::tests::store::slug_change_ends_earlier_story_row_and_returning_reopens_it` |
-| STR-7 | New store uses mode `0600`, WAL, `user_version = 2` and random 32-hex IDs; field bounds cut on UTF-8 character boundaries and set cut flags. | `stories::tests::store::store_creates_private_wal_v1_database_with_random_32_hex_id`, `stories::tests::store::bounds_cut_text_at_character_boundaries_and_set_cut_flags` |
+| STR-7 | New store uses mode `0600`, WAL, `user_version = 3` and random 32-hex IDs; field bounds cut on UTF-8 character boundaries and set cut flags. | `stories::tests::store::store_creates_private_wal_v1_database_with_random_32_hex_id`, `stories::tests::store::bounds_cut_text_at_character_boundaries_and_set_cut_flags` |
 | STR-8 | A newer schema version is never opened for writing, never deleted, logs once and records nothing; a damaged file moves one time to `stories.sqlite.damaged-<unix seconds>`. | `stories::tests::store::newer_schema_version_is_never_opened_for_writing_or_deleted`, `stories::tests::worker::worker_logs_newer_schema_version_once_and_records_nothing`, `stories::tests::store::damaged_file_is_moved_aside_once_and_replaced_by_empty_store` |
 | STR-9 | Eviction above the cap deletes oldest finished stories without a live session first, then oldest unfinished stories without a live session, and never deletes a story with a live session. | `stories::tests::store::eviction_drops_oldest_finished_then_oldest_without_live_session_and_keeps_live_stories` |
 | STR-10 | A full bounded channel marks the panel without a UI wait and persists its newest value; normal exit stops after the bounded timeout when the writer blocks. | `stories::tests::worker::full_channel_marks_panel_and_loses_no_last_value`, `stories::tests::worker::full_channel_drops_an_unsent_end_when_the_panel_is_observed_again`, `stories::tests::worker::exit_flush_respects_timeout_limit` |
@@ -317,3 +329,4 @@ cargo nextest run -p horizon-ui --test background_work_guard
 | STR-22 | `StoriesNodeService` answers `None`/`Off` with `UNAVAILABLE`, `Loading` with `LOADING` plus a wake, `Ready` with `OK` and `home_now_ms`, matching `known_revision` with `unchanged = true`, fits 200 largest-size stories in under 50 ms, and logs only operation, status, counts and encoded size. | `sync::stories_node::tests::sync_stories_node_handles_none_loading_off_ready_and_unchanged`, `sync::stories_node::tests::sync_stories_node_fits_200_largest_stories_within_50ms_budget`, `sync::stories_node::tests::sync_stories_node_logs_only_operation_status_counts_and_size` |
 | STR-23 | UI live-facts pass sends zero `LivePanels` updates on an unchanged board, throttles changes to at most once each second across all panels, and populates `StoryFeed` with live `NeedsYou` state, context tokens, model, effort, helpers and loose agents. | `app::stories::tests::live_panels_sends_zero_on_unchanged_board_throttles_to_one_second_and_populates_feed` |
 | STR-24 | End-to-end hub, publisher and `StoriesNodeService` serve `stories-v1` only when a feed is present, return `LOADING`, `OK` and `unchanged`, keep closed panel stories across a home restart with a new revision, and keep old peers without `stories-v1` within 32 capabilities with `UNAVAILABLE`. | `sync::stories::sync_stories_end_to_end_through_hub_publisher_and_service`, `sync::capabilities::tests::node_hello_capabilities_retains_every_baseline_and_optional_token` |
+| STR-25 | Schema 2 to 3 migration step (`migrate_add_pr_media_presence`) adds `has_film` and `has_picture` (`unknown`, `no`, `yes`) to `story_prs`, rolls back cleanly on error, merges newer GitHub list facts without erasing known values with `unknown`, populates `StoryPiece.film` with process-local random 16-byte keys, and falls back to stored `has_picture` when the list does not hold the pull request. | `stories::tests::migration::migration_step_adds_pr_media_presence_and_list_replaces_when_it_knows_more`, `stories::tests::snapshot::snapshot_fills_piece_film_key_and_falls_back_to_store_media_presence` |

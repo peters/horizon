@@ -58,8 +58,8 @@ use crate::panel_file::{
     on_client_disconnect as on_panel_file_client_disconnect, on_node_disconnect as on_panel_file_node_disconnect,
 };
 use crate::repo_clone::{
-    RepoCloneSlotOutbound, dispatch_repo_clone_payload, on_client_disconnect as on_repo_clone_client_disconnect,
-    on_node_disconnect as on_repo_clone_node_disconnect,
+    RepoCloneSlotOutbound, StoryFilmOutboundQueue, dispatch_repo_clone_payload,
+    on_client_disconnect as on_repo_clone_client_disconnect, on_node_disconnect as on_repo_clone_node_disconnect,
 };
 use crate::server::{
     HubState, SharedHub, apply_panel_sync_request, apply_subscription, broadcast_board_summary,
@@ -98,6 +98,7 @@ pub(crate) struct SessionSlot {
     pub(crate) direct: direct::Peer,
     pub(crate) conversation: ConversationSlotState,
     pub(crate) repo_clone: RepoCloneSlotOutbound,
+    pub(crate) story_film: StoryFilmOutboundQueue,
     pub(crate) pending_file_chunk: Option<PanelFileChunk>,
     pub(crate) outbound_paused: bool,
     bulk: BulkTurns,
@@ -140,6 +141,7 @@ impl SessionSlot {
             direct: direct::Peer::default(),
             conversation: ConversationSlotState::default(),
             repo_clone: RepoCloneSlotOutbound::default(),
+            story_film: StoryFilmOutboundQueue::default(),
             pending_file_chunk: None,
             outbound_paused: false,
             bulk: BulkTurns::default(),
@@ -347,6 +349,7 @@ fn has_outbound_pending(shared: &Arc<SharedHub>, conn_id: u64) -> bool {
                 || !slot.coalesced_screens.is_empty()
                 || slot.conversation.has_outbound()
                 || slot.repo_clone.has_outbound()
+                || slot.story_film.has_outbound()
                 || slot_has_ready_browser_frames(slot, &st.browser_frames, Instant::now())
                 || slot_has_ready_frames(slot, &st.device_frames, Instant::now()))
     })

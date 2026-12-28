@@ -6,14 +6,18 @@
 //! on disk I/O. When no reader holds a [`StoryFeedReader`], the worker builds
 //! no snapshots.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use horizon_sync_protocol::{StoryLooseAgent, StoryRow};
+use ring::rand::{SecureRandom as _, SystemRandom};
 use uuid::Uuid;
 
+use super::film_source::StoryFilmSource;
+use super::model::MediaPresence;
 use super::work::StoryWakeFn;
 
 /// Mask keeping revisions inside positive 63-bit unsigned values (`1..=i64::MAX`).
@@ -25,12 +29,72 @@ pub const STORY_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(1);
 /// Minimum interval between `LivePanels` updates sent from the UI pass.
 pub const LIVE_PANELS_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Wire-ready snapshot of the newest stories and loose open agent panels.
+/// Home-only metadata for one pull request present in a [`StorySnapshot`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoryPrSnapshotMeta {
+    pub updated_ms: u64,
+    pub has_picture: MediaPresence,
+    pub has_film: MediaPresence,
+}
+
+/// Process-local random 16-byte film key allocator for `story-films-v1`.
+///
+/// Keys stay stable across snapshot rebuilds within one home process and reset
+/// on restart so an old key returns `NOT_FOUND` until the device reads the next
+/// story list.
+#[derive(Debug, Default)]
+pub struct FilmKeyMap {
+    by_source: HashMap<StoryFilmSource, String>,
+}
+
+impl FilmKeyMap {
+    /// Creates an empty key map.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the existing random key for `source` or mints a fresh 16-byte
+    /// lowercase hexadecimal key.
+    pub fn key_for(&mut self, source: &StoryFilmSource) -> String {
+        if let Some(existing) = self.by_source.get(source) {
+            return existing.clone();
+        }
+        let key = random_film_key();
+        self.by_source.insert(source.clone(), key.clone());
+        key
+    }
+
+    /// Drops keys for sources no longer referenced by the newest snapshot.
+    pub fn retain_sources(&mut self, active: &HashSet<StoryFilmSource>) {
+        self.by_source.retain(|source, _| active.contains(source));
+    }
+}
+
+fn random_film_key() -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut raw = [0u8; 16];
+    let rng = SystemRandom::new();
+    if rng.fill(&mut raw).is_err() {
+        raw = *Uuid::new_v4().as_bytes();
+    }
+    let mut out = String::with_capacity(32);
+    for byte in raw {
+        out.push(HEX[usize::from(byte >> 4)] as char);
+        out.push(HEX[usize::from(byte & 0x0f)] as char);
+    }
+    out
+}
+
+/// Wire-ready snapshot of the newest stories and loose open agent panels, plus
+/// in-memory home-only maps for film keys and story pull requests.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StorySnapshot {
     pub revision: u64,
     pub rows: Vec<StoryRow>,
     pub loose: Vec<StoryLooseAgent>,
+    pub film_sources: HashMap<String, StoryFilmSource>,
+    pub story_prs: HashMap<(String, u64), StoryPrSnapshotMeta>,
 }
 
 /// Present state of a [`StoryFeed`].

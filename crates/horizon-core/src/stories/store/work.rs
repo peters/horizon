@@ -16,8 +16,8 @@ use super::queries::{
     load_story_prs, load_story_steps, load_story_token_total, session_spans_for, to_existing_pr, token_u64_to_i64,
 };
 use crate::stories::model::{
-    MAX_STORY_BRANCH_CHARS, MAX_STORY_PIECE_TITLE_CHARS, MAX_STORY_PULL_REQUESTS, StoryPiece, StoryPullRequest,
-    StoryPullRequestState, StoryStoreError, cut_chars, new_story_id, pull_request_source_as_str,
+    MAX_STORY_BRANCH_CHARS, MAX_STORY_PIECE_TITLE_CHARS, MAX_STORY_PULL_REQUESTS, MediaPresence, StoryPiece,
+    StoryPullRequest, StoryPullRequestState, StoryStoreError, cut_chars, new_story_id, pull_request_source_as_str,
 };
 use crate::stories::pieces::{
     PrClaim, PrJoinDecision, ReconcilePiecesInput, SessionStorySpan, SessionTokenState, StepStartRecord,
@@ -486,6 +486,8 @@ fn evaluate_and_apply_pr(
                 created_ms: existing.as_ref().and_then(|ex| ex.created_ms),
                 updated_ms: existing.as_ref().and_then(|ex| ex.updated_ms),
                 finished_ms: existing.as_ref().and_then(|ex| ex.finished_ms),
+                has_film: existing.as_ref().map_or(MediaPresence::Unknown, |ex| ex.has_film),
+                has_picture: existing.as_ref().map_or(MediaPresence::Unknown, |ex| ex.has_picture),
             };
             let merged = merge_pr_metadata(&base, known, observed_branch);
             if existing.is_none() && cap_drops_new_pr(tx, &merged)? {
@@ -533,6 +535,10 @@ fn merge_pr_metadata(
         next.created_ms = known.created_ms.or(next.created_ms);
         next.updated_ms = known.updated_ms.or(next.updated_ms);
         next.finished_ms = known.finished_ms;
+        next.has_film = next.has_film.merge(known.present.has_film);
+        next.has_picture = next
+            .has_picture
+            .merge(MediaPresence::from_known_bool(known.present.has_picture));
     } else if next.branch.is_empty()
         && let Some(branch) = observed_branch
     {
@@ -545,8 +551,8 @@ fn write_story_pr(tx: &Transaction<'_>, pr: &StoryPullRequest) -> Result<(), Sto
     tx.execute(
         "INSERT INTO story_prs (
              story_id, repository, number, source, step_key, first_ms,
-             title, branch, state, created_ms, updated_ms, finished_ms
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             title, branch, state, created_ms, updated_ms, finished_ms, has_film, has_picture
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
          ON CONFLICT(repository, number) DO UPDATE SET
              story_id = excluded.story_id,
              source = excluded.source,
@@ -557,7 +563,9 @@ fn write_story_pr(tx: &Transaction<'_>, pr: &StoryPullRequest) -> Result<(), Sto
              state = excluded.state,
              created_ms = excluded.created_ms,
              updated_ms = excluded.updated_ms,
-             finished_ms = excluded.finished_ms",
+             finished_ms = excluded.finished_ms,
+             has_film = excluded.has_film,
+             has_picture = excluded.has_picture",
         params![
             pr.story_id,
             pr.repository,
@@ -571,6 +579,8 @@ fn write_story_pr(tx: &Transaction<'_>, pr: &StoryPullRequest) -> Result<(), Sto
             pr.created_ms,
             pr.updated_ms,
             pr.finished_ms,
+            pr.has_film.as_str(),
+            pr.has_picture.as_str(),
         ],
     )?;
     Ok(())

@@ -16,6 +16,7 @@ use horizon_sync_protocol::{
 mod direct;
 mod lines;
 mod results;
+mod story_films;
 
 use super::*;
 use crate::auth::AuthenticatedDevice;

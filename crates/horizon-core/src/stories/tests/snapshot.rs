@@ -10,9 +10,9 @@ use crate::PanelKind;
 use crate::agent_work::{HelperState, PullRequestSource, RepositoryName, TokenTotals};
 
 use super::super::{
-    KnownPullRequest, LiveHelperFacts, LivePanelFacts, PullRequestPresentFacts, RevisionCounter, Story, StoryPiece,
-    StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession, StoryState, StoryStep, StoryStepMark,
-    StoryTokens, build_story_snapshot,
+    FilmKeyMap, KnownPullRequest, LiveHelperFacts, LivePanelFacts, MediaPresence, PullRequestPresentFacts,
+    RevisionCounter, Story, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession,
+    StoryState, StoryStep, StoryStepMark, StoryTokens, build_story_snapshot, build_story_snapshot_with_keys,
 };
 use super::sample_story;
 
@@ -67,6 +67,8 @@ fn full_story_prs_and_pieces(story_id: &str) -> (Vec<StoryPullRequest>, Vec<Stor
             created_ms: Some(2_050),
             updated_ms: Some(2_150),
             finished_ms: None,
+            has_film: MediaPresence::Unknown,
+            has_picture: MediaPresence::Unknown,
         },
         StoryPullRequest {
             story_id: story_id.to_owned(),
@@ -81,6 +83,8 @@ fn full_story_prs_and_pieces(story_id: &str) -> (Vec<StoryPullRequest>, Vec<Stor
             created_ms: Some(2_150),
             updated_ms: Some(2_400),
             finished_ms: Some(2_400),
+            has_film: MediaPresence::Unknown,
+            has_picture: MediaPresence::Unknown,
         },
     ];
     let pieces = vec![
@@ -203,6 +207,7 @@ fn merged_helper_pull_request() -> KnownPullRequest {
             merge: PullRequestMerge::None,
             summary: "Shows the helper".to_owned(),
             has_picture: true,
+            has_film: MediaPresence::No,
         },
     }
 }
@@ -277,6 +282,11 @@ fn snapshot_maps_full_story_place_prs_pieces_tokens_live_facts_and_loose_agents(
     assert_eq!(pr1.checks(), PullRequestChecks::Passing);
     assert_eq!(pr1.review(), PullRequestReview::Approved);
 
+    assert_full_story_agents_and_loose(row, &snap);
+}
+
+fn assert_full_story_agents_and_loose(row: &horizon_sync_protocol::StoryRow, snap: &super::super::feed::StorySnapshot) {
+    let loose = &snap.loose;
     assert_eq!(row.agents.len(), 2);
     assert!(!row.agents[0].is_live);
     assert!(
@@ -305,11 +315,11 @@ fn snapshot_maps_full_story_place_prs_pieces_tokens_live_facts_and_loose_agents(
     );
     assert_eq!(row.agents[1].helpers[1].tokens.as_ref().map(|t| t.known), Some(false));
 
-    assert_eq!(snap.loose.len(), 1);
-    assert_eq!(snap.loose[0].panel_id, "panel-loose");
-    assert_eq!(snap.loose[0].name, "Loose agent");
-    assert_eq!(snap.loose[0].agent(), ProtoPanelKind::Codex);
-    assert_eq!(snap.loose[0].updated_ms, 180_000);
+    assert_eq!(loose.len(), 1);
+    assert_eq!(loose[0].panel_id, "panel-loose");
+    assert_eq!(loose[0].name, "Loose agent");
+    assert_eq!(loose[0].agent(), ProtoPanelKind::Codex);
+    assert_eq!(loose[0].updated_ms, 180_000);
 }
 
 #[test]
@@ -398,6 +408,8 @@ fn oversized_story_fixture() -> Story {
             created_ms: Some(900),
             updated_ms: Some(1_000),
             finished_ms: None,
+            has_film: MediaPresence::Unknown,
+            has_picture: MediaPresence::Unknown,
         })
         .collect();
     story.sessions = (0_i64..24)
@@ -509,4 +521,56 @@ fn a_merge_state_of_another_pull_request_state_does_not_remove_the_row() {
     assert_eq!(pr.state(), ProtoPullRequestState::Closed);
     assert_eq!(pr.merge(), PullRequestMerge::None);
     assert!(pr.has_picture);
+}
+
+#[test]
+fn snapshot_fills_piece_film_key_and_falls_back_to_store_media_presence() {
+    let mut story = full_story_fixture();
+    story.pull_requests[0].has_film = MediaPresence::Yes;
+    story.pull_requests[0].has_picture = MediaPresence::Yes;
+    story.pull_requests[1].has_film = MediaPresence::No;
+    story.pull_requests[1].has_picture = MediaPresence::Yes;
+
+    // Empty GitHub list (for example right after restart): store flags drive piece.film and has_picture.
+    let mut keys = FilmKeyMap::new();
+    let first = build_story_snapshot_with_keys(&[story.clone()], &[], &[], &mut keys);
+    let piece0 = &first.rows[0].pieces[0];
+    let film0 = piece0.film.as_ref().expect("step piece inherits PR film");
+    assert_eq!(film0.key.len(), 32);
+    assert!(!film0.has_closed);
+    assert!(!film0.has_open);
+    assert_eq!(piece0.kind(), ProtoStoryPieceKind::Film);
+    assert!(first.film_sources.contains_key(&film0.key));
+    assert!(first.rows[0].pieces[1].film.is_none());
+    assert!(first.rows[0].prs[0].row.as_ref().expect("pr0").has_picture);
+    assert!(first.rows[0].prs[1].row.as_ref().expect("pr1").has_picture);
+
+    // Same FilmKeyMap preserves the key across rebuilds.
+    let second = build_story_snapshot_with_keys(&[story.clone()], &[], &[], &mut keys);
+    assert_eq!(second.rows[0].pieces[0].film.as_ref().expect("film").key, film0.key);
+
+    // A fresh FilmKeyMap (restarted home) mints a different random key.
+    let mut restarted_keys = FilmKeyMap::new();
+    let restarted = build_story_snapshot_with_keys(&[story.clone()], &[], &[], &mut restarted_keys);
+    assert_ne!(restarted.rows[0].pieces[0].film.as_ref().expect("film").key, film0.key);
+
+    // A GitHub list that knows more overrides the stored values for has_picture and has_film.
+    let known = [KnownPullRequest {
+        repository: RepositoryName::parse("example/board").expect("repo"),
+        number: 15,
+        title: "Merged helper PR".to_owned(),
+        branch: "feat/helper".to_owned(),
+        state: StoryPullRequestState::Merged,
+        created_ms: Some(2_150),
+        updated_ms: Some(2_400),
+        finished_ms: Some(2_400),
+        present: PullRequestPresentFacts {
+            has_picture: false,
+            has_film: MediaPresence::Yes,
+            ..PullRequestPresentFacts::default()
+        },
+    }];
+    let with_list = build_story_snapshot_with_keys(&[story], &[], &known, &mut keys);
+    assert!(!with_list.rows[0].prs[1].row.as_ref().expect("pr1").has_picture);
+    assert!(with_list.rows[0].pieces[1].film.is_some());
 }

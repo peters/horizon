@@ -262,6 +262,10 @@ fn sync_pull_requests_node_query_asks_for_the_row_limits() {
     assert!(QUERY.contains(&format!("states:[MERGED,CLOSED],first:{MAX_FINISHED_PULL_REQUESTS},")));
     assert!(QUERY.contains(" createdAt "));
     assert!(QUERY.contains(" body "));
+    assert!(
+        !QUERY.contains("bodyHTML"),
+        "GitHub is slow to render each description of a list"
+    );
     assert_eq!(QUERY.matches("mergeable mergeStateStatus").count(), 1);
     assert_eq!(FINISHED_WINDOW_MS, 14 * DAY_MS);
 }

@@ -132,26 +132,27 @@ fn bounds_cut_text_at_character_boundaries_and_set_cut_flags() {
 fn newer_schema_version_is_never_opened_for_writing_or_deleted() {
     let temp = tempfile::tempdir().expect("tempdir");
     let path = temp.path().join("stories.sqlite");
+    let future_version = SCHEMA_VERSION + 1;
     {
-        let conn = Connection::open(&path).expect("create v3 db");
-        conn.execute_batch(
+        let conn = Connection::open(&path).expect("create future db");
+        conn.execute_batch(&format!(
             "CREATE TABLE future_stories (id TEXT PRIMARY KEY) STRICT;
              INSERT INTO future_stories (id) VALUES ('keep-me');
-             PRAGMA user_version = 3;",
-        )
-        .expect("init v3");
+             PRAGMA user_version = {future_version};"
+        ))
+        .expect("init future version");
     }
     let before_bytes = fs::read(&path).expect("read before");
 
     let Err(err) = StoryStore::open(&path) else {
-        panic!("opening a v3 store must fail");
+        panic!("opening a newer schema store must fail");
     };
     assert!(matches!(
         err,
         StoryStoreError::NewerSchemaVersion {
-            found: 3,
+            found,
             supported: SCHEMA_VERSION
-        }
+        } if found == future_version
     ));
     assert!(path.exists(), "newer database must never be deleted");
     assert_eq!(fs::read(&path).expect("read after"), before_bytes);

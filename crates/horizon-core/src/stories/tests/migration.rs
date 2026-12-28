@@ -3,10 +3,14 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-use super::super::schema::apply_migration_transaction;
+use super::super::schema::{MIGRATE_V1_TO_V2, apply_migration_transaction, migrate_add_pr_media_presence};
 use super::super::worker::{WorkerState, handle_worker_event};
-use super::super::{PullRequestListSlot, SCHEMA_V1, SCHEMA_VERSION, StoryEvent, StoryState, StoryStore};
+use super::super::{
+    KnownPullRequest, MediaPresence, PullRequestListSlot, PullRequestPresentFacts, SCHEMA_V1, SCHEMA_VERSION,
+    StoryEvent, StoryPullRequestState, StoryState, StoryStore,
+};
 use super::{make_facts, make_why};
+use crate::agent_work::RepositoryName;
 
 /// Creates a real WAL-mode schema 1 database from `SCHEMA_V1` with one story
 /// and one session row, leaving live WAL frames beside the main file.
@@ -151,4 +155,116 @@ fn migration_failure_leaves_database_at_v1_and_worker_records_nothing() {
         .query_row("SELECT COUNT(*) FROM stories", [], |row| row.get(0))
         .expect("story count");
     assert_eq!(count, 1, "worker must record nothing after migration failure");
+}
+
+fn create_real_v2_wal_db(path: &Path) {
+    create_real_v1_wal_db(path);
+    let conn = Connection::open(path).expect("open v2 db");
+    conn.pragma_update(None, "foreign_keys", "ON").expect("fk");
+    conn.execute_batch(MIGRATE_V1_TO_V2).expect("migrate v2");
+    conn.pragma_update(None, "user_version", 2).expect("v2");
+    conn.execute(
+        "INSERT INTO story_prs (
+             story_id, repository, number, source, step_key, first_ms,
+             title, branch, state, created_ms, updated_ms, finished_ms
+         ) VALUES (?1, 'example/board', 42, 'opened', NULL, 1200, 'Add demo', 'feat/demo', 'merged', 1100, 1500, 1500)",
+        params!["0123456789abcdef0123456789abcdef"],
+    )
+    .expect("insert v2 pr");
+}
+
+#[test]
+fn migration_step_adds_pr_media_presence_and_list_replaces_when_it_knows_more() {
+    // 1. Step function works cleanly on an in-memory v2 schema.
+    let mut mem = Connection::open_in_memory().expect("mem");
+    mem.execute_batch(SCHEMA_V1).expect("v1");
+    mem.execute_batch(MIGRATE_V1_TO_V2).expect("v2");
+    let tx = mem.transaction().expect("tx");
+    migrate_add_pr_media_presence(&tx).expect("step");
+    tx.commit().expect("commit");
+
+    // 2. Real v2 WAL database upgrades cleanly to SCHEMA_VERSION (3), keeping existing PRs as Unknown.
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("stories.sqlite");
+    create_real_v2_wal_db(&path);
+
+    let mut store = StoryStore::open(&path).expect("migrate v2 to v3");
+    let version: i32 = store
+        .connection_for_test()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("user_version");
+    assert_eq!(version, SCHEMA_VERSION);
+
+    let recent = store.recent(10).expect("recent");
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].pull_requests.len(), 1);
+    assert_eq!(recent[0].pull_requests[0].has_film, MediaPresence::Unknown);
+    assert_eq!(recent[0].pull_requests[0].has_picture, MediaPresence::Unknown);
+
+    // 3. A GitHub list that knows more replaces the stored presence; Unknown does not erase Yes/No.
+    let known_yes = [KnownPullRequest {
+        repository: RepositoryName::parse("example/board").expect("repo"),
+        number: 42,
+        title: "Add demo".to_owned(),
+        branch: "feat/demo".to_owned(),
+        state: StoryPullRequestState::Merged,
+        created_ms: Some(1_100),
+        updated_ms: Some(1_600),
+        finished_ms: Some(1_500),
+        present: PullRequestPresentFacts {
+            has_picture: true,
+            has_film: MediaPresence::Yes,
+            ..PullRequestPresentFacts::default()
+        },
+    }];
+    assert!(
+        store
+            .apply_known_pull_requests(&known_yes, &[], 2_000)
+            .expect("apply yes")
+    );
+    let after_yes = store.recent(10).expect("after yes");
+    assert_eq!(after_yes[0].pull_requests[0].has_film, MediaPresence::Yes);
+    assert_eq!(after_yes[0].pull_requests[0].has_picture, MediaPresence::Yes);
+
+    let known_unknown_film = [KnownPullRequest {
+        present: PullRequestPresentFacts {
+            has_picture: true,
+            has_film: MediaPresence::Unknown,
+            ..PullRequestPresentFacts::default()
+        },
+        ..known_yes[0].clone()
+    }];
+    let _ = store
+        .apply_known_pull_requests(&known_unknown_film, &[], 2_100)
+        .expect("apply unknown");
+    let after_unknown = store.recent(10).expect("after unknown");
+    assert_eq!(after_unknown[0].pull_requests[0].has_film, MediaPresence::Yes);
+
+    let known_no = [KnownPullRequest {
+        present: PullRequestPresentFacts {
+            has_picture: false,
+            has_film: MediaPresence::No,
+            ..PullRequestPresentFacts::default()
+        },
+        ..known_yes[0].clone()
+    }];
+    assert!(
+        store
+            .apply_known_pull_requests(&known_no, &[], 2_200)
+            .expect("apply no")
+    );
+    let after_no = store.recent(10).expect("after no");
+    assert_eq!(after_no[0].pull_requests[0].has_film, MediaPresence::No);
+    assert_eq!(after_no[0].pull_requests[0].has_picture, MediaPresence::No);
+
+    // 4. Failed v2 -> v3 transaction rolls back and leaves user_version at 2.
+    let temp_fail = tempfile::tempdir().expect("tempdir fail");
+    let fail_path = temp_fail.path().join("stories.sqlite");
+    create_real_v2_wal_db(&fail_path);
+    let mut fail_conn = Connection::open(&fail_path).expect("open v2 fail");
+    assert!(apply_migration_transaction(&mut fail_conn, "INVALID SQL HERE;").is_err());
+    let fail_ver: i32 = fail_conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version");
+    assert_eq!(fail_ver, 2);
 }

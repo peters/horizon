@@ -23,14 +23,21 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use self::pictures::{PullRequestPictures, has_picture};
+use self::description::{has_markdown_film, has_markdown_picture};
+use self::film_check::FilmCheck;
+use self::pictures::PullRequestPictures;
 use self::references::{GithubReferences, Reference};
 use self::summary::summary_of;
 use crate::agent_work::RepositoryName;
 use crate::current_unix_millis;
 use crate::repo_clone::{DEFAULT_GITHUB_HOST, GhCall, GhClient, GhError, classify_call_failure, spawn_gh_call};
-use crate::stories::{KnownPullRequest, PullRequestPresentFacts, StoryPullRequestSink, StoryPullRequestState};
+use crate::stories::{
+    KnownPullRequest, MediaPresence, PullRequestPresentFacts, StoryPrSnapshotMeta, StoryPullRequestSink,
+    StoryPullRequestState,
+};
 
+pub(crate) mod description;
+mod film_check;
 mod pictures;
 mod references;
 mod summary;
@@ -89,6 +96,7 @@ pub(crate) struct PullRequestsNodeService {
     state: ListState,
     pictures: PullRequestPictures,
     references: GithubReferences,
+    film_check: FilmCheck,
     story_sink: Option<StoryPullRequestSink>,
 }
 
@@ -114,6 +122,11 @@ impl PullRequestsNodeService {
         self.poll_list(now);
         self.pictures.poll(now);
         self.references.poll(now);
+        if let Some(sink) = &self.story_sink
+            && let Some(rows) = self.film_check.poll(self.gh_program.as_deref())
+        {
+            sink.publish(rows);
+        }
     }
 
     fn poll_list(&mut self, now: Instant) {
@@ -122,10 +135,10 @@ impl PullRequestsNodeService {
         };
         self.state = match call.try_recv() {
             Err(TryRecvError::Empty) => return,
-            Ok(Ok(list)) => {
+            Ok(Ok(mut list)) => {
                 self.pictures.set_list(&list.rows);
                 if let Some(sink) = &self.story_sink {
-                    sink.publish(list.story_rows.clone());
+                    sink.publish(self.film_check.set_list(std::mem::take(&mut list.story_rows)));
                 }
                 ListState::Loaded { list, at: now }
             }
@@ -170,12 +183,20 @@ impl PullRequestsNodeService {
         }
     }
 
-    /// Answers for a pull request of the last list only. The device asks again while the answer is
-    /// [`PullRequestPictureStatus::Loading`].
-    pub(crate) fn handle_picture(&mut self, req: PullRequestPictureRequest, now: Instant) -> PullRequestPictureReply {
+    /// Answers for a pull request of the last list or one belonging to a story of this home.
+    /// Nothing else can be asked for.
+    pub(crate) fn handle_picture_for_story(
+        &mut self,
+        req: PullRequestPictureRequest,
+        story_pr: Option<StoryPrSnapshotMeta>,
+        now: Instant,
+    ) -> PullRequestPictureReply {
         self.poll(now);
         let gh_program = self.gh_program.as_deref();
-        match self.pictures.answer(req.repository, req.number, gh_program, now) {
+        match self
+            .pictures
+            .answer_with_story_fallback(req.repository, req.number, story_pr, gh_program, now)
+        {
             Ok(jpeg) => PullRequestPictureReply {
                 node_id: req.node_id,
                 request_id: req.request_id,
@@ -308,7 +329,7 @@ fn build_list(response: Response, now_ms: u64) -> PullRequestList {
     let mut truncated = response.errors.is_some_and(|errors| !errors.is_empty()) || open.page_info.has_next_page;
 
     let mut open_rows = valid_rows(open.nodes, &mut truncated);
-    open_rows.sort_by_key(|(row, _)| Reverse(row.updated_ms));
+    open_rows.sort_by_key(|(row, _, _)| Reverse(row.updated_ms));
     open_rows.truncate(MAX_OPEN_PULL_REQUESTS);
 
     let mut finished_rows = valid_rows(finished.nodes, &mut truncated);
@@ -317,16 +338,16 @@ fn build_list(response: Response, now_ms: u64) -> PullRequestList {
     truncated |= finished.page_info.has_next_page
         && finished_rows
             .last()
-            .is_none_or(|(row, _)| row.updated_ms >= oldest_finished);
-    finished_rows.retain(|(row, _)| row.finished_ms >= oldest_finished);
-    finished_rows.sort_by_key(|(row, _)| Reverse(row.finished_ms));
+            .is_none_or(|(row, _, _)| row.updated_ms >= oldest_finished);
+    finished_rows.retain(|(row, _, _)| row.finished_ms >= oldest_finished);
+    finished_rows.sort_by_key(|(row, _, _)| Reverse(row.finished_ms));
     finished_rows.truncate(MAX_FINISHED_PULL_REQUESTS);
 
     open_rows.append(&mut finished_rows);
     let mut rows = Vec::with_capacity(open_rows.len());
     let mut story_rows = Vec::with_capacity(open_rows.len());
-    for (row, created_ms) in open_rows {
-        if let Some(known) = known_pr_from_row(&row, created_ms) {
+    for (row, created_ms, has_film) in open_rows {
+        if let Some(known) = known_pr_from_row(&row, created_ms, has_film) {
             story_rows.push(known);
         }
         rows.push(row);
@@ -339,18 +360,22 @@ fn build_list(response: Response, now_ms: u64) -> PullRequestList {
 }
 
 /// Converts the nodes in their order, and sets `incomplete` when one is withheld or not valid.
-fn valid_rows(nodes: Vec<Option<Node>>, incomplete: &mut bool) -> Vec<(PullRequestRow, Option<u64>)> {
+fn valid_rows(nodes: Vec<Option<Node>>, incomplete: &mut bool) -> Vec<(PullRequestRow, Option<u64>, MediaPresence)> {
     let count = nodes.len();
     let rows: Vec<_> = nodes
         .into_iter()
         .flatten()
-        .filter_map(row_from_node_with_created)
+        .filter_map(row_from_node_with_meta)
         .collect();
     *incomplete |= rows.len() < count;
     rows
 }
 
-fn known_pr_from_row(row: &PullRequestRow, created_ms: Option<u64>) -> Option<KnownPullRequest> {
+fn known_pr_from_row(
+    row: &PullRequestRow,
+    created_ms: Option<u64>,
+    has_film: MediaPresence,
+) -> Option<KnownPullRequest> {
     let repository = RepositoryName::parse(&row.repository)?;
     Some(KnownPullRequest {
         repository,
@@ -369,15 +394,16 @@ fn known_pr_from_row(row: &PullRequestRow, created_ms: Option<u64>) -> Option<Kn
             merge: row.merge(),
             summary: row.summary.clone(),
             has_picture: row.has_picture,
+            has_film,
         },
     })
 }
 
 fn row_from_node(node: Node) -> Option<PullRequestRow> {
-    row_from_node_with_created(node).map(|(row, _)| row)
+    row_from_node_with_meta(node).map(|(row, _, _)| row)
 }
 
-fn row_from_node_with_created(node: Node) -> Option<(PullRequestRow, Option<u64>)> {
+fn row_from_node_with_meta(node: Node) -> Option<(PullRequestRow, Option<u64>, MediaPresence)> {
     let state = match node.state.as_str() {
         "OPEN" if node.is_draft => PullRequestState::Draft,
         "OPEN" => PullRequestState::Open,
@@ -407,6 +433,14 @@ fn row_from_node_with_created(node: Node) -> Option<(PullRequestRow, Option<u64>
         _ => PullRequestMerge::None,
     };
     let created_ms = node.created_at.as_deref().and_then(unix_ms);
+    let has_picture = has_markdown_picture(&node.body);
+    let has_film = if has_markdown_film(&node.body) {
+        MediaPresence::Yes
+    } else if has_picture {
+        MediaPresence::Unknown
+    } else {
+        MediaPresence::No
+    };
     let mut row = PullRequestRow {
         repository: node.repository.name_with_owner,
         number: node.number,
@@ -418,11 +452,11 @@ fn row_from_node_with_created(node: Node) -> Option<(PullRequestRow, Option<u64>
         updated_ms: unix_ms(&node.updated_at)?,
         finished_ms: node.closed_at.as_deref().map_or(Some(0), unix_ms)?,
         summary: summary_of(&node.body),
-        has_picture: has_picture(&node.body),
+        has_picture,
         merge: merge as i32,
     };
     sanitize_pull_request_row(&mut row).ok()?;
-    Some((row, created_ms))
+    Some((row, created_ms, has_film))
 }
 
 fn unix_ms(timestamp: &str) -> Option<u64> {

@@ -7,12 +7,28 @@ use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 
 use super::model::StoryStoreError;
 
+type MigrationStep = fn(&Transaction<'_>) -> Result<(), StoryStoreError>;
+
+/// Ordered migration steps starting from schema version 1.
+/// Entry `i` migrates version `i + 1` to version `i + 2`.
+const MIGRATION_STEPS: &[MigrationStep] = &[migrate_v1_to_v2, migrate_add_pr_media_presence];
+
+const fn schema_version_for_steps(steps: usize) -> i32 {
+    let mut version = 1i32;
+    let mut idx = 0usize;
+    while idx < steps {
+        version += 1;
+        idx += 1;
+    }
+    version
+}
+
 /// Current SQLite `PRAGMA user_version` for `stories.sqlite`.
-pub const SCHEMA_VERSION: i32 = 2;
+pub const SCHEMA_VERSION: i32 = schema_version_for_steps(MIGRATION_STEPS.len());
 
 /// Busy wait when opening or writing `stories.sqlite`.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -116,6 +132,25 @@ CREATE TABLE story_steps (
     PRIMARY KEY (story_id, step_key)
 ) STRICT;
 ";
+
+/// Schema migration step adding persisted moving-picture and still-picture
+/// presence (`unknown`, `no`, `yes`) to `story_prs`.
+pub(super) const MIGRATE_ADD_PR_MEDIA_PRESENCE: &str = "
+ALTER TABLE story_prs ADD COLUMN has_film TEXT NOT NULL DEFAULT 'unknown' CHECK (has_film IN ('unknown', 'no', 'yes'));
+ALTER TABLE story_prs ADD COLUMN has_picture TEXT NOT NULL DEFAULT 'unknown' CHECK (has_picture IN ('unknown', 'no', 'yes'));
+";
+
+fn migrate_v1_to_v2(tx: &Transaction<'_>) -> Result<(), StoryStoreError> {
+    tx.execute_batch(MIGRATE_V1_TO_V2)?;
+    Ok(())
+}
+
+/// Adds `has_film` and `has_picture` presence columns to `story_prs` inside an
+/// active migration transaction.
+pub(super) fn migrate_add_pr_media_presence(tx: &Transaction<'_>) -> Result<(), StoryStoreError> {
+    tx.execute_batch(MIGRATE_ADD_PR_MEDIA_PRESENCE)?;
+    Ok(())
+}
 
 /// Outcome of opening `stories.sqlite` with damaged-file recovery.
 pub(super) struct OpenedDatabase {
@@ -244,8 +279,7 @@ fn inspect_existing(path: &Path) -> Result<(), StoryStoreError> {
             }
             Ok(())
         }
-        1 => check_schema_v1(&conn),
-        SCHEMA_VERSION => check_schema_v2(&conn),
+        v if (1..=SCHEMA_VERSION).contains(&v) => check_schema_version(&conn, v),
         _ => Err(StoryStoreError::Damaged("invalid schema version")),
     }
 }
@@ -322,12 +356,10 @@ fn migrate_to_current(conn: &mut Connection, path: &Path) -> Result<(), StorySto
     if version == 1 {
         backup_v1_once(conn, path)?;
     }
-    apply_migration_transaction(conn, MIGRATE_V1_TO_V2)
+    apply_migrations(conn)
 }
 
-/// Runs schema initialization or schema 1 to 2 migration in a single `Immediate`
-/// transaction. On error, SQLite rolls back and `user_version` stays unchanged.
-pub(super) fn apply_migration_transaction(conn: &mut Connection, v1_to_v2_sql: &str) -> Result<(), StoryStoreError> {
+fn apply_migrations(conn: &mut Connection) -> Result<(), StoryStoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version > SCHEMA_VERSION {
@@ -339,16 +371,53 @@ pub(super) fn apply_migration_transaction(conn: &mut Connection, v1_to_v2_sql: &
     match version {
         0 => {
             tx.execute_batch(SCHEMA_V1)?;
-            tx.execute_batch(v1_to_v2_sql)?;
+            for step in MIGRATION_STEPS {
+                step(&tx)?;
+            }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
-        1 => {
-            check_schema_v1(&tx)?;
-            tx.execute_batch(v1_to_v2_sql)?;
+        v if (1..SCHEMA_VERSION).contains(&v) => {
+            check_schema_version(&tx, v)?;
+            let start_idx = usize::try_from(v - 1).map_err(|_| StoryStoreError::Damaged("invalid schema version"))?;
+            for step in &MIGRATION_STEPS[start_idx..] {
+                step(&tx)?;
+            }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         SCHEMA_VERSION => {
-            check_schema_v2(&tx)?;
+            check_schema_version(&tx, SCHEMA_VERSION)?;
+        }
+        _ => return Err(StoryStoreError::Damaged("invalid schema version")),
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Runs schema initialization or one custom migration SQL batch in a single
+/// `Immediate` transaction (used by migration rollback tests).
+#[cfg(test)]
+pub(super) fn apply_migration_transaction(conn: &mut Connection, custom_sql: &str) -> Result<(), StoryStoreError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let version: i32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version > SCHEMA_VERSION {
+        return Err(StoryStoreError::NewerSchemaVersion {
+            found: version,
+            supported: SCHEMA_VERSION,
+        });
+    }
+    match version {
+        0 => {
+            tx.execute_batch(SCHEMA_V1)?;
+            tx.execute_batch(custom_sql)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
+        v if (1..SCHEMA_VERSION).contains(&v) => {
+            check_schema_version(&tx, v)?;
+            tx.execute_batch(custom_sql)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
+        SCHEMA_VERSION => {
+            check_schema_version(&tx, SCHEMA_VERSION)?;
         }
         _ => return Err(StoryStoreError::Damaged("invalid schema version")),
     }
@@ -393,19 +462,20 @@ fn backup_v1_once(conn: &Connection, path: &Path) -> Result<(), StoryStoreError>
     Ok(())
 }
 
-fn check_schema_v1(conn: &Connection) -> Result<(), StoryStoreError> {
-    let expected = Connection::open_in_memory()?;
-    expected.execute_batch(SCHEMA_V1)?;
-    if schema_objects(conn)? != schema_objects(&expected)? {
-        return Err(StoryStoreError::Damaged("schema mismatch"));
+fn check_schema_version(conn: &Connection, version: i32) -> Result<(), StoryStoreError> {
+    let step_count = usize::try_from(version - 1).map_err(|_| StoryStoreError::Damaged("invalid schema version"))?;
+    if step_count > MIGRATION_STEPS.len() {
+        return Err(StoryStoreError::Damaged("invalid schema version"));
     }
-    Ok(())
-}
-
-fn check_schema_v2(conn: &Connection) -> Result<(), StoryStoreError> {
-    let expected = Connection::open_in_memory()?;
-    expected.execute_batch(SCHEMA_V1)?;
-    expected.execute_batch(MIGRATE_V1_TO_V2)?;
+    let mut expected = Connection::open_in_memory()?;
+    {
+        let tx = expected.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(SCHEMA_V1)?;
+        for step in &MIGRATION_STEPS[..step_count] {
+            step(&tx)?;
+        }
+        tx.commit()?;
+    }
     if schema_objects(conn)? != schema_objects(&expected)? {
         return Err(StoryStoreError::Damaged("schema mismatch"));
     }

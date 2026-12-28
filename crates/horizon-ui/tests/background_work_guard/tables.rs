@@ -277,8 +277,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 92;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 163;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 93;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 164;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -717,6 +717,13 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         2,
         SpawnClass::Ticketed,
         "sync remote repo clone probe workers (PR 3)",
+    ),
+    (
+        "crates/horizon-core/src/sync/story_films_node/job.rs",
+        "impl FilmJob / fn spawn",
+        1,
+        SpawnClass::NotWindow,
+        "fetches one story film for an away device; the publisher takes the result, not the window",
     ),
     (
         "crates/horizon-core/src/sync/subscriber.rs",

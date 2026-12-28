@@ -9,7 +9,7 @@ use horizon_sync_protocol::{PullRequestChecks, PullRequestMerge, PullRequestRevi
 
 use crate::agent_work::{RepositoryName, SessionPullRequests, TokenTotals};
 
-use super::model::StoryPullRequestState;
+use super::model::{MediaPresence, StoryPullRequestState};
 
 /// Minimum interval between token-only `SessionWork` sends for one panel.
 pub const SESSION_WORK_TOKEN_INTERVAL: Duration = Duration::from_secs(60);
@@ -52,6 +52,7 @@ pub struct PullRequestPresentFacts {
     pub merge: PullRequestMerge,
     pub summary: String,
     pub has_picture: bool,
+    pub has_film: MediaPresence,
 }
 
 impl Default for PullRequestPresentFacts {
@@ -62,6 +63,7 @@ impl Default for PullRequestPresentFacts {
             merge: PullRequestMerge::None,
             summary: String::new(),
             has_picture: false,
+            has_film: MediaPresence::Unknown,
         }
     }
 }

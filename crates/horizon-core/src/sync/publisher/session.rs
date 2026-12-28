@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use horizon_sync_protocol::{
     ConversationPictureRequest, ConversationSubscribe, EnvelopePayload, LineLogBatch, MAX_COORDINATE_MAGNITUDE,
     MAX_LABEL_CHARS, PanelFileRequest, Ping, RepoCloneCancel, RepoCloneProbeRequest, RepoCloneStart, RepoSearchRequest,
-    ScreenSnapshot, StoryListRequest, sanitize_label,
+    ScreenSnapshot, StoryFilmRequest, StoryListRequest, sanitize_label,
 };
 
 use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
@@ -15,6 +15,7 @@ use super::super::panel_file::document::PanelDocumentPaths;
 use super::super::pull_requests_node::PullRequestsNodeService;
 use super::super::repo_clone_node::{RepoCloneNodeConfig, RepoCloneNodeService};
 use super::super::stories_node::StoriesNodeService;
+use super::super::story_films_node::StoryFilmsNodeService;
 use super::super::ws_poll::WsPoll;
 use super::{PublisherRuntime, SessionCtx, Ws, current_video_capabilities, now_ms, send_payload};
 use crate::sync::{PublisherSlot, SyncPanelRegistration, SyncPublisherConfig};
@@ -69,6 +70,7 @@ pub(super) fn run_session(
         }
         ctx.rt.panel_files.sweep_expired(now);
         ctx.rt.pull_requests.poll(now);
+        ctx.rt.story_films.poll(now);
         if !ctx.flush_direct_replies()
             || !ctx.flush_panel_file_opens()
             || !ctx.flush_folder_list_replies()
@@ -137,6 +139,7 @@ fn next_poll_timeout(
         || ctx.rt.panel_files.has_pending_opens()
         || ctx.rt.folder_lists.has_in_flight()
         || ctx.rt.repo_clones.has_active_work()
+        || ctx.rt.story_films.has_active_jobs()
     {
         // A watched browser panel or H.264 device panel paces its frames on its own
         // schedule (`frame_pacing`): wait no longer than the time to its next due frame.
@@ -209,8 +212,9 @@ pub(super) fn init_home_services(rt: &mut PublisherRuntime, cfg: &SyncPublisherC
         rt.folder_lists = FolderListNodeService::new(Some(home_dir.clone()), DEFAULT_FOLDER_LIST_NODE_TIMEOUT);
     }
     let gh_program = cfg.repo_clone_node.as_ref().and_then(|repo| repo.gh_program.clone());
-    rt.pull_requests = PullRequestsNodeService::with_story_sink(gh_program, cfg.story_pull_requests.clone());
+    rt.pull_requests = PullRequestsNodeService::with_story_sink(gh_program.clone(), cfg.story_pull_requests.clone());
     rt.stories = StoriesNodeService::new(cfg.story_feed.clone());
+    rt.story_films = StoryFilmsNodeService::new(gh_program, cfg.horizon_root.as_deref());
     rt.repo_clones = if let Some(repo_cfg) = &cfg.repo_clone_node {
         RepoCloneNodeService::new(repo_cfg.clone())
     } else if let Some(home_dir) = &cfg.folder_list_home_dir {
@@ -224,7 +228,9 @@ pub(super) fn init_home_services(rt: &mut PublisherRuntime, cfg: &SyncPublisherC
 }
 
 pub(super) fn poll_offline_repo_clones(rt: &mut PublisherRuntime, slot: &PublisherSlot) {
-    rt.pull_requests.poll(Instant::now());
+    let now = Instant::now();
+    rt.pull_requests.poll(now);
+    rt.story_films.poll(now);
     for (request_id, ws_id) in slot.clone_workspaces.take_results() {
         let _ = rt.repo_clones.complete_workspace(request_id, ws_id.as_deref());
     }
@@ -253,19 +259,33 @@ pub(super) fn handle_stories(ctx: &mut SessionCtx<'_>, req: StoryListRequest) ->
     send_payload(ctx.ws, EnvelopePayload::StoryListReply(reply)).is_ok()
 }
 
+/// Answers a `story-films-v1` chunk request using the home-issued film key map.
+pub(super) fn handle_story_film(ctx: &mut SessionCtx<'_>, req: StoryFilmRequest) -> bool {
+    if req.node_id != ctx.cfg.node_id {
+        return true;
+    }
+    let feed_state = ctx.rt.stories.feed_state_for_request();
+    let reply = ctx.rt.story_films.handle(req, &feed_state, Instant::now());
+    send_payload(ctx.ws, EnvelopePayload::StoryFilmReply(reply)).is_ok()
+}
+
 /// Answers a request about pull requests, and ignores each other message.
 pub(super) fn handle_pull_requests(ctx: &mut SessionCtx<'_>, payload: EnvelopePayload) -> bool {
     let node_id = &ctx.cfg.node_id;
-    let service = &mut ctx.rt.pull_requests;
     let reply = match payload {
         EnvelopePayload::PullRequestListRequest(req) if req.node_id == *node_id => {
-            EnvelopePayload::PullRequestListReply(service.handle(req, Instant::now()))
+            EnvelopePayload::PullRequestListReply(ctx.rt.pull_requests.handle(req, Instant::now()))
         }
         EnvelopePayload::PullRequestPictureRequest(req) if req.node_id == *node_id => {
-            EnvelopePayload::PullRequestPictureReply(service.handle_picture(req, Instant::now()))
+            let story_pr = ctx.rt.stories.story_pr_meta(&req.repository, req.number);
+            EnvelopePayload::PullRequestPictureReply(ctx.rt.pull_requests.handle_picture_for_story(
+                req,
+                story_pr,
+                Instant::now(),
+            ))
         }
         EnvelopePayload::GithubReferenceRequest(req) if req.node_id == *node_id => {
-            EnvelopePayload::GithubReferenceReply(service.handle_reference(req, Instant::now()))
+            EnvelopePayload::GithubReferenceReply(ctx.rt.pull_requests.handle_reference(req, Instant::now()))
         }
         _ => return true,
     };
