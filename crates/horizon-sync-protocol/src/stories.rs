@@ -1,7 +1,13 @@
 //! Wire bounds, validation, sanitization, reply sizing, and error reply builder for `stories-v1`.
 
+mod fit;
+
 use horizon_conversation::is_deceptive_display_char;
 use prost::Message as _;
+
+pub use self::fit::{
+    build_fitted_story_list_reply, fit_story_list_reply, fit_story_list_reply_to, story_list_reply_encoded_len,
+};
 
 use crate::agent_model::{is_valid_agent_effort, is_valid_agent_model_id};
 use crate::brief::skip_ansi_escape;
@@ -9,7 +15,7 @@ use crate::sanitize::{ensure, validate_opt_id};
 use crate::{
     CAPABILITY_STORIES_V1, MAX_AGENT_CONTEXT_TOKENS, MAX_LABEL_CHARS, ProtocolValidationError, StoryAgent, StoryHelper,
     StoryListReply, StoryListRequest, StoryListStatus, StoryLooseAgent, StoryPiece, StoryPullRequest, StoryRow,
-    StorySettings, StoryState, StoryStep, StoryTokens, sanitize_label, sanitize_pull_request_row, validate_sync_id,
+    StorySettings, StoryStep, StoryTokens, sanitize_label, sanitize_pull_request_row, validate_sync_id,
 };
 
 /// Maximum number of story rows carried in a [`StoryListReply`].
@@ -36,12 +42,6 @@ pub const MAX_STORY_LOOSE_AGENTS: usize = 64;
 /// Maximum encoded byte size of a [`StoryListReply`].
 pub const MAX_STORY_LIST_REPLY_BYTES: usize = 768 * 1024;
 
-/// Largest encoded size of `StoryListReply.request_id`: one tag byte and the longest varint.
-///
-/// The hub puts the request identifier of the away device in the place of its own shorter relay
-/// identifier, so a fitted reply keeps this room free.
-const REQUEST_ID_ROOM_BYTES: usize = 1 + 10;
-
 /// Maximum character length of a sanitized story or piece title.
 pub const MAX_STORY_TITLE_CHARS: usize = 120;
 
@@ -62,8 +62,6 @@ pub const MAX_STORY_NUMBER_CHARS: usize = 32;
 
 /// Maximum character length of a sanitized [`StoryHelper::name`].
 pub const MAX_STORY_HELPER_NAME_CHARS: usize = 80;
-
-const MIN_SHORTEN_WORDS_CHARS: usize = 32;
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
 use ProtocolValidationError as VErr;
@@ -319,179 +317,6 @@ pub fn sanitize_story_row(row: &mut StoryRow) -> VResult {
         sanitize_story_settings(settings);
     }
     Ok(())
-}
-
-/// Trims `reply` so its row count, loose count, and encoded size fit within
-/// [`MAX_STORY_LIST_REPLY_BYTES`], setting `truncated = true` whenever anything leaves or shrinks.
-/// The reply stays within the limit with every `request_id` that the hub can put in it.
-///
-/// Eviction order:
-/// 1. Oldest finished rows without a live agent.
-/// 2. Oldest remaining rows without a live agent.
-/// 3. Live rows never leave for size: first their `newest_words` gets shorter, then their finished pieces.
-pub fn fit_story_list_reply(reply: &mut StoryListReply) {
-    fit_story_list_reply_to(reply, MAX_STORY_LIST_REPLY_BYTES - REQUEST_ID_ROOM_BYTES);
-}
-
-/// Like [`fit_story_list_reply`] with an explicit encoded-size ceiling `max_bytes`.
-pub fn fit_story_list_reply_to(reply: &mut StoryListReply, max_bytes: usize) {
-    while reply.loose.len() > MAX_STORY_LOOSE_AGENTS {
-        if let Some(idx) = oldest_loose_index(&reply.loose) {
-            reply.loose.remove(idx);
-            reply.truncated = true;
-        } else {
-            break;
-        }
-    }
-    while reply.rows.len() > MAX_STORY_ROWS || reply.encoded_len() > max_bytes {
-        if let Some(idx) = oldest_finished_non_live_index(&reply.rows) {
-            reply.rows.remove(idx);
-            reply.truncated = true;
-            continue;
-        }
-        if let Some(idx) = oldest_non_live_index(&reply.rows) {
-            reply.rows.remove(idx);
-            reply.truncated = true;
-            continue;
-        }
-        if reply.rows.len() > MAX_STORY_ROWS {
-            if let Some(idx) = oldest_any_index(&reply.rows) {
-                reply.rows.remove(idx);
-                reply.truncated = true;
-                continue;
-            }
-            break;
-        }
-        if shrink_live_rows(reply) {
-            reply.truncated = true;
-            continue;
-        }
-        break;
-    }
-}
-
-fn has_live_agent(row: &StoryRow) -> bool {
-    row.agents.iter().any(|agent| agent.is_live)
-}
-
-fn is_finished_row(row: &StoryRow) -> bool {
-    row.state() == StoryState::Done || row.finished_ms > 0
-}
-
-fn oldest_finished_non_live_index(rows: &[StoryRow]) -> Option<usize> {
-    rows.iter()
-        .enumerate()
-        .filter(|(_, row)| !has_live_agent(row) && is_finished_row(row))
-        .min_by_key(|(idx, row)| {
-            let end_ms = if row.finished_ms > 0 {
-                row.finished_ms
-            } else {
-                row.updated_ms
-            };
-            (end_ms, row.updated_ms, row.created_ms, *idx)
-        })
-        .map(|(idx, _)| idx)
-}
-
-fn oldest_non_live_index(rows: &[StoryRow]) -> Option<usize> {
-    rows.iter()
-        .enumerate()
-        .filter(|(_, row)| !has_live_agent(row))
-        .min_by_key(|(idx, row)| (row.updated_ms, row.created_ms, *idx))
-        .map(|(idx, _)| idx)
-}
-
-fn oldest_any_index(rows: &[StoryRow]) -> Option<usize> {
-    rows.iter()
-        .enumerate()
-        .min_by_key(|(idx, row)| (row.updated_ms, row.created_ms, *idx))
-        .map(|(idx, _)| idx)
-}
-
-fn oldest_loose_index(loose: &[StoryLooseAgent]) -> Option<usize> {
-    loose
-        .iter()
-        .enumerate()
-        .min_by_key(|(idx, item)| (item.updated_ms, *idx))
-        .map(|(idx, _)| idx)
-}
-
-fn shorten_text_in_place(text: &mut String) -> bool {
-    if text.is_empty() {
-        return false;
-    }
-    let char_count = text.chars().count();
-    if char_count <= MIN_SHORTEN_WORDS_CHARS {
-        text.clear();
-        return true;
-    }
-    let target = char_count / 2;
-    if let Some((byte_idx, _)) = text.char_indices().nth(target) {
-        text.truncate(byte_idx);
-        let trimmed_len = text.trim_end().len();
-        text.truncate(trimmed_len);
-    }
-    true
-}
-
-fn shrink_live_rows(reply: &mut StoryListReply) -> bool {
-    if let Some(row) = reply
-        .rows
-        .iter_mut()
-        .filter(|row| !row.newest_words.is_empty())
-        .max_by_key(|row| row.newest_words.len())
-        && shorten_text_in_place(&mut row.newest_words)
-    {
-        row.words_cut = true;
-        return true;
-    }
-    if let Some(piece) = reply
-        .rows
-        .iter_mut()
-        .flat_map(|row| row.pieces.iter_mut())
-        .filter(|piece| !piece.sentence.is_empty())
-        .max_by_key(|piece| piece.sentence.len())
-        && shorten_text_in_place(&mut piece.sentence)
-    {
-        return true;
-    }
-    if let Some((row_idx, piece_idx)) = reply
-        .rows
-        .iter()
-        .enumerate()
-        .flat_map(|(r_idx, row)| {
-            row.pieces
-                .iter()
-                .enumerate()
-                .map(move |(p_idx, piece)| (r_idx, p_idx, piece.finished_ms))
-        })
-        .min_by_key(|&(r_idx, p_idx, finished_ms)| (finished_ms, r_idx, p_idx))
-        .map(|(r_idx, p_idx, _)| (r_idx, p_idx))
-    {
-        reply.rows[row_idx].pieces.remove(piece_idx);
-        return true;
-    }
-    if let Some(row) = reply
-        .rows
-        .iter_mut()
-        .filter(|row| !row.words.is_empty())
-        .max_by_key(|row| row.words.len())
-        && shorten_text_in_place(&mut row.words)
-    {
-        row.words_cut = true;
-        return true;
-    }
-    if let Some(idx) = oldest_loose_index(&reply.loose) {
-        reply.loose.remove(idx);
-        return true;
-    }
-    if let Some(row) = reply.rows.iter_mut().max_by_key(|row| row.prs.len())
-        && !row.prs.is_empty()
-    {
-        row.prs.pop();
-        return true;
-    }
-    false
 }
 
 pub(crate) fn sanitize_story_list_request(req: StoryListRequest) -> VResult<StoryListRequest> {

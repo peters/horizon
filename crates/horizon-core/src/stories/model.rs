@@ -1,12 +1,12 @@
 //! Data types, size bounds, and error definitions for persisted home stories.
 
-use horizon_sync_protocol::PullRequestState as ProtoPullRequestState;
+use horizon_sync_protocol::{Attention as ProtoAttention, PullRequestState as ProtoPullRequestState};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::PanelKind;
 use crate::agent_work::sync_why::{AgentLaneMark, AgentLaneState, AgentWhy};
-use crate::agent_work::{PullRequestSource, TokenTotals};
+use crate::agent_work::{HelperState, PullRequestSource, TokenTotals};
 
 use super::work::SessionWorkFacts;
 
@@ -284,6 +284,7 @@ pub struct StorySession {
     pub first_ms: i64,
     pub last_ms: i64,
     pub ended_ms: Option<i64>,
+    pub tokens: Option<StoryTokens>,
 }
 
 impl StorySession {
@@ -330,11 +331,42 @@ pub struct PanelStoryFacts {
     pub now_ms: i64,
 }
 
+/// Live runtime facts of one helper (subagent) of an open agent panel.
+///
+/// Kept in memory only on the stories worker; never written to `stories.sqlite`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveHelperFacts {
+    pub name: String,
+    pub model: String,
+    pub state: HelperState,
+    pub last_activity_ms: u64,
+    pub tokens: Option<TokenTotals>,
+}
+
+/// Live runtime facts of one open agent panel on the home board.
+///
+/// Kept in memory only on the stories worker; never written to `stories.sqlite`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LivePanelFacts {
+    pub panel: String,
+    pub name: String,
+    pub kind: PanelKind,
+    pub session_id: String,
+    pub attention: ProtoAttention,
+    pub context_tokens: u64,
+    pub model: String,
+    pub effort: String,
+    pub helpers: Vec<LiveHelperFacts>,
+    pub helpers_complete: bool,
+    pub updated_ms: u64,
+}
+
 /// Events sent from the UI or publisher thread to the stories writer thread.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoryEvent {
     PanelObserved(Box<PanelStoryFacts>),
     SessionWork(Box<SessionWorkFacts>),
+    LivePanels(Vec<LivePanelFacts>),
     PullRequestsUpdated,
     SessionEnded {
         panel: String,
@@ -356,7 +388,7 @@ impl StoryEvent {
             Self::PanelObserved(facts) => Some(&facts.panel),
             Self::SessionWork(facts) => Some(&facts.panel),
             Self::SessionEnded { panel, .. } | Self::PanelClosed { panel, .. } => Some(panel),
-            Self::PullRequestsUpdated => None,
+            Self::LivePanels(_) | Self::PullRequestsUpdated => None,
         }
     }
 }

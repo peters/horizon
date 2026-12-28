@@ -7,9 +7,9 @@ use horizon_sync_protocol::{
     PullRequestChecks, PullRequestMerge, PullRequestReview, PullRequestRow, PullRequestState, StoryAgent, StoryHelper,
     StoryHelperState, StoryListReply, StoryListRequest, StoryListStatus, StoryLooseAgent, StoryPiece, StoryPieceFilm,
     StoryPieceKind, StoryPieceNumber, StoryPullRequest, StoryPullRequestMatch, StoryRow, StorySettings, StoryState,
-    StoryStep, StoryStepMark, StoryTokens, SyncEnvelope, Welcome, WireCodecError, decode_and_sanitize_envelope,
-    decode_hello_frame, encode_envelope, fit_story_list_reply, fit_story_list_reply_to, has_stories_capability,
-    story_list_error_reply,
+    StoryStep, StoryStepMark, StoryTokens, SyncEnvelope, Welcome, WireCodecError, build_fitted_story_list_reply,
+    decode_and_sanitize_envelope, decode_hello_frame, encode_envelope, fit_story_list_reply, fit_story_list_reply_to,
+    has_stories_capability, story_list_error_reply,
 };
 use prost::Message as _;
 
@@ -610,8 +610,17 @@ fn sync_stories_v1_fitted_reply_stays_valid_with_the_longest_request_id() {
     assert!(decoded(EnvelopePayload::StoryListReply(reply.clone())).is_ok());
     assert!(restored(&reply).is_err());
 
-    // The fit leaves room for the longest identifier.
+    // The fit leaves room for the longest identifier, and the borrowed builder matches it exactly.
+    let built = build_fitted_story_list_reply(
+        reply.node_id.clone(),
+        reply.request_id,
+        reply.revision,
+        reply.home_now_ms,
+        &reply.rows,
+        &reply.loose,
+    );
     fit_story_list_reply(&mut reply);
+    assert_eq!(built, reply);
     assert!(reply.truncated);
     assert_eq!(reply.rows.len(), 195);
     assert!(restored(&reply).is_ok());

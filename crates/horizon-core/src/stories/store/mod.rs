@@ -78,7 +78,7 @@ impl StoryStore {
         match event {
             StoryEvent::PanelObserved(facts) => self.record_panel_observed(facts),
             StoryEvent::SessionWork(facts) => self.record_session_work(facts),
-            StoryEvent::PullRequestsUpdated => Ok(false),
+            StoryEvent::LivePanels(_) | StoryEvent::PullRequestsUpdated => Ok(false),
             StoryEvent::SessionEnded {
                 panel,
                 agent,
