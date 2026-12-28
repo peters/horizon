@@ -84,6 +84,103 @@ fn idle_release_preserves_demand_and_viewer_pause_count() {
 }
 
 #[test]
+fn only_consecutive_identical_images_at_the_same_size_are_skipped() {
+    let bridge = Bridge::new(false);
+    bridge.state().unwrap().rate = 15;
+    let (writer, mut reader) = output();
+    let mut raw = b"READY view\n".to_vec();
+    let a = [0; 8];
+    let b = [0, 0, 0, 0, 0, 0, 255, 0];
+    for pixels in [a, a, b, b, a] {
+        raw.extend_from_slice(b"FRAME 2 1\n");
+        raw.extend_from_slice(&pixels);
+    }
+    raw.extend_from_slice(b"FRAME 1 2\n");
+    raw.extend_from_slice(&a);
+    assert!(bridge.stream(&raw[..], &writer, &AtomicBool::new(false)).is_err());
+    drop(writer);
+    let mut actual = Vec::new();
+    reader.read_to_end(&mut actual).unwrap();
+    let mut encoder = protocol::compressor().unwrap();
+    let mut expected = b"READY view\n".to_vec();
+    for (width, height, pixels) in [(2, 1, a), (2, 1, b), (2, 1, a), (1, 2, a)] {
+        let jpeg = protocol::encode(&mut encoder, &pixels, width, height).unwrap();
+        expected.extend_from_slice(format!("JPEG {width} {height} {}\n", jpeg.len()).as_bytes());
+        expected.extend_from_slice(&jpeg);
+    }
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn a_split_frame_keeps_its_prefix_and_does_not_consume_the_next_record() {
+    let source = b"FRAME 2 1\nABCDEFGHFRAME 2 1\nABCDEFGHFRAME 2 1\nABCDEFGIPAUSED\n";
+    for capacity in [1, 3, 5, 64] {
+        let mut reader = BufReader::with_capacity(capacity, &source[..]);
+        let mut pixels = Vec::new();
+        for (repeat, value) in [(false, b"ABCDEFGH"), (true, b"ABCDEFGH"), (false, b"ABCDEFGI")] {
+            assert!(matches!(
+                protocol::read_event(&mut reader, &mut pixels).unwrap(),
+                Event::Frame { unchanged, .. } if unchanged == repeat
+            ));
+            assert_eq!(pixels, value);
+        }
+        assert!(matches!(
+            protocol::read_event(&mut reader, &mut pixels).unwrap(),
+            Event::Paused
+        ));
+        let mut truncated = &b"FRAME 2 1\nABCDEFG"[..];
+        assert!(protocol::read_event(&mut truncated, &mut pixels).is_err());
+    }
+}
+
+#[test]
+fn identical_picture_after_each_pause_restores_control() {
+    use std::io::Write;
+
+    let bridge = Bridge::new(true);
+    bridge.state().unwrap().rate = 15;
+    let (viewer, mut stream) = output();
+    let (mut native, incoming) = UnixStream::pair().unwrap();
+    let stopped = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| bridge.stream(BufReader::new(incoming), &viewer, &stopped));
+        native.write_all(b"READY control\n").unwrap();
+        let mut line = String::new();
+        stream.read_line(&mut line).unwrap();
+        assert_eq!(line, "READY control\n");
+        for pause in [None, Some(false), Some(true)] {
+            if let Some(external) = pause {
+                {
+                    let mut state = bridge.state().unwrap();
+                    state.pause(external).unwrap();
+                    assert!(!state.command(Command::Text, true, Instant::now()).unwrap());
+                }
+                native.write_all(b"PAUSED\n").unwrap();
+                if external {
+                    line.clear();
+                    stream.read_line(&mut line).unwrap();
+                    assert_eq!(line, "PAUSED\n");
+                }
+            }
+            native.write_all(b"FRAME 1 1\nABCD").unwrap();
+            line.clear();
+            stream.read_line(&mut line).unwrap();
+            let size: usize = line.strip_prefix("JPEG 1 1 ").unwrap().trim().parse().unwrap();
+            stream.read_exact(&mut vec![0; size]).unwrap();
+        }
+        drop(native);
+        assert!(worker.join().unwrap().is_err());
+    });
+    assert!(
+        bridge
+            .state()
+            .unwrap()
+            .command(Command::Text, true, Instant::now())
+            .unwrap()
+    );
+}
+
+#[test]
 fn commands_can_span_reads_but_never_exceed_the_line_limit() {
     let bridge = Bridge::new(false);
     bridge.state().unwrap().ready = true;

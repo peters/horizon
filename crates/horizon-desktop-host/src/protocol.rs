@@ -18,7 +18,11 @@ pub enum Command {
 }
 
 pub enum Event {
-    Frame { width: usize, height: usize },
+    Frame {
+        width: usize,
+        height: usize,
+        unchanged: bool,
+    },
     Paused,
 }
 
@@ -106,12 +110,41 @@ pub fn read_event(reader: &mut impl BufRead, pixels: &mut Vec<u8>) -> io::Result
     if fields.next().is_some() || !(1..=MAX_WIDTH).contains(&width) || !(1..=MAX_HEIGHT).contains(&height) {
         return Err(invalid());
     }
-    pixels.resize((width * height * 4) as usize, 0);
-    reader.read_exact(pixels)?;
+    let len = (width * height * 4) as usize;
+    let unchanged = if pixels.len() == len {
+        read_over_previous(reader, pixels)?
+    } else {
+        pixels.resize(len, 0);
+        reader.read_exact(pixels)?;
+        false
+    };
     Ok(Event::Frame {
         width: width as usize,
         height: height as usize,
+        unchanged,
     })
+}
+
+// Equal prefixes already occupy the right place in the previous frame. At the first
+// difference, use a bulk read for the rest. Never consume part of the next record.
+fn read_over_previous(reader: &mut impl BufRead, mut pixels: &mut [u8]) -> io::Result<bool> {
+    while !pixels.is_empty() {
+        let input = match reader.fill_buf() {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        let len = input.len().min(pixels.len());
+        if len == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        if input[..len] != pixels[..len] {
+            reader.read_exact(pixels)?;
+            return Ok(false);
+        }
+        reader.consume(len);
+        pixels = &mut pixels[len..];
+    }
+    Ok(true)
 }
 
 pub fn compressor() -> io::Result<Compressor> {

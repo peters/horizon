@@ -94,6 +94,14 @@ a JPEG with a byte count on standard output. Limit a JPEG to 16 MiB.
 Use only the six input records for demand, pointer, scroll, key, text
 and stop. Require an exact mode reply before the first command.
 
+Compare the incoming RGBA bytes with the previous frame in the same
+buffer. Keep the equal prefix. Read the rest into the buffer at the
+first difference. This avoids a second full image and skips compression
+and transmission for an exact repeat. Compare the dimensions too.
+A changed size or a new watch must always send a complete JPEG.
+The same rule applies after an idle release. The viewer needs this
+first image before it can send input. A partial record is an error.
+
 Limit a frame to 3840 × 2160 RGBA pixels. Send the latest complete frame
 at the requested rate, at most 60 frames per second. At zero demand, clear
 the frame slot, cancel queued input and release held controls. Discard
@@ -253,6 +261,14 @@ The panel must have its calling agent as its owner. A restart must not
 restore the panel or its SSH route. Run
 `captured_keyboard_hint_does_not_widen_a_shared_desktop`.
 The keyboard controls must fit in the narrow panel.
+
+Run the desktop host tests. In
+`only_consecutive_identical_images_at_the_same_size_are_skipped`,
+a repeat must send no bytes. A new size must send a full JPEG.
+In `a_split_frame_keeps_its_prefix_and_does_not_consume_the_next_record`,
+a change in the last byte must keep the correct prefix. A truncated
+record must fail. In `identical_picture_after_each_pause_restores_control`,
+a fresh frame must restore input after each type of pause.
 
 Run the [attended desktop procedure](../testing/procedures/attended-desktop.md).
 A positive rate must give a bounded JPEG after local selection.
