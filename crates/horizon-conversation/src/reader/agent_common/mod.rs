@@ -3,7 +3,7 @@
 
 pub(crate) mod codex;
 mod codex_sent_text;
-mod codex_status_rows;
+pub(crate) mod codex_status_rows;
 pub(crate) mod tail;
 pub(crate) mod uploads;
 

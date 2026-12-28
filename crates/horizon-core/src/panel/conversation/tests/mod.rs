@@ -3,6 +3,7 @@ mod agy_forms;
 mod bounded_lock;
 mod codex_queue;
 mod codex_queue_form;
+mod codex_rows;
 mod composer;
 mod composer_key_rules;
 mod composer_replay;

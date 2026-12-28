@@ -27,7 +27,7 @@ use crate::reader::permission::is_prompt_option_line_in_list;
 use crate::reader::wrap::compute_wrap_info;
 
 use super::codex_sent_text::has_submitted_text;
-use super::codex_status_rows::{rows_below_ruled_box, wrapped_status_start};
+use super::codex_status_rows::{rows_below_box, wrapped_status_start};
 use super::tail::{is_agent_empty_prompt, is_agent_footer_hint};
 use super::{full_row_band_bg, is_dim_placeholder};
 
@@ -395,7 +395,7 @@ fn is_codex_welcome_command_row(trimmed: &str) -> bool {
 }
 
 fn strip_codex_footer_rows(terminal_slice: &[TerminalLine], plain_slice: &[String], tail: usize) -> (usize, bool) {
-    if let Some(start) = rows_below_ruled_box(terminal_slice, plain_slice, tail) {
+    if let Some(start) = rows_below_box(terminal_slice, plain_slice, tail) {
         return (start, true);
     }
     let mut cut = tail;
@@ -487,7 +487,7 @@ fn is_rgb_field_marker(line: &TerminalLine, band_bg: TerminalColor) -> bool {
 
 /// Detector A: Codex v0.176+ full-row neutral shaded composer band (complete
 /// or half-drawn without bottom pad or footer).
-fn locate_banded_composer(
+pub(super) fn locate_banded_composer(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
     end: usize,

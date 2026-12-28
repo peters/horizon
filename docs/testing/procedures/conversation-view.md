@@ -4725,6 +4725,37 @@ board for the run before and the run after.
   5. Ask for a reply whose last row is `Ready · 5 windows`.
      Result: the chat has that row.
 
+- **CV-339** Check the rows below the shaded input box of Codex (`CONV-339`, `SYNC-214`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_shaded_box_status`.
+     Result: all tests pass.
+  2. Run `cargo nextest run --locked -p horizon-core -- codex_rows`.
+     Result: all tests pass.
+  3. In an isolated test panel of 100 columns, start Codex 0.180.0 or later with
+     the persistent effort. Look at **Terminal**.
+     Result: the input box has a background color. A row with `Persistent` is
+     below the status line.
+  4. Ask Codex to run `sleep 60` and then to reply with one sentence. Look at
+     **Conversation** while Codex works.
+     Result: the chat has no part of the working row, the input box, the status
+     line or the `Persistent` row. It has no code block with the status line.
+  5. While Codex works, send a message of 65 characters with the letter `å` from
+     the text field of **Conversation**. Then send one from an away device.
+     Result: each message goes to Codex one time. No message stays in the input
+     box of the terminal.
+  6. While Codex works, type `Read the list` in **Terminal**, but do not press
+     `Enter`. Look at **Conversation**.
+     Result: the hint row is not on the screen, and the row with `Persistent` is
+     the last row. The chat has no part of the working row, the draft or the
+     status line. The text field has the **Stop** button.
+  7. Send a message from **Conversation** and from the away device.
+     Result: Horizon sends nothing and shows that the input field of the terminal
+     is not empty. **Terminal** has only `Read the list`.
+  8. Remove the text. Press `Ctrl+R` in **Terminal** and type one letter. Send a
+     message from the away device.
+     Result: Horizon sends nothing. The search stays open. Press `Escape`.
+  9. Make the panel 60 and 45 columns wide. Do steps 4 to 8 again at each width.
+     Result: the results are the same.
+
 - **CV-190** Check the text above a tall Agy form (`CONV-190`).
   1. Run `cargo nextest run --locked -p horizon-ui -- conversation_jump_tests::covered`.
      Result: all tests pass. Each `JUMPS|` line shows a count of 0.

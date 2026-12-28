@@ -108,30 +108,42 @@ fn rows_of_the_draft_that_look_like_a_status_line_stay_in_the_draft() {
     assert_eq!(words(&screen), Some(draft.join(" ")));
 }
 
+/// While Codex does not take keys, its empty box has a dim marker. Then the place of the rows is no proof (CONV-339),
+/// and only a wrapped status line shows that the box is empty. Other rows do not leave the text of the box.
+fn quiet_window(columns: usize, below: &[&str]) -> String {
+    const SHADE: &str = "\x1b[0;48;2;43;47;55m";
+    let edge = format!("{SHADE}{:columns$}\x1b[0m", "");
+    let prompt = format!(
+        "\x1b[0;2;48;2;43;47;55m{:<columns$}\x1b[0m",
+        "› Ask Codex to do anything"
+    );
+    let rows = ["• The parcel is ready.", "", &edge, &prompt, &edge];
+    [&rows[..], below].concat().join("\n")
+}
+
 #[test]
 fn break_that_the_window_does_not_force_is_no_wrapped_status_line() {
-    assert_eq!(words(&window(60, &["Check the parcel"], &STATUS)), None);
+    assert_eq!(words(&quiet_window(40, &STATUS)).as_deref(), Some(""));
+    assert_ne!(words(&quiet_window(60, &STATUS)).as_deref(), Some(""));
 
     // Each of the four characters is two columns wide: 38 + 8 columns do not fit, 38 + 4 columns do.
     let wide = [STATUS[0], "  庭園門窓"];
-    assert_eq!(
-        words(&window(45, &["Check the parcel"], &wide)).as_deref(),
-        Some("Check the parcel")
-    );
-    assert_eq!(words(&window(46, &["Check the parcel"], &wide)), None);
+    assert_eq!(words(&quiet_window(45, &wide)).as_deref(), Some(""));
+    assert_ne!(words(&quiet_window(46, &wide)).as_deref(), Some(""));
 }
 
 #[test]
 fn only_two_rows_directly_below_the_box_are_a_wrapped_status_line() {
     let three_rows = [STATUS[0], STATUS[1], "  north-garden/windows/and/more/windows"];
-    assert_eq!(words(&window(40, &["Check the parcel"], &three_rows)), None);
+    assert_ne!(words(&quiet_window(40, &three_rows)).as_deref(), Some(""));
 
     let after_an_empty_row = ["", STATUS[0], STATUS[1]];
+    assert_ne!(words(&quiet_window(40, &after_an_empty_row)).as_deref(), Some(""));
     assert_eq!(words(&window(40, &["Check the parcel"], &after_an_empty_row)), None);
 
     let plain_rows = [
         "  The first plain row has no status in",
         "  it-and-the-second-one-has-none",
     ];
-    assert_eq!(words(&window(40, &["Check the parcel"], &plain_rows)), None);
+    assert_ne!(words(&quiet_window(40, &plain_rows)).as_deref(), Some(""));
 }
