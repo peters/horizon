@@ -161,7 +161,13 @@ fn main() -> ExitCode {
     let result = match parse(&args) {
         Some(Mode::Stdio { control }) => run(&mut Access::Attended(control)),
         #[cfg(target_os = "linux")]
-        Some(Mode::ManagedSession) => managed::serve(),
+        Some(Mode::ManagedSession) => {
+            // Even the generic error path writes to stderr. Fail silently if it reaches the peer.
+            if !managed::separate_audit_channel() {
+                return ExitCode::FAILURE;
+            }
+            managed::serve()
+        }
         #[cfg(target_os = "linux")]
         Some(Mode::ManagedRelay) => managed::relay::relay(),
         #[cfg(target_os = "linux")]

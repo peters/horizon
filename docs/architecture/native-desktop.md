@@ -218,6 +218,13 @@ ends the session.
 The worker cannot unlock the screen or reconnect. The service journal
 receives admission, denial and end events from standard error.
 
+A service can inherit the desktop socket as its error channel. Before
+any session message, check all three file descriptors. If standard
+error shares the device and inode of either data descriptor, exit
+with failure and write nothing. Do the same if a check fails. The
+worker can detect a shared descriptor. Only the administrator can
+ensure that a separate channel sends events to the local journal.
+
 ### Managed client transport
 
 The client accepts a target ID and a request for view or control.
@@ -276,6 +283,11 @@ A valid profile and grant must deliver a frame. A wrong pin must prevent
 worker admission. A view profile must refuse a control request before
 SSH starts. Run `managed_never_accepts_attended_or_mismatched_grants` to
 check that a wrong protocol or mode cannot open a stream.
+
+Run `managed_session_keeps_diagnostics_off_both_desktop_descriptors`.
+An invalid socket with separate standard error must give an audit
+record and no desktop bytes. The same socket with shared standard
+error must give no bytes on either channel and a failure status.
 
 Run `policy_selects_exact_users_and_maximum_access` and
 `any_change_or_expiry_invalidates_an_active_grant`. Run the

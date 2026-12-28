@@ -126,6 +126,15 @@ impl Session {
     }
 }
 
+pub(crate) fn separate_audit_channel() -> bool {
+    let (Ok(input), Ok(output), Ok(audit)) = (fstat(io::stdin()), fstat(io::stdout()), fstat(io::stderr())) else {
+        return false;
+    };
+    [input, output]
+        .iter()
+        .all(|fd| (fd.st_dev, fd.st_ino) != (audit.st_dev, audit.st_ino))
+}
+
 pub(crate) fn serve() -> io::Result<()> {
     let request = Request::from_connection(&io::stdin(), &io::stdout()).map_err(|_| {
         eprintln!("managed-desktop event=invalid-channel");

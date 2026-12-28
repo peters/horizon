@@ -61,6 +61,9 @@ credentials, pictures or keyboard input into logs or reports.
    ```
 
    Result: The tests pass. The build supplies the worker. It sets no policy.
+   In `managed_session_keeps_diagnostics_off_both_desktop_descriptors`,
+   the worker refuses an invalid socket. The caller receives zero bytes.
+   Only a separate error channel gets the denial record.
 
    > **CAUTION:** PROVISION ONLY THE DISPOSABLE FIXTURE. The operator
    > account can reach the desktop if the policy permits it.
@@ -78,6 +81,9 @@ credentials, pictures or keyboard input into logs or reports.
    | Listener | The system service manager as root, with one service instance per accepted stream |
    | Service | The desktop user with `ExecStart=/usr/libexec/horizon-desktop-host --managed-session` |
    | Service I/O | The same accepted socket on standard input and output, standard error to the journal |
+
+   Use the [isolated service example](#51-isolated-service-example).
+   The example does not start a service at boot.
 
    Result: The service has no policy yet. The relay has no general command access.
 
@@ -106,6 +112,94 @@ credentials, pictures or keyboard input into logs or reports.
 
    Result: The first operator has view access in the proposed policy only.
 
+### 5.1 Isolated service example
+
+> **CAUTION:** USE ONLY NEW ACCOUNTS ON AN ISOLATED TEST SYSTEM.
+> Access to the control group and a valid policy can permit keyboard
+> and pointer input without a local picker.
+
+1. Give each operator a separate key and restricted account. Keep
+   the authorized keys and all startup files under administrator
+   control. Use a shell that can run the fixed command. Apply these
+   [SSH restrictions](https://man.openbsd.org/sshd_config#ForceCommand)
+   to each test account. Replace `<operator>` with its name.
+
+   ```text
+   Match User <operator>
+       AuthenticationMethods publickey
+       ForceCommand /usr/libexec/horizon-desktop-host --managed-relay
+       DisableForwarding yes
+       PermitTunnel no
+       PermitTTY no
+       PermitUserRC no
+   ```
+
+2. Use a separate system socket and service template for each mode.
+   Use systemd 249 or later. Replace `<mode>` with `view` or `control`.
+   Use a different operator group for each socket. Exclude the desktop
+   user from both groups. Give a view operator only the view group.
+   Give both groups to a test operator who needs both modes.
+
+   Use this [socket template](https://www.freedesktop.org/software/systemd/man/latest/systemd.socket.html#Accept=)
+   for `horizon-test-<mode>.socket`.
+
+   ```ini
+   [Socket]
+   ListenStream=/run/horizon-desktop/<mode>.sock
+   SocketUser=root
+   SocketGroup=<group>
+   SocketMode=0660
+   DirectoryMode=0755
+   Accept=yes
+   MaxConnections=1
+   RemoveOnStop=yes
+   ```
+
+3. Use this template for `horizon-test-<mode>@.service`.
+   Replace `<desktop>` with the non-root test desktop account.
+
+   ```ini
+   [Unit]
+   StopPropagatedFrom=horizon-test-<mode>.socket
+   CollectMode=inactive-or-failed
+
+   [Service]
+   Type=exec
+   User=<desktop>
+   ExecStart=/usr/libexec/horizon-desktop-host --managed-session
+   StandardInput=socket
+   StandardOutput=inherit
+   StandardError=journal
+   NoNewPrivileges=yes
+   CapabilityBoundingSet=
+   UMask=0077
+   KillMode=control-group
+   TimeoutStopSec=5s
+   Restart=no
+   ```
+
+   Keep [standard error](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#StandardError=)
+   separate. Keep the system bus, the user bus and PipeWire accessible
+   to the desktop account. Do not copy the session environment.
+   Keep the socket directory under root control.
+
+4. Verify all four files with `systemd-analyze verify`. Do not add an
+   `[Install]` section or enable the units at boot.
+
+   > **CAUTION:** START ONLY THE TEST SOCKETS. A valid policy can
+   > let an assigned operator share the monitor without a local picker.
+
+5. With no active policy, load the test units and start the two sockets.
+
+   ```sh
+   systemctl daemon-reload
+   systemctl start horizon-test-view.socket horizon-test-control.socket
+   ```
+
+   Result: The sockets have the specified group and mode. No service
+   instance starts until a client connects. Each socket accepts at most
+   one connection at a time.
+
 ## 6. Tasks
 
 ### 6.1 MANAGED-01 — Check denial and identity
@@ -116,7 +210,8 @@ credentials, pictures or keyboard input into logs or reports.
    horizon-desktop managed-v1 view
    ```
 
-   Result: The worker sends no `READY` reply or frame.
+   Result: The worker sends zero bytes. Check the separate journal
+   for the denial. No diagnostic text goes to the viewer.
 
 2. Repeat the request with an extra argument.
 
@@ -217,6 +312,16 @@ credentials, pictures or keyboard input into logs or reports.
 8. Repeat the policy removal with demand at `rate 0`.
 
    Result: The idle session also closes.
+
+   > **CAUTION:** USE ONLY THE DISPOSABLE GRANT FROM THIS TEST.
+   > Restoring the policy can give the operator access again.
+
+9. Restore the test policy and start one new view session.
+   Stop `horizon-test-view.socket`.
+
+   Result: The accepted worker stops. No picture remains.
+   Check the [stop relation](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html#StopPropagatedFrom=)
+   if a worker remains active.
 
 ### 6.4 MANAGED-04 — Check the audit record
 

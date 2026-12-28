@@ -135,7 +135,10 @@ Never open a different display automatically.
 This is a separate host protocol for an organization that has assigned
 a trusted operator a restricted account and a Home. The administrator
 must provision the SSH restriction, local sockets, service and expiring
-policy separately. No ordinary SSH login or saved portal selection
+policy separately. The service must send standard error to the journal.
+If the error channel shares a desktop descriptor, the worker exits
+silently. Check the administrator test procedure for the service units.
+No ordinary SSH login or saved portal selection
 enables it. The site must trust every person with access to the operator
 key. The target checks the local peer UID for view or control.
 
