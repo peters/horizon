@@ -3,8 +3,8 @@ procedure: attended-desktop
 feature: One selected desktop with optional control
 platforms: [linux, macos]
 cost: none
-destructive: no
-secrets: none
+destructive: yes
+secrets: disposable SSH key and local portal restore token of the test account
 owner: peters
 ---
 
@@ -18,8 +18,10 @@ access, picture updates and the release of held input.
 ## 2. Applicability
 
 Use the source build on GNOME Wayland or macOS 15.2 or later.
-Use a private pair of pipes. No Home or network listener is necessary.
-This procedure does not enable unattended access or a login screen.
+HOST-01 and HOST-02 use a private pair of pipes.
+HOST-03 and HOST-04 use a separate test home with paired viewers.
+HOST-04 needs a GNOME portal that can remember control.
+The helper has no network listener and cannot unlock a screen.
 
 ## 3. Safety
 
@@ -28,7 +30,9 @@ This procedure does not enable unattended access or a login screen.
 > and type in the active app on another display. Use no real data.
 
 Keep the machine unlocked for consent. Never disable a lock or use a
-personal desktop to perform the test. Do not store keyboard input or captured images in logs.
+personal desktop to perform the test. Keep input, pictures and portal
+tokens out of logs. Use a fresh account without a saved selection.
+Trust all SSH callers who can run the helper as that user.
 
 ## 4. Equipment and preconditions
 
@@ -108,7 +112,7 @@ If the system requests screen recording access, use only the test account.
 ### 6.2 HOST-02 — Check the input boundary
 
 1. Run the tests from section 5. Check the command limits and consent mode.
-2. On GNOME, follow the [adapter procedure](../../../crates/horizon-desktop-host/platform/linux/VERIFY.md).
+2. On GNOME, follow the [GNOME session steps](../../../crates/horizon-desktop-host/platform/linux/VERIFY.md#gnome-session).
    On macOS, follow the [input checks](../../../crates/horizon-desktop-host/platform/macos/VERIFY.md).
 3. Close the parent process during selection. Check that the picker closes.
    Lock the test session after selection. The host must stop.
@@ -159,11 +163,102 @@ If the system requests screen recording access, use only the test account.
    The panel must not return. Check that no new pairing was necessary.
 8. Run `cargo nextest run --locked -p horizon-core -p horizon-hub -p horizon-sync-protocol -p horizon-ui -- attended_desktop device::attended`.
 
+### 6.4 HOST-04 — Remember control on GNOME Wayland
+
+Use the test account and the installed helper from HOST-03.
+Keep one viewer with **Full access** and one read-only viewer.
+
+> **CAUTION:** USE ONLY THE DISPOSABLE ACCOUNT. Any SSH caller who can
+> run the helper as that user can request control without another prompt.
+> All authorized viewers in the home can see the selected monitor.
+
+1. As the GNOME desktop user, run this command on the display machine.
+
+   ```sh
+   "$HOME/.local/lib/horizon/horizon-desktop-host" --remember-control
+   ```
+
+   Result: The helper saves a preference and exits without a prompt.
+   It starts no panel or listener.
+
+2. Repeat HOST-03 step 3 with `"request_control":true`.
+
+   Result: The GNOME picker opens. The viewer has no picture or input.
+
+3. Check that the picker offers **Remember This Selection**.
+   If the option is absent, cancel the request.
+   In that case, record the restore test as unavailable and follow
+   the [older portal check](../../../crates/horizon-desktop-host/platform/linux/VERIFY.md#portal-without-a-restore-token)
+   in place of steps 4 through 19.
+
+   > **CAUTION:** SELECT ONLY THE SYNTHETIC DISPLAY. Control can change
+   > any active application of the test account.
+
+4. Select one monitor.
+5. Enable **Allow Remote Interaction**.
+6. Enable **Remember This Selection**.
+7. Click **Share**.
+
+   Result: The viewer shows the selected desktop.
+
+8. Close the panel.
+9. Repeat the view-only request from HOST-03 step 3.
+
+   Result: The picker opens. The request cannot use the saved control grant.
+
+10. Cancel the request.
+
+    > **CAUTION:** CHECK THE VIEWERS IN THE HOME. The next request can
+    > show the monitor without another local prompt.
+
+11. Repeat step 2.
+
+    Result: The portal restores the selected monitor. The panel has a new ID.
+    No viewer has control at first. The read-only viewer cannot select control.
+
+    > **CAUTION:** USE ONLY THE SYNTHETIC DOCUMENT. Control can change
+    > any active application of the test user.
+
+12. On the viewer with **Full access**, choose **Take control** or **Interact**.
+13. Type in the test document.
+
+    Result: The text appears on the selected monitor.
+
+14. Lock the GNOME desktop.
+
+    Result: The image disappears. Input stops.
+
+15. Make a new control request while the desktop is locked.
+
+    Result: The request cannot show the image or unlock the desktop.
+
+16. Unlock the desktop locally.
+
+    Result: The old share stays closed. A new share needs a new request.
+
+    > **CAUTION:** REMOVE ONLY THE TEST GRANT. Other callers of this
+    > account lose the saved choice.
+
+17. Run this command as the desktop user.
+
+    ```sh
+    "$HOME/.local/lib/horizon/horizon-desktop-host" --forget-control
+    ```
+
+18. Repeat step 2.
+
+    Result: The picker requires local approval again. No frame appears before approval.
+
+19. Cancel the request.
+
 ## 7. Pass criteria
 
-All tasks give the specified results. No separate Home or code appears.
-A new session requires local selection. View mode does not request input.
+All applicable tasks give the specified results. No separate Home or code appears.
+View mode always requires local selection and never requests input.
+Only a control request on GNOME can use the saved choice.
 
 ## 8. Cleanup
 
-Close the test document and the private desktop. Remove the test script.
+Stop any active share on the isolated desktop.
+If HOST-04 stopped before step 17, remove the test grant as in that step.
+Close the test document and the isolated desktop. Remove the test script.

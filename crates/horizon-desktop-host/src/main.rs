@@ -1,4 +1,4 @@
-//! A single attended desktop stream over the invoking process's standard I/O.
+//! A single desktop stream over standard I/O, or a local GNOME consent setting.
 #![forbid(unsafe_code)]
 
 mod adapter;
@@ -6,6 +6,7 @@ mod bridge;
 mod pipe;
 mod protocol;
 
+use std::ffi::OsString;
 use std::io::{self, BufReader};
 use std::process::ExitCode;
 use std::sync::{
@@ -25,12 +26,37 @@ const USAGE: &str = "Usage: horizon-desktop-host --stdio [--control]\n\
     Share one locally selected display over standard I/O for at most one hour.\n\
     --control also requests local permission for pointer and keyboard input.";
 
-fn parse(args: &[String]) -> io::Result<Option<bool>> {
+fn print_usage() {
+    eprintln!("{USAGE}");
+    #[cfg(target_os = "linux")]
+    eprintln!(
+        "Usage: horizon-desktop-host --remember-control\n\
+         Allow GNOME to remember future control permission.\n\
+         Usage: horizon-desktop-host --forget-control\n\
+         Stop remembering control permission and forget the saved grant."
+    );
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Mode {
+    Help,
+    Stdio {
+        control: bool,
+    },
+    #[cfg(target_os = "linux")]
+    Preference(adapter::ControlPreference),
+}
+
+fn parse(args: &[OsString]) -> Option<Mode> {
     match args {
-        [help] if help == "-h" || help == "--help" => Ok(None),
-        [mode] if mode == "--stdio" => Ok(Some(false)),
-        [mode, grant] if mode == "--stdio" && grant == "--control" => Ok(Some(true)),
-        _ => Err(io::Error::new(io::ErrorKind::InvalidInput, USAGE)),
+        [help] if help == "-h" || help == "--help" => Some(Mode::Help),
+        [mode] if mode == "--stdio" => Some(Mode::Stdio { control: false }),
+        [mode, grant] if mode == "--stdio" && grant == "--control" => Some(Mode::Stdio { control: true }),
+        #[cfg(target_os = "linux")]
+        [flag] if flag == "--remember-control" => Some(Mode::Preference(adapter::ControlPreference::Remember)),
+        #[cfg(target_os = "linux")]
+        [flag] if flag == "--forget-control" => Some(Mode::Preference(adapter::ControlPreference::Forget)),
+        _ => None,
     }
 }
 
@@ -94,13 +120,22 @@ fn run(control: bool) -> io::Result<()> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    match parse(&args).map(|control| control.map(run)).and_then(Option::transpose) {
-        Ok(Some(())) => ExitCode::SUCCESS,
-        Ok(None) => {
-            eprintln!("{USAGE}");
-            ExitCode::SUCCESS
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let result = match parse(&args) {
+        Some(Mode::Stdio { control }) => run(control),
+        #[cfg(target_os = "linux")]
+        Some(Mode::Preference(preference)) => preference.apply(),
+        Some(Mode::Help) => {
+            print_usage();
+            return ExitCode::SUCCESS;
         }
+        None => {
+            print_usage();
+            return ExitCode::FAILURE;
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
             ExitCode::FAILURE

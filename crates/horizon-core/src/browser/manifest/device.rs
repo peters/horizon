@@ -55,7 +55,7 @@ pub enum Operation {
             deserialize_with = "deserialize_option_object_or_json_string"
         )]
         identity: Option<DeviceIdentity>,
-        /// Ask the host for input permission. People must still opt in at both ends.
+        /// Ask for input permission. GNOME can reuse local approval. Viewers still opt in.
         #[serde(default)]
         request_control: bool,
     },

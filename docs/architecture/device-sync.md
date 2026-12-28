@@ -450,7 +450,10 @@ rules. The home never selects it automatically.
 A display source must not start a second Home. It has no pairing endpoint,
 publisher identity or listener. A desktop is a Device in the current Home.
 The Home retains its normal access checks. The host of the display must
-also obtain local permission. Do not copy the Home credentials to it.
+also get local permission. On GNOME, the portal can restore a
+[control grant](native-desktop.md#remember-control-on-gnome-wayland)
+for the same desktop user. The Home cannot enable this option.
+Do not copy the Home credentials to the display machine.
 
 For an attended share, issue a fresh panel ID with the prefix
 `desktop-stream-` and a lower-case UUID. Keep `desktop-stream-screen`
@@ -4399,6 +4402,8 @@ For SYNC-210, run [DESK-04](../testing/procedures/native-desktop.md).
 The desktop stays read-only if the live grant is absent.
 The [attended host](native-desktop.md) accepts no Home listener options.
 Run its tests in the [host procedure](../testing/procedures/attended-desktop.md).
+In HOST-04, a restored GNOME grant must not change viewer roles.
+A lock must remove the picture and control from a connected viewer.
 
 ### The painted document during a network break
 

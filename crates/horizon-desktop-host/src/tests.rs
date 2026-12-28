@@ -3,12 +3,16 @@ use std::os::unix::net::UnixStream;
 
 use super::*;
 
+fn args(line: &str) -> Option<Mode> {
+    parse(&line.split_whitespace().map(OsString::from).collect::<Vec<_>>())
+}
+
 #[test]
 fn explicit_stdio_only() {
-    let args = |line: &str| parse(&line.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
-    assert_eq!(args("--stdio").unwrap(), Some(false));
-    assert_eq!(args("--stdio --control").unwrap(), Some(true));
-    assert_eq!(args("--help").unwrap(), None);
+    assert_eq!(args("--stdio"), Some(Mode::Stdio { control: false }));
+    assert_eq!(args("--stdio --control"), Some(Mode::Stdio { control: true }));
+    assert_eq!(args("--help"), Some(Mode::Help));
+    assert_eq!(args("-h"), Some(Mode::Help));
     for command in [
         "",
         "--control",
@@ -16,7 +20,49 @@ fn explicit_stdio_only() {
         "--stdio --control --control",
         "--stdio --other",
     ] {
-        assert!(args(command).is_err());
+        assert_eq!(args(command), None);
+    }
+}
+
+#[test]
+fn control_preferences_require_one_exact_flag() {
+    for flag in ["--remember-control", "--forget-control"] {
+        for extra in [
+            "--control",
+            "--stdio",
+            "--stdio --control",
+            "--remember-control",
+            "--forget-control",
+            "--help",
+        ] {
+            assert_eq!(args(&format!("{flag} {extra}")), None);
+            assert_eq!(args(&format!("{extra} {flag}")), None);
+        }
+        assert_eq!(args(&format!("{flag}=yes")), None);
+        assert_eq!(parse(&[OsString::from(format!("{flag} "))]), None);
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(args(flag), None);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_preferences_dispatch_only_the_selected_setting() {
+    use std::ffi::OsStr;
+
+    for flag in ["--remember-control", "--forget-control"] {
+        let Some(Mode::Preference(preference)) = args(flag) else {
+            panic!("expected local preference mode");
+        };
+        let command = preference.command();
+        assert_eq!(command.get_program(), OsStr::new("/usr/bin/python3"));
+        let mut argv = command.get_args();
+        for expected in ["-I", "-B", "-c"] {
+            assert_eq!(argv.next(), Some(OsStr::new(expected)));
+        }
+        assert!(argv.next().is_some_and(|script| !script.is_empty()));
+        assert_eq!(argv.next(), Some(OsStr::new(flag)));
+        assert_eq!(argv.next(), None);
     }
 }
 

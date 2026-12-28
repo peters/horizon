@@ -1,6 +1,6 @@
 ---
 name: horizon-device
-description: Open attended desktops and manage Horizon native VNC Device panels through the device_panel MCP tool. Device panels work on every platform and are read-only for agents; desktop input uses separate standalone tools. Browser pages use horizon-browser.
+description: Open attended desktops and manage Horizon native VNC Device panels through the device_panel MCP tool. Device panels are read-only for agents. A person can choose control in a permitted session. Browser pages use horizon-browser.
 ---
 
 # Horizon desktop and VNC Device panels
@@ -37,9 +37,11 @@ address entry on the viewer or pairing code is necessary. For example:
 
 Ask for control only when the person asks to operate the computer.
 Set `request_control` to true for that request. The person at the
-computer selects the monitor and approves input. Only a viewer with
-**Full access** can choose **Take control** or **Interact**. An agent
-cannot enable interaction, take a screenshot or record the share.
+computer selects the monitor and approves input. On GNOME the portal
+can use a previous local approval. A request can share the screen
+without another prompt. Only a viewer with **Full access** can choose
+**Take control** or **Interact**. An agent cannot enable interaction,
+take a screenshot or record the share.
 
 The Horizon host must already trust the direct SSH destination.
 Use a host, optional user and optional port. SSH configuration aliases,
@@ -59,11 +61,30 @@ Never publish private host names, session codes or screen contents.
 `horizon-desktop-host --stdio` runs only behind an authenticated client.
 It has no network listener, separate Home or pairing step. It uses
 standard input for commands and standard output for bounded JPEG frames.
-Do not start it from an interactive terminal. Only the person on GNOME
-Wayland or macOS 15.2 or later can select the display. The optional
-`--control` request requires separate local permission for input.
-Control can affect any focused app. A lock or closed connection ends
-the session. See `docs/testing/procedures/attended-desktop.md`.
+Do not run `--stdio` from an interactive terminal. The desktop user
+selects the display on GNOME Wayland or macOS 15.2 or later.
+`--control` requires local permission for input. Control can affect
+any focused app.
+
+On GNOME only, the desktop user can opt in locally with
+`horizon-desktop-host --remember-control`. On the next control request,
+the user selects one monitor and enables **Allow Remote Interaction**
+and **Remember This Selection** in the system picker. Any SSH caller
+who can run the helper as that user can then request a new share
+without a prompt. Trust all such callers and all viewers of the Home.
+
+View mode always needs a new selection. An older portal or a withdrawn
+grant can cause another prompt. If the user cancels or declines, the
+helper clears the preference. An approval without a new restore token
+applies only to this session. The user must opt in again to save a choice.
+Never copy the token. No MCP operation can enable reuse.
+
+To remove the choice for future requests, the desktop user first stops
+the share and then runs `horizon-desktop-host --forget-control` locally.
+Use either setup command only at the explicit request of the desktop
+owner. A lock or closed connection ends the session. Unlock locally
+before a new request.
+See `docs/testing/procedures/attended-desktop.md`.
 
 Keep the existing VNC panel as a separate fallback. Select it explicitly.
 Never open a different display automatically.
@@ -202,16 +223,18 @@ restart active sessions, or automate the developer's desktop.
 
 ## Read-only boundary and external input
 
-The native Device panel is read-only for agents: a person may turn its Interact
-toggle on in the UI, but no tool operation can.
+Horizon supports attended desktops and VNC viewers through `device_panel`.
+Both are read-only for agents. Only a person with permission can select
+**Interact** in the UI. A tool request cannot switch it on.
+Configure separate tools such as `peters/appctl` independently for
+authorized automation of an isolated display. Native View controls
+affect local rendering only.
 
-Horizon bundles only the VNC viewer panel (`device_panel`); native desktop input
-and mobile device automation live in separate standalone tools (such as
-`peters/appctl`) that are configured independently on the target display.
-Native View controls change local rendering, not target desktop geometry or VNC
-compression.
+## VNC viewer screenshots and video
 
-## Viewer screenshots and video
+These operations apply only to VNC panels made with `create`.
+A panel made with `desktop` refuses screenshots and video, even for
+its owner. Never use another tool to bypass that restriction.
 
 Use `device_panel` with `operation: screenshot` and the owned `panel_id` to get
 full connected desktop pixels as a private PNG with dimensions. Local crop and

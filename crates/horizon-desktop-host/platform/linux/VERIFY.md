@@ -26,7 +26,8 @@ The tests check session ownership, lock state, consent, revocation, input limits
 ## GNOME session
 
 Use a disposable VM with a private home and an unlocked GNOME Wayland session.
-Use a regular account. Use only a synthetic document and a test viewer.
+Use a regular account with no saved grant. Use only a synthetic document and a test viewer.
+Keep the restore token private. Never print the contents of `~/.horizon-desktop/control`.
 The session needs an active screen lock service, PipeWire, WirePlumber,
 `xdg-desktop-portal` and `xdg-desktop-portal-gnome`.
 For SSH, the account needs one active, local Wayland session in systemd-logind.
@@ -84,7 +85,128 @@ The portal supplies the PipeWire connection. Do not copy session variables from 
 20. Lock the desktop.
     Result: The helper stops. Unlock does not resume the session.
 21. Repeat the test with the GNOME stop control and with SSH disconnection.
-    Result: Both actions stop the helper and release all held inputs. A new session requires new consent.
+    Result: Both actions stop the helper and release all held inputs.
+    With the default settings, a new session requires new consent.
+
+## Saved control grant
+
+Use the test viewer and SSH command from step 4 of **GNOME session**.
+For control, add `--control` after `--stdio`. The two setup options apply
+only to the desktop account. They need no terminal input. The Rust test
+`control_preferences_require_one_exact_flag` checks that the worker
+rejects either setup option with `--stdio`.
+
+> **CAUTION:** USE ONLY THE DISPOSABLE ACCOUNT. Any SSH caller who can
+> run the helper as that user can request a new share without a prompt.
+
+1. As the desktop user, run this command on the display machine.
+
+   ```sh
+   "$HOME/.local/lib/horizon/horizon-desktop-host" --remember-control
+   ```
+
+   Result: The command sets the preference and exits without a picker or stream.
+
+2. Start the viewer with `--control`.
+
+   Result: The picker opens. The viewer has no access yet.
+
+   > **CAUTION:** USE ONLY THE TEST GRANT. The command can remove a saved choice.
+
+3. While the picker is open, try this command on the display machine.
+
+   ```sh
+   "$HOME/.local/lib/horizon/horizon-desktop-host" --forget-control
+   ```
+
+   Result: The helper refuses the change while the request is pending.
+
+4. Cancel the request.
+
+   Result: The viewer gets no `READY control` reply.
+   The helper removes the preference file. To save a selection, opt in again.
+
+5. Repeat steps 1 and 2.
+
+   > **CAUTION:** SELECT ONLY THE SYNTHETIC DISPLAY. Control can change
+   > any active application of the test account.
+
+6. Select one monitor.
+7. Enable **Allow Remote Interaction**.
+8. Enable **Remember This Selection**.
+   If the picker has no such option, continue with the [older portal check](#portal-without-a-restore-token).
+9. Click **Share**.
+
+   Result: The viewer receives `READY control`.
+
+10. Close the viewer.
+11. Examine the permissions without access to the token.
+
+    ```sh
+    stat -c '%a %U' "$HOME/.horizon-desktop" "$HOME/.horizon-desktop/control"
+    ```
+
+    Result: The desktop user owns both items. The directory mode is
+    `700` and the file mode is `600`.
+
+12. Start the viewer without `--control`.
+
+    Result: The picker opens. The view request cannot use the saved grant.
+
+13. Cancel the request.
+
+    > **CAUTION:** USE ONLY THE TEST VIEWER. The next request can share
+    > the monitor without another prompt.
+
+14. Start the viewer with `--control` again.
+
+    Result: The viewer receives `READY control` without a new prompt.
+    No image arrives before a positive rate.
+
+15. Send `rate 15`.
+
+    Result: The viewer shows the same monitor.
+
+16. Stop the share with the GNOME stop control.
+
+    Result: The worker stops. A new share needs a new request.
+
+    > **CAUTION:** REMOVE ONLY THE TEST GRANT. The next request needs new approval.
+
+17. Run the command from step 3 again.
+
+    Result: The command succeeds.
+
+18. Start the viewer with `--control` again.
+
+    Result: The picker opens. The helper sends no `READY control` before approval.
+
+19. Cancel the request.
+
+[HOST-04](../../../../docs/testing/procedures/attended-desktop.md)
+covers viewer roles and the screen lock with a test home.
+
+## Portal without a restore token
+
+> **CAUTION:** USE ONLY THE ISOLATED DESKTOP. The test viewer can operate
+> the active application until the session ends.
+
+1. If the picker is closed, follow steps 1, 2, 6 and 7 of **Saved control grant**.
+2. If the picker shows **Remember This Selection**, leave it off.
+3. Click **Share**.
+
+   Result: The current share works. Without a restore token, the helper
+   clears the preference. An older portal can show the picker each time.
+
+4. Close the viewer.
+5. Start the viewer with `--control` again.
+
+   Result: The picker opens again. The desktop user must opt in again
+   to save a choice.
+
+6. Cancel the request.
+
+Record the result separately. This test cannot prove a successful restore.
 
 The [ScreenCast portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html)
 supplies the monitor stream. The [RemoteDesktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)

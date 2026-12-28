@@ -1,5 +1,6 @@
 """Private, headless tests. No session bus, compositor, input device or network."""
-import importlib.util
+import types
+import tempfile
 import os
 from pathlib import Path
 import select
@@ -16,9 +17,10 @@ if __name__ == "__main__" and "--gi-only" in sys.argv:
                  "GstAnalytics", "_gi_gst", "_gi_gst_analytics"):
         sys.modules["gi.overrides." + name] = None
 
-spec = importlib.util.spec_from_file_location("host", Path(__file__).with_name("host.py"))
-host = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(host)
+host = types.ModuleType("host")
+for filename in ("remember.py", "host.py"):
+    source = Path(__file__).with_name(filename)
+    exec(compile(source.read_bytes(), str(source), "exec"), host.__dict__)
 host.Gst.init(None)
 
 
@@ -79,6 +81,145 @@ class DiscoveryTest(unittest.TestCase):
             self.assertTrue(service.capture.stopped.is_set())
 
 
+class RememberTest(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.folder = self.home / ".horizon-desktop"
+        self.path = self.folder / "control"
+        self.enterContext(patch.object(host.ControlState, "account_home", return_value=str(self.home)))
+        self.enterContext(patch.object(host.Gio, "bus_get_sync", return_value=Mock()))
+        self.enterContext(patch.object(host.threading, "Thread"))
+        self.enterContext(patch("builtins.print"))
+
+    @staticmethod
+    def approval(**changes):
+        return {"streams": [(7, {"size": (960, 540), "source_type": 1})],
+                "devices": 3, "restore_token": "first", **changes}
+
+    def request(self, control=True, *, locked=False):
+        service = host.Host(-1, control)
+        self.addCleanup(service.preferences.close)
+        calls = {}
+
+        def request(interface, method, signature, args, options, done):
+            if method == "SelectDevices":
+                self.assertEqual(interface, host.REMOTE)
+                self.assertEqual(options["types"].unpack(), 3)
+                if "persist_mode" in options:
+                    self.assertEqual(options["persist_mode"].get_type_string(), "u")
+            else:
+                self.assertNotIn("restore_token", options)
+                self.assertNotIn("persist_mode", options)
+            calls[method] = {key: value.unpack() for key, value in options.items()}
+            if method != "Start":
+                done({"session_handle": "/session/test"})
+
+        service.request = request
+        service.bus.call_sync.return_value = host.GLib.Variant("(b)", (locked,))
+        service.start()
+        self.assertEqual(service.failed, locked)
+        self.assertEqual("Start" in calls, not locked)
+        return service, calls.get("SelectDevices")
+
+    def test_setup_view_restore_rotate_and_forget(self):
+        self.assertEqual(host.set_control_preference(False), 0)
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(host.set_control_preference(True), 0)
+        self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.path.read_bytes(), b"")
+        self.assertIsNone(self.request(control=False)[1])
+        self.assertTrue(self.path.exists())
+        service, options = self.request()
+        self.assertEqual(options, {"types": 3, "persist_mode": 2})
+        self.assertFalse(self.path.exists())
+        self.assertEqual(host.set_control_preference(False), 1)
+        self.assertEqual(host.set_control_preference(True), 1)
+        with self.assertRaises(BlockingIOError), host.ControlState.open():
+            pass
+        service.authorized(self.approval())
+        self.assertEqual(host.set_control_preference(True), 0)
+        for previous, replacement in (("first", "first"), ("first", "second")):
+            service, options = self.request()
+            self.assertEqual(options, {"types": 3, "persist_mode": 2, "restore_token": previous})
+            self.assertFalse(self.path.exists())
+            service.authorized(self.approval(restore_token=replacement))
+            self.assertEqual(self.path.read_text(), replacement)
+        self.assertEqual(host.set_control_preference(False), 0)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.request()[1], {"types": 3})
+
+    def test_no_replacement_or_cancel_does_not_restore_again(self):
+        for result in (None, {}, {"restore_token": ""}):
+            self.assertEqual(host.set_control_preference(True), 0)
+            self.request()[0].authorized(self.approval())
+            service, options = self.request()
+            self.assertEqual(options["restore_token"], "first")
+            if result is None:
+                service.stop()
+                service.preferences.close()
+            else:
+                reply = self.approval()
+                del reply["restore_token"]
+                service.authorized({**reply, **result})
+                service.worker.start.assert_called()
+            self.assertFalse(self.path.exists())
+            self.assertEqual(self.request()[1], {"types": 3})
+
+    def test_locked_or_invalid_portal_cannot_save_a_grant(self):
+        for change in (None, {"streams": []}, {"devices": 1}, {"clipboard_enabled": True},
+                       {"restore_token": "x" * 4097}, {"restore_token": 12}):
+            self.assertEqual(host.set_control_preference(True), 0)
+            self.request(locked=True)
+            self.assertTrue(self.path.exists())
+            service, _ = self.request()
+            if change is None:
+                service.bus.call_sync.return_value = host.GLib.Variant("(b)", (True,))
+            with self.assertRaises(ValueError):
+                service.authorized(self.approval(**(change or {})))
+            service.preferences.close()
+            self.assertIsNone(service.worker)
+            self.assertFalse(self.path.exists())
+
+    def test_private_regular_file_only(self):
+        other = self.home / "other"
+        other.write_bytes(b"untouched")
+        self.folder.symlink_to(self.home)
+        self.assertEqual(host.set_control_preference(True), 1)
+        self.folder.unlink()
+        self.folder.mkdir(mode=0o755)
+        self.folder.chmod(0o755)
+        self.assertEqual(host.set_control_preference(True), 1)
+        self.folder.chmod(0o700)
+        self.path.symlink_to(other)
+        self.assertEqual(host.set_control_preference(True), 1)
+        self.path.unlink()
+        os.mkfifo(self.path, 0o600)
+        self.assertEqual(host.set_control_preference(True), 1)
+        self.path.unlink()
+        other.chmod(0o600)
+        os.link(other, self.path)
+        self.assertEqual(host.set_control_preference(True), 1)
+        self.path.unlink()
+        self.assertEqual(other.read_bytes(), b"untouched")
+        self.path.write_bytes(b"")
+        self.path.chmod(0o644)
+        self.assertEqual(host.set_control_preference(True), 1)
+        self.path.chmod(0o600)
+        for data in (b"x" * 4097, b"\x00", b"\xff"):
+            self.path.write_bytes(data)
+            self.assertEqual(host.set_control_preference(True), 1)
+        self.assertEqual(host.set_control_preference(False), 0)
+
+    def test_interrupted_write_discards_pending_grant(self):
+        self.assertEqual(host.set_control_preference(True), 0)
+        service, _ = self.request()
+        with patch.object(host.os, "replace", side_effect=OSError), self.assertRaises(OSError):
+            service.authorized(self.approval())
+        self.assertEqual(list(self.folder.iterdir()), [])
+        self.assertIsNone(service.worker)
+
+
 class PortalTest(unittest.TestCase):
     def test_only_one_monitor_and_all_requested_devices(self):
         stream = (7, {"size": (960, 540), "source_type": 1})
@@ -89,7 +230,9 @@ class PortalTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 host.monitor({"streams": streams, "devices": devices}, True)
 
-    def test_one_fresh_consent_prompt_and_no_input_request_in_view_mode(self):
+    @patch.object(host.ControlState, "account_home")
+    def test_one_fresh_consent_prompt_and_no_input_request_in_view_mode(self, home):
+        home.return_value = self.enterContext(tempfile.TemporaryDirectory())
         for control, signal in ((False, "ActiveChanged"), (True, "Closed")):
             with patch.object(host.Gio, "bus_get_sync", return_value=Mock()):
                 service = host.Host(-1, control)
