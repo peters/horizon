@@ -1,10 +1,16 @@
 //! Wire bounds, validation, sanitization, reply sizing, and error reply builder for `stories-v1`.
 
+mod actions;
 mod fit;
 
 use horizon_conversation::is_deceptive_display_char;
 use prost::Message as _;
 
+pub use self::actions::{
+    MAX_STORY_ACTION_RAW_STEP_BYTES, MAX_STORY_ACTION_RAW_WORDS_BYTES, MAX_STORY_RUNPOD_USD, STORY_ACTION_ID_BYTES,
+    is_valid_story_speed_token, story_action_error_reply, validate_story_action_request,
+};
+pub(crate) use self::actions::{sanitize_story_action_reply, sanitize_story_action_request};
 pub use self::fit::{
     build_fitted_story_list_reply, fit_story_list_reply, fit_story_list_reply_to, story_list_reply_encoded_len,
 };
@@ -149,7 +155,7 @@ pub fn sanitize_story_place(raw: &str) -> String {
 }
 
 /// Like [`sanitize_label`], and removes the invisible and direction characters that can disguise text.
-fn sanitize_plain_label(raw: &str, max_chars: usize) -> String {
+pub(super) fn sanitize_plain_label(raw: &str, max_chars: usize) -> String {
     let stripped: String = raw.chars().filter(|&ch| !is_deceptive_display_char(ch)).collect();
     sanitize_label(&stripped, max_chars)
 }
@@ -236,6 +242,7 @@ fn sanitize_story_agent(agent: &mut StoryAgent, total_helpers: &mut usize) -> VR
     for helper in &mut agent.helpers {
         sanitize_story_helper(helper);
     }
+    agent.note = agent.note() as i32;
     Ok(())
 }
 
@@ -247,8 +254,11 @@ fn sanitize_story_settings(settings: &mut StorySettings) {
     if !is_valid_agent_effort(&settings.effort) {
         settings.effort.clear();
     }
-    if !is_valid_agent_effort(&settings.speed) {
+    if !is_valid_story_speed_token(&settings.speed) {
         settings.speed.clear();
+    }
+    if settings.runpod_usd > MAX_STORY_RUNPOD_USD {
+        settings.runpod_usd = MAX_STORY_RUNPOD_USD;
     }
 }
 

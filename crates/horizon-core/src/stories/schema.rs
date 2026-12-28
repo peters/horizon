@@ -1,4 +1,4 @@
-//! SQLite schema, private file setup, version checks, schema 1 to 2 migration,
+//! SQLite schema, private file setup, version checks, ordered migration steps,
 //! and damaged-file handling for `stories.sqlite`.
 
 use std::collections::BTreeSet;
@@ -15,7 +15,7 @@ type MigrationStep = fn(&Transaction<'_>) -> Result<(), StoryStoreError>;
 
 /// Ordered migration steps starting from schema version 1.
 /// Entry `i` migrates version `i + 1` to version `i + 2`.
-const MIGRATION_STEPS: &[MigrationStep] = &[migrate_v1_to_v2, migrate_add_pr_media_presence];
+const MIGRATION_STEPS: &[MigrationStep] = &[migrate_v1_to_v2, migrate_add_pr_media_presence, apply_actions_migration];
 
 const fn schema_version_for_steps(steps: usize) -> i32 {
     let mut version = 1i32;
@@ -152,6 +152,37 @@ pub(super) fn migrate_add_pr_media_presence(tx: &Transaction<'_>) -> Result<(), 
     Ok(())
 }
 
+/// Migration step adding per-story settings, per-session lane slug overrides,
+/// persisted initial notes, and bounded action idempotency results.
+pub(super) const MIGRATE_ACTIONS: &str = "
+ALTER TABLE stories ADD COLUMN settings TEXT;
+ALTER TABLE story_sessions ADD COLUMN lane_slug TEXT;
+CREATE TABLE story_notes (
+    panel TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    agent TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'sent', 'not_sent')),
+    note_text TEXT NOT NULL DEFAULT '',
+    queued_ms INTEGER NOT NULL,
+    updated_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX story_notes_by_story ON story_notes (story_id);
+CREATE TABLE story_action_results (
+    action_id BLOB PRIMARY KEY CHECK (length(action_id) = 16),
+    status TEXT NOT NULL,
+    story_id TEXT NOT NULL DEFAULT '',
+    panel_id TEXT NOT NULL DEFAULT '',
+    created_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX story_action_results_by_created ON story_action_results (created_ms ASC, action_id ASC);
+";
+
+/// Applies the stories-actions migration step inside an active transaction.
+pub(super) fn apply_actions_migration(tx: &Transaction<'_>) -> Result<(), StoryStoreError> {
+    tx.execute_batch(MIGRATE_ACTIONS)?;
+    Ok(())
+}
+
 /// Outcome of opening `stories.sqlite` with damaged-file recovery.
 pub(super) struct OpenedDatabase {
     pub(super) conn: Connection,
@@ -165,8 +196,9 @@ pub(super) struct OpenedDatabase {
 /// - A damaged existing file is moved aside once to
 ///   `stories.sqlite.damaged-<unix seconds>` and replaced by an empty store.
 /// - A valid schema 1 database is backed up once via `VACUUM INTO` to
-///   `stories.sqlite.v1` (mode `0600`) and migrated to schema 2 in one
-///   transaction. Any failure leaves the file at schema 1.
+///   `stories.sqlite.v1` (mode `0600`).
+/// - An older schema goes through each remaining step in one transaction to
+///   [`SCHEMA_VERSION`]. Any failure leaves the file at the version it had.
 pub(super) fn open_database(path: &Path) -> Result<OpenedDatabase, StoryStoreError> {
     check_parent_dir(path)?;
 

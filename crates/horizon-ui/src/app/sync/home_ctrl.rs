@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::push_alerts::{PromptInput, PromptKindLabel};
-use horizon_core::stories::{StoryFeed, StoryPullRequestSink};
+use horizon_core::stories::{StoryActionHandle, StoryFeed, StoryPullRequestSink};
 use horizon_core::sync::{
     AgentModelReader, HomeTailnetDiscovery, SyncDeviceRole, SyncHomeService, SyncInputOutcome, TailscaleRecoveryAction,
     TailscaleRecoveryOutcome,
@@ -46,6 +46,14 @@ impl SyncController {
 
     pub(in crate::app) fn set_story_feed(&mut self, feed: StoryFeed) {
         self.home.story_feed = Some(feed);
+    }
+
+    pub(in crate::app) fn set_story_actions(&mut self, actions: StoryActionHandle) {
+        self.home.story_actions = Some(actions);
+    }
+
+    pub(in crate::app) fn invalidate_catalog_cursor(&mut self) {
+        self.cursors.1 = None;
     }
 
     pub(in crate::app::sync) fn install_home_service(
@@ -282,9 +290,10 @@ impl SyncController {
             root: root.to_path_buf(),
             cfg: Box::new(cfg.clone()),
             explicit_setup,
-            overrides: self.home.start_overrides.clone(),
+            overrides: Box::new(self.home.start_overrides.clone()),
             story_pull_requests: self.home.story_pull_requests.clone(),
             story_feed: self.home.story_feed.clone(),
+            story_actions: self.home.story_actions.clone(),
         };
         if !self.send_op(Some(ctx), CtrlOp::Home(op)) {
             self.home.start_gen = None;
@@ -590,6 +599,7 @@ impl HorizonApp {
             self.sync.cursors.1 = None;
         }
         let mut changed = self.poll_inbound_board_actions(ctx);
+        changed |= self.poll_inbound_story_actions(ctx);
         if self.startup_receiver.is_none() {
             if self.sync.home_service.is_some() {
                 if let Some(cat) = self.next_home_catalog() {

@@ -125,6 +125,9 @@ message Hello {
   // Goes up by one, from 1, for each connection that the instance opens. The hub ends the sessions
   // of the instance with a lower number before it reads Welcome.acked_input_seq.
   uint64 connect_number = 12;
+  // Capability names above the first 32. An older hub does not read this field, so it only lacks
+  // these functions. Same rules for each name as `capabilities`, at most 32 names, no name in both lists.
+  repeated string more_capabilities = 13;
 }
 
 // Hub handshake response establishing store epoch and durable input watermark.
@@ -2319,9 +2322,12 @@ message SyncEnvelope {
     PairedDevicesRequest paired_devices_request = 127;
     PairedDevicesReply paired_devices_reply = 128;
     // Fields 129 and 130 are free.
-    // Capability-gated by `stories-v1`. Fields 133 and 134 are reserved for story actions.
+    // Capability-gated by `stories-v1`.
     StoryListRequest story_list_request = 131;
     StoryListReply story_list_reply = 132;
+    // Capability-gated by `story-actions-v1`.
+    StoryActionRequest story_action_request = 133;
+    StoryActionReply story_action_reply = 134;
     // Capability-gated by `story-films-v1`.
     StoryFilmRequest story_film_request = 135;
     StoryFilmReply story_film_reply = 136;
@@ -2483,6 +2489,27 @@ message StoryHelper {
   StoryTokens tokens = 5;
 }
 
+// Delivery state of the initial note queued by a story action for an agent session.
+enum StoryAgentNote {
+  STORY_AGENT_NOTE_NONE = 0;
+  STORY_AGENT_NOTE_WAITING = 1;
+  STORY_AGENT_NOTE_SENT = 2;
+  STORY_AGENT_NOTE_NOT_SENT = 3;
+}
+
+// Delivery status carried on `StoryActionReply`.
+enum StoryActionStatus {
+  STORY_ACTION_STATUS_UNSPECIFIED = 0;
+  STORY_ACTION_STATUS_OK = 1;
+  STORY_ACTION_STATUS_LOADING = 2;
+  STORY_ACTION_STATUS_NOT_FOUND = 3;
+  STORY_ACTION_STATUS_AGENT_MISSING = 4;
+  STORY_ACTION_STATUS_BAD_FOLDER = 5;
+  STORY_ACTION_STATUS_ROLE_DENIED = 6;
+  STORY_ACTION_STATUS_UNAVAILABLE = 7;
+  STORY_ACTION_STATUS_INVALID = 8;
+}
+
 // One agent session participating in a story.
 message StoryAgent {
   string panel_id = 1;
@@ -2495,6 +2522,7 @@ message StoryAgent {
   uint64 context_tokens = 8;
   StoryTokens tokens = 9;
   repeated StoryHelper helpers = 10;
+  StoryAgentNote note = 11;
 }
 
 // Per-story agent and permission preferences (advisory note text for the home).
@@ -2604,4 +2632,55 @@ message StoryFilmReply {
   uint32 width = 9;
   uint32 height = 10;
   uint32 duration_ms = 11;
+}
+
+// Start a new story and open an agent panel with the note.
+message StoryActionStart {
+  string words = 1;
+  string workspace_id = 2;
+  string cwd = 3;
+  StorySettings settings = 4;
+}
+
+// Update stored settings for an existing story.
+message StoryActionSettings {
+  string story_id = 1;
+  StorySettings settings = 2;
+}
+
+// Create a story from an existing loose agent panel.
+message StoryActionMakeFromPanel {
+  string panel_id = 1;
+}
+
+// Start a new agent session for a piece or step of an existing story.
+message StoryActionHandOver {
+  string story_id = 1;
+  string piece_id = 2;
+  string step = 3;
+  string words = 4;
+  StorySettings settings = 5;
+}
+
+// Away-device request to start or steer a story on a home node.
+message StoryActionRequest {
+  string node_id = 1;
+  uint64 request_id = 2;
+  bytes action_id = 3;
+  oneof action {
+    StoryActionStart start = 4;
+    StoryActionSettings settings = 5;
+    StoryActionMakeFromPanel make_from_panel = 6;
+    StoryActionHandOver hand_over = 7;
+  }
+}
+
+// Home-node or hub reply to a `StoryActionRequest`.
+message StoryActionReply {
+  string node_id = 1;
+  uint64 request_id = 2;
+  bytes action_id = 3;
+  StoryActionStatus status = 4;
+  string story_id = 5;
+  string panel_id = 6;
 }

@@ -285,6 +285,7 @@ fn init_agent_controllers(
     let mut sync = super::sync::SyncController::default();
     sync.set_story_pull_requests(stories.pull_request_sink());
     sync.set_story_feed(stories.feed());
+    sync.set_story_actions(stories.action_handle());
     (attention, stories, sync)
 }
 

@@ -11,14 +11,15 @@ use std::time::Instant;
 use horizon_core::agent_work::sync_why::{AgentLaneStep, AgentWhy};
 use horizon_core::agent_work::{SessionPullRequests, TokenTotals};
 use horizon_core::stories::{
-    PanelStoryFacts, SESSION_WORK_TOKEN_INTERVAL, STORY_EXIT_FLUSH_TIMEOUT, SessionWorkFacts, StoryEvent, StoryFeed,
-    StoryPullRequestSink, StoryRecorder, story_agent_kind,
+    PanelStoryFacts, SESSION_WORK_TOKEN_INTERVAL, STORY_EXIT_FLUSH_TIMEOUT, SessionWorkFacts, StoryActionHandle,
+    StoryAgentPreset, StoryEvent, StoryFeed, StoryPullRequestSink, StoryRecorder, story_agent_kind,
 };
 use horizon_core::{BackgroundWork, HorizonHome, PanelKind, PeriodicGate, SyncMode, current_unix_millis};
 
 use self::live::LivePanelsCache;
 use super::HorizonApp;
 
+mod actions;
 mod live;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +71,7 @@ pub(in crate::app) struct StoriesController {
     cached: HashMap<String, CachedPanelStory>,
     work_cached: HashMap<String, CachedSessionWork>,
     live: LivePanelsCache,
+    last_presets: Option<Vec<StoryAgentPreset>>,
 }
 
 impl StoriesController {
@@ -83,6 +85,7 @@ impl StoriesController {
             cached: HashMap::new(),
             work_cached: HashMap::new(),
             live: LivePanelsCache::default(),
+            last_presets: None,
         }
     }
 
@@ -97,6 +100,12 @@ impl StoriesController {
     #[must_use]
     pub(in crate::app) fn feed(&self) -> StoryFeed {
         self.recorder.feed()
+    }
+
+    /// Cheaply cloneable action bridge shared with the home publisher for `stories-v1` actions.
+    #[must_use]
+    pub(in crate::app) fn action_handle(&self) -> StoryActionHandle {
+        self.recorder.action_handle()
     }
 
     /// Ends the live sessions of every panel of the board that is replaced and
@@ -152,6 +161,12 @@ impl HorizonApp {
     #[must_use]
     pub(crate) fn story_feed(&self) -> StoryFeed {
         self.stories.feed()
+    }
+
+    /// Cheaply cloneable action bridge handed to the home publisher for `stories-v1` actions.
+    #[must_use]
+    pub(crate) fn story_actions(&self) -> StoryActionHandle {
+        self.stories.action_handle()
     }
 
     /// Records changed panel stories, session work facts, and departures from

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, Hello, MAX_FRAME_BYTES, MAX_LABEL_CHARS, PROTOCOL_VERSION, SyncEnvelope, Welcome,
-    decode_and_sanitize_envelope, encode_envelope, sanitize_label, validate_token_format,
+    decode_and_sanitize_envelope, encode_envelope, sanitize_label, split_hello_capabilities, validate_token_format,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::client::{IntoClientRequest as _, client_with_config};
@@ -241,7 +241,11 @@ pub(crate) fn connect_node_ws(
     (hello.protocol_version, hello.role, hello.color_idx) = (PROTOCOL_VERSION, DeviceRole::Full as i32, cfg.color_idx);
     (hello.device_id, hello.node_id, hello.known_store_id) = (cfg.device_id.clone(), cfg.node_id.clone(), known.into());
     hello.display_name = if clean.is_empty() { cfg.node_id.clone() } else { clean };
-    hello.capabilities = node_hello_capabilities(video_caps, cfg.enable_conversation_sync, cfg.story_feed.is_some());
+    (hello.capabilities, hello.more_capabilities) = split_hello_capabilities(node_hello_capabilities(
+        video_caps,
+        cfg.enable_conversation_sync,
+        cfg.story_feed.is_some(),
+    ));
     (hello.client_software, hello.client_version) = (cfg.client_software.clone(), cfg.client_version.clone());
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let (welcome, _) = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;

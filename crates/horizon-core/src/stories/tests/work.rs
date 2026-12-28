@@ -539,8 +539,8 @@ fn recent_loads_stories_with_fixed_number_of_queries() {
 
     assert_eq!(one.len(), 1);
     assert_eq!(twenty.len(), 20);
-    assert_eq!(count_for_1, 4, "recent(1) must use 4 fixed queries");
-    assert_eq!(count_for_20, 4, "recent(20) must use the same 4 fixed queries, not N+1");
+    assert_eq!(count_for_1, 5, "recent(1) must use 5 fixed queries");
+    assert_eq!(count_for_20, 5, "recent(20) must use the same 5 fixed queries, not N+1");
 }
 
 /// The ask after a clear makes a story of its own until the lane names the continued story.

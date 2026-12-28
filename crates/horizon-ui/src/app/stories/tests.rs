@@ -724,3 +724,265 @@ fn live_panels_sends_zero_on_unchanged_board_throttles_to_one_second_and_populat
     assert_eq!(snap.loose[0].panel_id, local_loose);
     assert_eq!(snap.loose[0].name, "Loose Agent");
 }
+
+fn poll_one_story_action_reply(
+    app: &mut crate::app::HorizonApp,
+    handle: &horizon_core::stories::StoryActionHandle,
+) -> horizon_sync_protocol::StoryActionReply {
+    let ctx = egui::Context::default();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        app.poll_inbound_story_actions(&ctx);
+        if let Some(reply) = handle.take_replies().into_iter().next() {
+            return reply;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for StoryActionReply");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn story_action_start_opens_panel_replaces_model_args_and_preserves_permission_flags() {
+    use horizon_core::PresetConfig;
+    use horizon_core::stories::IncomingStoryAction;
+    use horizon_sync_protocol::{
+        AgentModelCatalog, AgentModelOption, PanelKind as ProtoPanelKind, StoryActionKind, StoryActionRequest,
+        StoryActionStart, StoryActionStatus, StorySettings,
+    };
+
+    let (temp, mut app) = test_app();
+    app.template_config.sync.mode = SyncMode::Home;
+    let work_dir = temp.path().join("project");
+    std::fs::create_dir_all(&work_dir).expect("mkdir");
+    let ws = app.board.create_workspace("Work");
+    app.board.set_workspace_directory(ws, Some(&work_dir));
+    let ws_local_id = app.board.workspace(ws).expect("ws").local_id.clone();
+
+    app.presets = vec![PresetConfig {
+        name: "Claude Code".into(),
+        alias: None,
+        kind: PanelKind::Claude,
+        command: Some("/bin/true".into()),
+        args: vec![
+            "--model".into(),
+            "haiku".into(),
+            "--permission-mode".into(),
+            "acceptEdits".into(),
+        ],
+        resume: horizon_core::PanelResume::default(),
+        ssh_connection: None,
+    }];
+    app.publish_story_presets();
+
+    let handle = app.story_actions();
+    let catalog = vec![AgentModelCatalog {
+        node_id: "node-home".into(),
+        kind: ProtoPanelKind::Claude as i32,
+        models: vec![AgentModelOption {
+            id: "opus".into(),
+            label: "Opus".into(),
+            efforts: vec!["high".into()],
+            default_effort: "high".into(),
+            ..AgentModelOption::default()
+        }],
+        ..AgentModelCatalog::default()
+    }];
+    assert!(handle.submit_action(IncomingStoryAction {
+        node_id: "node-home".into(),
+        request_id: 1,
+        device_id: "dev-1".into(),
+        workspace_cwd: Some(work_dir.clone()),
+        active_folders: vec![work_dir.clone()],
+        granted_folders: Vec::new(),
+        catalogs: catalog,
+        req: StoryActionRequest {
+            node_id: "node-home".into(),
+            request_id: 1,
+            action_id: [1; 16].to_vec(),
+            action: Some(StoryActionKind::Start(StoryActionStart {
+                words: "Add tests".into(),
+                workspace_id: ws_local_id,
+                cwd: work_dir.to_string_lossy().into_owned(),
+                settings: Some(StorySettings {
+                    agent: ProtoPanelKind::Claude as i32,
+                    model: "opus".into(),
+                    effort: "high".into(),
+                    speed: "normal".into(),
+                    ..StorySettings::default()
+                }),
+            })),
+        },
+        now_ms: 10_000,
+    }));
+
+    let reply = poll_one_story_action_reply(&mut app, &handle);
+    assert_eq!(reply.status(), StoryActionStatus::Ok);
+    let created = app
+        .board
+        .panels
+        .iter()
+        .find(|p| p.local_id == reply.panel_id)
+        .expect("panel created on board");
+    assert_eq!(
+        created.launch_args,
+        vec![
+            "--permission-mode",
+            "acceptEdits",
+            "--model",
+            "opus",
+            "--effort",
+            "high",
+        ]
+    );
+    assert!(app.stories.shutdown());
+}
+
+#[test]
+fn story_action_failed_open_keeps_story_waits_and_make_from_panel_uses_panel_name_and_newest_ask() {
+    use horizon_core::PresetConfig;
+    use horizon_core::stories::IncomingStoryAction;
+    use horizon_sync_protocol::{
+        PanelKind as ProtoPanelKind, StoryActionKind, StoryActionMakeFromPanel, StoryActionRequest, StoryActionStart,
+        StoryActionStatus, StorySettings,
+    };
+
+    let (temp, mut app) = test_app();
+    app.template_config.sync.mode = SyncMode::Home;
+    let work_dir = temp.path().join("project");
+    std::fs::create_dir_all(&work_dir).expect("mkdir");
+    let ws = app.board.create_workspace("Work");
+    app.board.set_workspace_directory(ws, Some(&work_dir));
+    app.presets = vec![PresetConfig {
+        name: "Claude Code".into(),
+        alias: None,
+        kind: PanelKind::Claude,
+        command: Some("/bin/true".into()),
+        args: Vec::new(),
+        resume: horizon_core::PanelResume::default(),
+        ssh_connection: None,
+    }];
+    app.publish_story_presets();
+
+    let handle = app.story_actions();
+    assert!(handle.submit_action(IncomingStoryAction {
+        node_id: "node-home".into(),
+        request_id: 2,
+        device_id: "dev-1".into(),
+        workspace_cwd: Some(work_dir.clone()),
+        active_folders: vec![work_dir.clone()],
+        granted_folders: Vec::new(),
+        catalogs: Vec::new(),
+        req: StoryActionRequest {
+            node_id: "node-home".into(),
+            request_id: 2,
+            action_id: [2; 16].to_vec(),
+            action: Some(StoryActionKind::Start(StoryActionStart {
+                words: "Will fail open".into(),
+                workspace_id: "ws-does-not-exist".into(),
+                cwd: work_dir.to_string_lossy().into_owned(),
+                settings: Some(StorySettings {
+                    agent: ProtoPanelKind::Claude as i32,
+                    ..StorySettings::default()
+                }),
+            })),
+        },
+        now_ms: 11_000,
+    }));
+    let fail_reply = poll_one_story_action_reply(&mut app, &handle);
+    assert_eq!(fail_reply.status(), StoryActionStatus::NotFound);
+    assert!(!fail_reply.story_id.is_empty());
+
+    let loose_pid = app
+        .board
+        .create_panel(
+            PanelOptions {
+                name: Some("Loose Helper".into()),
+                kind: PanelKind::Claude,
+                command: Some("/bin/true".into()),
+                ..PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("loose panel");
+    let loose_local = app.board.panel(loose_pid).expect("panel").local_id.clone();
+    app.sync
+        .published
+        .agent_why
+        .observe_for_test(&loose_local, Some(ask_only_summary("Inspect build logs")));
+    assert!(handle.submit_action(IncomingStoryAction {
+        node_id: "node-home".into(),
+        request_id: 3,
+        device_id: "dev-1".into(),
+        workspace_cwd: None,
+        active_folders: Vec::new(),
+        granted_folders: Vec::new(),
+        catalogs: Vec::new(),
+        req: StoryActionRequest {
+            node_id: "node-home".into(),
+            request_id: 3,
+            action_id: [3; 16].to_vec(),
+            action: Some(StoryActionKind::MakeFromPanel(StoryActionMakeFromPanel {
+                panel_id: loose_local,
+            })),
+        },
+        now_ms: 12_000,
+    }));
+    let make_reply = poll_one_story_action_reply(&mut app, &handle);
+    assert_eq!(make_reply.status(), StoryActionStatus::Ok);
+    assert!(app.stories.shutdown());
+
+    let store = StoryStore::open(&app.session_store.home().stories_path()).expect("open store");
+    let failed_story = store.load_story(&fail_reply.story_id).expect("load").expect("kept");
+    assert_eq!(failed_story.state, StoryState::Waits);
+    assert_eq!(failed_story.waits.as_deref(), Some("workspace not found"));
+    let made_story = store.load_story(&make_reply.story_id).expect("load").expect("made");
+    assert_eq!(made_story.title, "Loose Helper");
+    assert_eq!(made_story.words, "Inspect build logs");
+}
+
+#[test]
+fn story_presets_follow_each_change_of_the_agent_presets() {
+    use horizon_core::PresetConfig;
+
+    let (_temp, mut app) = test_app();
+    let preset = |name: &str, kind: PanelKind, args: &[&str]| PresetConfig {
+        name: name.into(),
+        alias: None,
+        kind,
+        command: None,
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        resume: horizon_core::PanelResume::default(),
+        ssh_connection: None,
+    };
+    let names = |app: &crate::app::HorizonApp| -> Vec<(String, usize)> {
+        let presets = app.story_actions().presets();
+        presets.iter().map(|p| (p.name.clone(), p.args.len())).collect()
+    };
+    let claude = preset("Claude Code", PanelKind::Claude, &[]);
+    let codex = preset("Codex", PanelKind::Codex, &["--no-alt-screen"]);
+    let shell = preset("Shell", PanelKind::Shell, &[]);
+
+    app.presets = vec![shell.clone(), claude.clone(), codex.clone()];
+    app.publish_story_presets();
+    assert_eq!(names(&app), [("Claude Code".to_owned(), 0), ("Codex".to_owned(), 1)]);
+    let first = app.story_actions().presets();
+    app.publish_story_presets();
+    assert!(
+        std::sync::Arc::ptr_eq(&first, &app.story_actions().presets()),
+        "no change, no new list"
+    );
+
+    app.presets = vec![shell.clone(), claude.clone()];
+    app.publish_story_presets();
+    assert_eq!(names(&app), [("Claude Code".to_owned(), 0)]);
+    app.presets = vec![
+        shell,
+        preset("Claude Code", PanelKind::Claude, &["--model", "opus"]),
+        codex,
+    ];
+    app.publish_story_presets();
+    assert_eq!(names(&app), [("Claude Code".to_owned(), 2), ("Codex".to_owned(), 1)]);
+    app.presets.clear();
+    app.publish_story_presets();
+    assert!(names(&app).is_empty());
+}

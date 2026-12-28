@@ -156,6 +156,7 @@ fn full_story_fixture() -> Story {
             last_ms: 1_500,
             ended_ms: Some(1_600),
             tokens: None,
+            lane_slug: None,
         },
         StorySession {
             story_id: story.id.clone(),
@@ -174,6 +175,7 @@ fn full_story_fixture() -> Story {
                 },
                 complete: true,
             }),
+            lane_slug: None,
         },
     ];
     let (prs, pieces) = full_story_prs_and_pieces(&story.id);
@@ -288,17 +290,12 @@ fn snapshot_maps_full_story_place_prs_pieces_tokens_live_facts_and_loose_agents(
 fn assert_full_story_agents_and_loose(row: &horizon_sync_protocol::StoryRow, snap: &super::super::feed::StorySnapshot) {
     let loose = &snap.loose;
     assert_eq!(row.agents.len(), 2);
-    assert!(!row.agents[0].is_live);
-    assert!(
-        row.agents[0].panel_id.is_empty(),
-        "ended agent must have empty panel_id"
-    );
+    assert!(!row.agents[0].is_live && row.agents[0].panel_id.is_empty());
     assert_eq!(row.agents[0].agent(), ProtoPanelKind::Codex);
     assert_eq!(row.agents[0].ended_ms, 1_600);
     assert_eq!(row.agents[0].tokens.as_ref().map(|t| t.known), Some(false));
 
-    assert!(row.agents[1].is_live);
-    assert_eq!(row.agents[1].panel_id, "panel-live");
+    assert!(row.agents[1].is_live && row.agents[1].panel_id == "panel-live");
     assert_eq!(row.agents[1].agent(), ProtoPanelKind::Claude);
     assert_eq!(row.agents[1].model, "claude-sonnet-4-6");
     assert_eq!(row.agents[1].effort, "high");
@@ -422,6 +419,7 @@ fn oversized_story_fixture() -> Story {
             last_ms: 2_000 + i,
             ended_ms: (i != 23).then_some(2_000),
             tokens: None,
+            lane_slug: None,
         })
         .collect();
     story
@@ -573,4 +571,32 @@ fn snapshot_fills_piece_film_key_and_falls_back_to_store_media_presence() {
     let with_list = build_story_snapshot_with_keys(&[story], &[], &known, &mut keys);
     assert!(!with_list.rows[0].prs[1].row.as_ref().expect("pr1").has_picture);
     assert!(with_list.rows[0].pieces[1].film.is_some());
+}
+
+#[test]
+fn exited_panels_are_omitted_from_loose_agents_and_story_keeps_lane_state() {
+    let story = sample_story(
+        "44444444444444444444444444444444",
+        Some("exited-check"),
+        "panel-story",
+        "claude",
+        "sess-story",
+        StoryState::Working,
+        "Check exited panel handling",
+    );
+    let live = vec![
+        live_panel("panel-story", "sess-story", ProtoAttention::Exited),
+        live_panel("panel-loose-live", "", ProtoAttention::Idle),
+        live_panel("panel-loose-exited", "", ProtoAttention::Exited),
+    ];
+
+    let snap = build_story_snapshot(&[story], &live, &[], 5);
+    assert_eq!(snap.rows.len(), 1);
+    assert_eq!(
+        snap.rows[0].state(),
+        ProtoStoryState::Working,
+        "story row keeps the state of its lane when its panel exited"
+    );
+    let loose_ids: Vec<&str> = snap.loose.iter().map(|l| l.panel_id.as_str()).collect();
+    assert_eq!(loose_ids, vec!["panel-loose-live"]);
 }

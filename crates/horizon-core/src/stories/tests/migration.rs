@@ -7,7 +7,7 @@ use super::super::schema::{MIGRATE_V1_TO_V2, apply_migration_transaction, migrat
 use super::super::worker::{WorkerState, handle_worker_event};
 use super::super::{
     KnownPullRequest, MediaPresence, PullRequestListSlot, PullRequestPresentFacts, SCHEMA_V1, SCHEMA_VERSION,
-    StoryEvent, StoryPullRequestState, StoryState, StoryStore,
+    StoredStorySettings, StoryEvent, StoryPullRequestState, StoryState, StoryStore,
 };
 use super::{make_facts, make_why};
 use crate::agent_work::RepositoryName;
@@ -183,12 +183,12 @@ fn migration_step_adds_pr_media_presence_and_list_replaces_when_it_knows_more() 
     migrate_add_pr_media_presence(&tx).expect("step");
     tx.commit().expect("commit");
 
-    // 2. Real v2 WAL database upgrades cleanly to SCHEMA_VERSION (3), keeping existing PRs as Unknown.
+    // 2. Real v2 WAL database upgrades cleanly to SCHEMA_VERSION, keeping existing PRs as Unknown.
     let temp = tempfile::tempdir().expect("tempdir");
     let path = temp.path().join("stories.sqlite");
     create_real_v2_wal_db(&path);
 
-    let mut store = StoryStore::open(&path).expect("migrate v2 to v3");
+    let mut store = StoryStore::open(&path).expect("migrate v2 to current");
     let version: i32 = store
         .connection_for_test()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -257,7 +257,7 @@ fn migration_step_adds_pr_media_presence_and_list_replaces_when_it_knows_more() 
     assert_eq!(after_no[0].pull_requests[0].has_film, MediaPresence::No);
     assert_eq!(after_no[0].pull_requests[0].has_picture, MediaPresence::No);
 
-    // 4. Failed v2 -> v3 transaction rolls back and leaves user_version at 2.
+    // 4. A failed transaction rolls back and leaves user_version at 2.
     let temp_fail = tempfile::tempdir().expect("tempdir fail");
     let fail_path = temp_fail.path().join("stories.sqlite");
     create_real_v2_wal_db(&fail_path);
@@ -267,4 +267,84 @@ fn migration_step_adds_pr_media_presence_and_list_replaces_when_it_knows_more() 
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("version");
     assert_eq!(fail_ver, 2);
+}
+
+/// Creates a real WAL-mode schema 3 database with a story, a session, a pull request and a piece.
+fn create_real_v3_wal_db(path: &Path) {
+    create_real_v2_wal_db(path);
+    let mut conn = Connection::open(path).expect("open v3 db");
+    conn.pragma_update(None, "foreign_keys", "ON").expect("fk");
+    let tx = conn.transaction().expect("tx");
+    migrate_add_pr_media_presence(&tx).expect("migrate v3");
+    tx.pragma_update(None, "user_version", 3).expect("v3");
+    tx.execute("UPDATE story_prs SET has_film = 'yes', has_picture = 'no'", [])
+        .expect("set media");
+    tx.execute(
+        "INSERT INTO story_pieces (id, story_id, kind, step_key, title, finished_ms, position)
+         VALUES ('piecev30000000000000000000000001', ?1, 'step', 'done step', 'Done step', 1400, 0)",
+        params!["0123456789abcdef0123456789abcdef"],
+    )
+    .expect("insert v3 piece");
+    tx.commit().expect("commit v3");
+}
+
+#[test]
+fn migration_from_real_schema_v3_to_v4_preserves_all_rows_and_rolls_back_on_error() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("stories.sqlite");
+    create_real_v3_wal_db(&path);
+
+    let mut store = StoryStore::open(&path).expect("migrate v3 to current");
+    let version: i32 = store
+        .connection_for_test()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("user_version");
+    assert_eq!(version, SCHEMA_VERSION);
+
+    let recent = store.recent(10).expect("recent");
+    assert_eq!(recent.len(), 1);
+    let row = &recent[0];
+    assert_eq!(row.title, "Legacy story");
+    assert_eq!(row.sessions.len(), 1);
+    assert_eq!(row.sessions[0].lane_slug, None);
+    assert_eq!(row.pull_requests.len(), 1);
+    assert_eq!(row.pull_requests[0].number, 42);
+    assert_eq!(row.pull_requests[0].has_film, MediaPresence::Yes);
+    assert_eq!(row.pull_requests[0].has_picture, MediaPresence::No);
+    assert_eq!(row.pieces.len(), 1);
+    assert_eq!(row.settings, None);
+    assert!(row.notes.is_empty());
+
+    // New settings on the migrated story stay in the store.
+    let updated = store
+        .update_story_settings(
+            &row.id,
+            &StoredStorySettings {
+                agent: "codex".into(),
+                model: "gpt-6.2-sol".into(),
+                effort: "high".into(),
+                may_merge: true,
+                ..StoredStorySettings::default()
+            },
+            3_000,
+        )
+        .expect("update settings");
+    assert!(updated);
+    let reloaded = store.load_story(&row.id).expect("load").expect("exists");
+    assert_eq!(
+        reloaded.settings.as_ref().map(|s| s.model.as_str()),
+        Some("gpt-6.2-sol")
+    );
+
+    // A step that fails leaves the version and the tables of version 3.
+    let bad_path = temp.path().join("bad-v3.sqlite");
+    create_real_v3_wal_db(&bad_path);
+    let mut bad_conn = Connection::open(&bad_path).expect("open bad v3");
+    let half_step = "ALTER TABLE stories ADD COLUMN settings TEXT; BAD SQL;";
+    assert!(apply_migration_transaction(&mut bad_conn, half_step).is_err());
+    let still_v3: i32 = bad_conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("still v3");
+    assert_eq!(still_v3, 3);
+    assert!(bad_conn.prepare("SELECT settings FROM stories").is_err());
 }

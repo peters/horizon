@@ -12,7 +12,7 @@ use horizon_sync_protocol::{
     Attention as ProtoAttention, MAX_LABEL_CHARS, MAX_STORY_AGENTS, MAX_STORY_HELPERS, MAX_STORY_LOOSE_AGENTS,
     MAX_STORY_PIECES, MAX_STORY_PULL_REQUESTS, MAX_STORY_ROWS, MAX_STORY_STEPS, PanelKind as ProtoPanelKind,
     PullRequestMerge, PullRequestRow, PullRequestState as ProtoPullRequestState, StoryAgent as ProtoStoryAgent,
-    StoryHelper as ProtoStoryHelper, StoryHelperState as ProtoStoryHelperState,
+    StoryAgentNote as ProtoStoryAgentNote, StoryHelper as ProtoStoryHelper, StoryHelperState as ProtoStoryHelperState,
     StoryLooseAgent as ProtoStoryLooseAgent, StoryPiece as ProtoStoryPiece, StoryPieceFilm as ProtoStoryPieceFilm,
     StoryPieceKind as ProtoStoryPieceKind, StoryPullRequest as ProtoStoryPullRequest, StoryPullRequestMatch, StoryRow,
     StoryState as ProtoStoryState, StoryStep as ProtoStoryStep, StoryStepMark as ProtoStoryStepMark,
@@ -23,6 +23,7 @@ use horizon_sync_protocol::{
 use crate::Config;
 use crate::agent_work::{HelperState, PullRequestSource, TokenTotals};
 
+use super::actions::{StoredStorySettings, StoryNoteRecord};
 use super::feed::{FilmKeyMap, StoryPrSnapshotMeta, StorySnapshot};
 use super::film_source::{StoryFilmSource, select_piece_film_source};
 use super::model::{
@@ -100,6 +101,11 @@ pub fn build_story_snapshot_with_keys(
                 claimed_live_panels.insert(session.panel.as_str());
             }
         }
+        for note in &story.notes {
+            if live_by_panel.contains_key(note.panel.as_str()) {
+                claimed_live_panels.insert(note.panel.as_str());
+            }
+        }
         if let Some(row) = build_story_row(
             story,
             &live_by_panel,
@@ -141,7 +147,7 @@ fn build_story_row(
         present_by_pr,
         story_prs,
     );
-    let (agents, live_needs_you) = map_agents(&story.sessions, live_by_panel);
+    let (agents, live_needs_you) = map_agents(&story.sessions, &story.notes, live_by_panel);
 
     let state = if live_needs_you {
         ProtoStoryState::NeedsYou
@@ -166,7 +172,7 @@ fn build_story_row(
         prs,
         agents,
         tokens: Some(map_story_tokens(story.tokens)),
-        settings: None,
+        settings: story.settings.as_ref().map(StoredStorySettings::to_proto),
         place: sanitize_story_place(&story.folder),
     };
 
@@ -423,12 +429,15 @@ fn build_pull_request_row(pr: &StoryPullRequest, known: Option<&KnownPullRequest
 
 fn map_agents(
     sessions: &[StorySession],
+    notes: &[StoryNoteRecord],
     live_by_panel: &HashMap<&str, &LivePanelFacts>,
 ) -> (Vec<ProtoStoryAgent>, bool) {
+    let note_by_panel: HashMap<&str, &StoryNoteRecord> = notes.iter().map(|n| (n.panel.as_str(), n)).collect();
     let selected = select_bounded_sessions(sessions);
-    let mut out = Vec::with_capacity(selected.len());
+    let mut out = Vec::with_capacity(selected.len().saturating_add(notes.len()).min(MAX_STORY_AGENTS));
     let mut remaining_helpers = MAX_STORY_HELPERS;
     let mut live_needs_you = false;
+    let mut seen_note_panels: HashSet<&str> = HashSet::new();
 
     for session in selected {
         let is_live = session.is_live();
@@ -464,6 +473,13 @@ fn map_agents(
             (String::new(), String::new(), 0, Vec::new())
         };
 
+        let note = note_by_panel
+            .get(session.panel.as_str())
+            .map_or(ProtoStoryAgentNote::None, |n| {
+                seen_note_panels.insert(n.panel.as_str());
+                n.state.to_proto()
+            });
+
         out.push(ProtoStoryAgent {
             panel_id,
             agent: parse_story_agent_kind(&session.agent) as i32,
@@ -475,6 +491,42 @@ fn map_agents(
             context_tokens,
             tokens: Some(map_story_tokens(session.tokens)),
             helpers,
+            note: note as i32,
+        });
+    }
+
+    // Newly launched action panels that have not emitted a session_id yet still appear with their note state.
+    for note in notes {
+        if out.len() >= MAX_STORY_AGENTS || seen_note_panels.contains(note.panel.as_str()) {
+            continue;
+        }
+        let live_match = live_by_panel.get(note.panel.as_str()).copied();
+        let is_live = live_match.is_some();
+        let panel_id = if is_live && validate_sync_id(&note.panel, "story_agent.panel_id").is_ok() {
+            note.panel.clone()
+        } else {
+            String::new()
+        };
+        let (model, effort, context_tokens) = if let Some(lp) = live_match {
+            if lp.attention == ProtoAttention::NeedsYou {
+                live_needs_you = true;
+            }
+            (lp.model.clone(), lp.effort.clone(), lp.context_tokens)
+        } else {
+            (String::new(), String::new(), 0)
+        };
+        out.push(ProtoStoryAgent {
+            panel_id,
+            agent: parse_story_agent_kind(&note.agent) as i32,
+            model,
+            effort,
+            is_live,
+            started_ms: non_neg_u64(note.queued_ms),
+            ended_ms: if is_live { 0 } else { non_neg_u64(note.updated_ms) },
+            context_tokens,
+            tokens: Some(unknown_story_tokens()),
+            helpers: Vec::new(),
+            note: note.state.to_proto() as i32,
         });
     }
 
@@ -515,6 +567,7 @@ fn build_loose_agents(
 ) -> Vec<ProtoStoryLooseAgent> {
     let mut loose: Vec<ProtoStoryLooseAgent> = live_panels
         .iter()
+        .filter(|lp| lp.attention != ProtoAttention::Exited)
         .filter(|lp| !claimed_live_panels.contains(lp.panel.as_str()))
         .filter(|lp| validate_sync_id(&lp.panel, "story_loose_agent.panel_id").is_ok())
         .map(|lp| ProtoStoryLooseAgent {

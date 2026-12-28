@@ -162,6 +162,7 @@ pub(super) fn handle_story_film_request(st: &mut HubState, cid: u64, mut req: St
             client_device_id: dev_id,
             client_info,
             client_request_id,
+            action_id: Vec::new(),
             node_id: node_id.clone(),
             started_at: now,
         },

@@ -82,7 +82,8 @@ pub use self::pb::{
     board_action::Action as BoardActionKind, browser_action::Action as BrowserActionKind,
     client_input::Payload as ClientInputPayload, device_action::Action as DeviceActionKind,
     github_reference_reply::Found as GithubReferenceFound, github_reference_request::Target as GithubReferenceTarget,
-    home_settings_request::Action as HomeSettingsAction, sync_envelope::Payload as EnvelopePayload, *,
+    home_settings_request::Action as HomeSettingsAction, story_action_request::Action as StoryActionKind,
+    sync_envelope::Payload as EnvelopePayload, *,
 };
 pub use self::prompt_detail::*;
 pub use self::pull_requests::*;
@@ -153,6 +154,8 @@ pub const CAPABILITY_GITHUB_REFERENCES_V1: &str = "github-references-v1";
 pub const CAPABILITY_STORIES_V1: &str = "stories-v1";
 /// A home node serves bounded MP4 and animated GIF films of finished story pieces in 256 KiB chunks by random key.
 pub const CAPABILITY_STORY_FILMS_V1: &str = "story-films-v1";
+/// A home node executes `StoryActionRequest` actions (`start`, `settings`, `make_from_panel`, `hand_over`) for a Full access away device.
+pub const CAPABILITY_STORY_ACTIONS_V1: &str = "story-actions-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
 pub const SILENCE_TIMEOUT_MS: u64 = 25_000;
 pub const HELLO_TIMEOUT_MS: u64 = 5_000;

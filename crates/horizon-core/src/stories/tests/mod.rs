@@ -1,3 +1,4 @@
+mod actions;
 mod feed;
 mod film_cache;
 mod film_media;
@@ -96,9 +97,12 @@ pub(super) fn sample_story(
             last_ms: 1_000,
             ended_ms: None,
             tokens: None,
+            lane_slug: None,
         }],
         pull_requests: Vec::new(),
         pieces: Vec::new(),
         tokens: None,
+        settings: None,
+        notes: Vec::new(),
     }
 }

@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    ConversationPictureRequest, ConversationSubscribe, EnvelopePayload, LineLogBatch, MAX_COORDINATE_MAGNITUDE,
-    MAX_LABEL_CHARS, PanelFileRequest, Ping, RepoCloneCancel, RepoCloneProbeRequest, RepoCloneStart, RepoSearchRequest,
-    ScreenSnapshot, StoryFilmRequest, StoryListRequest, sanitize_label,
+    ConversationPictureRequest, ConversationSubscribe, EnvelopePayload, FolderListReply, LineLogBatch,
+    MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, PanelFileRequest, Ping, RepoCloneCancel, RepoCloneProbeRequest,
+    RepoCloneStart, RepoSearchRequest, ScreenSnapshot, StoryActionRequest, StoryFilmRequest, StoryListRequest,
+    sanitize_label,
 };
 
 use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
@@ -14,7 +15,7 @@ use super::super::output_coalesce::CoalesceDecision;
 use super::super::panel_file::document::PanelDocumentPaths;
 use super::super::pull_requests_node::PullRequestsNodeService;
 use super::super::repo_clone_node::{RepoCloneNodeConfig, RepoCloneNodeService};
-use super::super::stories_node::StoriesNodeService;
+use super::super::stories_node::{StoriesNodeService, StoryActionContext};
 use super::super::story_films_node::StoryFilmsNodeService;
 use super::super::ws_poll::WsPoll;
 use super::{PublisherRuntime, SessionCtx, Ws, current_video_capabilities, now_ms, send_payload};
@@ -68,6 +69,7 @@ pub(super) fn run_session(
         if !ctx.finish_due_enters(now) {
             break;
         }
+        step_story_notes(&mut ctx, now);
         ctx.rt.panel_files.sweep_expired(now);
         ctx.rt.pull_requests.poll(now);
         ctx.rt.story_films.poll(now);
@@ -75,6 +77,7 @@ pub(super) fn run_session(
             || !ctx.flush_panel_file_opens()
             || !ctx.flush_folder_list_replies()
             || !flush_repo_clone_outputs(&mut ctx)
+            || !flush_story_action_replies(&mut ctx)
             || !ctx.flush_board_action_results()
         {
             break;
@@ -125,6 +128,9 @@ fn next_poll_timeout(
     if let Some(due) = ctx.rt.held_inputs.next_wake() {
         wait = wait.min(due.saturating_duration_since(now));
     }
+    if let Some(due) = ctx.rt.story_notes.next_wake() {
+        wait = wait.min(due.saturating_duration_since(now));
+    }
     if let Some(due) = ctx.rt.panel_files.next_open_deadline() {
         wait = wait.min(due.saturating_duration_since(now));
     }
@@ -146,7 +152,10 @@ fn next_poll_timeout(
         let frame_wait = ctx.next_frame_wait(now);
         wait = wait.min(read_wait(publisher_read_poll(ctx.cfg.poll_interval), frame_wait));
     }
-    if !ctx.slot.board_action_results_lock().is_empty() || ctx.slot.clone_workspaces.has_results() {
+    if !ctx.slot.board_action_results_lock().is_empty()
+        || ctx.slot.clone_workspaces.has_results()
+        || ctx.rt.stories.has_action_replies()
+    {
         return Duration::ZERO;
     }
     wait
@@ -207,13 +216,17 @@ pub(super) fn collect_terminal_exports(
 }
 
 /// Sets the services that answer folder list, repository clone and pull request list requests.
-pub(super) fn init_home_services(rt: &mut PublisherRuntime, cfg: &SyncPublisherConfig) {
+pub(super) fn init_home_services(rt: &mut PublisherRuntime, cfg: &SyncPublisherConfig, sync_wake: &SyncWakeFn) {
     if let Some(home_dir) = &cfg.folder_list_home_dir {
         rt.folder_lists = FolderListNodeService::new(Some(home_dir.clone()), DEFAULT_FOLDER_LIST_NODE_TIMEOUT);
     }
     let gh_program = cfg.repo_clone_node.as_ref().and_then(|repo| repo.gh_program.clone());
     rt.pull_requests = PullRequestsNodeService::with_story_sink(gh_program.clone(), cfg.story_pull_requests.clone());
-    rt.stories = StoriesNodeService::new(cfg.story_feed.clone());
+    rt.stories = StoriesNodeService::with_actions(
+        cfg.story_feed.clone(),
+        cfg.story_actions.clone(),
+        Some(Arc::clone(sync_wake)),
+    );
     rt.story_films = StoryFilmsNodeService::new(gh_program, cfg.horizon_root.as_deref());
     rt.repo_clones = if let Some(repo_cfg) = &cfg.repo_clone_node {
         RepoCloneNodeService::new(repo_cfg.clone())
@@ -267,6 +280,100 @@ pub(super) fn handle_story_film(ctx: &mut SessionCtx<'_>, req: StoryFilmRequest)
     let feed_state = ctx.rt.stories.feed_state_for_request();
     let reply = ctx.rt.story_films.handle(req, &feed_state, Instant::now());
     send_payload(ctx.ws, EnvelopePayload::StoryFilmReply(reply)).is_ok()
+}
+
+/// Validates and routes a `story-actions-v1` request without blocking the publisher.
+pub(super) fn handle_story_action(ctx: &mut SessionCtx<'_>, req: StoryActionRequest) -> bool {
+    if req.node_id != ctx.cfg.node_id {
+        return true;
+    }
+    let (conn_id, device_id) = match ctx
+        .cfg
+        .story_action_session_lookup
+        .as_ref()
+        .and_then(|lookup| lookup(req.request_id))
+    {
+        Some((cid, dev)) => (Some(cid), dev),
+        None => (None, String::new()),
+    };
+    let catalog = ctx.slot.catalog_lock().clone();
+    let catalogs = ctx
+        .slot
+        .agent_models
+        .as_ref()
+        .map(|cache| cache.snapshot().catalogs.to_vec())
+        .unwrap_or_default();
+    let now_i64 = crate::current_unix_millis();
+    let active_lookup = ctx.cfg.session_active_lookup.as_ref();
+    let action_ctx = StoryActionContext {
+        conn_id,
+        device_id,
+        catalog: catalog.as_ref(),
+        catalogs,
+        now_ms: now_i64,
+    };
+    if let Some(reply) = ctx
+        .rt
+        .stories
+        .handle_action(req, action_ctx, |cid| active_lookup.is_none_or(|check| check(cid)))
+    {
+        return send_payload(ctx.ws, EnvelopePayload::StoryActionReply(reply)).is_ok();
+    }
+    true
+}
+
+pub(super) fn flush_story_action_replies(ctx: &mut SessionCtx<'_>) -> bool {
+    for reply in ctx.rt.stories.take_action_replies() {
+        if send_payload(ctx.ws, EnvelopePayload::StoryActionReply(reply)).is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+pub(super) fn step_story_notes(ctx: &mut SessionCtx<'_>, now: Instant) {
+    let Some(actions) = ctx.rt.stories.actions() else {
+        return;
+    };
+    let catalog = ctx.slot.catalog_lock().clone();
+    ctx.rt.story_notes.step(
+        actions,
+        catalog.as_ref(),
+        &mut ctx.rt.held_inputs,
+        now,
+        crate::current_unix_millis(),
+    );
+}
+
+pub(super) fn step_story_notes_offline(rt: &mut PublisherRuntime, slot: &PublisherSlot, now: Instant) {
+    let Some(actions) = rt.stories.actions() else {
+        return;
+    };
+    let catalog = slot.catalog_lock().clone();
+    rt.story_notes.step(
+        actions,
+        catalog.as_ref(),
+        &mut rt.held_inputs,
+        now,
+        crate::current_unix_millis(),
+    );
+}
+
+pub(super) fn note_folder_list_request(ctx: &mut SessionCtx<'_>, request_id: u64) {
+    let conn_id = ctx
+        .cfg
+        .folder_list_session_lookup
+        .as_ref()
+        .and_then(|lookup| lookup(request_id))
+        .map(|(cid, _)| cid);
+    ctx.rt.stories.record_folder_list_request(request_id, conn_id);
+}
+
+pub(super) fn note_folder_list_reply(ctx: &mut SessionCtx<'_>, reply: &FolderListReply) {
+    let active_lookup = ctx.cfg.session_active_lookup.as_ref();
+    ctx.rt
+        .stories
+        .record_folder_list_reply(reply, |cid| active_lookup.is_none_or(|check| check(cid)));
 }
 
 /// Answers a request about pull requests, and ignores each other message.

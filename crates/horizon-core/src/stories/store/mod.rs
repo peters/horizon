@@ -5,6 +5,8 @@
 //! Logs record story identifiers and row counts only, never story text, titles,
 //! branch names, or repository names.
 
+mod actions;
+pub use actions::PanelStorySeed;
 mod queries;
 mod work;
 
@@ -236,8 +238,8 @@ impl StoryStore {
             ],
         )?;
         tx.execute(
-            "INSERT INTO story_sessions (story_id, agent, session_id, panel, first_ms, last_ms, ended_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+            "INSERT INTO story_sessions (story_id, agent, session_id, panel, first_ms, last_ms, ended_ms, lane_slug)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7)",
             params![
                 story_id,
                 new_story.agent,
@@ -245,6 +247,7 @@ impl StoryStore {
                 new_story.panel,
                 new_story.created_ms,
                 new_story.updated_ms,
+                new_story.lane_slug,
             ],
         )?;
         end_other_story_sessions(
@@ -335,17 +338,19 @@ impl StoryStore {
             rebase_reopened_row_if_needed(&tx, update)?;
         }
         tx.execute(
-            "INSERT INTO story_sessions (story_id, agent, session_id, panel, first_ms, last_ms, ended_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL)
+            "INSERT INTO story_sessions (story_id, agent, session_id, panel, first_ms, last_ms, ended_ms, lane_slug)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL, ?6)
              ON CONFLICT(story_id, agent, session_id, panel) DO UPDATE SET
                  last_ms = MAX(last_ms, excluded.last_ms),
-                 ended_ms = NULL",
+                 ended_ms = NULL,
+                 lane_slug = COALESCE(excluded.lane_slug, lane_slug)",
             params![
                 update.story_id,
                 update.agent,
                 update.session_id,
                 update.panel,
                 update.observed_ms,
+                update.lane_slug,
             ],
         )?;
         if update.content_changed || !update.absorb_stories.is_empty() {

@@ -1,15 +1,18 @@
 use horizon_sync_protocol::{
-    CAPABILITY_STORIES_V1, DeviceRole, EnvelopePayload, Hello, MAX_AGENT_CONTEXT_TOKENS, MAX_CAPABILITIES,
-    MAX_FRAME_BYTES, MAX_STORY_AGENTS, MAX_STORY_DETAIL_CHARS, MAX_STORY_HELPER_NAME_CHARS, MAX_STORY_HELPERS,
-    MAX_STORY_LIST_REPLY_BYTES, MAX_STORY_LOOSE_AGENTS, MAX_STORY_NUMBER_CHARS, MAX_STORY_PIECES,
+    CAPABILITY_STORIES_V1, CAPABILITY_STORY_ACTIONS_V1, DeviceRole, EnvelopePayload, Hello, MAX_AGENT_CONTEXT_TOKENS,
+    MAX_CAPABILITIES, MAX_FRAME_BYTES, MAX_STORY_AGENTS, MAX_STORY_DETAIL_CHARS, MAX_STORY_HELPER_NAME_CHARS,
+    MAX_STORY_HELPERS, MAX_STORY_LIST_REPLY_BYTES, MAX_STORY_LOOSE_AGENTS, MAX_STORY_NUMBER_CHARS, MAX_STORY_PIECES,
     MAX_STORY_PULL_REQUESTS, MAX_STORY_ROWS, MAX_STORY_SENTENCE_CHARS, MAX_STORY_STEP_CHARS, MAX_STORY_STEPS,
     MAX_STORY_TITLE_CHARS, MAX_STORY_WORDS_CHARS, MAX_WELCOME_CAPABILITIES, PROTOCOL_VERSION, PanelKind,
-    PullRequestChecks, PullRequestMerge, PullRequestReview, PullRequestRow, PullRequestState, StoryAgent, StoryHelper,
-    StoryHelperState, StoryListReply, StoryListRequest, StoryListStatus, StoryLooseAgent, StoryPiece, StoryPieceFilm,
-    StoryPieceKind, StoryPieceNumber, StoryPullRequest, StoryPullRequestMatch, StoryRow, StorySettings, StoryState,
-    StoryStep, StoryStepMark, StoryTokens, SyncEnvelope, Welcome, WireCodecError, build_fitted_story_list_reply,
-    decode_and_sanitize_envelope, decode_hello_frame, encode_envelope, fit_story_list_reply, fit_story_list_reply_to,
-    has_stories_capability, story_list_error_reply,
+    PullRequestChecks, PullRequestMerge, PullRequestReview, PullRequestRow, PullRequestState, StoryActionHandOver,
+    StoryActionKind, StoryActionMakeFromPanel, StoryActionReply, StoryActionRequest, StoryActionSettings,
+    StoryActionStart, StoryActionStatus, StoryAgent, StoryAgentNote, StoryHelper, StoryHelperState, StoryListReply,
+    StoryListRequest, StoryListStatus, StoryLooseAgent, StoryPiece, StoryPieceFilm, StoryPieceKind, StoryPieceNumber,
+    StoryPullRequest, StoryPullRequestMatch, StoryRow, StorySettings, StoryState, StoryStep, StoryStepMark,
+    StoryTokens, SyncEnvelope, Welcome, WireCodecError, build_fitted_story_list_reply, decode_and_sanitize_envelope,
+    decode_hello_frame, encode_envelope, fit_story_list_reply, fit_story_list_reply_to, has_stories_capability,
+    hello_capabilities, split_hello_capabilities, story_action_error_reply, story_list_error_reply,
+    validate_and_sanitize_hello, validate_story_action_request,
 };
 use prost::Message as _;
 
@@ -126,6 +129,7 @@ fn full_row(id: &str) -> StoryRow {
                     complete: false,
                 }),
             }],
+            note: StoryAgentNote::Waiting as i32,
         }],
         tokens: Some(StoryTokens {
             known: true,
@@ -740,4 +744,341 @@ fn sync_stories_v1_fit_evicts_in_order_and_never_drops_live_row() {
         total_piece_sentence_bytes < 400,
         "finished pieces shortened after newest_words"
     );
+}
+
+#[test]
+fn sync_stories_v1_action_wire_bytes_and_round_trip() {
+    let action_id = [0x42_u8; 16].to_vec();
+    let req = StoryActionRequest {
+        node_id: "home-1".into(),
+        request_id: 9,
+        action_id: action_id.clone(),
+        action: Some(StoryActionKind::Start(StoryActionStart {
+            words: "Build the checkout test\nKeep it fast".into(),
+            workspace_id: "ws-1".into(),
+            cwd: "/example/board".into(),
+            settings: Some(StorySettings {
+                agent: PanelKind::Claude as i32,
+                model: "claude-sonnet-4-6".into(),
+                effort: "high".into(),
+                speed: "NORMAL".into(),
+                may_merge: true,
+                runpod_usd: 25,
+                may_install_phone: false,
+                may_restart_home: true,
+            }),
+        })),
+    };
+    let req_bytes = encode_envelope(&SyncEnvelope {
+        payload: Some(EnvelopePayload::StoryActionRequest(req.clone())),
+    })
+    .expect("encode action req");
+    // Envelope field 133 length-delimited tag: (133 << 3) | 2 = 1066 = [0xaa, 0x08].
+    assert_eq!(&req_bytes[..2], &[0xaa, 0x08]);
+    let decoded_req = decode_and_sanitize_envelope(&req_bytes).expect("decode action req");
+    assert_eq!(
+        decoded_req.payload,
+        Some(EnvelopePayload::StoryActionRequest(req.clone()))
+    );
+    assert_eq!(validate_story_action_request(&req), Ok(()));
+
+    let reply = StoryActionReply {
+        node_id: "home-1".into(),
+        request_id: 9,
+        action_id: action_id.clone(),
+        status: StoryActionStatus::Ok as i32,
+        story_id: "0123456789abcdef0123456789abcdef".into(),
+        panel_id: "panel-7".into(),
+    };
+    let reply_bytes = encode_envelope(&SyncEnvelope {
+        payload: Some(EnvelopePayload::StoryActionReply(reply.clone())),
+    })
+    .expect("encode action reply");
+    // Envelope field 134 length-delimited tag: (134 << 3) | 2 = 1074 = [0xb2, 0x08].
+    assert_eq!(&reply_bytes[..2], &[0xb2, 0x08]);
+    let decoded_reply = decode_and_sanitize_envelope(&reply_bytes).expect("decode action reply");
+    assert_eq!(decoded_reply.payload, Some(EnvelopePayload::StoryActionReply(reply)));
+
+    let settings_req = StoryActionRequest {
+        node_id: "home-1".into(),
+        request_id: 10,
+        action_id: action_id.clone(),
+        action: Some(StoryActionKind::Settings(StoryActionSettings {
+            story_id: "story-1".into(),
+            settings: Some(StorySettings {
+                agent: PanelKind::Codex as i32,
+                model: "gpt-6.2-sol".into(),
+                effort: "medium".into(),
+                speed: "normal".into(),
+                may_merge: false,
+                runpod_usd: 0,
+                may_install_phone: false,
+                may_restart_home: false,
+            }),
+        })),
+    };
+    assert_eq!(validate_story_action_request(&settings_req), Ok(()));
+    assert!(decoded(EnvelopePayload::StoryActionRequest(settings_req)).is_ok());
+
+    let make_req = StoryActionRequest {
+        node_id: "home-1".into(),
+        request_id: 11,
+        action_id: action_id.clone(),
+        action: Some(StoryActionKind::MakeFromPanel(StoryActionMakeFromPanel {
+            panel_id: "panel-2".into(),
+        })),
+    };
+    assert_eq!(validate_story_action_request(&make_req), Ok(()));
+    assert!(decoded(EnvelopePayload::StoryActionRequest(make_req)).is_ok());
+
+    let hand_over_req = StoryActionRequest {
+        node_id: "home-1".into(),
+        request_id: 12,
+        action_id,
+        action: Some(StoryActionKind::HandOver(StoryActionHandOver {
+            story_id: "story-1".into(),
+            piece_id: "piece-1".into(),
+            step: String::new(),
+            words: "- take over piece 1\x1b[31m\x1b[201~ cleanly".into(),
+            settings: None,
+        })),
+    };
+    let EnvelopePayload::StoryActionRequest(clean_hand_over) =
+        decoded(EnvelopePayload::StoryActionRequest(hand_over_req)).expect("hand_over round trip")
+    else {
+        panic!("expected StoryActionRequest");
+    };
+    assert_eq!(validate_story_action_request(&clean_hand_over), Ok(()));
+    let Some(StoryActionKind::HandOver(inner)) = clean_hand_over.action else {
+        panic!("expected hand_over");
+    };
+    assert_eq!(inner.words, "- take over piece 1 cleanly");
+}
+
+#[test]
+fn sync_stories_v1_action_statuses_and_note_enum() {
+    let action_id = [0x42_u8; 16].to_vec();
+
+    // Unknown StoryAgent.note enum value maps to NONE without rejecting the row.
+    let mut row = full_row("note-unknown");
+    row.agents[0].note = 99;
+    let EnvelopePayload::StoryListReply(decoded_list) =
+        decoded(EnvelopePayload::StoryListReply(ok_reply(vec![row], Vec::new())))
+            .expect("unknown note enum maps to NONE")
+    else {
+        panic!("expected StoryListReply");
+    };
+    assert_eq!(decoded_list.rows[0].agents[0].note, StoryAgentNote::None as i32);
+
+    // Every StoryActionStatus round trips cleanly; non-OK replies reject non-empty panel_id.
+    for status in [
+        StoryActionStatus::Ok,
+        StoryActionStatus::Loading,
+        StoryActionStatus::NotFound,
+        StoryActionStatus::AgentMissing,
+        StoryActionStatus::BadFolder,
+        StoryActionStatus::RoleDenied,
+        StoryActionStatus::Unavailable,
+        StoryActionStatus::Invalid,
+    ] {
+        let rep = StoryActionReply {
+            node_id: "home-1".into(),
+            request_id: 1,
+            action_id: action_id.clone(),
+            status: status as i32,
+            story_id: "story-1".into(),
+            panel_id: if status == StoryActionStatus::Ok {
+                "panel-1".into()
+            } else {
+                String::new()
+            },
+        };
+        assert!(decoded(EnvelopePayload::StoryActionReply(rep)).is_ok());
+    }
+    let bad_err_with_panel = StoryActionReply {
+        node_id: "home-1".into(),
+        request_id: 1,
+        action_id,
+        status: StoryActionStatus::AgentMissing as i32,
+        story_id: "story-1".into(),
+        panel_id: "panel-1".into(),
+    };
+    assert!(decoded(EnvelopePayload::StoryActionReply(bad_err_with_panel)).is_err());
+}
+
+#[test]
+fn sync_stories_v1_action_validation_rejects_bad_bounds() {
+    let ok_id = vec![1_u8; 16];
+    let make_start = |action_id: Vec<u8>, words: String, runpod_usd: u32| StoryActionRequest {
+        node_id: "home-1".into(),
+        request_id: 1,
+        action_id,
+        action: Some(StoryActionKind::Start(StoryActionStart {
+            words,
+            workspace_id: String::new(),
+            cwd: "/example/board".into(),
+            settings: Some(StorySettings {
+                agent: PanelKind::Claude as i32,
+                runpod_usd,
+                ..Default::default()
+            }),
+        })),
+    };
+
+    // Action ID length != 16 fails validation (so hub returns INVALID before relay).
+    for bad_len in [0, 15, 17] {
+        let req = make_start(vec![9_u8; bad_len], "hello".into(), 0);
+        let decoded_req = decoded(EnvelopePayload::StoryActionRequest(req)).expect("wire decode");
+        let EnvelopePayload::StoryActionRequest(sanitized) = decoded_req else {
+            panic!("expected request");
+        };
+        assert!(validate_story_action_request(&sanitized).is_err());
+        let err_reply = story_action_error_reply("home-1", 1, &sanitized.action_id, StoryActionStatus::Invalid);
+        assert!(err_reply.action_id.is_empty());
+        assert!(decoded(EnvelopePayload::StoryActionReply(err_reply)).is_ok());
+    }
+
+    // Words empty (or empty after stripping ANSI/controls) or > 2000 chars fail validation.
+    for bad_words in [String::new(), "   \x1b[31m\x07  ".into(), "a".repeat(2_001)] {
+        let req = make_start(ok_id.clone(), bad_words, 0);
+        let decoded_req = decoded(EnvelopePayload::StoryActionRequest(req)).expect("wire decode");
+        let EnvelopePayload::StoryActionRequest(sanitized) = decoded_req else {
+            panic!("expected request");
+        };
+        assert!(validate_story_action_request(&sanitized).is_err());
+    }
+
+    // Exactly 2000 chars passes.
+    let max_words = make_start(ok_id.clone(), "a".repeat(2_000), 1_000);
+    assert_eq!(validate_story_action_request(&max_words), Ok(()));
+
+    // runpod_usd > 1000 fails.
+    let too_expensive = make_start(ok_id.clone(), "hello".into(), 1_001);
+    assert!(validate_story_action_request(&too_expensive).is_err());
+
+    // Relative cwd fails.
+    let mut bad_cwd = make_start(ok_id.clone(), "hello".into(), 0);
+    if let Some(StoryActionKind::Start(s)) = &mut bad_cwd.action {
+        s.cwd = "relative/path".into();
+    }
+    assert!(validate_story_action_request(&bad_cwd).is_err());
+
+    // Both piece_id and step set on hand_over fails.
+    let both_targets = StoryActionRequest {
+        node_id: "home-1".into(),
+        request_id: 2,
+        action_id: ok_id,
+        action: Some(StoryActionKind::HandOver(StoryActionHandOver {
+            story_id: "story-1".into(),
+            piece_id: "piece-1".into(),
+            step: "step one".into(),
+            words: "continue".into(),
+            settings: None,
+        })),
+    };
+    assert!(validate_story_action_request(&both_targets).is_err());
+    assert_eq!(CAPABILITY_STORY_ACTIONS_V1, "story-actions-v1");
+}
+
+#[test]
+fn sync_hello_more_capabilities_splits_round_trips_and_validates() {
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct LegacyHello {
+        #[prost(uint32, tag = "1")]
+        protocol_version: u32,
+        #[prost(string, tag = "2")]
+        device_id: String,
+        #[prost(string, tag = "3")]
+        node_id: String,
+        #[prost(string, tag = "4")]
+        display_name: String,
+        #[prost(uint32, tag = "5")]
+        color_idx: u32,
+        #[prost(int32, tag = "6")]
+        role: i32,
+        #[prost(string, repeated, tag = "7")]
+        capabilities: Vec<String>,
+        #[prost(string, tag = "8")]
+        known_store_id: String,
+    }
+
+    // 32 names leave `more_capabilities` empty.
+    let names_32: Vec<String> = (0..MAX_CAPABILITIES).map(|i| format!("cap-{i:02}")).collect();
+    let (first_32, more_32) = split_hello_capabilities(names_32.clone());
+    assert_eq!(first_32.len(), MAX_CAPABILITIES);
+    assert!(more_32.is_empty());
+
+    // 40 names split into 32 + 8, keep both lists unchanged through validation, and decode cleanly.
+    let names_40: Vec<String> = (0..40).map(|i| format!("cap-{i:02}")).collect();
+    let (first_40, more_40) = split_hello_capabilities(names_40.clone());
+    assert_eq!(first_40.len(), MAX_CAPABILITIES);
+    assert_eq!(more_40.len(), 8);
+
+    let hello_40 = Hello {
+        protocol_version: PROTOCOL_VERSION,
+        device_id: "home-dev".into(),
+        node_id: "home-node".into(),
+        display_name: "Home".into(),
+        role: DeviceRole::Full as i32,
+        capabilities: first_40.clone(),
+        more_capabilities: more_40.clone(),
+        ..Default::default()
+    };
+    let validated = validate_and_sanitize_hello(hello_40.clone()).expect("validate 40");
+    assert_eq!(validated.capabilities, first_40);
+    assert_eq!(validated.more_capabilities, more_40);
+    let all: Vec<&str> = hello_capabilities(&validated).collect();
+    let expected_refs: Vec<&str> = names_40.iter().map(String::as_str).collect();
+    assert_eq!(all, expected_refs);
+
+    let wire = encode_envelope(&SyncEnvelope {
+        payload: Some(EnvelopePayload::Hello(hello_40.clone())),
+    })
+    .expect("encode 40");
+    let decoded_40 = decode_hello_frame(&wire).expect("decode 40");
+    assert_eq!(decoded_40.capabilities, first_40);
+    assert_eq!(decoded_40.more_capabilities, more_40);
+
+    // An older peer that does not know field 13 ignores `more_capabilities` and sees a valid 32-name first list.
+    let raw_hello_bytes = hello_40.encode_to_vec();
+    let legacy = LegacyHello::decode(raw_hello_bytes.as_slice()).expect("legacy decode");
+    assert_eq!(legacy.capabilities, first_40);
+    let legacy_hello = Hello {
+        protocol_version: legacy.protocol_version,
+        device_id: legacy.device_id,
+        node_id: legacy.node_id,
+        display_name: legacy.display_name,
+        color_idx: legacy.color_idx,
+        role: legacy.role,
+        capabilities: legacy.capabilities,
+        known_store_id: legacy.known_store_id,
+        ..Default::default()
+    };
+    assert!(validate_and_sanitize_hello(legacy_hello).is_ok());
+
+    // More than 32 in `more_capabilities` is refused.
+    let mut too_many_more = hello_40.clone();
+    too_many_more.more_capabilities = (0..=MAX_CAPABILITIES).map(|i| format!("extra-{i:02}")).collect();
+    assert!(validate_and_sanitize_hello(too_many_more).is_err());
+
+    // Duplicate across `capabilities` and `more_capabilities` is refused.
+    let mut dup_across = hello_40.clone();
+    dup_across.more_capabilities.push("cap-00".into());
+    assert!(validate_and_sanitize_hello(dup_across).is_err());
+
+    // A repeat inside the first list stays accepted, as before field 13.
+    let mut dup_first = hello_40.clone();
+    dup_first.capabilities[1] = "cap-00".into();
+    dup_first.more_capabilities.clear();
+    assert!(validate_and_sanitize_hello(dup_first).is_ok());
+
+    // Duplicate within `more_capabilities` is refused.
+    let mut dup_more = hello_40.clone();
+    dup_more.more_capabilities.push("cap-35".into());
+    assert!(validate_and_sanitize_hello(dup_more).is_err());
+
+    // Bad capability name in `more_capabilities` is refused.
+    let mut bad_name = hello_40;
+    bad_name.more_capabilities.push("bad cap!".into());
+    assert!(validate_and_sanitize_hello(bad_name).is_err());
 }

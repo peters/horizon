@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use horizon_core::stories::{StoryFeed, StoryPullRequestSink};
+use horizon_core::stories::{StoryActionHandle, StoryFeed, StoryPullRequestSink};
 use horizon_core::sync::{
     AgentModelReader, DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HomePairedDevice, HomePairingCode,
     HomeTailnetDiscovery, HomeTailscaleStatus, PairingQrMatrix, SHORT_PAIRING_CODE_CHARS, SyncDeviceRole,
@@ -185,6 +185,7 @@ pub(in crate::app::sync) struct HomeUiState {
     pub start_overrides: HomeStartOverrides,
     pub story_pull_requests: Option<StoryPullRequestSink>,
     pub story_feed: Option<StoryFeed>,
+    pub story_actions: Option<StoryActionHandle>,
     #[cfg(test)]
     health_override: TestHealthOverride,
 }
@@ -381,6 +382,7 @@ impl HomeUiState {
         let start_overrides = self.start_overrides.clone();
         let story_pull_requests = self.story_pull_requests.clone();
         let story_feed = self.story_feed.clone();
+        let story_actions = self.story_actions.clone();
         #[cfg(test)]
         let health_override = self.health_override;
         *self = Self {
@@ -388,6 +390,7 @@ impl HomeUiState {
             start_overrides,
             story_pull_requests,
             story_feed,
+            story_actions,
             #[cfg(test)]
             health_override,
             ..Self::default()
@@ -434,9 +437,10 @@ pub(in crate::app::sync) enum HomeWorkerOp {
         root: PathBuf,
         cfg: Box<Config>,
         explicit_setup: bool,
-        overrides: HomeStartOverrides,
+        overrides: Box<HomeStartOverrides>,
         story_pull_requests: Option<StoryPullRequestSink>,
         story_feed: Option<StoryFeed>,
+        story_actions: Option<StoryActionHandle>,
     },
     CreateCode {
         generation: u64,

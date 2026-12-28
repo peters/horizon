@@ -933,19 +933,26 @@ trust boundary.
   away sessions). Device revocation removes the entries and sends
   `RepoCloneCancel` to the home (even if the device already disconnected).
 
-## Pull request, GitHub item and story list relay (`pull-requests-v1`, `pull-request-pictures-v1`, `github-references-v1`, `stories-v1`)
+## Pull request, GitHub item, story list and story action relay (`pull-requests-v1`, `pull-request-pictures-v1`, `github-references-v1`, `stories-v1`, `story-actions-v1`)
 
 `crates/horizon-hub/src/repo_clone/pull_requests.rs` relays
 `PullRequestListRequest`, `PullRequestListReply`, `PullRequestPictureRequest`,
 `PullRequestPictureReply`, `GithubReferenceRequest`, `GithubReferenceReply`,
-`StoryListRequest` and `StoryListReply` in RAM only. It uses the admission
-checks, the relay IDs, the search time limit and the rate window of the
-repository clone relay. The hub names `stories-v1` in `Welcome` only to a peer
-that named it in `Hello` and raises the `Welcome` cap from `MAX_CAPABILITIES`
-(`32`) to `MAX_WELCOME_CAPABILITIES` (`64`) only for such a peer so
-`direct-desktop-v1`, `github-references-v1` and `stories-v1` fit together.
-Peers without `stories-v1` stay within `MAX_CAPABILITIES` (`32`). Read
-`docs/review/trust-boundaries/sync-pull-requests.md` and
+`StoryListRequest`, `StoryListReply`, `StoryActionRequest` and
+`StoryActionReply` in RAM only. It uses the admission checks, the relay IDs,
+the search time limit and the rate window of the repository clone relay. For
+`StoryActionRequest`, a request from a home closes with `policy_violation`, an
+invalid request returns `INVALID` before rate counting or relay, and all valid
+requests route through the shared `relay_request` path gated by
+`story-actions-v1` on both peers and never resend when the home reconnects. The
+hub reads both `Hello.capabilities` and `Hello.more_capabilities`, names
+`stories-v1` in `Welcome` only to a peer that named it in `Hello`, names
+`story-actions-v1` only to a peer that named both `stories-v1` and
+`story-actions-v1`, and raises the `Welcome` cap from `MAX_CAPABILITIES` (`32`)
+to `MAX_WELCOME_CAPABILITIES` (`64`) only for peers naming `stories-v1` so
+`direct-desktop-v1`, `github-references-v1`, `stories-v1` and `story-actions-v1`
+fit together. Peers without `stories-v1` stay within `MAX_CAPABILITIES` (`32`).
+Read `docs/review/trust-boundaries/sync-pull-requests.md` and
 `docs/review/trust-boundaries/sync-stories.md` for the trust boundaries.
 
 ## Conversation older history relay (`conversation-history-v1`)
