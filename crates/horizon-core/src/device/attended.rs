@@ -1,6 +1,6 @@
 //! One explicitly requested desktop session on a private SSH channel.
 mod managed;
-mod protocol;
+pub(super) mod protocol;
 mod transport;
 
 use std::collections::{BTreeSet, VecDeque};

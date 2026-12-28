@@ -43,13 +43,13 @@ pub(super) fn handshake(reader: &mut impl BufRead, target: &DesktopTarget, contr
     Ok(())
 }
 
-pub(super) struct Decoder {
+pub(crate) struct Decoder {
     decoder: Decompressor,
     jpeg: Vec<u8>,
 }
 
 impl Decoder {
-    pub(super) fn new() -> io::Result<Self> {
+    pub(crate) fn new() -> io::Result<Self> {
         let mut decoder = Decompressor::new().map_err(io::Error::other)?;
         decoder
             .set_max_memory(Some(64 * 1024 * 1024))
@@ -86,29 +86,45 @@ impl Decoder {
         }
         self.jpeg.resize(len as usize, 0);
         reader.read_exact(&mut self.jpeg)?;
-        // Both independently supplied sizes must agree before allocating the decoded pixels.
-        let actual = self.decoder.read_header(&self.jpeg).map_err(|_| invalid())?;
-        if actual.width != width as usize || actual.height != height as usize {
-            return Err(invalid());
-        }
-        let mut rgba = vec![0; actual.width * actual.height * 4];
-        self.decoder
-            .decompress(
-                &self.jpeg,
-                Image {
-                    pixels: rgba.as_mut_slice(),
-                    width: actual.width,
-                    height: actual.height,
-                    pitch: actual.width * 4,
-                    format: PixelFormat::RGBA,
-                },
-            )
-            .map_err(|_| invalid())?;
+        let rgba = decode_rgba(&mut self.decoder, width, height, &self.jpeg)?;
         Ok(Event::Frame { width, height, rgba })
+    }
+
+    pub(crate) fn decode(&mut self, width: u32, height: u32, bytes: &[u8]) -> io::Result<Vec<u8>> {
+        decode_rgba(&mut self.decoder, width, height, bytes)
     }
 }
 
-pub(super) fn valid(command: &DeviceInputCommand, (width, height): (u32, u32)) -> bool {
+fn decode_rgba(decoder: &mut Decompressor, width: u32, height: u32, bytes: &[u8]) -> io::Result<Vec<u8>> {
+    if !(1..=MAX_DEVICE_FRAMEBUFFER_WIDTH).contains(&width)
+        || !(1..=MAX_DEVICE_FRAMEBUFFER_HEIGHT).contains(&height)
+        || bytes.is_empty()
+        || bytes.len() > MAX_JPEG as usize
+    {
+        return Err(invalid());
+    }
+    // Both independently supplied sizes must agree before allocating the decoded pixels.
+    let actual = decoder.read_header(bytes).map_err(|_| invalid())?;
+    if actual.width != width as usize || actual.height != height as usize {
+        return Err(invalid());
+    }
+    let mut rgba = vec![0; actual.width * actual.height * 4];
+    decoder
+        .decompress(
+            bytes,
+            Image {
+                pixels: rgba.as_mut_slice(),
+                width: actual.width,
+                height: actual.height,
+                pitch: actual.width * 4,
+                format: PixelFormat::RGBA,
+            },
+        )
+        .map_err(|_| invalid())?;
+    Ok(rgba)
+}
+
+pub(crate) fn valid(command: &DeviceInputCommand, (width, height): (u32, u32)) -> bool {
     let inside = |x: u16, y: u16| u32::from(x) < width && u32::from(y) < height;
     match command {
         DeviceInputCommand::Pointer { x, y, button_mask } => inside(*x, *y) && *button_mask < 128,
@@ -129,6 +145,10 @@ pub(super) fn encode(out: &mut Vec<u8>, command: &Command) -> io::Result<()> {
         Command::Rate(fps) => return writeln!(out, "rate {fps}"),
         Command::Input(input) => input,
     };
+    encode_input(out, input)
+}
+
+pub(crate) fn encode_input(out: &mut Vec<u8>, input: &DeviceInputCommand) -> io::Result<()> {
     match input {
         DeviceInputCommand::Pointer { x, y, button_mask } => writeln!(out, "pointer {x} {y} {button_mask}"),
         DeviceInputCommand::Scroll { x, y, delta_x, delta_y } => writeln!(out, "scroll {x} {y} {delta_x} {delta_y}"),

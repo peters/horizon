@@ -689,9 +689,22 @@ pub(crate) fn clamp_device_watch_targets(targets: Vec<DeviceWatchTarget>) -> Vec
 }
 
 fn device_action_to_command(handle: &SyncDeviceHandle, action: &DeviceAction) -> Option<DeviceInputCommand> {
+    translate_action(action, || current_framebuffer_dims(handle))
+}
+
+impl DeviceInputCommand {
+    pub(crate) fn from_device_action(action: &DeviceAction, dims: (u32, u32)) -> Option<Self> {
+        if !dims_within_protocol_cap(dims.0, dims.1) {
+            return None;
+        }
+        translate_action(action, || dims)
+    }
+}
+
+fn translate_action(action: &DeviceAction, dims: impl FnOnce() -> (u32, u32)) -> Option<DeviceInputCommand> {
     match action.action.as_ref()? {
         DeviceActionKind::Pointer(p) if norm_pair_valid(p.x, p.y) => {
-            let (fb_w, fb_h) = current_framebuffer_dims(handle);
+            let (fb_w, fb_h) = dims();
             Some(DeviceInputCommand::Pointer {
                 x: norm_coord_to_u16(p.x, fb_w),
                 y: norm_coord_to_u16(p.y, fb_h),
@@ -706,7 +719,7 @@ fn device_action_to_command(handle: &SyncDeviceHandle, action: &DeviceAction) ->
             if dx == 0 && dy == 0 {
                 return None;
             }
-            let (fb_w, fb_h) = current_framebuffer_dims(handle);
+            let (fb_w, fb_h) = dims();
             Some(DeviceInputCommand::Scroll {
                 x: norm_coord_to_u16(s.x, fb_w),
                 y: norm_coord_to_u16(s.y, fb_h),
@@ -913,7 +926,10 @@ pub(super) fn collect_device_meta_updates(
     let mut updates = DeviceMetaUpdates::default();
     for ((nid, pid), hs) in mirrors.iter_mut() {
         let handles = live_device_handles(hs);
-        if let Some(meta) = remote_device_meta(summary, nid, pid) {
+        // Only a live TLS viewer can publish connected metadata for a direct screen.
+        if !horizon_sync_protocol::is_direct_desktop_id(pid)
+            && let Some(meta) = remote_device_meta(summary, nid, pid)
+        {
             for handle in handles {
                 if !meta.connected && handle.is_desktop_stream() {
                     updates.disconnected_desktops.push((handle, meta.clone()));
