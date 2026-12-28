@@ -187,6 +187,26 @@ fn full_story_fixture() -> Story {
     story
 }
 
+fn merged_helper_pull_request() -> KnownPullRequest {
+    KnownPullRequest {
+        repository: RepositoryName::parse("Example/Board").expect("repo"),
+        number: 15,
+        title: "Merged helper PR".to_owned(),
+        branch: "feat/helper".to_owned(),
+        state: StoryPullRequestState::Merged,
+        created_ms: Some(2_150),
+        updated_ms: Some(2_400),
+        finished_ms: Some(2_400),
+        present: PullRequestPresentFacts {
+            checks: PullRequestChecks::Passing,
+            review: PullRequestReview::Approved,
+            merge: PullRequestMerge::None,
+            summary: "Shows the helper".to_owned(),
+            has_picture: true,
+        },
+    }
+}
+
 #[test]
 fn snapshot_maps_full_story_place_prs_pieces_tokens_live_facts_and_loose_agents() {
     let story = full_story_fixture();
@@ -208,23 +228,7 @@ fn snapshot_maps_full_story_place_prs_pieces_tokens_live_facts_and_loose_agents(
         },
     ];
 
-    let known = [KnownPullRequest {
-        repository: RepositoryName::parse("Example/Board").expect("repo"),
-        number: 15,
-        title: "Merged helper PR".to_owned(),
-        branch: "feat/helper".to_owned(),
-        state: StoryPullRequestState::Merged,
-        created_ms: Some(2_150),
-        updated_ms: Some(2_400),
-        finished_ms: Some(2_400),
-        present: PullRequestPresentFacts {
-            checks: PullRequestChecks::Passing,
-            review: PullRequestReview::Approved,
-            merge: PullRequestMerge::None,
-            summary: "Shows the helper".to_owned(),
-            has_picture: true,
-        },
-    }];
+    let known = [merged_helper_pull_request()];
     let snap = build_story_snapshot(&[story], &live, &known, 77);
     assert_eq!(snap.revision, 77);
     assert_eq!(snap.rows.len(), 1);

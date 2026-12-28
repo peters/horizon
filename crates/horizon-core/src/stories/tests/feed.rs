@@ -336,14 +336,14 @@ fn a_picture_that_arrives_later_gives_a_new_revision_without_a_store_write() {
     let (before, has_picture) = shown();
     assert!(!has_picture);
 
-    let writes = state.store_write_count();
+    let count_before = state.store_write_count();
     let _ = slot.replace(vec![known(true)]);
     let updated = StoryEvent::PullRequestsUpdated;
     handle_worker_event_with_feed(&ctx, &mut state, &updated, t0 + STORY_SNAPSHOT_INTERVAL * 2);
     assert_eq!(shown(), (before + 1, true));
     assert_eq!(
         state.store_write_count(),
-        writes,
+        count_before,
         "the picture fact is not in the store"
     );
 
