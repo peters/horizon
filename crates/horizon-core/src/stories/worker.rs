@@ -30,7 +30,10 @@ enum WorkerMsg {
         ticket: WorkTicket,
     },
     #[cfg(test)]
-    Hold(Receiver<()>),
+    Hold {
+        held: SyncSender<()>,
+        release: Receiver<()>,
+    },
 }
 
 #[derive(Default)]
@@ -194,15 +197,18 @@ impl StoryRecorder {
     }
 
     /// Blocks the worker thread until `release` drops or sends, for deterministic
-    /// full-channel and exit-timeout tests without sleeps.
+    /// full-channel and exit-timeout tests without sleeps. Returns when the worker has
+    /// taken the message, so the whole channel is free for the test.
     #[cfg(test)]
     pub(crate) fn hold_for_test(&mut self, release: Receiver<()>) -> bool {
         if !self.ensure_started() {
             return false;
         }
+        let (held, is_held) = mpsc::sync_channel(1);
         self.tx
             .as_ref()
-            .is_some_and(|tx| tx.try_send(WorkerMsg::Hold(release)).is_ok())
+            .is_some_and(|tx| tx.try_send(WorkerMsg::Hold { held, release }).is_ok())
+            && is_held.recv_timeout(Duration::from_secs(10)).is_ok()
     }
 
     fn ensure_started(&mut self) -> bool {
@@ -252,7 +258,9 @@ impl StoryRecorder {
                 Ok(())
             }
             #[cfg(test)]
-            Err(TrySendError::Full(WorkerMsg::Hold(_)) | TrySendError::Disconnected(WorkerMsg::Hold(_))) => Ok(()),
+            Err(TrySendError::Full(WorkerMsg::Hold { .. }) | TrySendError::Disconnected(WorkerMsg::Hold { .. })) => {
+                Ok(())
+            }
         }
     }
 
@@ -305,7 +313,8 @@ fn run_worker(path: &std::path::Path, max_stories: usize, rx: &Receiver<WorkerMs
                 ticket.finish_quiet();
             }
             #[cfg(test)]
-            WorkerMsg::Hold(release) => {
+            WorkerMsg::Hold { held, release } => {
+                let _ = held.send(());
                 let _ = release.recv();
             }
         }
