@@ -1,4 +1,4 @@
-"""One private GNOME portal session. The parent owns transport and authorization."""
+"""One private GNOME session. The parent owns transport and authorization."""
 from collections import deque
 from contextlib import ExitStack
 import os
@@ -75,14 +75,14 @@ def owned_socket(path, uid):
     require(os.path.isabs(path) and stat.S_ISSOCK(info.st_mode) and info.st_uid == uid)
 
 
-def desktop_session():
+def desktop_session(managed=False):
     uid = os.geteuid()
     require(uid != 0 and uid == os.getuid() and "WAYLAND_SOCKET" not in os.environ)
     display = os.environ.get("WAYLAND_DISPLAY")
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     address = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
     # SSH needs only the account's session bus. The portal supplies the PipeWire FD.
-    discover = "SSH_CONNECTION" in os.environ or not (display and runtime and address)
+    discover = managed or "SSH_CONNECTION" in os.environ or not (display and runtime and address)
     if discover:
         runtime = f"/run/user/{uid}"
         address = f"unix:path={runtime}/bus"
@@ -387,8 +387,9 @@ def pipeline_for(fd, node, serial):
 
 
 class Host:
-    def __init__(self, output, control, login=None):
+    def __init__(self, output, control, login=None, managed=None):
         self.login = login
+        self.managed = managed
         self.control = control
         self.api = REMOTE if control else SCREEN
         self.preferences = ExitStack()
@@ -399,7 +400,7 @@ class Host:
         self.session = self.inputs = self.worker = None
         self.pending = b""
         self.dispatching = False
-        self.capture = Capture(output, self.open_pipeline, self.stop)
+        self.capture = Capture(output, managed.open_pipeline if managed else self.open_pipeline, self.stop)
         self.failed = False
 
     def stop(self, error=None):
@@ -428,7 +429,7 @@ class Host:
             try:
                 callback(*params.unpack())
             except Exception:
-                self.stop("Desktop portal request failed or was denied")
+                self.stop("Desktop request failed or was denied")
         return self.bus.signal_subscribe(sender, interface, name, path, arg,
                                          Gio.DBusSignalFlags.NONE, receive)
 
@@ -448,7 +449,8 @@ class Host:
                 bus.connect("closed", lambda *_: self.stop("System bus closed"))
                 bus.signal_subscribe(LOGIN, PROPERTIES, "PropertiesChanged", path, LOGIN + ".Session",
                                      Gio.DBusSignalFlags.NONE, self.session_changed)
-            for name in (PORTAL, LOCK, SHELL):
+            services = self.managed.services(self.control) if self.managed else (PORTAL,)
+            for name in (LOCK, SHELL, *services):
                 self.watch("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
                            "/org/freedesktop/DBus",
                            lambda _, old, new: self.stop("Desktop service changed") if old != "" else None,
@@ -456,11 +458,14 @@ class Host:
             self.watch(LOCK, LOCK, "ActiveChanged", LOCK_PATH,
                        lambda active: self.stop() if active else None)
             self.unlocked()
+            if self.managed:
+                self.managed.start(self)
+                return False
             token = "h" + secrets.token_hex(16)
             self.request(self.api, "CreateSession", "", (),
                          {"session_handle_token": GLib.Variant("s", token)}, self.created)
         except Exception:
-            self.stop("Cannot start the GNOME portal on an unlocked desktop")
+            self.stop("Cannot start GNOME sharing on an unlocked desktop")
         return False
 
     def session_changed(self, _bus, _name, _path, _iface, _signal, params, *_):
@@ -528,6 +533,9 @@ class Host:
                     self.remember.write(token)
                 self.preferences.close()
                 self.remember = None
+        self.begin_capture()
+
+    def begin_capture(self):
         self.worker = threading.Thread(target=self.capture.run, args=(self.control,), daemon=True)
         self.worker.start()
 
@@ -605,7 +613,12 @@ class Host:
 
 
 def main():
-    if sys.argv[1:] not in ([], ["--control"]) or os.geteuid() == 0:
+    args = sys.argv[1:]
+    managed = None
+    if sys.flags.isolated and sys.argv[0] == "-c" and args[:1] == ["--managed"] and len(args) >= 2:
+        managed = Managed(args[1])
+        args = args[2:]
+    if args not in ([], ["--control"]) or os.geteuid() == 0:
         print("Run as a desktop user with optional --control", file=sys.stderr)
         return 1
     # Keep diagnostic prints from native plugins off the binary protocol descriptor.
@@ -614,11 +627,11 @@ def main():
         os.dup2(null.fileno(), 1)
     os.set_blocking(output, False)
     try:
-        login = desktop_session()
+        login = desktop_session(managed is not None)
         Gst.init(None)
         require(all(Gst.ElementFactory.find(name) for name in
                     ("pipewiresrc", "videoconvert", "videoscale", "appsink")))
-        return Host(output, "--control" in sys.argv, login).run()
+        return Host(output, bool(args), login, managed).run()
     except Exception:
         print("GNOME desktop services or GStreamer plugins unavailable", file=sys.stderr)
         return 1
