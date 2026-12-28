@@ -47,6 +47,7 @@ use super::output_coalesce::OutputCoalescer;
 use super::panel_file::PanelFileNodeService;
 use super::pull_requests_node::PullRequestsNodeService;
 use super::repo_clone_node::{DEFAULT_CLONE_SHUTDOWN_WAIT, RepoCloneNodeService};
+use super::stories_node::StoriesNodeService;
 use super::ws_poll::{WsPoll, WsRead};
 use super::{
     MAX_INBOUND_BOARD_ACTIONS, PublisherSlot, SyncInboundBoardAction, SyncNodeCatalog, SyncPanelRegistration,
@@ -121,6 +122,7 @@ struct PublisherRuntime {
     folder_lists: FolderListNodeService,
     repo_clones: RepoCloneNodeService,
     pull_requests: PullRequestsNodeService,
+    stories: StoriesNodeService,
     health_sampler: Option<HomeHealthSampler>,
     hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
@@ -620,6 +622,7 @@ impl SessionCtx<'_> {
                 }
                 !err.fatal
             }
+            Some(EnvelopePayload::StoryListRequest(req)) => session::handle_stories(self, req),
             Some(payload) => session::handle_pull_requests(self, payload),
             None => true,
         }

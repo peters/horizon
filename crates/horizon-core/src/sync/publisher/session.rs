@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use horizon_sync_protocol::{
     ConversationPictureRequest, ConversationSubscribe, EnvelopePayload, LineLogBatch, MAX_COORDINATE_MAGNITUDE,
     MAX_LABEL_CHARS, PanelFileRequest, Ping, RepoCloneCancel, RepoCloneProbeRequest, RepoCloneStart, RepoSearchRequest,
-    ScreenSnapshot, sanitize_label,
+    ScreenSnapshot, StoryListRequest, sanitize_label,
 };
 
 use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
@@ -14,6 +14,7 @@ use super::super::output_coalesce::CoalesceDecision;
 use super::super::panel_file::document::PanelDocumentPaths;
 use super::super::pull_requests_node::PullRequestsNodeService;
 use super::super::repo_clone_node::{RepoCloneNodeConfig, RepoCloneNodeService};
+use super::super::stories_node::StoriesNodeService;
 use super::super::ws_poll::WsPoll;
 use super::{PublisherRuntime, SessionCtx, Ws, current_video_capabilities, now_ms, send_payload};
 use crate::sync::{PublisherSlot, SyncPanelRegistration, SyncPublisherConfig};
@@ -209,6 +210,7 @@ pub(super) fn init_home_services(rt: &mut PublisherRuntime, cfg: &SyncPublisherC
     }
     let gh_program = cfg.repo_clone_node.as_ref().and_then(|repo| repo.gh_program.clone());
     rt.pull_requests = PullRequestsNodeService::with_story_sink(gh_program, cfg.story_pull_requests.clone());
+    rt.stories = StoriesNodeService::new(cfg.story_feed.clone());
     rt.repo_clones = if let Some(repo_cfg) = &cfg.repo_clone_node {
         RepoCloneNodeService::new(repo_cfg.clone())
     } else if let Some(home_dir) = &cfg.folder_list_home_dir {
@@ -240,6 +242,15 @@ pub(super) fn handle_repo_search(ctx: &mut SessionCtx<'_>, req: RepoSearchReques
     }
     let reply = ctx.rt.repo_clones.handle_search(req, Instant::now());
     send_payload(ctx.ws, EnvelopePayload::RepoSearchReply(reply)).is_ok()
+}
+
+/// Answers a `stories-v1` request from the in-memory story feed.
+pub(super) fn handle_stories(ctx: &mut SessionCtx<'_>, req: StoryListRequest) -> bool {
+    if req.node_id != ctx.cfg.node_id {
+        return true;
+    }
+    let reply = ctx.rt.stories.handle(req, now_ms());
+    send_payload(ctx.ws, EnvelopePayload::StoryListReply(reply)).is_ok()
 }
 
 /// Answers a request about pull requests, and ignores each other message.

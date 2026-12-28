@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use horizon_core::stories::StoryPullRequestSink;
+use horizon_core::stories::{StoryFeed, StoryPullRequestSink};
 use horizon_core::sync::{
     SyncDeviceRole, SyncHomeConfig, SyncHomeService, discover_home_tailnet, run_tailscale_recovery,
 };
@@ -35,11 +35,12 @@ pub(in crate::app::sync) fn execute_home_worker_op(op: HomeWorkerOp) -> Option<H
             explicit_setup,
             overrides,
             story_pull_requests,
+            story_feed,
         } => {
             stop_old_pair(old_pair);
             stop_home_arc(old_home);
-            let result =
-                start_home_on_worker(&root, &cfg, explicit_setup, &overrides, story_pull_requests).map(Box::new);
+            let result = start_home_on_worker(&root, &cfg, explicit_setup, &overrides, story_pull_requests, story_feed)
+                .map(Box::new);
             Some(HomeWorkerEvent::Started { generation, result })
         }
         HomeWorkerOp::CreateCode {
@@ -110,6 +111,7 @@ fn start_home_on_worker(
     explicit_setup: bool,
     overrides: &HomeStartOverrides,
     story_pull_requests: Option<StoryPullRequestSink>,
+    story_feed: Option<StoryFeed>,
 ) -> Result<HomeStartedPayload, String> {
     SyncConfig::warm_machine_id_cache();
     let (node_id, _did, display_name) = cfg.sync.effective_identity();
@@ -134,6 +136,9 @@ fn start_home_on_worker(
     }
     if let Some(sink) = story_pull_requests {
         home_cfg = home_cfg.with_story_pull_requests(sink);
+    }
+    if let Some(feed) = story_feed {
+        home_cfg = home_cfg.with_story_feed(feed);
     }
     let service = SyncHomeService::start(home_cfg).map_err(|e| e.to_string())?;
     let status = HomeStatusView::from_service(&service)?;

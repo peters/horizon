@@ -3,11 +3,14 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::{BlockId, LaneMark, LaneState, LaneStep, LaneSummary, WhyAsk, WhySummary};
 use horizon_core::agent_work::{
-    HelperState, PullRequestSource, RepositoryName, SessionHelper, SessionHelpers, SessionPullRequests, TokenTotals,
-    TurnLedger,
+    AgentContextUse, AgentModelInUse, HelperState, PullRequestSource, RepositoryName, SessionHelper, SessionHelpers,
+    SessionPullRequests, TokenTotals, TurnLedger, TurnState,
 };
-use horizon_core::stories::{SESSION_WORK_TOKEN_INTERVAL, StoryRecorder, StoryState, StoryStore};
+use horizon_core::stories::{
+    LIVE_PANELS_INTERVAL, SESSION_WORK_TOKEN_INTERVAL, StoryFeedState, StoryRecorder, StoryState, StoryStore,
+};
 use horizon_core::{BackgroundWork, PanelKind, PanelOptions, SyncMode};
+use horizon_sync_protocol::StoryState as ProtoStoryState;
 
 use crate::app::test_support::test_app;
 
@@ -576,4 +579,148 @@ fn session_work_sends_after_panel_observed_with_helpers_and_throttles_token_only
     app.record_stories_from_board_at(last_send_ms + 60_000, last_send_instant + SESSION_WORK_TOKEN_INTERVAL);
     assert!(app.stories.is_worker_started(), "tokens-only change must send at 60s");
     assert!(app.stories.shutdown());
+}
+
+fn seed_live_panels_board() -> (tempfile::TempDir, crate::app::HorizonApp, String, String) {
+    let (temp, mut app) = test_app();
+    app.template_config.sync.mode = SyncMode::Home;
+    let ws = app.board.create_workspace("Work");
+    let pid_story = app
+        .board
+        .create_panel(
+            PanelOptions {
+                name: Some("Story Agent".to_owned()),
+                kind: PanelKind::Claude,
+                command: Some("sleep".to_owned()),
+                args: vec!["30".to_owned()],
+                ..PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("create story panel");
+    let pid_loose = app
+        .board
+        .create_panel(
+            PanelOptions {
+                name: Some("Loose Agent".to_owned()),
+                kind: PanelKind::Codex,
+                command: Some("sleep".to_owned()),
+                args: vec!["30".to_owned()],
+                ..PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("create loose panel");
+    let local_story = app.board.panel(pid_story).expect("panel").local_id.clone();
+    let local_loose = app.board.panel(pid_loose).expect("panel").local_id.clone();
+
+    let mut ledger = TurnLedger::default();
+    ledger.session_id = "sess-live-1".to_owned();
+    ledger.prompt_id = Some("prompt-1".to_owned());
+    ledger.state = TurnState::Blocked;
+    ledger.updated_at_millis = horizon_core::current_unix_millis();
+    let ctx = egui::Context::default();
+    app.apply_attention_values(vec![(pid_story, local_story.clone(), Some(ledger))], &ctx);
+    assert_eq!(app.panel_attention(&local_story), horizon_core::Attention::NeedsYou);
+    app.sync.published.agent_why.observe_for_test(
+        &local_story,
+        Some(sample_summary(
+            "Ship live facts",
+            "live-facts",
+            "Live facts",
+            LaneState::Working,
+        )),
+    );
+    app.attention.set_context_use_for_test(
+        &local_story,
+        AgentContextUse {
+            context_tokens: 55_000,
+            cache_expires_at_ms: None,
+        },
+    );
+    app.attention.set_model_in_use_for_test(
+        &local_story,
+        AgentModelInUse {
+            model: "claude-sonnet-4-6".to_owned(),
+            effort: "high".to_owned(),
+        },
+    );
+    app.attention.set_helpers_for_test(&local_story, &sample_work_helpers());
+    (temp, app, local_story, local_loose)
+}
+
+#[test]
+fn live_panels_sends_zero_on_unchanged_board_throttles_to_one_second_and_populates_feed() {
+    let (_temp, mut app, local_story, local_loose) = seed_live_panels_board();
+
+    let feed = app.story_feed();
+    let reader = feed.open_reader();
+    let t0 = Instant::now();
+    app.record_stories_from_board_at(10_000, t0);
+    assert_eq!(app.stories.live_panels_send_count(), 1);
+
+    app.record_stories_from_board_at(12_000, t0 + Duration::from_secs(2));
+    app.record_stories_from_board_at(15_000, t0 + Duration::from_secs(5));
+    assert_eq!(
+        app.stories.live_panels_send_count(),
+        1,
+        "unchanged board must send zero LivePanels updates"
+    );
+
+    let t_change_base = t0 + Duration::from_secs(5);
+    app.attention.set_context_use_for_test(
+        &local_story,
+        AgentContextUse {
+            context_tokens: 61_000,
+            cache_expires_at_ms: None,
+        },
+    );
+    app.record_stories_from_board_at(15_200, t_change_base);
+    assert_eq!(app.stories.live_panels_send_count(), 2);
+
+    app.attention.set_context_use_for_test(
+        &local_story,
+        AgentContextUse {
+            context_tokens: 62_000,
+            cache_expires_at_ms: None,
+        },
+    );
+    app.record_stories_from_board_at(15_500, t_change_base + Duration::from_millis(500));
+    assert_eq!(
+        app.stories.live_panels_send_count(),
+        2,
+        "LivePanels must be throttled to at most once per second across all panels"
+    );
+
+    app.record_stories_from_board_at(16_300, t_change_base + LIVE_PANELS_INTERVAL);
+    assert_eq!(app.stories.live_panels_send_count(), 3);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.stories.work.in_flight() > 0 || !matches!(reader.state(), StoryFeedState::Ready(_)) {
+        assert!(Instant::now() < deadline, "worker did not finish queued events");
+        std::thread::yield_now();
+    }
+    app.stories.work.force_gates_due();
+    reader.request_snapshot();
+    assert!(app.stories.shutdown());
+
+    let StoryFeedState::Ready(snap) = reader.state() else {
+        panic!("expected Ready snapshot in feed");
+    };
+    assert_eq!(snap.rows.len(), 1);
+    assert_eq!(snap.rows[0].title, "Live facts");
+    assert_eq!(
+        snap.rows[0].state(),
+        ProtoStoryState::NeedsYou,
+        "board NeedsYou attention must override working lane"
+    );
+    assert_eq!(snap.rows[0].agents.len(), 1);
+    assert_eq!(snap.rows[0].agents[0].panel_id, local_story);
+    assert_eq!(snap.rows[0].agents[0].model, "claude-sonnet-4-6");
+    assert_eq!(snap.rows[0].agents[0].effort, "high");
+    assert_eq!(snap.rows[0].agents[0].context_tokens, 62_000);
+    assert_eq!(snap.rows[0].agents[0].helpers.len(), 1);
+    assert_eq!(snap.loose.len(), 1);
+    assert_eq!(snap.loose[0].panel_id, local_loose);
+    assert_eq!(snap.loose[0].name, "Loose Agent");
 }

@@ -642,7 +642,7 @@ impl HorizonApp {
         panels
     }
 
-    pub(super) fn effective_panel_model_for_publish(
+    pub(in crate::app) fn effective_panel_model_for_publish(
         &self,
         panel: &Panel,
     ) -> Option<horizon_core::agent_work::AgentModelInUse> {

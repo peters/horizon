@@ -284,6 +284,7 @@ fn init_agent_controllers(
     let stories = super::stories::StoriesController::new(home);
     let mut sync = super::sync::SyncController::default();
     sync.set_story_pull_requests(stories.pull_request_sink());
+    sync.set_story_feed(stories.feed());
     (attention, stories, sync)
 }
 

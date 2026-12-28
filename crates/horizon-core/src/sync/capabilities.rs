@@ -8,12 +8,12 @@ use horizon_sync_protocol::{
     CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
     CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
     CAPABILITY_PANEL_RESTART_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1,
-    CAPABILITY_REPO_CLONE_V1,
+    CAPABILITY_REPO_CLONE_V1, CAPABILITY_STORIES_V1,
 };
 
 use super::device_video::VideoCapabilities;
 
-pub(crate) fn node_hello_capabilities(video: VideoCapabilities, conversation_sync: bool) -> Vec<String> {
+pub(crate) fn node_hello_capabilities(video: VideoCapabilities, conversation_sync: bool, stories: bool) -> Vec<String> {
     let mut caps = vec![
         "line_log_v2".into(),
         "paged_scrollback_v2".into(),
@@ -51,6 +51,9 @@ pub(crate) fn node_hello_capabilities(video: VideoCapabilities, conversation_syn
     }
     if video.browser_video {
         caps.push(CAPABILITY_BROWSER_VIDEO_V1.into());
+    }
+    if stories {
+        caps.push(CAPABILITY_STORIES_V1.into());
     }
     caps
 }
@@ -92,7 +95,7 @@ mod tests {
 
     #[test]
     fn node_hello_capabilities_retains_every_baseline_and_optional_token() {
-        let baseline = node_hello_capabilities(VideoCapabilities::default(), false);
+        let baseline = node_hello_capabilities(VideoCapabilities::default(), false, false);
         let expected_baseline = [
             "line_log_v2",
             "paged_scrollback_v2",
@@ -134,12 +137,14 @@ mod tests {
         );
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_DEVICE_VIDEO_V1));
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_BROWSER_VIDEO_V1));
+        assert!(!baseline.iter().any(|cap| cap == CAPABILITY_STORIES_V1));
 
         let all = node_hello_capabilities(
             VideoCapabilities {
                 device_video: true,
                 browser_video: true,
             },
+            true,
             true,
         );
         assert!(all.len() <= horizon_sync_protocol::MAX_CAPABILITIES);
@@ -154,6 +159,7 @@ mod tests {
             CAPABILITY_DEVICE_VIDEO_V1,
             CAPABILITY_BROWSER_VIDEO_V1,
             CAPABILITY_PANEL_RESTART_V1,
+            CAPABILITY_STORIES_V1,
         ] {
             assert!(
                 all.iter().any(|cap| cap == token),
