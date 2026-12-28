@@ -79,8 +79,8 @@ pub struct DevicePanelState {
     pub connect_on_start: bool,
     /// Reach `target` through `ssh -W` on this host instead of connecting directly.
     pub ssh_tunnel: Option<SshConnection>,
-    /// Only for one locally approved desktop on a direct SSH channel.
-    pub attended_ssh: Option<SshConnection>,
+    /// One explicitly requested, non-persistent desktop on a private SSH channel.
+    pub desktop_target: Option<DesktopTarget>,
 
     /// Off-UI-thread bridge exposing latest frames and liveness for Sync v2.
     bridge: Arc<DeviceSessionBridge>,
@@ -100,7 +100,7 @@ impl DevicePanelState {
             identity: None,
             connect_on_start: false,
             ssh_tunnel: None,
-            attended_ssh: None,
+            desktop_target: None,
             bridge: Arc::new(DeviceSessionBridge::new()),
             sync_mirror: None,
         }
@@ -112,11 +112,18 @@ impl DevicePanelState {
         &self.bridge
     }
 
+    #[must_use]
+    pub fn is_shared_desktop(&self) -> bool {
+        self.desktop_target.is_some()
+    }
+
     /// Where the desktop lives, for titles and connection details.
     #[must_use]
     pub fn endpoint_label(&self) -> String {
-        if let Some(ssh) = &self.attended_ssh {
-            return format!("Shared desktop on {}", ssh.display_label());
+        match &self.desktop_target {
+            Some(DesktopTarget::Attended(ssh)) => return format!("Shared desktop on {}", ssh.display_label()),
+            Some(DesktopTarget::Managed(id)) => return format!("Managed desktop · {}", id.as_str()),
+            None => {}
         }
         match &self.ssh_tunnel {
             Some(connection) => format!("{} via {}", self.target.address(), connection.display_label()),
@@ -151,6 +158,9 @@ impl DevicePanelState {
     /// Choose an available human-readable label without treating it as verified identity.
     #[must_use]
     pub fn display_name<'a>(&'a self, server_name: Option<&'a str>) -> Option<&'a str> {
+        if let Some(DesktopTarget::Managed(id)) = &self.desktop_target {
+            return Some(id.as_str());
+        }
         self.identity
             .as_ref()
             .and_then(|identity| {

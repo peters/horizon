@@ -55,7 +55,16 @@ pub enum Operation {
             deserialize_with = "deserialize_option_object_or_json_string"
         )]
         identity: Option<DeviceIdentity>,
-        /// Ask for input permission. GNOME can reuse local approval. Viewers still opt in.
+        /// Ask for input permission. Viewers still opt in. Defaults to false.
+        #[serde(default)]
+        request_control: bool,
+    },
+    /// Request a non-persistent desktop through an administrator-provisioned route.
+    ManagedDesktop {
+        /// Exact managed target alias registered on this Home.
+        #[serde(with = "managed_target_id")]
+        #[schemars(with = "String", length(min = 1, max = 48), pattern("^[a-z0-9][a-z0-9_-]{0,47}$"))]
+        target_id: crate::ManagedTargetId,
         #[serde(default)]
         request_control: bool,
     },
@@ -90,6 +99,20 @@ pub enum Operation {
     Close {
         panel_id: String,
     },
+}
+
+mod managed_target_id {
+    use crate::ManagedTargetId;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(id: &ManagedTargetId, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(id.as_str())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ManagedTargetId, D::Error> {
+        ManagedTargetId::parse(&String::deserialize(deserializer)?)
+            .map_err(|_| serde::de::Error::custom("invalid managed desktop target_id"))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]

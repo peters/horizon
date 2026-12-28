@@ -156,6 +156,7 @@ impl HorizonApp {
         panel_id: PanelId,
         retire_tracked: bool,
     ) -> Option<horizon_core::browser::BrowserShutdownSignal> {
+        self.close_managed_desktops_of(panel_id);
         self.refresh_remote_recovery_scope();
         self.panel_starts.cancel(panel_id);
         self.panel_restarts.cancel(panel_id);
@@ -200,6 +201,9 @@ impl HorizonApp {
         }
         self.refresh_remote_recovery_scope();
         if let Some(panel_ids) = self.board.workspace(workspace_id).map(|ws| ws.panels.clone()) {
+            for &id in &panel_ids {
+                self.close_managed_desktops_of(id);
+            }
             self.queue_closed_panel_session_kills(panel_ids);
         }
         let panels_to_close: Vec<_> = self

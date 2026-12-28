@@ -2,20 +2,20 @@
 use super::{DeviceUiState, Status};
 use appctl_vnc::InputEvent;
 use egui::{ColorImage, Context, Ui};
-use horizon_core::{AttendedDesktop, DeviceInput, DeviceInputCommand, DevicePanelState, SshConnection};
+use horizon_core::{AttendedDesktop, DesktopTarget, DeviceInput, DeviceInputCommand, DevicePanelState};
 use std::sync::Arc;
 
 const LOCAL_FPS: u32 = 30;
 
 impl DeviceUiState {
-    pub(super) fn begin_attended(&mut self, ctx: &Context, device: &DevicePanelState, ssh: SshConnection) {
+    pub(super) fn begin_attended(&mut self, ctx: &Context, device: &DevicePanelState, target: DesktopTarget) {
         self.initialized = true;
         self.connection_generation = 1;
         self.status = Status::Connecting;
         let ctx = ctx.clone();
         let wake = Arc::new(move || ctx.request_repaint());
         self.attended = Some(AttendedDesktop::start(
-            ssh,
+            target,
             device.input == DeviceInput::Accepted,
             Arc::clone(device.bridge()),
             wake,
@@ -86,19 +86,26 @@ impl DeviceUiState {
     ) {
         self.sync_attended_status();
         self.upload_attended(ui.ctx());
+        let managed = matches!(device.desktop_target, Some(DesktopTarget::Managed(_)));
         ui.horizontal_wrapped(|ui| {
-            ui.strong(
+            ui.strong(if managed {
+                "Managed desktop"
+            } else {
                 device
                     .display_name(self.server.name.as_deref())
-                    .unwrap_or("Shared desktop"),
-            );
+                    .unwrap_or("Shared desktop")
+            });
             if self.attended.is_some() && ui.add_enabled(interactive, egui::Button::new("Stop sharing")).clicked() {
                 self.disconnect();
             }
         });
         match &self.status {
             Status::Connecting => {
-                ui.label("Waiting for the person at the computer to share a screen…");
+                ui.label(if managed {
+                    "Connecting to the managed desktop…"
+                } else {
+                    "Waiting for the person at the computer to share a screen…"
+                });
             }
             Status::Disconnected { message, .. } => {
                 ui.label(message.as_str());

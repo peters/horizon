@@ -404,7 +404,7 @@ impl DeviceUiState {
         pointer_interactive: bool,
     ) {
         self.rendered = true;
-        if device.attended_ssh.is_some() {
+        if device.is_shared_desktop() {
             self.show_attended(ui, device, interactive, pointer_interactive);
             return;
         }
@@ -820,9 +820,9 @@ impl DeviceUiState {
     }
 
     pub(crate) fn reconnect(&mut self, ctx: &egui::Context, device: &DevicePanelState) {
-        if let Some(ssh) = &device.attended_ssh {
+        if let Some(target) = &device.desktop_target {
             if !self.initialized {
-                self.begin_attended(ctx, device, ssh.clone());
+                self.begin_attended(ctx, device, target.clone());
             }
             return;
         }
