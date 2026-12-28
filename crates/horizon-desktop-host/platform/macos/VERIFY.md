@@ -26,6 +26,30 @@ The `composedText` test checks these results.
 The test checks the event sequence. For a live test, use only an isolated
 desktop. Follow the [attended desktop procedure](../../../../docs/testing/procedures/attended-desktop.md).
 
+## Check direct video
+
+The private `--video` option uses [VideoToolbox](https://developer.apple.com/documentation/videotoolbox/encoding-video-for-low-latency-conferencing)
+with hardware acceleration and low latency when available.
+The encoder targets 4 Mbit/s and disables frame reordering.
+It keeps one active frame and at most one newer surface.
+If compression fails, the worker gets raw frames for JPEG until the next watch.
+The default path continues to use raw frames.
+
+1. Run the synthetic test above on Apple silicon.
+
+   Result: The `video` test includes two encoder starts.
+   Each start gives SPS, PPS and an IDR picture in one Annex B access unit.
+   Each unit has at most 524288 bytes. Invalid NAL lengths fail the conversion.
+   The center of a scaled Retina display maps to the correct desktop point.
+
+2. Repeat the display and control checks below with an approved direct viewer.
+3. Move the test window at `rate 30` and `rate 60`.
+4. Send `rate 0`. After `PAUSED`, send `rate 30` again.
+
+   Result: The viewer shows a fresh image after the pause. It fits within 1920 × 1080.
+   The same local approval, **Stop control**, lock and input checks apply.
+   The synthetic test does not prove a live frame rate or hardware selection.
+
 ## Check the standard I/O worker
 
 Use a private test account with an active, unlocked console session.

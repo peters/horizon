@@ -15,13 +15,52 @@ The `--gi-only` test hides the Python modules from this package in the test proc
 Run these commands from the repository root.
 
 ```sh
-timeout 15s /usr/bin/python3 -I -B crates/horizon-desktop-host/platform/linux/test_host.py -v
-timeout 15s /usr/bin/python3 -I -B crates/horizon-desktop-host/platform/linux/test_host.py --gi-only -v
+timeout 25s /usr/bin/python3 -I -B crates/horizon-desktop-host/platform/linux/test_host.py -v
+timeout 25s /usr/bin/python3 -I -B crates/horizon-desktop-host/platform/linux/test_host.py --gi-only -v
 ```
 
 Result: All tests pass. A test double supplies D-Bus responses.
 GStreamer generates the pixels. The tests use no real display or input device.
 The tests check session ownership, lock state, consent, revocation, input limits, pause, resume, scale and blocked pipes.
+
+## Direct video
+
+The private `--video` option changes only the picture format and capture size.
+It gives no permission to share a screen or send input.
+The default path still sends raw frames to the JPEG encoder.
+
+Use the [H.264 parser](https://gstreamer.freedesktop.org/documentation/videoparsersbad/h264parse.html)
+and at least one of these GStreamer encoders on the isolated computer.
+
+- `nvh264enc` for NVIDIA hardware.
+- `vah264enc` or `vah264lpenc` for VA hardware.
+- `openh264enc` for software. Check the installed plugins with `gst-inspect-1.0`.
+  The Ubuntu package `gstreamer1.0-plugins-bad` can supply the parser and this encoder.
+
+1. Run both synthetic commands above with the parser and the software encoder.
+
+   Result: `test_optional_openh264_first_delta_and_resume` runs without a skip.
+   A 2048 × 512 source gives 1920 × 480 frames.
+   After each start the first Annex B access unit contains SPS, PPS and IDR data.
+   Each unit has at most 524288 bytes.
+   Without the two plugins this test skips. A skip gives no proof of H.264 output.
+
+2. Check `test_video_fallback_keeps_the_same_display_geometry`.
+
+   Result: With no encoder, the same source gives a raw `FRAME` at the same size.
+   The worker can send JPEG on the direct connection.
+   Only the raw capture queue can discard a frame. It keeps the latest sample.
+
+3. Repeat the GNOME checks below with an approved direct viewer on each available hardware type.
+   Use only the test account and synthetic content.
+4. Send `rate 30`, then `rate 60`. Move the test window.
+5. Send `rate 0`. After `PAUSED`, send `rate 30` again.
+
+   Result: The image fits within 1920 × 1080. The viewer can decode the first image again.
+   A control grant maps the corners and the center to the selected display.
+   A lock or local stop ends the share. The encoder targets 4 Mbit/s.
+   Record the active encoder, the measured rate and any fallback.
+   Plugin availability alone cannot prove hardware use.
 
 ## GNOME session
 

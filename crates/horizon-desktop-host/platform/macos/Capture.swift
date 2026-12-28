@@ -7,23 +7,25 @@ final class Capture: NSObject, CaptureDriver, SCStreamDelegate, SCStreamOutput {
     private let geometry: Geometry
     private var stream: SCStream?
     private let stop: () -> Void
-    private lazy var frames = Frames(size: geometry, delivered: { [weak self] in
+    private lazy var frames = Frames(size: geometry, video: video, delivered: { [weak self] in
         self?.session.delivered()
     }, failed: stop)
     private let control: Bool
+    private let video: Bool
     private(set) lazy var session = Session(driver: self, controls: control
         ? Controls(geometry: geometry, send: Events().send) : nil)
 
-    init?(selection: SCContentFilter, control: Bool, stop: @escaping () -> Void) {
+    init?(selection: SCContentFilter, control: Bool, video: Bool, stop: @escaping () -> Void) {
         guard selection.style == .display, selection.includedDisplays.count == 1,
               let id = selection.includedDisplays.first?.displayID,
-              let geometry = Geometry(bounds: CGDisplayBounds(id), scale: CGFloat(selection.pointPixelScale))
+              let geometry = Geometry(bounds: CGDisplayBounds(id), scale: CGFloat(selection.pointPixelScale), video: video)
         else { return nil }
         self.display = id
         self.geometry = geometry
         self.filter = selection
         self.stop = stop
         self.control = control
+        self.video = video
     }
 
     var valid: Bool {

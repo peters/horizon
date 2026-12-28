@@ -110,6 +110,18 @@ sharing locally. A control grant can operate any focused app as that user.
 The display selection does not isolate a single app or prevent changes to
 the account.
 
+## Source video on the private adapter pipe
+
+Only the local worker can request video. The option grants no access.
+Check the selected surface, dimensions, layout and byte count before use.
+The encoder and parser are installed local components. An encoded picture
+must be one Annex B access unit of at most 512 KiB. After a reset, start
+with SPS, PPS and IDR. Never resume with a dependent picture.
+On a format or encoder failure, send a complete raw frame at the same
+size or end the stream. Map coordinates to the approved display.
+Keep compressed images and input out of logs. The adapter does not
+verify the identity of a remote viewer.
+
 ## Managed desktop on GNOME 50
 
 An administrator must provision this mode separately. Deny by default.

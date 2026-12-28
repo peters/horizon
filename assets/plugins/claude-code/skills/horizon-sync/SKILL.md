@@ -621,6 +621,12 @@ selects the display on GNOME Wayland or macOS 15.2 or later.
 `--control` requires local permission for input. Control can affect
 any focused app.
 
+The Linux and macOS display adapters can encode H.264 at the source.
+The private video option is for a compatible local worker only. Do not
+add it to the SSH command. It changes no permission. Without an encoder,
+the adapter can send raw frames for JPEG at the same display size.
+See HOST-05 in `docs/testing/procedures/attended-desktop.md`.
+
 On GNOME only, the desktop user can opt in locally with
 `horizon-desktop-host --remember-control`. On the next control request,
 the user selects one monitor and enables **Allow Remote Interaction**

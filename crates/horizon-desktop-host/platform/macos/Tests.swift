@@ -174,6 +174,46 @@ private func composedText() {
                            .maskShift, .maskShift, .maskShift, [], []])
 }
 
+private func video() {
+    let bounds = CGRect(x: -2560, y: 120, width: 2560, height: 1440)
+    let size = Geometry(bounds: bounds, scale: 2, video: true)!
+    precondition(size.width == 1920 && size.height == 1080)
+    precondition(size.point(960, 540) == CGPoint(x: -1280, y: 840))
+    let small = Geometry(bounds: CGRect(x: 0, y: 0, width: 641, height: 361), scale: 1, video: true)!
+    precondition(small.width == 640 && small.height == 360)
+    for malformed in [[], [0, 0, 0, 0, 1], [0, 0, 0, 3, 5], [0, 0, 0, 1, 6]] as [[UInt8]] {
+        var data = Data(malformed)
+        precondition(VideoEncoder.toAnnexB(&data) == nil)
+    }
+    var sample = Data([0, 0, 0, 2, 6, 9, 0, 0, 0, 1, 1])
+    precondition(VideoEncoder.toAnnexB(&sample) == false)
+    precondition(sample == Data([0, 0, 0, 1, 6, 9, 0, 0, 0, 1, 1]))
+
+    var image: CVPixelBuffer?
+    let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+    precondition(CVPixelBufferCreate(nil, small.width, small.height, kCVPixelFormatType_32BGRA, attributes,
+                                     &image) == kCVReturnSuccess)
+    guard let image else { fatalError("missing synthetic buffer") }
+    let encoder = VideoEncoder()
+    for _ in 0..<2 {
+        for fill: Int32 in [10, 30] {
+            precondition(CVPixelBufferLockBaseAddress(image, []) == kCVReturnSuccess)
+            memset(CVPixelBufferGetBaseAddress(image)!, fill, CVPixelBufferGetBytesPerRow(image) * small.height)
+            CVPixelBufferUnlockBaseAddress(image, [])
+            guard let packet = encoder.encode(image) else { fatalError("synthetic VideoToolbox encode failed") }
+            precondition(packet.count <= VideoEncoder.maxBytes && packet.starts(with: [0, 0, 0, 1]))
+            if fill == 10 {
+                var kinds = [UInt8]()
+                for i in 0..<(packet.count - 4) where packet[i..<(i + 4)].elementsEqual([0, 0, 0, 1]) {
+                    kinds.append(packet[i + 4] & 31)
+                }
+                precondition(kinds.starts(with: [7, 8]) && kinds.contains(5))
+            }
+        }
+        encoder.reset()
+    }
+}
+
 private func frames() {
     let size = Geometry(bounds: CGRect(x: 0, y: 0, width: 1, height: 2), scale: 1)!
     var image: CVPixelBuffer?
@@ -204,6 +244,7 @@ enum Tests {
         demand()
         input()
         composedText()
+        video()
         DispatchQueue.main.async { frames() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { exit(2) }
         dispatchMain()

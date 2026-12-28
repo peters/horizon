@@ -110,7 +110,7 @@ class Managed:
 
     def open_pipeline(self):
         # Mutter publishes the selected node on the desktop user's PipeWire instance.
-        return pipeline_for(-1, self.node, None), None
+        return pipeline_for(-1, self.node, None, self.host.capture.video), None
 
     def notify(self, method, _signature, *args):
         require(self.desktop and self.host.control)

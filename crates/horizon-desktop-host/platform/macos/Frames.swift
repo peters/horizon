@@ -28,11 +28,13 @@ final class Frames {
     private var pending: CVPixelBuffer?
     private var generation: UInt64 = 0
     private let size: Geometry
+    private let encoder: VideoEncoder?
     private let delivered: () -> Void
     private let failed: () -> Void
 
-    init(size: Geometry, delivered: @escaping () -> Void, failed: @escaping () -> Void) {
+    init(size: Geometry, video: Bool = false, delivered: @escaping () -> Void, failed: @escaping () -> Void) {
         self.size = size
+        self.encoder = video ? VideoEncoder() : nil
         self.delivered = delivered
         self.failed = failed
     }
@@ -44,6 +46,7 @@ final class Frames {
     func paused(_ count: Int) {
         generation &+= 1
         pending = nil
+        if let encoder { queue.async { encoder.reset() } }
         line(String(repeating: "PAUSED\n", count: count))
     }
 
@@ -62,14 +65,18 @@ final class Frames {
             pending = image
             return
         }
+        guard CVPixelBufferGetWidth(image) == size.width, CVPixelBufferGetHeight(image) == size.height,
+              CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA else { return failed() }
         writing = true
         let current = generation
         queue.async {
-            guard let bytes = rgba(image, for: self.size) else {
+            let video = self.encoder?.encode(image)
+            guard let bytes = video ?? rgba(image, for: self.size) else {
                 DispatchQueue.main.async { self.failed() }
                 return
             }
-            let header = "FRAME \(self.size.width) \(self.size.height)\n"
+            let size = "\(self.size.width) \(self.size.height)"
+            let header = video == nil ? "FRAME \(size)\n" : "H264 \(size) \(bytes.count)\n"
             do {
                 try FileHandle.standardOutput.write(contentsOf: Data(header.utf8))
                 try FileHandle.standardOutput.write(contentsOf: bytes)
