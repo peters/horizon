@@ -72,6 +72,8 @@ fn sync_github_references_v1_wire_bytes_are_fixed() {
     }
 }
 
+type Change = fn(&mut GithubReferenceRequest);
+
 #[test]
 fn sync_github_references_v1_rejects_invalid_requests() {
     use GithubReferenceTarget::{Commit, Number, WorkflowRun};
@@ -98,7 +100,6 @@ fn sync_github_references_v1_rejects_invalid_requests() {
         assert!(send(request(target.clone())).is_err(), "{target:?}");
     }
 
-    type Change = fn(&mut GithubReferenceRequest);
     let cases: [(&str, Change); 4] = [
         ("node", |r| r.node_id = "bad node".into()),
         ("request", |r| r.request_id = 0),
@@ -114,7 +115,7 @@ fn sync_github_references_v1_rejects_invalid_requests() {
 
 #[test]
 fn sync_github_references_v1_has_an_item_only_with_ok_and_bounds_its_text() {
-    let send = |reply| decoded(EnvelopePayload::GithubReferenceReply(reply));
+    let relay = |reply| decoded(EnvelopePayload::GithubReferenceReply(reply));
     for status in [
         GithubReferenceStatus::Loading,
         GithubReferenceStatus::NotFound,
@@ -124,18 +125,18 @@ fn sync_github_references_v1_has_an_item_only_with_ok_and_bounds_its_text() {
         GithubReferenceStatus::RoleDenied,
         GithubReferenceStatus::Unavailable,
     ] {
-        assert!(send(reply(status, None)).is_ok(), "{status:?}");
+        assert!(relay(reply(status, None)).is_ok(), "{status:?}");
         let with_item = reply(status, Some(GithubReferenceFound::Item(item())));
-        assert!(send(with_item).is_err(), "{status:?}");
+        assert!(relay(with_item).is_err(), "{status:?}");
     }
-    assert!(send(reply(GithubReferenceStatus::Unspecified, None)).is_err());
-    assert!(send(reply(GithubReferenceStatus::Ok, None)).is_err());
+    assert!(relay(reply(GithubReferenceStatus::Unspecified, None)).is_err());
+    assert!(relay(reply(GithubReferenceStatus::Ok, None)).is_err());
 
     let mut long = item();
     long.title = format!("Fix\u{1b}[31m the\n{}", "x".repeat(400));
     long.summary = "y".repeat(400);
     long.state = 99;
-    let sent = send(reply(GithubReferenceStatus::Ok, Some(GithubReferenceFound::Item(long)))).expect("valid");
+    let sent = relay(reply(GithubReferenceStatus::Ok, Some(GithubReferenceFound::Item(long)))).expect("valid");
     let EnvelopePayload::GithubReferenceReply(GithubReferenceReply {
         found: Some(GithubReferenceFound::Item(kept)),
         ..
@@ -155,7 +156,7 @@ fn sync_github_references_v1_has_an_item_only_with_ok_and_bounds_its_text() {
     let mut foreign = item();
     foreign.repository = "https://evil.example/a".into();
     assert!(
-        send(reply(
+        relay(reply(
             GithubReferenceStatus::Ok,
             Some(GithubReferenceFound::Item(foreign))
         ))

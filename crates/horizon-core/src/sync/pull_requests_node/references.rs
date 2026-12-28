@@ -221,7 +221,8 @@ fn graphql_item(
 struct Issue {
     repository: Repository,
     title: String,
-    issue_state: String,
+    #[serde(rename = "issueState")]
+    state: String,
     state_reason: Option<String>,
     updated_at: String,
     body: String,
@@ -265,7 +266,7 @@ fn numbered_item(item: serde_json::Value) -> Result<Option<GithubReferenceFound>
         }
         Some("Issue") => {
             let issue: Issue = parse(item)?;
-            let state = match (issue.issue_state.as_str(), issue.state_reason.as_deref()) {
+            let state = match (issue.state.as_str(), issue.state_reason.as_deref()) {
                 ("OPEN", _) => GithubItemState::Open,
                 ("CLOSED", Some("NOT_PLANNED" | "DUPLICATE")) => GithubItemState::NotPlanned,
                 ("CLOSED", _) => GithubItemState::Completed,

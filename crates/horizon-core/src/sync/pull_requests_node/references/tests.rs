@@ -255,7 +255,11 @@ fn sync_github_references_node_keeps_an_answer_for_its_time() {
     let start = Instant::now();
     let mut found = Fixture::new(&graphql(&issue("OPEN", None)), 0);
     assert!(found.settle(&NUMBER, start).is_ok());
-    assert!(found.ask(NUMBER, start + ANSWER_TTL - Duration::from_millis(1)).is_ok());
+    assert!(
+        found
+            .ask(NUMBER, start + ANSWER_TTL.saturating_sub(Duration::from_millis(1)))
+            .is_ok()
+    );
     assert_eq!(found.calls().len(), 1);
     assert!(found.settle(&NUMBER, start + ANSWER_TTL).is_ok());
     assert_eq!(found.calls().len(), 2);
@@ -263,7 +267,7 @@ fn sync_github_references_node_keeps_an_answer_for_its_time() {
     let mut failed = Fixture::new(&json!({}), 1);
     let error = Err(GithubReferenceStatus::GhFailed);
     assert_eq!(failed.settle(&NUMBER, start), error);
-    let before = start + FAILED_COOLDOWN - Duration::from_millis(1);
+    let before = start + FAILED_COOLDOWN.saturating_sub(Duration::from_millis(1));
     assert_eq!(failed.ask(NUMBER, before), error);
     assert_eq!(failed.calls().len(), 1);
     assert_eq!(failed.settle(&NUMBER, start + FAILED_COOLDOWN), error);
