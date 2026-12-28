@@ -1,5 +1,6 @@
 //! Body, command, diff, and dashed-rule extraction helpers for permission prompts.
 
+use super::rows::COMMAND_GUTTER;
 use crate::model::{
     DocumentLimits, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind,
 };
@@ -191,7 +192,7 @@ pub(super) fn strip_outer_dashed_rules(lines: &[&str]) -> Vec<String> {
 fn join_description_lines(slice: &[(&str, &TerminalLine)]) -> Option<String> {
     let parts: Vec<&str> = slice
         .iter()
-        .map(|(l, _)| trim_spaces(l))
+        .map(|(l, _)| trim_spaces(l.strip_prefix(COMMAND_GUTTER).unwrap_or(l)))
         .filter(|l| !l.is_empty())
         .collect();
     if parts.is_empty() { None } else { Some(parts.join(" ")) }

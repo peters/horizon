@@ -64,6 +64,12 @@ fn permission_allow_takes_the_option_for_one_request() {
             Ok(b"1".to_vec()),
         ),
         (
+            "claude command with a note about its danger",
+            AgentKind::Claude,
+            screen!("claude-2-1-358-command-with-warning"),
+            Ok(b"1".to_vec()),
+        ),
+        (
             "claude edit",
             AgentKind::Claude,
             screen!("terminal/c28-claude-perm-edit-open"),

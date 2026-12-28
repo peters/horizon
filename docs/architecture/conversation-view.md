@@ -4692,6 +4692,30 @@ Limits: the form without numbers and the notice give no `PermissionRequest`
 hook. The reader does not set **Needs you**, because the attention state comes
 from hook events.
 
+#### A note about a dangerous command is a part of the approval (CONV-338)
+
+Claude Code 2.1.358 can draw a note between a command and its question, for
+example `Dangerous rm operation on possibly-empty variable path`. The note has
+the gutter ` │` before each row, the same as the command. The reader took this
+gutter for the frame of a question box. It then gave a fallback card without
+answers, and **Allow** on an away device sent no key. The reason on the device
+was that the terminal does not show the prompt. The length of the command had
+no effect on this.
+
+- A row with the gutter is a note only below the lower dashed rule of a form
+  that asks `Do you want to proceed?`. The form must have its opening rule, the
+  heading of a command and both dashed rules. Reason: the text of an MCP server
+  has the same gutter, and a form of a tool without its heading must stay
+  without answers. A corner of a box there still gives the fallback card.
+- The note is in the description of the prompt, without its gutter. The person
+  thus sees the danger before the answer.
+- The note quotes the command, so its text is not trusted. The gutter stands
+  before each row. Thus the text cannot draw a rule, a heading, a question or an
+  option of the form.
+
+Limits: the reader does not mark the note as a warning. The notice below a
+terminal does not show the description.
+
 #### A tool of an MCP server is not a command (CONV-323)
 
 Claude Code asks `Do you want to proceed?` below a command, below a tool of an
@@ -7443,6 +7467,14 @@ after each row. The boundary cases are
 keys are in `permission_allow_takes_the_option_for_one_request`, and the check
 with the real program is step 6 of
 [`SYNC-UI-12`](../testing/procedures/sync-ui-v2.md).
+
+For `CONV-338`, run
+`cargo nextest run -p horizon-conversation --test claude_command_note`. The
+tests read a short and a long command of Claude Code 2.1.358 with a note about
+its danger. Each gives a command with its answers and the note in the
+description. The boundary cases are `a_box_or_an_incomplete_form_gives_no_answers`
+and `the_text_of_a_note_cannot_draw_a_part_of_the_form`. The key is in
+`permission_allow_takes_the_option_for_one_request`.
 
 For a reply with a list and a table, run
 `cargo nextest run -p horizon-conversation --test claude_question_rows`.
