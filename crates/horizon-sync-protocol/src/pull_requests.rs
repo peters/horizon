@@ -95,6 +95,10 @@ pub fn sanitize_pull_request_row(row: &mut PullRequestRow) -> VResult {
 ///
 /// A session can name a pull request that GitHub gave no state for yet, or that is too old for the
 /// list of the home. The row says that the state is not known, and the device shows no state.
+///
+/// # Errors
+/// Returns [`ProtocolValidationError`] if the repository is not a valid `owner/repo` pair, the number is zero, or
+/// `finished_ms` or `merge` does not agree with the state.
 pub fn sanitize_story_pull_request_row(row: &mut PullRequestRow) -> VResult {
     validate_repo_name_with_owner(&row.repository, "pull_request_row.repository")?;
     ensure(row.number > 0, VErr::InvalidPayload("pull_request_row.number"))?;
