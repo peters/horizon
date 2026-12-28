@@ -6,6 +6,35 @@ use super::super::Board;
 use super::resize_collision_push;
 
 impl Board {
+    /// Place a new panel to the right of its owner without moving the owner's
+    /// neighbors. An explicit position would cancel an arranged layout.
+    #[must_use]
+    pub fn manual_sibling_position(&self, owner: PanelId, size: [f32; 2]) -> Option<[f32; 2]> {
+        let anchor = self.panel(owner)?;
+        let workspace = self.workspace(anchor.workspace_id)?;
+        if workspace.layout.is_some() || !anchor.visible {
+            return None;
+        }
+        let [_, y, right, _] = self.panel_rect(owner)?;
+        let mut left = right + TILE_GAP;
+        let mut row: Vec<_> = workspace
+            .panels
+            .iter()
+            .copied()
+            .filter(|&id| id != owner && self.panel_follows_workspace_layout(id))
+            .filter_map(|id| self.panel_rect(id))
+            .filter(|&[_, top, _, bottom]| top < y + size[1] + TILE_GAP && bottom + TILE_GAP > y)
+            .collect();
+        row.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+        for [start, _, end, _] in row {
+            if left + size[0] + TILE_GAP <= start {
+                break;
+            }
+            left = left.max(end + TILE_GAP);
+        }
+        Some([left, y])
+    }
+
     /// After a panel is resized, push every overlapping sibling panel within the
     /// same workspace along the dominant resize-growth axis, cascading until
     /// nothing overlaps.

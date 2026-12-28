@@ -347,9 +347,7 @@ impl RuntimeState {
                     .panels
                     .iter()
                     .filter_map(|panel_id| board.panel(*panel_id))
-                    .filter(|panel| {
-                        !panel.transient && panel.device().is_none_or(|device| device.attended_ssh.is_none())
-                    })
+                    .filter(|panel| !panel.transient && panel.device().is_none_or(|device| !device.is_shared_desktop()))
                     .map(|panel| panel_state_from_board(board, panel))
                     .collect();
                 if (workspace.transient || !workspace.panels.is_empty()) && panels.is_empty() {
@@ -383,7 +381,7 @@ impl RuntimeState {
             focused_panel_local_id: board
                 .focused
                 .and_then(|panel_id| board.panel(panel_id))
-                .filter(|panel| !panel.transient && panel.device().is_none_or(|device| device.attended_ssh.is_none()))
+                .filter(|panel| !panel.transient && panel.device().is_none_or(|device| !device.is_shared_desktop()))
                 .map(|panel| panel.local_id.clone()),
             detached_workspaces,
             workspaces,

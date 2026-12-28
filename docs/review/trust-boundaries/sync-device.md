@@ -165,6 +165,21 @@ before connecting. The worker on the target remains responsible for
 live revocation. A failed managed handshake must not expose pixels or
 forward input. Never substitute an attended session or another transport.
 
+## Managed panel requests
+
+Require a live agent conversation on this host. Accept only the target
+ID and a control request. Reject SSH routes, identity overrides and
+display selectors. Do not return operator account details or a key
+path. Use a new desktop ID for each request. The owning conversation
+can close the panel. Closing that conversation ends the session.
+Do not restore the panel from the session store.
+
+The ownership link does not limit access to the conversation. All
+paired viewers can see the screen. A viewer with Full access can
+choose control only after a control grant. Keep control off by default.
+Deny agent capture and local reconnection for these panels and their
+mirrors. See the [panel procedure](../../testing/procedures/managed-desktop-panel.md).
+
 ## Untrusted: device frames, watch demands, desktop names, and device actions
 
 Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,

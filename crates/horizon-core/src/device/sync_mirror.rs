@@ -240,7 +240,7 @@ impl DevicePanelState {
             identity: None,
             connect_on_start: false,
             ssh_tunnel: None,
-            attended_ssh: None,
+            desktop_target: None,
             bridge,
             sync_mirror: Some(handle.clone()),
         };
@@ -285,8 +285,8 @@ impl DevicePanelState {
             framebuffer_height: fb_h.min(MAX_DEVICE_FRAMEBUFFER_HEIGHT),
             connected,
             desktop_name: clean_name,
-            desktop_control: self.attended_ssh.is_some() && connected && self.input == DeviceInput::Accepted,
-            view_only: self.input == DeviceInput::ViewOnly || (self.attended_ssh.is_some() && !connected),
+            desktop_control: self.is_shared_desktop() && connected && self.input == DeviceInput::Accepted,
+            view_only: self.input == DeviceInput::ViewOnly || (self.is_shared_desktop() && !connected),
         }
     }
 

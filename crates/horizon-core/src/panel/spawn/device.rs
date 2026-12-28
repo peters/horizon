@@ -1,4 +1,7 @@
-use crate::{DeviceInput, DevicePanelState, DeviceViewTarget, Error, Result, SshConnection, panel::PanelContent};
+use crate::{
+    DesktopTarget, DeviceInput, DevicePanelState, DeviceViewTarget, Error, ManagedTargetId, Result, SshConnection,
+    panel::PanelContent,
+};
 
 use super::{Panel, PanelKind, StaticPanelSeed};
 
@@ -9,6 +12,7 @@ pub(super) fn spawn_device(
     mut identity: Option<crate::browser::manifest::device::DeviceIdentity>,
     input: DeviceInput,
     ssh_tunnel: Option<SshConnection>,
+    managed: Option<ManagedTargetId>,
 ) -> Result<Panel> {
     if let Some(identity) = &mut identity {
         DevicePanelState::normalize_identity(identity)?;
@@ -20,12 +24,20 @@ pub(super) fn spawn_device(
         if is_restore || command.is_some() {
             return Err(Error::Config("Shared desktops require a new request".into()));
         }
-        let ssh = ssh_tunnel.ok_or_else(|| Error::Config("Shared desktops require a direct SSH host".into()))?;
+        let target = match (managed, ssh_tunnel) {
+            (Some(id), None) if identity.is_none() => DesktopTarget::Managed(id),
+            (None, Some(ssh)) => DesktopTarget::Attended(ssh),
+            _ => {
+                return Err(Error::Config(
+                    "Shared desktops require exactly one route and no managed overrides".into(),
+                ));
+            }
+        };
         let (title, custom) = seed.take_title(|| "Shared desktop".into());
         let mut state = DevicePanelState::new(DeviceViewTarget::mirror_placeholder());
         state.identity = identity;
         state.input = input;
-        state.attended_ssh = Some(ssh);
+        state.desktop_target = Some(target);
         // Only the creating request can start a session. No reconnectable command or endpoint.
         return Ok(seed.into_panel(
             title,
@@ -35,6 +47,9 @@ pub(super) fn spawn_device(
             None,
             custom,
         ));
+    }
+    if managed.is_some() {
+        return Err(Error::Config("A managed target requires a new shared desktop".into()));
     }
     let target =
         DeviceViewTarget::parse(command.ok_or_else(|| {

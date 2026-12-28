@@ -501,6 +501,8 @@ fn published_device_panel_schema_has_flat_root_properties_and_typed_nested_objec
     let op_enum = op["enum"].as_array().expect("operation enum");
     for expected in [
         "create",
+        "desktop",
+        "managed_desktop",
         "list",
         "inspect",
         "screenshot",
@@ -530,6 +532,12 @@ fn published_device_panel_schema_has_flat_root_properties_and_typed_nested_objec
             "missing root property {expected_prop}"
         );
     }
+
+    assert_eq!(props["target_id"]["type"], "string");
+    assert_eq!(props["target_id"]["minLength"], 1);
+    assert_eq!(props["target_id"]["maxLength"], 48);
+    assert_eq!(props["target_id"]["pattern"], "^[a-z0-9][a-z0-9_-]{0,47}$");
+    assert_eq!(props["request_control"]["type"], "boolean");
 
     let defs = schema["$defs"].as_object().expect("$defs object");
     for (prop_name, def_name) in [("ssh", "SshRoute"), ("identity", "DeviceIdentity")] {
@@ -621,6 +629,65 @@ fn device_mirror_from_home_picture_matches_manifest_mirror() {
 }
 
 #[test]
+fn managed_desktop_round_trips_only_an_alias_and_explicit_control_request() {
+    use serde_json::json;
+
+    for (alias, control) in [("lab-1_view".to_owned(), false), ("a".repeat(48), true)] {
+        let mut wire = json!({"operation": "managed_desktop", "target_id": alias});
+        if control {
+            wire["request_control"] = json!(true);
+        }
+        let input: DevicePanelInput = serde_json::from_value(wire).unwrap();
+        let queued = serde_json::to_value(input.into_operation()).unwrap();
+        assert_eq!(
+            queued,
+            json!({"operation": "managed_desktop", "target_id": alias, "request_control": control})
+        );
+        assert!(matches!(
+            serde_json::from_value::<Operation>(queued).unwrap(),
+            Operation::ManagedDesktop { target_id, request_control } if target_id.as_str() == alias && request_control == control
+        ));
+    }
+}
+
+#[test]
+fn managed_desktop_rejects_bad_aliases_and_route_or_display_overrides() {
+    use serde_json::json;
+
+    let invalid = |wire: serde_json::Value| {
+        assert!(serde_json::from_value::<DevicePanelInput>(wire.clone()).is_err());
+        assert!(serde_json::from_value::<Operation>(wire).is_err());
+    };
+    invalid(json!({"operation": "managed_desktop"}));
+    for alias in [
+        "",
+        " lab",
+        "lab\n",
+        "_lab",
+        "Lab",
+        "lab.invalid",
+        "host:22",
+        "../lab",
+        &"a".repeat(49),
+    ] {
+        invalid(json!({"operation": "managed_desktop", "target_id": alias}));
+    }
+    for (field, value) in [
+        ("ssh", json!({"host":"lab.invalid"})),
+        ("identity", json!({"machine_name":"other"})),
+        ("endpoint", json!("127.0.0.1:1")),
+        ("command", json!("other")),
+        ("display", json!(1)),
+        ("panel_id", json!("other")),
+        ("request_control", json!("true")),
+    ] {
+        let mut wire = json!({"operation": "managed_desktop", "target_id": "lab"});
+        wire[field] = value;
+        invalid(wire);
+    }
+}
+
+#[test]
 fn desktop_requires_an_explicit_route_and_never_accepts_a_command_or_endpoint() {
     let request: DevicePanelInput = serde_json::from_value(serde_json::json!({
         "operation":"desktop", "ssh":{"host":"lab.invalid"}
@@ -638,6 +705,7 @@ fn desktop_requires_an_explicit_route_and_never_accepts_a_command_or_endpoint() 
         serde_json::json!({"operation":"desktop","ssh":{"host":"lab.invalid","remote_command":"true"}}),
         serde_json::json!({"operation":"desktop","ssh":{"host":"lab.invalid"},"endpoint":"127.0.0.1:1"}),
         serde_json::json!({"operation":"desktop","ssh":{"host":"lab.invalid"},"interact":true}),
+        serde_json::json!({"operation":"desktop","ssh":{"host":"lab.invalid"},"target_id":"lab"}),
     ] {
         assert!(serde_json::from_value::<DevicePanelInput>(invalid).is_err());
     }

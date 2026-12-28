@@ -165,8 +165,8 @@ The site must restrict access to the assigned Home and its operator key.
 The attended worker uses local approval or a saved portal selection.
 The managed worker uses administrator authorization. It reads no portal
 restore token. Neither `--stdio` nor `--remember-control` enables managed
-access. The managed worker supplies the host protocol only. The current
-Home, panel and MCP tool cannot select this mode.
+access. Select managed access only with the approved alias on the
+existing Home. The target does not need its own Home or pairing.
 
 The site must provision the restricted accounts, keys, sockets, service
 and policy separately. Without this setup the host denies access.
@@ -232,7 +232,36 @@ A process with the same account can use or replace the operator key.
 Local profile edits affect new requests. Only target-side revocation
 or session termination can withdraw current access.
 
+### Managed desktop in a conversation
+
+Give `device_panel` a separate `managed_desktop` operation. Accept a
+registered `target_id` and an optional `request_control`. The default
+is view. Only a live agent panel can make this request. A shell,
+command or external caller cannot own a managed session.
+
+Create a new temporary Device panel for each request. Link the panel
+to the conversation. Place a new desktop beside its caller in a manual
+layout. Leave the other panels, keyboard focus and camera in place.
+Use the workspace layout when it is automatic. Keep the existing
+desktop ID format and Sync metadata so a paired viewer can open the
+desktop from that conversation. The link controls placement. Every
+authorized paired viewer can see the screen.
+
+A request for control makes interaction available only after the
+target permits it. The viewer must choose control. Agents cannot
+send input, capture an image, record or reconnect to the desktop.
+A Sync mirror must not become a local viewer through a reconnect.
+Close the managed desktop with its conversation, even if a panel
+has moved. Never store the route or restore a managed session.
+
 ## Verification
+
+Run the [managed panel procedure](../testing/procedures/managed-desktop-panel.md).
+A paired viewer must see the alias and the live screen. A request
+with an SSH route must fail. Close the conversation. The managed
+desktop must close and another conversation must stay open. Run
+`managed_desktop_ends_with_the_conversation_even_across_workspaces`
+and `sync_managed_desktop_mirrors_cannot_be_acquired_or_recorded_as_local_viewers`.
 
 Run the [managed transport procedure](../testing/procedures/managed-desktop-transport.md).
 A valid profile and grant must deliver a frame. A wrong pin must prevent

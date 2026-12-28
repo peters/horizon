@@ -227,6 +227,13 @@ impl HorizonApp {
                 Ok(options) => self.open_device_viewer(options, caller, &request.actor, ctx),
                 Err(outcome) => *outcome,
             },
+            Operation::ManagedDesktop {
+                target_id,
+                request_control,
+            } => match desktop::managed_options(caller, target_id, *request_control) {
+                Ok(options) => self.open_device_viewer(options, caller, &request.actor, ctx),
+                Err(outcome) => *outcome,
+            },
             Operation::List => {
                 let ids: Vec<_> = self
                     .board
@@ -334,15 +341,15 @@ impl HorizonApp {
                     .export(ctx, input.panel_id.clone(), image, input.copy_to_clipboard)
             })
         } else {
-            if panel.device().is_none() {
+            let Some(device) = panel.device() else {
                 return Outcome::failed("not_device_panel", "Target is not a native Device viewer");
-            }
+            };
             let state = self.panel_render_caches.device_ui_state.entry(id).or_default();
             if state.owner.as_deref().is_some_and(|claim| claim != owner) {
                 return Outcome::failed("not_owner", "Another agent owns this Device viewer");
             }
-            if panel.device().is_some_and(|device| device.attended_ssh.is_some()) {
-                return Outcome::failed("unsupported", "Shared desktops do not allow agent capture");
+            if device.is_shared_desktop() || device.is_sync_mirror() {
+                return Outcome::failed("unsupported", "Shared desktops and mirrors do not allow agent capture");
             }
             state.screenshot_image().and_then(|image| {
                 state
@@ -397,11 +404,25 @@ impl HorizonApp {
         self.open_device_viewer(options, caller, owner, ctx)
     }
 
-    fn open_device_viewer(&mut self, options: PanelOptions, caller: HostCaller, owner: &str, ctx: &Context) -> Outcome {
+    fn open_device_viewer(
+        &mut self,
+        mut options: PanelOptions,
+        caller: HostCaller,
+        owner: &str,
+        ctx: &Context,
+    ) -> Outcome {
         let desktop = options.command.is_none();
         let focused = self.board.focused;
         let created = match caller {
             HostCaller::Panel { panel_id, workspace_id } => {
+                if options.device_managed_target.is_some()
+                    && self.board.panel(panel_id).is_none_or(|panel| !panel.kind.is_agent())
+                {
+                    return Outcome::failed("caller_unavailable", "Managed desktops require an agent conversation");
+                }
+                if desktop {
+                    desktop::place(&self.board, panel_id, &mut options);
+                }
                 self.create_agent_child_panel(options, workspace_id, panel_id)
             }
             HostCaller::External { workspace_id } => {
@@ -469,10 +490,12 @@ impl HorizonApp {
         if matches!(operation, Operation::Inspect { .. }) {
             return self.single_device_observation(id, owner);
         }
-        if device.attended_ssh.is_some() && matches!(operation, Operation::Reconnect { .. } | Operation::Video { .. }) {
+        if (device.is_shared_desktop() || device.is_sync_mirror())
+            && matches!(operation, Operation::Reconnect { .. } | Operation::Video { .. })
+        {
             return Outcome::failed(
                 "unsupported",
-                "Shared desktops require a new request and do not allow recording",
+                "Shared desktops and mirrors do not allow a local reconnect or recording",
             );
         }
         let can_acquire = state.owner.is_none() && matches!(operation, Operation::Reconnect { .. });

@@ -73,21 +73,22 @@ impl DeviceUiState {
         };
         PanelState {
             panel_id,
-            endpoint: if device.attended_ssh.is_some() {
+            endpoint: if device.is_shared_desktop() {
                 device.endpoint_label()
             } else {
                 device.target.address().to_string()
             },
             identity: device.identity.clone(),
-            ssh: device
-                .attended_ssh
-                .as_ref()
-                .or(device.ssh_tunnel.as_ref())
-                .map(|connection| SshRoute {
-                    host: connection.host.clone(),
-                    user: connection.user.clone(),
-                    port: connection.port,
-                }),
+            ssh: match &device.desktop_target {
+                Some(horizon_core::DesktopTarget::Managed(_)) => None,
+                Some(horizon_core::DesktopTarget::Attended(ssh)) => Some(ssh),
+                None => device.ssh_tunnel.as_ref(),
+            }
+            .map(|connection| SshRoute {
+                host: connection.host.clone(),
+                user: connection.user.clone(),
+                port: connection.port,
+            }),
             server: self.server.clone(),
             visible,
             owned_by_caller: self.owner.as_deref() == Some(actor),

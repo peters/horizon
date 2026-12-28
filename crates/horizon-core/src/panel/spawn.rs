@@ -239,6 +239,7 @@ fn spawn_panel_inner(
                 opts.device_identity.take(),
                 opts.device_input,
                 opts.ssh_connection.take(),
+                opts.device_managed_target.take(),
             )
         }
         PanelKind::Browser => {

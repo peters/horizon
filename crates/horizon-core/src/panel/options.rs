@@ -9,6 +9,8 @@ use super::{PanelKind, PanelResume, PanelView, conversation};
 pub struct PanelOptions {
     pub device_identity: Option<crate::browser::manifest::device::DeviceIdentity>,
     pub device_input: crate::DeviceInput,
+    /// Only a new desktop request can carry an operator-provisioned alias.
+    pub device_managed_target: Option<crate::ManagedTargetId>,
     pub name: Option<String>,
     /// Whether `name` was explicitly chosen by the user. `None` preserves
     /// the legacy behavior of treating every supplied name as custom.
@@ -77,6 +79,7 @@ impl Default for PanelOptions {
     fn default() -> Self {
         Self {
             device_identity: None,
+            device_managed_target: None,
             device_input: crate::DeviceInput::default(),
             name: None,
             name_is_custom: None,

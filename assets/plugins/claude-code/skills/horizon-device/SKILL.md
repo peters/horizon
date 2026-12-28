@@ -1,13 +1,13 @@
 ---
 name: horizon-device
-description: Open attended desktops and manage Horizon native VNC Device panels through the device_panel MCP tool. Device panels are read-only for agents. A person can choose control in a permitted session. Browser pages use horizon-browser.
+description: Open attended or managed desktops and manage native VNC Device panels through the device_panel MCP tool. Device panels are read-only for agents. A person can choose control in a permitted session. Browser pages use horizon-browser.
 ---
 
 # Horizon desktop and VNC Device panels
 
-Use this skill for attended desktops and VNC panels (`device_panel`). Browser
-pages use the `horizon-browser` skill and `browser_*` tools. Never drive a
-browser with device input.
+Use `device_panel` for attended desktops, managed desktops and VNC panels.
+Browser pages use the `horizon-browser` skill and `browser_*` tools.
+Never drive a browser with device input.
 
 The source checkout also has a read-only Linux capture example in
 `horizon-desktop`. It needs an explicit Wayland socket and a named output
@@ -25,9 +25,50 @@ is always read-only. No MCP operation can start it or select an output.
 Use only an isolated output and trusted devices for a test.
 See `docs/testing/procedures/native-desktop.md` in the source checkout.
 
-### Open a shared desktop in this conversation
+### Open a managed desktop in this conversation
 
-When a person asks to see a computer screen, use `device_panel` with
+Use this route only at the explicit request of the owner for a specific
+managed computer. Use the existing personal Home of the assigned operator.
+The administrator must authorize this operator and set up the target.
+The tool cannot install software, grant access or unlock a computer.
+
+> **CAUTION:** CHECK THE AUDIENCE BEFORE EACH REQUEST. The entire monitor
+> can appear without a local picker. All authorized paired devices on this
+> Home can see it. The conversation link does not limit that audience.
+
+If you cannot establish that the Home and its viewers belong to the
+operator, stop. From the current agent panel, call `device_panel` with
+the exact registered alias. This example requests view access only.
+
+```json
+{"operation":"managed_desktop","target_id":"lab-1"}
+```
+
+Use 1 to 48 characters that match `[a-z0-9][a-z0-9_-]{0,47}`.
+The alias is the panel title. Never guess a target or supply an SSH
+route, a key, an identity, a display or an endpoint.
+
+> **CAUTION:** REQUEST CONTROL ONLY IF THE OWNER ASKS FOR IT. Input can
+> change any active application. Each viewer with **Full access** can
+> choose control if the target permits it.
+
+For control, add `"request_control":true` to a new request. A person
+must select **Interact** or **Take control**. An agent cannot send
+input, take screenshots or record a shared desktop.
+
+Keep the returned `panel_id`. Use `inspect` to check the connection.
+The ID alone does not prove access. Tell the owner to open the linked
+panel in the conversation. A headless home draws no local image.
+Without a viewer, the stream can pause.
+
+Use `close` to end the share. Closing its conversation also ends it.
+A lock, local stop or loss of permission ends access. Never reconnect, change routes or retry with less access
+on a refusal. A new session needs a new explicit request. See
+`docs/testing/procedures/managed-desktop-panel.md` in the source checkout.
+
+### Open an attended desktop in this conversation
+
+For a computer with local approval, use `device_panel` with
 `operation: "desktop"`. Use the current agent panel. No second Home,
 address entry on the viewer or pairing code is necessary. For example:
 
@@ -98,8 +139,8 @@ policy separately. No ordinary SSH login or saved portal selection
 enables it. The site must trust every person with access to the operator
 key. The target checks the local peer UID for view or control.
 
-The client library can resolve an approved target ID through a private
-profile. The current panel and `device_panel` cannot select managed mode.
+The Home resolves a managed target ID through a private profile.
+A Shell panel, Command panel or external caller cannot open it.
 The administrator must verify the Home audience and provision a dedicated
 key and host pin. A client profile edit affects new requests only.
 See `docs/testing/procedures/managed-desktop-transport.md` for the
@@ -118,9 +159,9 @@ panel in the user's current workspace**. Use a task-owned isolated desktop and
 private application state. Do not use noVNC or a browser viewer, or substitute
 screenshots or recordings for the live panel.
 
-The `device_panel` operations are `desktop`, `create`, `list`, `inspect`, `screenshot`,
-`video`, `visibility`, `reveal`, `reconnect`, and `close`. The VNC instructions
-below apply to viewers made with `create`.
+The `device_panel` operations are `desktop`, `managed_desktop`, `create`,
+`list`, `inspect`, `screenshot`, `video`, `visibility`, `reveal`, `reconnect`
+and `close`. The VNC instructions below apply to viewers made with `create`.
 Use the public `device_panel` MCP tool for viewer lifecycle. Call
 `operation: "list"` to discover panels in the caller's workspace. Create a
 task-owned viewer with `operation: "create"` and the fixture's numeric loopback
@@ -245,9 +286,9 @@ restart active sessions, or automate the developer's desktop.
 
 ## Read-only boundary and external input
 
-Horizon supports attended desktops and VNC viewers through `device_panel`.
-Both are read-only for agents. Only a person with permission can select
-**Interact** in the UI. A tool request cannot switch it on.
+Attended desktops, managed desktops and VNC panels are read-only for
+agents. Only a person with permission can select **Interact** or
+**Take control**. A tool request cannot switch on control.
 Configure separate tools such as `peters/appctl` independently for
 authorized automation of an isolated display. Native View controls
 affect local rendering only.
@@ -255,8 +296,8 @@ affect local rendering only.
 ## VNC viewer screenshots and video
 
 These operations apply only to VNC panels made with `create`.
-A panel made with `desktop` refuses screenshots and video, even for
-its owner. Never use another tool to bypass that restriction.
+Panels made with `desktop` or `managed_desktop` refuse screenshots and
+video, even for the owner. Never use another tool to bypass that restriction.
 
 Use `device_panel` with `operation: screenshot` and the owned `panel_id` to get
 full connected desktop pixels as a private PNG with dimensions. Local crop and
