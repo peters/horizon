@@ -39,6 +39,7 @@ use crate::conversation::{
     handle_conversation_unsubscribe, on_client_disconnect as on_conversation_client_disconnect,
     on_node_disconnect as on_conversation_node_disconnect, sync_node_conversation_subscriptions,
 };
+use crate::device::direct;
 use crate::device::{
     DeviceSlotState, apply_device_frame_ack, apply_device_watch, ingest_device_frame, on_node_device_disconnect,
     recompute_device_demands, slot_has_ready_frames, sync_node_device_demands,
@@ -94,6 +95,7 @@ pub(crate) struct SessionSlot {
     pub(crate) coalesced_screens: HashMap<(String, String), ScreenSnapshot>,
     pub(crate) browser: BrowserSlotState,
     pub(crate) device: DeviceSlotState,
+    pub(crate) direct: direct::Peer,
     pub(crate) conversation: ConversationSlotState,
     pub(crate) repo_clone: RepoCloneSlotOutbound,
     pub(crate) pending_file_chunk: Option<PanelFileChunk>,
@@ -134,6 +136,7 @@ impl SessionSlot {
             coalesced_screens: HashMap::new(),
             browser: BrowserSlotState::default(),
             device: DeviceSlotState::default(),
+            direct: direct::Peer::default(),
             conversation: ConversationSlotState::default(),
             repo_clone: RepoCloneSlotOutbound::default(),
             pending_file_chunk: None,
@@ -322,6 +325,7 @@ fn take_over_node(st: &mut HubState, node_id: &str, conn_id: u64) -> bool {
     let Some(prev_id) = st.active_node_conn.insert(node_id.to_owned(), conn_id) else {
         return false;
     };
+    direct::sweep(st, Instant::now());
     crate::node_health::on_node_disconnect(st, node_id);
     if let Some(prev) = st.sessions.get(&prev_id) {
         prev.disconnect.store(true, Ordering::Release);
@@ -369,6 +373,12 @@ fn handle_inbound_binary(shared: &Arc<SharedHub>, conn_id: u64, bytes: &[u8]) ->
         // A revoke or a later pairing of the device ID ends the token of this session.
         if closing || !st.store.holds_credential(&dev_id, &token_sha256).unwrap_or(false) {
             return ControlFlow::Break(None);
+        }
+        if let EnvelopePayload::DirectDesktopRequest(request) = payload {
+            return go_on_if(direct::request(&mut st, conn_id, request, Instant::now()));
+        }
+        if let EnvelopePayload::DirectDesktopReply(reply) = payload {
+            return go_on_if(direct::reply(&mut st, conn_id, reply, Instant::now()));
         }
         if let EnvelopePayload::HomeSettingsRequest(request) = payload {
             return go_on_if(crate::home_settings::dispatch(&mut st, conn_id, request));
@@ -471,6 +481,7 @@ fn dispatch_payload(
             if changed {
                 refresh_panel_heads(st);
                 crate::device::attended::published(st, cid, &m.node_id, &m.panels);
+                direct::published(st, cid, &m.panels);
             }
             if changed || first_health {
                 broadcast_board_summary(st);
@@ -658,6 +669,7 @@ fn release_session(st: &mut HubState, conn_id: u64, now_ms: u64) -> bool {
         return false;
     };
     slot.disconnect.store(true, Ordering::Release);
+    direct::sweep(st, Instant::now());
     let _ = st.store.touch_device_seen(&slot.device_id, now_ms);
     on_panel_file_client_disconnect(st, conn_id);
     on_folder_list_client_disconnect(st, conn_id);

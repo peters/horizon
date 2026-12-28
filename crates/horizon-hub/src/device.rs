@@ -1,4 +1,5 @@
 pub(crate) mod attended;
+pub(crate) mod direct;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -13,6 +14,11 @@ pub(crate) use crate::frame_relay::PanelKeyFrameState;
 use crate::frame_relay::{FrameCache, FramePacer, H264InsertOutcome, PanelKey, RelayFrame, collect_due_key_frame_keys};
 use crate::server::HubState;
 use crate::session::SessionSlot;
+
+pub(crate) fn on_slots_disconnected(st: &mut HubState, attended: Vec<PanelKey>) {
+    direct::sweep(st, Instant::now());
+    recompute_device_demands(st, attended);
+}
 
 impl RelayFrame for DeviceFrame {
     fn node_id(&self) -> &str {

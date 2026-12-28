@@ -659,7 +659,11 @@ fn sync_attended_desktop_id_requires_the_exact_prefix_and_canonical_uuid_shape()
 
 #[test]
 fn sync_desktop_control_requires_an_explicit_live_grant_on_the_reserved_panel() {
-    for panel_id in [horizon_sync_protocol::DESKTOP_STREAM_PANEL_ID, ATTENDED] {
+    for panel_id in [
+        horizon_sync_protocol::DESKTOP_STREAM_PANEL_ID,
+        ATTENDED,
+        "desktop-direct-0aef348b-2395-4513-bab8-c987123456ef",
+    ] {
         for (connected, view_only, grant, expected) in [
             (true, false, false, false),
             (false, false, true, false),

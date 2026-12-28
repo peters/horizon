@@ -111,6 +111,7 @@ fn make_hub_state() -> (tempfile::TempDir, HubState, mio::Poll, mio::Poll) {
         device_demands: HashMap::new(),
         device_key_frames: HashMap::new(),
         panel_files: PanelFileRelayState::default(),
+        direct_desktops: crate::device::direct::Grants::default(),
         folder_lists: FolderListRelayState::default(),
         repo_clones: crate::repo_clone::RepoCloneRelayState::default(),
         network_share: NetworkShareState::default(),

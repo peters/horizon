@@ -1042,3 +1042,6 @@ fn h264_device_frames_and_acks_wake_watchers_promptly_across_multiple_windows() 
         "12-frame burst + window reopen took {burst_elapsed:?}"
     );
 }
+
+#[path = "device_forwarding/direct.rs"]
+mod direct;

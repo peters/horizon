@@ -1,0 +1,58 @@
+use std::net::Ipv4Addr;
+use std::time::Duration;
+
+use crate::sanitize::ensure;
+use crate::{
+    DirectDesktopOperation, DirectDesktopOutcome, DirectDesktopReply, DirectDesktopRequest,
+    ProtocolValidationError as Invalid, is_direct_desktop_id, validate_sync_id,
+};
+
+pub const CAPABILITY_DIRECT_DESKTOP_V1: &str = "direct-desktop-v1";
+pub const DIRECT_DESKTOP_PORT: u16 = 33589;
+pub const DIRECT_DESKTOP_LEASE: Duration = Duration::from_secs(12);
+pub const DIRECT_DESKTOP_RENEW_INTERVAL: Duration = Duration::from_secs(3);
+
+/// Numeric Tailscale node range, excluding the service and Chrome OS reservations.
+/// An address in this range is not proof of identity.
+#[must_use]
+pub const fn is_direct_desktop_ipv4(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    matches!(octets, [100, 64..=127, _, _])
+        && !matches!(
+            octets,
+            [100, 100, 0 | 100, _] | [100, 115, 92 | 93, _] | [100, 64, 0, 0] | [100, 127, 255, 255]
+        )
+}
+
+fn target(node: &str, panel: &str, id: u64) -> Result<(), Invalid> {
+    validate_sync_id(node, "direct_desktop.node_id")?;
+    ensure(
+        is_direct_desktop_id(panel),
+        Invalid::InvalidId("direct_desktop.panel_id"),
+    )?;
+    ensure(id != 0, Invalid::InvalidPayload("direct_desktop.request_id"))
+}
+
+pub(crate) fn validate_direct_request(req: &DirectDesktopRequest) -> Result<(), Invalid> {
+    target(&req.node_id, &req.panel_id, req.request_id)?;
+    let valid = match req.operation() {
+        DirectDesktopOperation::Open => req.proof_sha256.len() == 32,
+        DirectDesktopOperation::Close | DirectDesktopOperation::Renew => req.proof_sha256.is_empty() && !req.control,
+        DirectDesktopOperation::Unspecified => false,
+    };
+    ensure(valid, Invalid::InvalidPayload("direct_desktop.request"))
+}
+
+pub(crate) fn validate_direct_reply(reply: &DirectDesktopReply) -> Result<(), Invalid> {
+    target(&reply.node_id, &reply.panel_id, reply.request_id)?;
+    let valid = match reply.outcome() {
+        DirectDesktopOutcome::Ready => {
+            reply.certificate_sha256.len() == 32 && reply.ipv4.parse::<Ipv4Addr>().is_ok_and(is_direct_desktop_ipv4)
+        }
+        DirectDesktopOutcome::Renewed | DirectDesktopOutcome::Unavailable | DirectDesktopOutcome::Closed => {
+            reply.ipv4.is_empty() && reply.certificate_sha256.is_empty() && !reply.control
+        }
+        DirectDesktopOutcome::Unspecified => false,
+    };
+    ensure(valid, Invalid::InvalidPayload("direct_desktop.reply"))
+}

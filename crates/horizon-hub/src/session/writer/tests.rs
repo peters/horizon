@@ -208,3 +208,26 @@ fn pings_of_a_peer_that_does_not_read_cannot_fill_the_memory() {
     assert!(ws.get_ref().inner().sent.len() <= MAX_WAITING_SOCKET_BYTES);
     assert_eq!(received_frames(&ws), vec![encoded(&frame)]);
 }
+
+#[test]
+fn sync_direct_desktop_writer_rechecks_a_grant_waiting_behind_a_blocked_frame() {
+    use horizon_sync_protocol::{DirectDesktopOutcome, DirectDesktopReply};
+    let mut ws = session();
+    let mut writer = SessionWriter::default();
+    let first = envelope(1, 32);
+    let last = envelope(3, 32);
+    let grant = env_of(EnvelopePayload::DirectDesktopReply(DirectDesktopReply {
+        request_id: 2,
+        outcome: DirectDesktopOutcome::Ready as i32,
+        ..Default::default()
+    }));
+    for item in [&first, &grant, &last] {
+        writer.queue(item).expect("queue");
+    }
+    socket(&mut ws).room = 3;
+    writer.advance_checked(&mut ws, |_| true).expect("blocked write");
+    assert!(writer.is_blocked());
+    socket(&mut ws).room = usize::MAX;
+    writer.advance_checked(&mut ws, |_| false).expect("resume after revoke");
+    assert_eq!(received_frames(&ws), vec![encoded(&first), encoded(&last)]);
+}

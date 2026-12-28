@@ -482,6 +482,75 @@ and keeps the normal Device policy. The flag describes the source. It
 does not give a viewer a role or override the local input dispatcher.
 The foreground home in SYNC-207 never requests control.
 
+#### Direct desktop connection grant (SYNC-215)
+
+This is the wire contract for a direct desktop. This step adds only the
+protocol and the hub. It starts no listener and changes no existing share.
+
+Both the viewer and the publisher must send `direct-desktop-v1` in
+`Hello` and receive it in `Welcome`. If the capability list is full,
+the hub omits this capability. Do not send grant messages in that case.
+Use a fresh Device panel ID of
+`desktop-direct-` followed by a canonical lower-case UUID. The publisher
+must list the connected panel on its current connection. The owner panel
+selects a conversation. It gives no access rights.
+
+Use this sequence on the authenticated Sync connection. The hub keeps
+the grant in RAM. The hub never puts either message in the board,
+the input queue or the store.
+
+1. The viewer sends `DirectDesktopRequest` (envelope field 125).
+   `node_id` (1) and `panel_id` (2) identify the target.
+   `request_id` (3) is a nonzero uint64. Increase this number for
+   each new `Open` on the connection. `operation` (4) is `Open` (1).
+   Make a fresh random proof of 32 bytes. Send its SHA-256 digest
+   in `proof_sha256` (5). Keep the proof on the viewer.
+   Set `control` (6) only to request permission for input.
+   The hub permits eight Open attempts per device in 12 seconds.
+2. The hub checks the active publisher and permits one viewer per panel.
+   Control requires **Full access**, `desktop_control` and a panel
+   that permits input. The publisher must also check its local grant.
+   The hub assigns a unique request ID for the publisher. It restores
+   the viewer ID in each reply. A grant belongs to these two connections.
+3. The publisher sends `DirectDesktopReply` (envelope field 126).
+   Fields 1 to 3 repeat the target and the publisher request ID.
+   `outcome` (4) is `Ready` (1). Only this reply has a numeric
+   Tailscale IPv4 address in `ipv4` (5) and a 32-byte
+   `certificate_sha256` (6). The digest is SHA-256 of the DER leaf
+   certificate for this session. `control` (7) states the maximum
+   permission for this viewer. A reply can reduce the requested permission.
+   It cannot increase it. Input still needs an explicit action
+   by the viewer.
+4. The viewer connects directly to that address on TCP port 33589.
+   Accept only a dotted decimal IPv4 address in `100.64.0.0/10`.
+   Exclude `100.64.0.0`, `100.127.255.255`, `100.100.0.0/24`,
+   `100.100.100.0/24` and `100.115.92.0/23`.
+   Check the certificate digest before sending the proof through TLS.
+   The target checks the proof before it sends pixels or accepts input.
+   Accept one connection only. Never send the proof or a Home token
+   through the grant messages.
+5. The viewer sends `Renew` (2) every 3 seconds. Keep the same
+   target and request ID. Wait for `Renewed` (2) before the next
+   request. A grant expires after 12 seconds without renewal.
+   The hub counts from the request and extends the grant only after
+   the publisher replies. Ignore a second renewal while one waits.
+   Ignore renewals less than one second after the previous request.
+   Each endpoint must also stop on timeout.
+6. Send `Close` (3) to end the grant. `Closed` (4) and
+   `Unavailable` (3) end the request. Only `Open` has a proof digest.
+   Only `Open` and `Ready` can have the control flag. Do not send
+   unspecified operations or outcomes (0).
+
+End the grant when a connection closes or changes, a device loses access,
+the panel closes or the source loses its permission. Ignore late replies.
+Discard queued grants and renewals. A peer can already have received
+bytes before a revoke. Stop input and clear the image on loss of the
+grant. A new connection needs a new request and proof.
+
+The hub carries no watch, frame, frame acknowledgment, demand or input
+for these IDs. If direct access fails, show that it is unavailable.
+Never switch to a relay.
+
 ### 7. Opt-in panel file fetch with home-side checks
 
 An away device with the **Full access** role can fetch a PNG, JPEG, GIF, WebP,
@@ -4459,6 +4528,12 @@ Run `cargo nextest run -p horizon-core -p horizon-ui -- synced_desktop_`.
 Revocation must clear the decoded image, the visible texture and control.
 A late frame must not restore the picture while the source is offline.
 Repeat [DESK-05](../testing/procedures/native-desktop.md) with the viewer open.
+
+For SYNC-215, run [DESK-06](../testing/procedures/native-desktop.md).
+A live viewer gets a private connection grant. A second viewer,
+an expired grant and an old publisher cannot use that grant.
+A revoke removes a queued reply before the write starts. No input
+for a direct panel reaches the hub store.
 
 ### The painted document during a network break
 

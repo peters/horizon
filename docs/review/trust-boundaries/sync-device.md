@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-desktop-host/**,crates/horizon-desktop/src/**,crates/horizon-core/src/device/desktop.rs,crates/horizon-ui/src/home_cli/desktop.rs,crates/horizon-ui/src/home_cli/mod.rs,crates/horizon-ui/src/home_cli/daemon.rs,crates/horizon-ui/src/app/sync/home_ctrl/desktop.rs,crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/device/attended.rs,crates/horizon-core/src/device/attended.rs,crates/horizon-core/src/device/attended/**,crates/horizon-ui/src/device_widget/attended.rs,crates/horizon-ui/src/app/device_requests/desktop.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
+applyTo: "crates/horizon-desktop-host/**,crates/horizon-desktop/src/**,crates/horizon-core/src/device/desktop.rs,crates/horizon-ui/src/home_cli/desktop.rs,crates/horizon-ui/src/home_cli/mod.rs,crates/horizon-ui/src/home_cli/daemon.rs,crates/horizon-ui/src/app/sync/home_ctrl/desktop.rs,crates/horizon-sync-protocol/src/device.rs,crates/horizon-sync-protocol/src/direct_desktop.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/device/direct.rs,crates/horizon-hub/src/device/attended.rs,crates/horizon-core/src/device/attended.rs,crates/horizon-core/src/device/attended/**,crates/horizon-ui/src/device_widget/attended.rs,crates/horizon-ui/src/app/device_requests/desktop.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
 ---
 
 # Trust boundary of synced Device panels
@@ -44,12 +44,25 @@ start again through an old handle. There is no automatic switch to VNC.
 
 ## Desktop grant
 
-For `desktop-stream-screen` or `desktop-stream-` with a canonical lower-case
+For `desktop-stream-screen` or the prefix `desktop-stream-` or `desktop-direct-` with a canonical lower-case
 UUID, require `desktop_control`, a live connection
 and `view_only = false` together. A missing flag is a denial. Clear this
 flag on other panels. A remote publisher controls its metadata. Never use
 this flag to start local capture or to grant a role. Check the sender role
 and the local handle for each action.
+
+## Direct desktop grants
+
+Only the [direct grant protocol](../../architecture/device-sync.md#direct-desktop-connection-grant-sync-215)
+applies to `desktop-direct-` and a canonical lower-case UUID.
+A stored board cannot prove that a source is live. Check the publication
+on the current connection. Treat the endpoint as untrusted. Check the
+numeric address, fixed port and certificate before sending a proof.
+The address alone does not authenticate the target. Each endpoint
+must enforce the grant timeout. Clear the image and release held input
+when the grant ends. Never log the endpoint, digest or proof.
+Do not start a relay, create a second pairing or change network access
+if the viewer cannot connect. The protocol alone opens no listener.
 
 ## Conversation requests
 
@@ -68,7 +81,7 @@ pictures when the registration ends or the last watch stops. Send zero
 demand and a Ping to the publisher. Discard frames until its matching
 Pong, even if another viewer starts a watch. The publisher clears the
 local frame and input queue on pause. It waits for a pause reply and a
-new frame before it accepts input. Device actions use the existing
+new frame before it accepts input. Device actions on the relayed path use the existing
 durable input queue. Do not describe the input path as memory only.
 
 ## Attended host and native adapters

@@ -22,6 +22,8 @@ or input on the away desktop.
 Use Linux with a headless Sway output for DESK-01 through DESK-03.
 For DESK-04 and DESK-05, use the test platform in the linked host
 procedure. Use a disposable away desktop for DESK-05.
+DESK-06 uses only the Rust tests on Linux or macOS. For DESK-06
+alone, skip the display setup and cleanup.
 
 ## 3. Safety
 
@@ -143,6 +145,33 @@ The live test uses temporary credentials and a local hub on a free port.
 
    Result: The viewer has no picture or input. A cached board cannot
    restore either one. After the test, remove the disposable profiles.
+
+### 6.6 DESK-06 — Check direct connection grants
+
+Use a test machine with the [build tools](../../agents/build.md).
+This task uses temporary local accounts in a private test hub.
+It needs no display, network change or desktop worker.
+
+1. In the repository root, run
+   `cargo nextest run --locked -p horizon-sync-protocol -p horizon-hub -- sync_direct_desktop`.
+
+   Result: The wire tests accept a numeric target and its certificate
+   digest only in `Ready`. Invalid IDs, service addresses and invalid
+   proof lengths fail. A mixed watch keeps only the other panels.
+2. Examine the result of the tests for access and renewal.
+
+   Result: Only the requester gets the reply. A second viewer cannot
+   take the grant. A viewer with **View & approve** can request a view.
+   It cannot request control. A renewal without a reply cannot extend
+   the 12-second limit.
+3. Examine the revoke, replacement, storage and blocked writer tests.
+
+   Result: The publisher gets a close request after a revoke.
+   A queued grant cannot reach a new connection. A blocked writer
+   discards the old grant. A direct input action creates no input row.
+
+These tests cover the protocol and the hub. They do not prove a direct
+TLS connection, video delivery or input on a target.
 
 ## 7. Pass criteria
 
