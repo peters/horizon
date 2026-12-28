@@ -27,8 +27,8 @@ See `docs/testing/procedures/native-desktop.md` in the source checkout.
 
 ### Temporary shared desktop with local consent
 
-The separate `horizon-desktop-host` binary supports GNOME Wayland.
-It shares one selected display with one viewer.
+The separate `horizon-desktop-host` binary supports GNOME Wayland and
+macOS 15.2 or later. It shares one selected display with one viewer.
 Only the person at that desktop can select the display and permit control.
 There is no MCP command to grant control, unlock the desktop or start the
 picker. Never copy a code to logs or chat.

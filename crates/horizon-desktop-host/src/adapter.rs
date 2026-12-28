@@ -21,9 +21,16 @@ fn command() -> io::Result<Command> {
     Ok(process)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn command() -> io::Result<Command> {
-    Err(io::Error::other("requires Linux with GNOME Wayland"))
+    Ok(Command::new(
+        std::env::current_exe()?.with_file_name("horizon-desktop-macos"),
+    ))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn command() -> io::Result<Command> {
+    Err(io::Error::other("requires Linux or macOS"))
 }
 
 impl Adapter {
