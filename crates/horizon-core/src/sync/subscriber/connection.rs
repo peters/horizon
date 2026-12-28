@@ -166,6 +166,7 @@ pub(super) fn run_connected(
                 m.live_board_session = None;
                 (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
                 m.hub_panel_restart = caps.iter().any(|c| c == CAPABILITY_PANEL_RESTART_V1);
+                m.direct.connected(caps);
                 m.message_submit.connected(caps);
                 m.hub_reads_answers = caps.iter().any(|c| c == CAPABILITY_INPUT_SUBMIT_V1);
                 m.panel_files.connected(caps);
@@ -231,6 +232,7 @@ pub(super) fn run_connected(
 }
 
 pub(super) fn on_session_disconnected(shared: &SharedSub) {
+    super::direct::stop(shared);
     let (disconnect_browser_handles, desktops, fl_wakes, rc_wakes, health_wakes) = {
         let mut m = shared.lock();
         if m.core.0 {
@@ -381,7 +383,11 @@ pub(super) fn run(
 }
 
 fn flush_all_outbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, last_sweep: &mut Instant) -> (bool, bool) {
+    let Ok(sent_direct) = super::direct::flush(ctx, video_rt) else {
+        return (false, false);
+    };
     let (out_ok, mut sent_any) = flush_outbound(ctx, video_rt, last_sweep);
+    sent_any |= sent_direct;
     if !out_ok {
         return (false, sent_any);
     }
@@ -474,6 +480,7 @@ fn next_sub_poll_timeout(
         ping_in_flight,
         sim_expires_at,
         convo_resync_wait,
+        direct_wait,
     ) = {
         let m = shared.lock();
         let pending = m.dirty.0
@@ -501,6 +508,7 @@ fn next_sub_poll_timeout(
             m.hub_pings.in_flight_sent_at(),
             m.simulated_link.active_next_deadline(),
             m.conversation.next_resync_wait(now),
+            m.direct.next_wait(now),
         )
     };
     if has_pending {
@@ -520,6 +528,9 @@ fn next_sub_poll_timeout(
     }
     if let Some(kf_wait) = session.browser_video.next_key_frame_wait(now) {
         wait = wait.min(kf_wait);
+    }
+    if let Some(remaining) = direct_wait {
+        wait = wait.min(remaining);
     }
     if let Some(resync_wait) = convo_resync_wait {
         wait = wait.min(resync_wait);
@@ -622,6 +633,7 @@ fn handle_sub_inbound_payload(
         Some(EnvelopePayload::InputStatus(s)) => apply_status(ctx, &s),
         Some(EnvelopePayload::BrowserFrame(frame)) => apply_browser_frame(ctx, video_rt, &frame),
         Some(EnvelopePayload::DeviceFrame(frame)) => apply_device_frame(ctx, &frame),
+        Some(EnvelopePayload::DirectDesktopReply(reply)) => super::direct::reply(ctx.2, &reply, video_rt),
         Some(EnvelopePayload::PanelFileChunk(chunk)) => panel_files::apply_chunk(ctx, &chunk),
         Some(EnvelopePayload::PanelFileUploadReply(r)) => panel_files::apply_upload_reply(ctx, &r),
         Some(EnvelopePayload::FolderListReply(r)) => folder_list::apply_reply(ctx, &r),
@@ -898,6 +910,82 @@ mod tests {
         let video_rt = BrowserVideoRuntime::for_subscriber(&shared, None, false);
         let session = Session::default();
         (cache, shared, video_rt, session)
+    }
+
+    #[test]
+    fn sync_direct_desktop_subscriber_sends_only_grants_beside_ordinary_device_watches() {
+        use horizon_sync_protocol::{
+            BoardSummary, CAPABILITY_DIRECT_DESKTOP_V1, DevicePanelMeta, DeviceWatchTarget, DirectDesktopOperation,
+            DirectDesktopOutcome, DirectDesktopReply, NodeSummary, PanelKind, PanelSummary,
+        };
+
+        const PANEL: &str = "desktop-direct-0aef348b-2395-4513-bab8-c987123456ef";
+        let dir = tempdir().unwrap();
+        let (mut client, mut hub) = loopback_ws_pair();
+        let (mut cache, shared, video, session) = test_sub_ctx(dir.path());
+        let sub = SyncSubscriber(Arc::clone(&shared), None);
+        {
+            let mut mem = shared.lock();
+            mem.core.0 = true;
+            mem.granted_role = Some(DeviceRole::Full);
+            mem.hub_device_frames = true;
+            mem.direct.connected(&[CAPABILITY_DIRECT_DESKTOP_V1.into()]);
+        }
+        let board = BoardSummary {
+            store_id: "store".into(),
+            nodes: vec![NodeSummary {
+                node_id: "node".into(),
+                online: true,
+                ..Default::default()
+            }],
+            panels: vec![PanelSummary {
+                node_id: "node".into(),
+                panel_id: PANEL.into(),
+                kind: PanelKind::Device as i32,
+                device_meta: Some(DevicePanelMeta {
+                    connected: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(apply_board_summary(&mut cache, &shared, &board));
+        let (_, mirror) = crate::DevicePanelState::synced_mirror(None, DeviceRole::Full);
+        sub.register_device_mirror("node", PANEL, &mirror);
+        let target = |id: &str| DeviceWatchTarget {
+            node_id: "node".into(),
+            panel_id: id.into(),
+            max_fps: 8,
+            ..Default::default()
+        };
+        sub.set_device_watches(vec![target(PANEL), target("ordinary")]);
+        let mut ctx = (&mut client, &mut cache, shared.as_ref(), session);
+        let mut sweep = Instant::now();
+        assert_eq!(flush_all_outbound(&mut ctx, &video, &mut sweep), (true, true));
+        let EnvelopePayload::DirectDesktopRequest(open) = recv_env(&mut hub) else {
+            panic!("expected a grant request")
+        };
+        assert_eq!(open.operation(), DirectDesktopOperation::Open);
+        assert!(open.proof_sha256.len() == 32 && !open.control);
+        let EnvelopePayload::DeviceWatch(w) = recv_env(&mut hub) else {
+            panic!("expected a device watch")
+        };
+        assert_eq!(w.targets.len(), 1);
+        assert_eq!(w.targets[0].panel_id, "ordinary");
+        let unavailable = DirectDesktopReply {
+            node_id: "node".into(),
+            panel_id: PANEL.into(),
+            request_id: open.request_id,
+            outcome: DirectDesktopOutcome::Unavailable as i32,
+            ..Default::default()
+        };
+        send_and_wait_readable(&mut hub, ctx.0, [EnvelopePayload::DirectDesktopReply(unavailable)]);
+        assert!(read_inbound(&mut ctx, &video, &mut Instant::now()).0);
+        assert_eq!(flush_all_outbound(&mut ctx, &video, &mut sweep), (true, false));
+        assert!(mirror.remote_view_only());
+        assert!(mirror.frame_slot().latest().is_none());
+        assert!(sub.input_records().is_empty());
     }
 
     #[test]

@@ -52,6 +52,7 @@ sysinfo.workspace = true
 uuid.workspace = true
 git2.workspace = true
 sha2.workspace = true
+rustls.workspace = true
 plist = "1.10.5"
 ring = "0.17.14"
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2"] }
@@ -81,4 +82,5 @@ secret-service.workspace = true
 browserctl-core = { workspace = true, features = ["test-support"] }
 horizon-hub = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
+rcgen.workspace = true
 rqrr.workspace = true

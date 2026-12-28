@@ -113,9 +113,17 @@ impl BrowserVideoRuntime {
         self.allows_h264() && self.library.is_ready()
     }
 
-    pub(super) fn request_library_if_needed(&self, has_browser_watches: bool) {
-        if has_browser_watches && self.allows_h264() {
+    pub(super) fn request_library_if_needed(&self, has_watches: bool) {
+        if has_watches && self.allows_h264() {
             let _ = self.library.request_ready();
+        }
+    }
+
+    pub(super) fn direct_decoder_path(&self) -> Option<std::path::PathBuf> {
+        if self.allows_h264() {
+            self.library.ready_path()
+        } else {
+            None
         }
     }
 

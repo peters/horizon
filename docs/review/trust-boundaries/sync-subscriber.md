@@ -849,6 +849,34 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   The Sync screen limits (`bounded_terminal_grid`) bound that allocation. A fit
   lease starts only with **Fit to this device**.
 
+## Direct desktop on an away device (SYNC-217)
+
+- A panel ID, the cached board and the owner link give no access.
+  Require the negotiated capability, the current live board, a
+  connected Device on an online node and an explicit watch.
+  Keep a direct target out of terminal, browser and Device watches
+  on the hub. Reject direct input before a sequence number or
+  an outbox record exists.
+- Generate a new 32-byte proof for each request. Send only its SHA-256
+  digest through Sync. Keep the proof, grant and endpoint out of
+  settings, logs, status messages and the board cache. Use only a
+  current reply for the exact node, panel and request. Reject a
+  higher permission, a reserved address or an invalid certificate digest.
+  Do not retry on a relay.
+- The grant sets an upper limit. Require the current **Full access**
+  role and the explicit **Interact** choice on the registered mirror.
+  Require a fresh image before that choice. Never route a direct
+  command through the general device action queue.
+- One renewal can wait for a reply. A reply after the deadline
+  cannot renew a connection. Check the same grant under the subscriber
+  lock at image publication and removal. Notify the UI outside the lock.
+  Clear the image and control on loss of the grant or the last watch.
+  A disconnect invalidates all pending replies. A new connection
+  requires a fresh proof and a new choice of **Interact**.
+
+See the [direct viewer procedure](../../testing/procedures/direct-desktop-viewer.md).
+The [device boundary](sync-device.md) covers the helper and the transport.
+
 ## Home setup, pairing links, and tailnet discovery
 
 Each pairing code, pairing link, `tailscale status --json` report, and peer

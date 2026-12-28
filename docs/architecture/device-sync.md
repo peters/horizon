@@ -841,6 +841,41 @@ headless home) without changing the stored option, and restores the panel's own
 option when no watcher remains. The away-device H.264 decoder and settings
 UI / CLI status controls follow in later changes.
 
+#### Direct desktop on an away device (SYNC-217)
+
+The Device panel on an away desktop also supports a direct connection.
+It uses the same visibility and input controls as a mirror panel. A
+`desktop-direct-` ID with a canonical lower-case UUID selects the direct
+path. The subscriber separates these targets before it prepares a
+`DeviceWatch`. It never sends their pictures, acknowledgments or input
+through the hub. An ordinary Device in the same workspace keeps its
+usual transport.
+
+Start a request only for a visible panel with a registered mirror.
+Require `direct-desktop-v1` on the current connection and a live board
+that lists the online publisher and the connected Device. Use the
+direct desktop grant in SYNC-215.
+The subscriber keeps the proof in RAM. Each request gets a new proof
+and a larger request ID. The subscriber sends one renewal at a time.
+Count the next deadline from the request that the publisher acknowledges.
+A late reply cannot extend an expired grant. If the socket closes
+before the terminal reply arrives, discard only the unsent `Close`
+for that panel and request ID. This prevents a second close request.
+
+The first accepted image supplies the image size and the control
+permission to the mirror. Even a control grant starts in **View only**.
+Require **Full access**, a grant for input and **Interact** on that
+mirror before a command can reach the direct connection. Reject input
+through the general queue. Never replay a command after a disconnect.
+
+A hidden panel releases the grant. A disconnect, a role change that
+removes control, a missing panel or a lost grant clears the image
+and the interaction state. The subscriber checks the request ID again
+when it stores a decoded image. This check and the removal of a grant
+use the same lock. A new connection waits for a new live board and
+needs a fresh grant. A failed request on the same connection needs a
+new watch. Never switch to a relay.
+
 ### 10. Workspace layout presets for away devices
 
 A home workstation publishes each workspace's active layout preset
@@ -5859,6 +5894,21 @@ Run `cargo nextest run -p horizon-sync-protocol --test home_health_v2`,
   idle wakeups on steady `Healthy` heartbeats, graceful UI omission when `health`
   is `None`, legacy `ctl.sock` status compatibility, and active pairing-code
   preservation across `horizon home status`.
+
+### Direct desktop on the away desktop (SYNC-217)
+
+Run the [direct viewer procedure](../testing/procedures/direct-desktop-viewer.md).
+A visible test Device gets a direct image. The ordinary Device in the
+same test keeps its watch on the hub. With **Full access**, only the
+mirror with **Interact** on accepts input. A late picture after a
+disconnect cannot replace the empty view. A new grant starts with
+control off.
+
+Run `cargo nextest run --locked -p horizon-core -- sync_direct_desktop`.
+The loopback tests use a new certificate for each connection. A wrong
+fingerprint must stop the connection before the viewer sends its proof.
+For a matching fingerprint, the viewer must show the test picture and
+send button presses and releases in order, even during fast motion.
 
 ### Device relay wakeups, shared framebuffer dims, JPEG pacing, and VNC input translation
 

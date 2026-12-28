@@ -107,6 +107,15 @@ impl DeviceFrameSlot {
     /// Invalid dimensions or byte counts leave the existing frame and sequence untouched.
     #[must_use]
     pub fn store_rgba(&self, width: u32, height: u32, rgba: Vec<u8>) -> bool {
+        if !self.stage_rgba(width, height, rgba) {
+            return false;
+        }
+        self.wake();
+        true
+    }
+
+    /// The caller can change the image under a grant lock and wake the UI after unlocking.
+    pub(crate) fn stage_rgba(&self, width: u32, height: u32, rgba: Vec<u8>) -> bool {
         let Some(expected) = expected_byte_len(width, height, 4) else {
             return false;
         };
@@ -123,7 +132,6 @@ impl DeviceFrameSlot {
                 seq: next_seq,
             }));
         }
-        self.wake();
         true
     }
 
@@ -132,20 +140,19 @@ impl DeviceFrameSlot {
     /// Invalid dimensions or byte counts leave the existing frame and sequence untouched.
     #[must_use]
     pub fn store_rgb(&self, width: u32, height: u32, rgb: &[u8]) -> bool {
-        let Some(expected_rgb) = expected_byte_len(width, height, 3) else {
-            return false;
-        };
-        if rgb.len() != expected_rgb {
-            return false;
+        Self::rgba_from_rgb(width, height, rgb).is_some_and(|rgba| self.store_rgba(width, height, rgba))
+    }
+
+    pub(crate) fn rgba_from_rgb(width: u32, height: u32, rgb: &[u8]) -> Option<Vec<u8>> {
+        if rgb.len() != expected_byte_len(width, height, 3)? {
+            return None;
         }
-        let Some(expected_rgba) = expected_byte_len(width, height, 4) else {
-            return false;
-        };
+        let expected_rgba = expected_byte_len(width, height, 4)?;
         let mut rgba = Vec::with_capacity(expected_rgba);
         for &[r, g, b] in rgb.as_chunks::<3>().0 {
             rgba.extend_from_slice(&[r, g, b, u8::MAX]);
         }
-        self.store_rgba(width, height, rgba)
+        Some(rgba)
     }
 
     /// Return the latest stored frame, if any.
@@ -183,15 +190,17 @@ impl DeviceFrameSlot {
 
     /// Drop any stored frame while keeping the sequence counter monotonic.
     pub fn clear(&self) {
-        let had_frame = self
-            .frame
+        if self.clear_silent() {
+            self.wake();
+        }
+    }
+
+    pub(crate) fn clear_silent(&self) -> bool {
+        self.frame
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
-            .is_some();
-        if had_frame {
-            self.wake();
-        }
+            .is_some()
     }
 
     pub(crate) fn notify_waker(&self) {

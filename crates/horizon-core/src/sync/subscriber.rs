@@ -6,6 +6,7 @@ mod conversation_files;
 mod conversation_history;
 mod conversation_pictures;
 mod dead_link;
+mod direct;
 mod folder_list;
 mod home_settings;
 pub use self::home_settings::{HomeSettingsError, HomeSettingsPending};
@@ -134,6 +135,7 @@ struct SubscriberMem {
     browser_watches: Vec<BrowserWatchTarget>,
     device_watches: Vec<DeviceWatchTarget>,
     device_watches_dirty: bool,
+    direct: direct::Watches,
     dirty: (bool, bool, bool),
     pages: (u64, VecDeque<ScrollbackPageRequest>),
     input_generation: Arc<()>,
@@ -192,6 +194,7 @@ impl SharedSub {
     }
     fn signal_stop(&self) {
         self.2.store(true, Ordering::Release);
+        direct::stop(self);
         self.3.notify_all();
         self.4.wake();
     }
@@ -310,6 +313,9 @@ impl SyncSubscriber {
     pub fn set_visible_panels(&self, panels: Vec<PanelRef>) {
         let (mut seen, mut clean) = (HashSet::new(), Vec::new());
         for r in panels {
+            if horizon_sync_protocol::is_direct_desktop_id(&r.panel_id) {
+                continue;
+            }
             let valid = validate_sync_id(&r.node_id, "id").is_ok() && validate_sync_id(&r.panel_id, "id").is_ok();
             if valid && seen.insert((r.node_id.clone(), r.panel_id.clone())) && clean.len() < MAX_SUBSCRIBED_PANELS {
                 clean.push(r);
@@ -325,6 +331,9 @@ impl SyncSubscriber {
     pub fn set_browser_watches(&self, targets: Vec<BrowserWatchTarget>) {
         let (mut seen, mut clean) = (HashSet::new(), Vec::new());
         for mut t in targets {
+            if horizon_sync_protocol::is_direct_desktop_id(&t.panel_id) {
+                continue;
+            }
             let valid = validate_sync_id(&t.node_id, "id").is_ok() && validate_sync_id(&t.panel_id, "id").is_ok();
             if valid && seen.insert((t.node_id.clone(), t.panel_id.clone())) && clean.len() < MAX_BROWSER_WATCH_TARGETS
             {
@@ -344,55 +353,6 @@ impl SyncSubscriber {
             st.input_latency.set_browser_watches(&clean, Instant::now());
             (st.browser_watches, st.dirty.2) = (clean, true);
             self.0.wake(st);
-        }
-    }
-
-    pub fn set_device_watches(&self, targets: Vec<DeviceWatchTarget>) {
-        let clean = clamp_device_watch_targets(targets);
-        let mut st = self.0.lock();
-        if st.device_watches != clean {
-            st.device_watches = clean;
-            st.device_watches_dirty = true;
-            self.0.wake(st);
-        }
-    }
-
-    pub fn register_device_mirror(&self, node_id: &str, panel_id: &str, handle: &SyncDeviceMirrorHandle) {
-        let (sh, nid, pid) = (Arc::clone(&self.0), node_id.to_string(), panel_id.to_string());
-        handle.set_action_sink(Some(Arc::new(move |action| {
-            let payload = ClientInputPayload::DeviceAction(action);
-            enqueue_mem(&sh, (&nid, &pid), payload, DEFAULT_DEVICE_ACTION_TTL_MS).is_ok()
-        })));
-        let desktop = horizon_sync_protocol::is_desktop_stream_panel(panel_id);
-        if desktop {
-            handle.frame_slot().clear();
-        }
-        let mut st = self.0.lock();
-        let key = (node_id.to_string(), panel_id.to_string());
-        let board = st.core.3.as_ref();
-        let mut meta = board.and_then(|b| remote_device_meta(b, node_id, panel_id));
-        if desktop {
-            let live = st.core.0 && st.live_board_session.is_some();
-            handle.bind_desktop_stream(meta.take().filter(|_| live).unwrap_or_default());
-        }
-        let slot = st.device_mirrors.entry(key).or_default();
-        slot.retain(|w| w.strong_count() > 0 && !w.matches(handle));
-        slot.push(handle.downgrade());
-        drop(st);
-        if let Some(m) = meta {
-            handle.apply_synced_meta(m);
-        }
-    }
-
-    pub fn unregister_device_mirror(&self, node_id: &str, panel_id: &str, handle: &SyncDeviceMirrorHandle) {
-        handle.set_action_sink(None);
-        let mut st = self.0.lock();
-        let key = (node_id.to_string(), panel_id.to_string());
-        if let Some(slot) = st.device_mirrors.get_mut(&key) {
-            slot.retain(|w| w.strong_count() > 0 && !w.matches(handle));
-            if slot.is_empty() {
-                st.device_mirrors.remove(&key);
-            }
         }
     }
 
@@ -590,6 +550,9 @@ fn enqueue_locked(
     ttl_ms: u32,
     live_generation: Option<u64>,
 ) -> PubResult<u64> {
+    if horizon_sync_protocol::is_direct_desktop_id(dst.1) {
+        return Err(ProtocolValidationError::InvalidPayload("direct_desktop.input").into());
+    }
     if m.outbox.2.iter().filter(|r| r.outcome.is_none()).count() >= MAX_PENDING_INPUTS_PER_DEVICE {
         m.outbox.3 = Some(SyncError::OutboxFull.to_string());
         return Err(SyncError::OutboxFull);
@@ -922,7 +885,7 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         .iter()
         .map(|p| (p.node_id.as_str(), p.panel_id.as_str()))
         .collect();
-    let (device_meta_updates, stripped, health_wakes) = {
+    let (device_meta_updates, stripped, health_wakes, direct_wakes) = {
         let mut st = sh.lock();
         if !prunable_nodes.is_empty() {
             st.dismissed.retain(|(nid, pid)| {
@@ -969,8 +932,9 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         st.note_live_board();
         st.conversation.retain_live_held(&stripped);
         st.core.3 = Some(stripped.clone());
-        (dev_updates, stripped, health_wakes)
+        (dev_updates, stripped, health_wakes, direct::board_changed(&mut st))
     };
+    direct::notify(direct_wakes);
     // Invalidate disconnected desktops before a potentially slow cache write.
     for (handle, meta) in device_meta_updates.disconnected_desktops {
         handle.apply_synced_meta(meta);

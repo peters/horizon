@@ -1764,6 +1764,27 @@ A home samples its own host CPU, 1-minute load average, physical memory (respect
 - **Headless CLI (`horizon home status`):** On a machine running `horizon home`, run `horizon home status` to inspect the home name, listen addresses, Tailscale state, paired and online device counts, any pending restart, and the four-line home health summary over the local control socket. Unlike bare `horizon home`, `horizon home status` is strictly read-only and never creates a pairing code or cancels an active pairing code.
 - **Older homes and offline state:** When an away desktop is offline, reconnecting, or paired with an older home or separate hub that does not publish home health, Horizon omits **HOME HEALTH** cleanly with no error.
 
+## View a direct desktop on an away desktop
+
+Use only a share that the owner authorized for this home. The whole
+monitor can be visible. Make sure the away desktop can reach the
+approved helper on TCP port 33589 through the tailnet. Never ask
+for a public listener, a new pairing or a wider access rule to
+work around a failed connection.
+
+Open the Device panel and keep it visible. The hub grants the
+connection. Pictures and input go directly between the away desktop
+and the helper. Only one viewer can use that grant. **View & approve**
+permits only a view. With **Full access** and a control grant, select
+**Interact** after the first image. Click the image to type.
+
+When the panel leaves the screen, the viewer releases its grant.
+A disconnect clears the picture and control. A fresh connection
+starts with control off. If the panel stays disconnected, check
+the home connection, the active share and the approved route.
+The viewer never switches to a relay. See
+`docs/testing/procedures/direct-desktop-viewer.md` in the source checkout.
+
 ## Troubleshoot Device Sync
 
 | Symptom | Likely cause | Check and fix |
