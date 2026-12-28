@@ -2,6 +2,7 @@
 //! Reading a conversation is not permission to start another turn.
 
 mod brief;
+mod codex_counts;
 mod codex_session;
 mod command;
 mod compaction;
@@ -19,6 +20,7 @@ mod prompt_detail;
 mod prompt_harmless;
 mod repository;
 mod session_pull_requests;
+mod session_tokens;
 mod startup;
 mod store;
 pub mod sync_why;

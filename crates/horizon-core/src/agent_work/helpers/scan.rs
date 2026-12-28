@@ -589,6 +589,6 @@ fn extract_usage_tokens(val: &Value) -> Option<TokenTotals> {
     (!totals.is_zero()).then_some(totals)
 }
 
-fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+pub(super) fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }

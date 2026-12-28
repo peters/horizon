@@ -22,6 +22,8 @@ use super::prompt_detail::{
     OVERSIZED_LINE_PREFIX_BYTES, OversizedLineAction, PromptDetail, inspect_oversized_jsonl_prefix,
 };
 use super::session_pull_requests::{PrCreateTracker, SessionPullRequests, apply_jsonl_pull_requests};
+use super::session_tokens::SessionTokenTracker;
+use super::tokens::TokenTotals;
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_BRANCH_CHARS: usize = 96;
@@ -41,11 +43,14 @@ pub struct RawSessionGitFacts {
     pub context_use: Option<AgentContextUse>,
     pub compaction_pace: Option<CompactionPace>,
     pub instructions: Option<InstructionUse>,
+    pub tokens: Option<TokenTotals>,
+    pub tokens_complete: bool,
 }
 
 /// Sanitized Git branch and pull-request label (`PR #<n>`) for an agent panel,
 /// all linked or opened pull requests observed in the session,
-/// and the model, the context use, the compaction pace and the instructions that the agent read, when its transcript gives them.
+/// and the model, the context use, the compaction pace, the instructions that the agent read,
+/// and the cumulative session tokens, when its transcript gives them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PanelGitFacts {
     pub branch: Option<String>,
@@ -55,6 +60,8 @@ pub struct PanelGitFacts {
     pub context_use: Option<AgentContextUse>,
     pub compaction_pace: Option<CompactionPace>,
     pub instructions: Option<InstructionUse>,
+    pub tokens: Option<TokenTotals>,
+    pub tokens_complete: bool,
 }
 
 /// Cleans a Git branch name into a single-line display token without control
@@ -193,6 +200,8 @@ pub fn resolve_panel_git_facts(
         context_use: session.context_use,
         compaction_pace: session.compaction_pace,
         instructions: session.instructions.clone(),
+        tokens: session.tokens,
+        tokens_complete: session.tokens_complete,
     }
 }
 
@@ -226,6 +235,7 @@ pub(super) struct JsonlGitScanState {
     facts: RawSessionGitFacts,
     pr_create_tracker: PrCreateTracker,
     compactions: CompactionTracker,
+    tokens: SessionTokenTracker,
     brief: JsonlBriefState,
 }
 
@@ -373,8 +383,15 @@ fn scan_jsonl_with_budget(
             prompt_detail: None,
         });
     }
-    let reached_eof = scan_jsonl_from_offset(&mut file, state, scan_budget, line_budget);
+    let file_session_id = path.file_stem().and_then(std::ffi::OsStr::to_str);
+    let reached_eof = scan_jsonl_from_offset(&mut file, state, file_session_id, scan_budget, line_budget);
     state.caught_up_stamp = reached_eof.then_some(opened_stamp);
+    state.facts.tokens_complete = reached_eof;
+    state.facts.tokens = if reached_eof {
+        state.tokens.tokens()
+    } else {
+        Some(state.tokens.tokens().unwrap_or(TokenTotals::ZERO))
+    };
     Some(ScannedSessionFacts {
         facts: state.facts.clone(),
         brief: state.brief.to_brief(),
@@ -387,6 +404,7 @@ fn scan_jsonl_with_budget(
 fn scan_jsonl_from_offset(
     file: &mut fs::File,
     state: &mut JsonlGitScanState,
+    file_session_id: Option<&str>,
     scan_budget: u64,
     line_budget: usize,
 ) -> bool {
@@ -407,13 +425,13 @@ fn scan_jsonl_from_offset(
                         if !oversized {
                             if line_buf.is_empty() {
                                 if body.len() <= line_cap {
-                                    inspect_jsonl_bytes(state, body);
+                                    inspect_jsonl_bytes(state, body, file_session_id);
                                 } else {
                                     inspect_oversized_jsonl_line(state, &[], body);
                                 }
                             } else if line_buf.len() + body.len() <= line_cap {
                                 line_buf.extend_from_slice(body);
-                                inspect_jsonl_bytes(state, &line_buf);
+                                inspect_jsonl_bytes(state, &line_buf, file_session_id);
                             } else {
                                 inspect_oversized_jsonl_line(state, &line_buf, body);
                             }
@@ -440,7 +458,7 @@ fn scan_jsonl_from_offset(
         state.offset = cursor;
         state.skipping_oversized_line = true;
     } else if reached_eof && !line_buf.is_empty() {
-        inspect_jsonl_bytes(state, &line_buf);
+        inspect_jsonl_bytes(state, &line_buf, file_session_id);
     }
     state.last_scanned_bytes = cursor.saturating_sub(start_offset);
     reached_eof
@@ -457,6 +475,7 @@ fn inspect_oversized_jsonl_line(state: &mut JsonlGitScanState, head: &[u8], tail
         apply_codex_compaction(&mut state.facts.context_use, &mut state.compactions);
         state.facts.compaction_pace = state.compactions.pace();
     }
+    state.tokens.apply_oversized_prefix(prefix);
     if line_may_hold_instructions(prefix) {
         // The scan cannot read this newer record, so the result of an older one is not valid.
         state.facts.instructions = None;
@@ -469,14 +488,15 @@ fn inspect_oversized_jsonl_line(state: &mut JsonlGitScanState, head: &[u8], tail
     state.brief.apply_oversized_jsonl_prefix(prefix);
 }
 
-fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
+fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8], file_session_id: Option<&str>) {
     let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
     let want_git = line_may_contain_git_facts(trimmed, state.pr_create_tracker.has_open());
     let want_model = line_may_name_model(trimmed);
     let want_context = line_may_hold_context(trimmed);
+    let want_tokens = state.tokens.wants_line(trimmed);
     let want_brief = line_may_contain_brief(trimmed);
     let want_instructions = line_may_hold_instructions(trimmed);
-    if !want_git && !want_model && !want_context && !want_brief && !want_instructions {
+    if !want_git && !want_model && !want_context && !want_tokens && !want_brief && !want_instructions {
         return;
     }
     let line = String::from_utf8_lossy(trimmed);
@@ -498,6 +518,9 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
         if want_context {
             apply_context_record(&mut state.facts.context_use, &mut state.compactions, &val);
             state.facts.compaction_pace = state.compactions.pace();
+        }
+        if want_tokens {
+            state.tokens.apply_record(&val, file_session_id);
         }
         if want_instructions && let Some(record) = instruction_record(&val) {
             state.facts.instructions = record.measure();
@@ -950,6 +973,7 @@ mod tests {
             branch: Some("feat/x".into()),
             pull_request: Some((142, Some("feat/x".into()))),
             pull_requests: expected_prs,
+            tokens_complete: true,
             ..RawSessionGitFacts::default()
         };
         assert_eq!(scan_jsonl_git_facts(&tx, &mut state), Some(expected.clone()));

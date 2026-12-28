@@ -129,6 +129,8 @@ pub(in crate::app) struct DetailsCollectInput<'a> {
     pub scrollback_limit: usize,
     /// The context size and prompt cache state of an agent panel, already formatted.
     pub context: Option<&'a str>,
+    /// The cumulative session tokens of a local agent panel.
+    pub tokens: Option<DetailsPair>,
     /// What is known about the compactions of an agent, with the notes that explain a warning.
     pub agent_context: Vec<DetailsPair>,
     /// The helpers (subagents) of an agent session, when any have been observed.
@@ -233,6 +235,10 @@ pub(in crate::app) fn collect_panel_details(input: &DetailsCollectInput<'_>) -> 
             tooltip: Some(CONTEXT_DETAILS_TOOLTIP.to_owned()),
             ..DetailsPair::plain("Context", context.to_owned())
         });
+    }
+
+    if let Some(tokens) = &input.tokens {
+        pairs.push(tokens.clone());
     }
 
     let (notes, agent_pairs): (Vec<_>, Vec<_>) = input.agent_context.iter().cloned().partition(|pair| pair.note);
@@ -582,6 +588,7 @@ mod tests {
             history_size: 0,
             scrollback_limit: 24_000,
             context: Some("231k tokens, prompt cache ended 12 min ago"),
+            tokens: None,
             agent_context: Vec::new(),
             helpers: None,
         });
@@ -627,6 +634,7 @@ mod tests {
             history_size: 420,
             scrollback_limit: 24_000,
             context: None,
+            tokens: None,
             agent_context: Vec::new(),
             helpers: None,
         });
@@ -656,6 +664,7 @@ mod tests {
             history_size: 1200,
             scrollback_limit: 24_000,
             context: None,
+            tokens: None,
             agent_context: Vec::new(),
             helpers: None,
         });
@@ -684,6 +693,7 @@ mod tests {
             history_size: 0,
             scrollback_limit: 0,
             context: None,
+            tokens: None,
             agent_context: Vec::new(),
             helpers: None,
         });
@@ -714,6 +724,7 @@ mod tests {
             history_size: 0,
             scrollback_limit: 24_000,
             context: Some("142k tokens"),
+            tokens: Some(DetailsPair::plain("Tokens", "41.2M (1.9M new)".to_owned())),
             agent_context: vec![note, DetailsPair::plain("Compacts", "every 10 requests".to_owned())],
             helpers: None,
         });
@@ -725,6 +736,7 @@ mod tests {
                 "Kind",
                 "Machine",
                 "Context",
+                "Tokens",
                 "Compacts",
                 "Terminal history",
                 "This session compacts often"

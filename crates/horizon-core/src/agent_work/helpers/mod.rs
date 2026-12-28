@@ -7,6 +7,7 @@
 
 mod claude;
 mod codex;
+mod codex_base;
 mod scan;
 
 #[cfg(test)]
@@ -87,6 +88,21 @@ impl SessionHelpers {
     #[must_use]
     pub fn unknown_count(&self) -> usize {
         self.rows.iter().filter(|row| row.state == HelperState::Unknown).count()
+    }
+
+    /// Saturating sum of tokens across all running, unknown, and ended helpers
+    /// without double-counting ended helpers that also appear in `rows`.
+    #[must_use]
+    pub fn total_tokens(&self) -> TokenTotals {
+        let mut total = self.ended_tokens;
+        for row in &self.rows {
+            if row.state != HelperState::Ended
+                && let Some(tokens) = row.tokens
+            {
+                total.add_assign(tokens);
+            }
+        }
+        total
     }
 }
 

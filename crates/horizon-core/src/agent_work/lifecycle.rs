@@ -144,6 +144,8 @@ impl SessionFactsCache {
                     && let Some(rollout_scanned) = self.read_cached_jsonl(rollout, preferred_prompt_id)
                 {
                     facts.model_in_use = rollout_scanned.facts.model_in_use;
+                    facts.tokens = rollout_scanned.facts.tokens;
+                    facts.tokens_complete = rollout_scanned.facts.tokens_complete;
                     if facts.branch.is_none() {
                         facts.branch = rollout_scanned.facts.branch;
                     }
@@ -279,6 +281,8 @@ impl SessionFactsCache {
                 || facts.context_use.is_some()
                 || facts.compaction_pace.is_some()
                 || facts.instructions.is_some()
+                || facts.tokens.is_some()
+                || facts.tokens_complete
             {
                 resolved.git_facts.insert(target.local_id.clone(), facts);
             }
@@ -374,12 +378,20 @@ impl SessionFactsCache {
             if scanned.facts.instructions.is_none() {
                 scanned.facts.instructions = from_store.facts.instructions;
             }
+            if !had_direct_transcript {
+                scanned.facts.tokens = from_store.facts.tokens;
+                scanned.facts.tokens_complete = from_store.facts.tokens_complete;
+            }
             if scanned.brief.is_empty() {
                 scanned.brief = from_store.brief;
             }
             if scanned.prompt_detail.is_none() {
                 scanned.prompt_detail = from_store.prompt_detail;
             }
+        }
+        if !matches!(kind, PanelKind::Claude | PanelKind::Codex) {
+            scanned.facts.tokens = None;
+            scanned.facts.tokens_complete = false;
         }
         scanned
     }
@@ -1272,12 +1284,16 @@ mod tests {
             session_id: Some(sid.into()),
             work_owner_token: None,
         };
-        let mk_facts = |branch: &str, pr: Option<&str>, prs: super::super::SessionPullRequests| PanelGitFacts {
-            branch: Some(branch.into()),
-            pull_request: pr.map(str::to_owned),
-            pull_requests: prs,
-            ..PanelGitFacts::default()
-        };
+        let mk_facts =
+            |branch: &str, pr: Option<&str>, prs: super::super::SessionPullRequests, tokens_complete: bool| {
+                PanelGitFacts {
+                    branch: Some(branch.into()),
+                    pull_request: pr.map(str::to_owned),
+                    pull_requests: prs,
+                    tokens_complete,
+                    ..PanelGitFacts::default()
+                }
+            };
         let targets = vec![
             mk_target("p-claude", PanelKind::Claude, Some(repo_dir.clone()), claude_sid),
             mk_target("p-codex", PanelKind::Codex, None, codex_sid),
@@ -1297,15 +1313,15 @@ mod tests {
         let first = cache.resolve(&store, Some(&home), &targets, &empty_poll);
         assert_eq!(
             first.get("p-claude"),
-            Some(&mk_facts("feat/pr-142", Some("PR #142"), claude_prs.clone()))
+            Some(&mk_facts("feat/pr-142", Some("PR #142"), claude_prs.clone(), true))
         );
         assert_eq!(
             first.get("p-codex"),
-            Some(&mk_facts("fix/runner-timeout", Some("PR #155"), codex_prs_first))
+            Some(&mk_facts("fix/runner-timeout", Some("PR #155"), codex_prs_first, true))
         );
         assert_eq!(
             first.get("p-pi"),
-            Some(&mk_facts("refactor/dock", Some("PR #88"), pi_prs))
+            Some(&mk_facts("refactor/dock", Some("PR #88"), pi_prs, false))
         );
 
         repo.branch("main", &commit, false).expect("main branch");
@@ -1321,11 +1337,11 @@ mod tests {
         let after_checkout = cache.resolve(&store, Some(&home), &targets, &empty_poll);
         assert_eq!(
             after_checkout.get("p-claude"),
-            Some(&mk_facts("main", None, claude_prs.clone()))
+            Some(&mk_facts("main", None, claude_prs.clone(), true))
         );
         assert_eq!(
             after_checkout.get("p-codex"),
-            Some(&mk_facts("fix/runner-timeout", Some("PR #160"), codex_prs_second))
+            Some(&mk_facts("fix/runner-timeout", Some("PR #160"), codex_prs_second, true))
         );
 
         repo.set_head("refs/heads/feat/pr-142").expect("checkout feat");
@@ -1340,7 +1356,7 @@ mod tests {
         }
         std::fs::write(&claude_tx, &appended).expect("append >64 KiB");
         assert!(appended.len() > 96 * 1024);
-        let expected_pr = mk_facts("feat/pr-142", Some("PR #142"), claude_prs);
+        let expected_pr = mk_facts("feat/pr-142", Some("PR #142"), claude_prs, true);
         assert_eq!(
             cache
                 .resolve(&store, Some(&home), &targets, &empty_poll)
