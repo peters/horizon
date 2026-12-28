@@ -7,8 +7,8 @@ use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use crate::agent_work::TokenTotals;
 
 use super::super::model::{
-    Story, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession, StoryState, StoryStep,
-    StoryStoreError, StoryTokens, parse_pull_request_source,
+    MediaPresence, Story, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession,
+    StoryState, StoryStep, StoryStoreError, StoryTokens, parse_pull_request_source,
 };
 use super::super::pieces::{
     ExistingStoryPr, SessionStorySpan, SessionTokenState, StepStartRecord, session_row_tokens,
@@ -84,6 +84,12 @@ pub(super) fn decode_pr_row(row: &Row<'_>) -> Result<StoryPullRequest, StoryStor
     let state_raw: String = row.get(8)?;
     let state =
         StoryPullRequestState::parse(&state_raw).ok_or(StoryStoreError::Damaged("invalid pull request state"))?;
+    let has_film_raw: String = row.get(12)?;
+    let has_film =
+        MediaPresence::parse(&has_film_raw).ok_or(StoryStoreError::Damaged("invalid pull request film presence"))?;
+    let has_picture_raw: String = row.get(13)?;
+    let has_picture = MediaPresence::parse(&has_picture_raw)
+        .ok_or(StoryStoreError::Damaged("invalid pull request picture presence"))?;
     let number = token_i64_to_u64(row.get(2)?);
     Ok(StoryPullRequest {
         story_id: row.get(0)?,
@@ -98,6 +104,8 @@ pub(super) fn decode_pr_row(row: &Row<'_>) -> Result<StoryPullRequest, StoryStor
         created_ms: row.get(9)?,
         updated_ms: row.get(10)?,
         finished_ms: row.get(11)?,
+        has_film,
+        has_picture,
     })
 }
 
@@ -251,7 +259,7 @@ fn attach_recent_prs(
 ) -> Result<usize, StoryStoreError> {
     let mut stmt = conn.prepare(
         "SELECT story_id, repository, number, source, step_key, first_ms,
-                title, branch, state, created_ms, updated_ms, finished_ms
+                title, branch, state, created_ms, updated_ms, finished_ms, has_film, has_picture
          FROM story_prs
          WHERE story_id IN (
              SELECT id FROM stories
@@ -431,7 +439,7 @@ pub(super) fn load_story_token_total(
 pub(super) fn load_story_prs(conn: &Connection, story_id: &str) -> Result<Vec<StoryPullRequest>, StoryStoreError> {
     let mut stmt = conn.prepare(
         "SELECT story_id, repository, number, source, step_key, first_ms,
-                title, branch, state, created_ms, updated_ms, finished_ms
+                title, branch, state, created_ms, updated_ms, finished_ms, has_film, has_picture
          FROM story_prs
          WHERE story_id = ?1
          ORDER BY COALESCE(first_ms, 0) ASC, repository COLLATE NOCASE ASC, number ASC",
@@ -452,7 +460,7 @@ pub(super) fn load_existing_pr(
     let number_i64 = token_u64_to_i64(number);
     conn.query_row(
         "SELECT story_id, repository, number, source, step_key, first_ms,
-                title, branch, state, created_ms, updated_ms, finished_ms
+                title, branch, state, created_ms, updated_ms, finished_ms, has_film, has_picture
          FROM story_prs
          WHERE repository = ?1 AND number = ?2",
         params![repository, number_i64],

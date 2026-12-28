@@ -10,7 +10,7 @@ use horizon_sync_protocol::{
     story_list_reply_encoded_len,
 };
 
-use crate::stories::{StoryFeed, StoryFeedReader, StoryFeedState};
+use crate::stories::{StoryFeed, StoryFeedReader, StoryFeedState, StoryPrSnapshotMeta};
 
 /// Answers [`StoryListRequest`] on the publisher thread from the latest
 /// wire-ready snapshot produced by the stories worker.
@@ -81,6 +81,34 @@ impl StoriesNodeService {
                 log_and_return(reply)
             }
         }
+    }
+
+    /// Reads the present in-memory [`StoryFeedState`], waking the stories worker
+    /// if the feed is still loading.
+    #[must_use]
+    pub(crate) fn feed_state_for_request(&self) -> StoryFeedState {
+        let Some(reader) = &self.reader else {
+            return StoryFeedState::Off;
+        };
+        let state = reader.state();
+        if matches!(state, StoryFeedState::Loading) {
+            reader.request_snapshot();
+        }
+        state
+    }
+
+    /// Looks up home-only metadata for a pull request attached to any recent
+    /// story on this home.
+    #[must_use]
+    pub(crate) fn story_pr_meta(&self, repository: &str, number: u64) -> Option<StoryPrSnapshotMeta> {
+        let reader = self.reader.as_ref()?;
+        let StoryFeedState::Ready(snapshot) = reader.state() else {
+            return None;
+        };
+        snapshot
+            .story_prs
+            .get(&(repository.to_ascii_lowercase(), number))
+            .copied()
     }
 }
 

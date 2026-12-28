@@ -13,23 +13,34 @@ use horizon_sync_protocol::{
     MAX_STORY_PIECES, MAX_STORY_PULL_REQUESTS, MAX_STORY_ROWS, MAX_STORY_STEPS, PanelKind as ProtoPanelKind,
     PullRequestMerge, PullRequestRow, PullRequestState as ProtoPullRequestState, StoryAgent as ProtoStoryAgent,
     StoryHelper as ProtoStoryHelper, StoryHelperState as ProtoStoryHelperState,
-    StoryLooseAgent as ProtoStoryLooseAgent, StoryPiece as ProtoStoryPiece, StoryPieceKind as ProtoStoryPieceKind,
-    StoryPullRequest as ProtoStoryPullRequest, StoryPullRequestMatch, StoryRow, StoryState as ProtoStoryState,
-    StoryStep as ProtoStoryStep, StoryStepMark as ProtoStoryStepMark, StoryTokens as ProtoStoryTokens, sanitize_label,
-    sanitize_story_place, sanitize_story_pull_request_row, sanitize_story_row, validate_sync_id,
+    StoryLooseAgent as ProtoStoryLooseAgent, StoryPiece as ProtoStoryPiece, StoryPieceFilm as ProtoStoryPieceFilm,
+    StoryPieceKind as ProtoStoryPieceKind, StoryPullRequest as ProtoStoryPullRequest, StoryPullRequestMatch, StoryRow,
+    StoryState as ProtoStoryState, StoryStep as ProtoStoryStep, StoryStepMark as ProtoStoryStepMark,
+    StoryTokens as ProtoStoryTokens, sanitize_label, sanitize_story_place, sanitize_story_pull_request_row,
+    sanitize_story_row, validate_sync_id,
 };
 
 use crate::Config;
 use crate::agent_work::{HelperState, PullRequestSource, TokenTotals};
 
-use super::feed::StorySnapshot;
+use super::feed::{FilmKeyMap, StoryPrSnapshotMeta, StorySnapshot};
+use super::film_source::{StoryFilmSource, select_piece_film_source};
 use super::model::{
-    LiveHelperFacts, LivePanelFacts, Story, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState,
-    StorySession, StoryState, StoryStep, StoryStepMark, StoryTokens,
+    LiveHelperFacts, LivePanelFacts, MediaPresence, Story, StoryPiece, StoryPieceKind, StoryPullRequest,
+    StoryPullRequestState, StorySession, StoryState, StoryStep, StoryStepMark, StoryTokens,
 };
 use super::work::KnownPullRequest;
 
 type PresentByPullRequest<'a> = HashMap<(String, u64), &'a KnownPullRequest>;
+
+/// Result of mapping recent stored stories and live panel facts into a
+/// wire-ready snapshot plus home-only film and pull request indexes.
+pub struct BuiltStorySnapshot {
+    pub rows: Vec<StoryRow>,
+    pub loose: Vec<ProtoStoryLooseAgent>,
+    pub film_sources: HashMap<String, StoryFilmSource>,
+    pub story_prs: HashMap<(String, u64), StoryPrSnapshotMeta>,
+}
 
 /// Builds a wire-ready [`StorySnapshot`] from recent stored stories and
 /// in-memory live panel facts.
@@ -40,8 +51,15 @@ pub fn build_story_snapshot(
     known_prs: &[KnownPullRequest],
     revision: u64,
 ) -> StorySnapshot {
-    let (rows, loose) = build_story_snapshot_content(stories, live_panels, known_prs);
-    StorySnapshot { revision, rows, loose }
+    let mut keys = FilmKeyMap::new();
+    let built = build_story_snapshot_with_keys(stories, live_panels, known_prs, &mut keys);
+    StorySnapshot {
+        revision,
+        rows: built.rows,
+        loose: built.loose,
+        film_sources: built.film_sources,
+        story_prs: built.story_prs,
+    }
 }
 
 /// Pure function mapping stored `stories` (at most [`MAX_STORY_ROWS`]) and
@@ -53,33 +71,76 @@ pub fn build_story_snapshot_content(
     live_panels: &[LivePanelFacts],
     known_prs: &[KnownPullRequest],
 ) -> (Vec<StoryRow>, Vec<ProtoStoryLooseAgent>) {
+    let mut keys = FilmKeyMap::new();
+    let built = build_story_snapshot_with_keys(stories, live_panels, known_prs, &mut keys);
+    (built.rows, built.loose)
+}
+
+/// Maps stored `stories`, `live_panels`, and `known_prs` into wire rows and
+/// home-only film and pull request maps while keeping process-local random
+/// film keys stable in `film_keys`.
+pub fn build_story_snapshot_with_keys(
+    stories: &[Story],
+    live_panels: &[LivePanelFacts],
+    known_prs: &[KnownPullRequest],
+    film_keys: &mut FilmKeyMap,
+) -> BuiltStorySnapshot {
     let present_by_pr: PresentByPullRequest<'_> = known_prs.iter().map(|pr| (known_pull_request_key(pr), pr)).collect();
     let live_by_panel: HashMap<&str, &LivePanelFacts> = live_panels.iter().map(|lp| (lp.panel.as_str(), lp)).collect();
 
     let mut claimed_live_panels: HashSet<&str> = HashSet::new();
     let mut rows = Vec::with_capacity(stories.len().min(MAX_STORY_ROWS));
+    let mut film_sources = HashMap::new();
+    let mut active_sources = HashSet::new();
+    let mut story_prs = HashMap::new();
+
     for story in stories.iter().take(MAX_STORY_ROWS) {
         for session in &story.sessions {
             if session.is_live() {
                 claimed_live_panels.insert(session.panel.as_str());
             }
         }
-        if let Some(row) = build_story_row(story, &live_by_panel, &present_by_pr) {
+        if let Some(row) = build_story_row(
+            story,
+            &live_by_panel,
+            &present_by_pr,
+            film_keys,
+            &mut film_sources,
+            &mut active_sources,
+            &mut story_prs,
+        ) {
             rows.push(row);
         }
     }
+    film_keys.retain_sources(&active_sources);
 
     let loose = build_loose_agents(live_panels, &claimed_live_panels);
-    (rows, loose)
+    BuiltStorySnapshot {
+        rows,
+        loose,
+        film_sources,
+        story_prs,
+    }
 }
 
 fn build_story_row(
     story: &Story,
     live_by_panel: &HashMap<&str, &LivePanelFacts>,
     present_by_pr: &PresentByPullRequest<'_>,
+    film_keys: &mut FilmKeyMap,
+    film_sources: &mut HashMap<String, StoryFilmSource>,
+    active_sources: &mut HashSet<StoryFilmSource>,
+    story_prs: &mut HashMap<(String, u64), StoryPrSnapshotMeta>,
 ) -> Option<StoryRow> {
-    let (pieces, step_piece_ids, pr_piece_ids) = map_pieces(story);
-    let prs = map_pull_requests(&story.pull_requests, &step_piece_ids, &pr_piece_ids, present_by_pr);
+    let (pieces, step_piece_ids, pr_piece_ids) =
+        map_pieces(story, present_by_pr, film_keys, film_sources, active_sources);
+    let prs = map_pull_requests(
+        &story.pull_requests,
+        &step_piece_ids,
+        &pr_piece_ids,
+        present_by_pr,
+        story_prs,
+    );
     let (agents, live_needs_you) = map_agents(&story.sessions, live_by_panel);
 
     let state = if live_needs_you {
@@ -118,18 +179,27 @@ type PieceIdMaps = (
     HashMap<(String, u64), String>,
 );
 
-fn map_pieces(story: &Story) -> PieceIdMaps {
+fn map_pieces(
+    story: &Story,
+    present_by_pr: &PresentByPullRequest<'_>,
+    film_keys: &mut FilmKeyMap,
+    film_sources: &mut HashMap<String, StoryFilmSource>,
+    active_sources: &mut HashSet<StoryFilmSource>,
+) -> PieceIdMaps {
     let start = story.pieces.len().saturating_sub(MAX_STORY_PIECES);
     let kept = &story.pieces[start..];
 
-    let mut prs_by_step: HashMap<&str, Vec<String>> = HashMap::new();
+    let mut prs_by_step: HashMap<&str, Vec<&StoryPullRequest>> = HashMap::new();
+    let mut pr_by_key: HashMap<(String, u64), &StoryPullRequest> = HashMap::new();
     for pr in &story.pull_requests {
+        pr_by_key.insert((pr.repository.to_ascii_lowercase(), pr.number), pr);
         if let Some(step_key) = pr.step_key.as_deref() {
-            let key = format!("{}#{}", pr.repository, pr.number);
             let list = prs_by_step.entry(step_key).or_default();
-            if !list.iter().any(|existing| existing.eq_ignore_ascii_case(&key)) && list.len() < MAX_STORY_PULL_REQUESTS
+            if !list.iter().any(|existing| {
+                existing.repository.eq_ignore_ascii_case(&pr.repository) && existing.number == pr.number
+            }) && list.len() < MAX_STORY_PULL_REQUESTS
             {
-                list.push(key);
+                list.push(pr);
             }
         }
     }
@@ -144,6 +214,22 @@ fn map_pieces(story: &Story) -> PieceIdMaps {
             continue;
         }
         let pr_keys = piece_pr_keys(piece, &prs_by_step);
+        let pr_with_film = first_piece_pr_with_film(piece, &prs_by_step, &pr_by_key, present_by_pr);
+        let film = select_piece_film_source(None, pr_with_film).map(|source| {
+            let key = film_keys.key_for(&source);
+            active_sources.insert(source.clone());
+            film_sources.insert(key.clone(), source);
+            ProtoStoryPieceFilm {
+                key,
+                has_closed: false,
+                has_open: false,
+            }
+        });
+        let kind = if film.is_some() {
+            ProtoStoryPieceKind::Film
+        } else {
+            ProtoStoryPieceKind::Unspecified
+        };
         match piece.kind {
             StoryPieceKind::Step => {
                 if let Some(step_key) = piece.step_key.as_deref() {
@@ -160,11 +246,11 @@ fn map_pieces(story: &Story) -> PieceIdMaps {
             id: piece.id.clone(),
             title: piece.title.clone(),
             sentence: String::new(),
-            kind: ProtoStoryPieceKind::Unspecified as i32,
+            kind: kind as i32,
             finished_ms: non_neg_u64(piece.finished_ms),
             pr_keys,
             tokens: Some(map_optional_totals(piece.tokens, story_complete)),
-            film: None,
+            film,
             number: None,
         });
     }
@@ -172,13 +258,58 @@ fn map_pieces(story: &Story) -> PieceIdMaps {
     (out, step_piece_ids, pr_piece_ids)
 }
 
-fn piece_pr_keys(piece: &StoryPiece, prs_by_step: &HashMap<&str, Vec<String>>) -> Vec<String> {
+fn effective_pr_has_film(pr: &StoryPullRequest, known: Option<&KnownPullRequest>) -> MediaPresence {
+    known.map_or(pr.has_film, |k| pr.has_film.merge(k.present.has_film))
+}
+
+fn first_piece_pr_with_film(
+    piece: &StoryPiece,
+    prs_by_step: &HashMap<&str, Vec<&StoryPullRequest>>,
+    pr_by_key: &HashMap<(String, u64), &StoryPullRequest>,
+    present_by_pr: &PresentByPullRequest<'_>,
+) -> Option<(String, u64)> {
     match piece.kind {
         StoryPieceKind::Step => piece
             .step_key
             .as_deref()
             .and_then(|key| prs_by_step.get(key))
-            .cloned()
+            .and_then(|prs| {
+                prs.iter().find_map(|pr| {
+                    let key = (pr.repository.to_ascii_lowercase(), pr.number);
+                    let has_film = effective_pr_has_film(pr, present_by_pr.get(&key).copied());
+                    (has_film == MediaPresence::Yes).then(|| (pr.repository.clone(), pr.number))
+                })
+            }),
+        StoryPieceKind::PullRequest => {
+            let (Some(repo), Some(num)) = (piece.repository.as_deref(), piece.number) else {
+                return None;
+            };
+            if repo.is_empty() || num == 0 {
+                return None;
+            }
+            let key = (repo.to_ascii_lowercase(), num);
+            let pr = pr_by_key.get(&key).copied();
+            let known = present_by_pr.get(&key).copied();
+            let has_film = match pr {
+                Some(pr) => effective_pr_has_film(pr, known),
+                None => known.map_or(MediaPresence::Unknown, |k| k.present.has_film),
+            };
+            (has_film == MediaPresence::Yes).then(|| (repo.to_owned(), num))
+        }
+    }
+}
+
+fn piece_pr_keys(piece: &StoryPiece, prs_by_step: &HashMap<&str, Vec<&StoryPullRequest>>) -> Vec<String> {
+    match piece.kind {
+        StoryPieceKind::Step => piece
+            .step_key
+            .as_deref()
+            .and_then(|key| prs_by_step.get(key))
+            .map(|prs| {
+                prs.iter()
+                    .map(|pr| format!("{}#{}", pr.repository, pr.number))
+                    .collect()
+            })
             .unwrap_or_default(),
         StoryPieceKind::PullRequest => match (piece.repository.as_deref(), piece.number) {
             (Some(repo), Some(num)) if !repo.is_empty() && num > 0 => vec![format!("{repo}#{num}")],
@@ -192,6 +323,7 @@ fn map_pull_requests(
     step_piece_ids: &HashMap<String, String>,
     pr_piece_ids: &HashMap<(String, u64), String>,
     present_by_pr: &PresentByPullRequest<'_>,
+    story_prs: &mut HashMap<(String, u64), StoryPrSnapshotMeta>,
 ) -> Vec<ProtoStoryPullRequest> {
     let mut out = Vec::with_capacity(prs.len().min(MAX_STORY_PULL_REQUESTS));
     for pr in prs {
@@ -199,9 +331,23 @@ fn map_pull_requests(
             break;
         }
         let key = (pr.repository.to_ascii_lowercase(), pr.number);
-        let Some(row) = build_pull_request_row(pr, present_by_pr.get(&key).copied()) else {
+        let known = present_by_pr.get(&key).copied();
+        let Some(row) = build_pull_request_row(pr, known) else {
             continue;
         };
+        let has_picture_presence = known.map_or(pr.has_picture, |k| {
+            pr.has_picture
+                .merge(MediaPresence::from_known_bool(k.present.has_picture))
+        });
+        let has_film_presence = effective_pr_has_film(pr, known);
+        story_prs.insert(
+            key.clone(),
+            StoryPrSnapshotMeta {
+                updated_ms: row.updated_ms,
+                has_picture: has_picture_presence,
+                has_film: has_film_presence,
+            },
+        );
         let piece_id = pr
             .step_key
             .as_deref()
@@ -254,6 +400,10 @@ fn build_pull_request_row(pr: &StoryPullRequest, known: Option<&KnownPullRequest
     } else {
         PullRequestMerge::None
     };
+    let has_picture = match known {
+        Some(known) => known.present.has_picture,
+        None => pr.has_picture == MediaPresence::Yes,
+    };
     let mut row = PullRequestRow {
         repository: pr.repository.clone(),
         number: pr.number,
@@ -265,7 +415,7 @@ fn build_pull_request_row(pr: &StoryPullRequest, known: Option<&KnownPullRequest
         updated_ms,
         finished_ms,
         summary: present.summary,
-        has_picture: present.has_picture,
+        has_picture,
         merge: merge as i32,
     };
     sanitize_story_pull_request_row(&mut row).ok().map(|()| row)

@@ -8,7 +8,7 @@ use horizon_sync_protocol::{
     CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
     CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
     CAPABILITY_PANEL_RESTART_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1,
-    CAPABILITY_REPO_CLONE_V1, CAPABILITY_STORIES_V1,
+    CAPABILITY_REPO_CLONE_V1, CAPABILITY_STORIES_V1, CAPABILITY_STORY_FILMS_V1,
 };
 
 use super::device_video::VideoCapabilities;
@@ -54,6 +54,7 @@ pub(crate) fn node_hello_capabilities(video: VideoCapabilities, conversation_syn
     }
     if stories {
         caps.push(CAPABILITY_STORIES_V1.into());
+        caps.push(CAPABILITY_STORY_FILMS_V1.into());
     }
     caps
 }
@@ -139,6 +140,7 @@ mod tests {
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_DEVICE_VIDEO_V1));
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_BROWSER_VIDEO_V1));
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_STORIES_V1));
+        assert!(!baseline.iter().any(|cap| cap == CAPABILITY_STORY_FILMS_V1));
 
         let all = node_hello_capabilities(
             VideoCapabilities {
@@ -161,6 +163,7 @@ mod tests {
             CAPABILITY_BROWSER_VIDEO_V1,
             CAPABILITY_PANEL_RESTART_V1,
             CAPABILITY_STORIES_V1,
+            CAPABILITY_STORY_FILMS_V1,
         ] {
             assert!(
                 all.iter().any(|cap| cap == token),

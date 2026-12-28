@@ -1,7 +1,7 @@
 use crate::agent_work::{PullRequestSource, RepositoryName, SessionPullRequest, TokenTotals};
 
 use super::super::{
-    ExistingStoryPr, KnownPullRequest, LINKED_PR_MAX_AGE_MS, MAX_STORY_PIECES, PrClaim, PrJoinDecision,
+    ExistingStoryPr, KnownPullRequest, LINKED_PR_MAX_AGE_MS, MAX_STORY_PIECES, MediaPresence, PrClaim, PrJoinDecision,
     PullRequestPresentFacts, ReconcilePiecesInput, STEP_PR_MAX_AGE_MS, SessionStorySpan, SessionTokenState,
     StepStartRecord, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StoryStep, StoryStepMark,
     StoryTokens, advance_session_tokens, decide_pr_join, has_repository, normalize_step_key, pick_step_for_pr,
@@ -363,6 +363,8 @@ fn make_story_pr(
         created_ms: Some(1_050),
         updated_ms: Some(finished_ms),
         finished_ms: Some(finished_ms),
+        has_film: MediaPresence::Unknown,
+        has_picture: MediaPresence::Unknown,
     }
 }
 
@@ -699,6 +701,8 @@ fn pr_eviction_drops_oldest_finished_first_then_oldest_unfinished() {
         created_ms: None,
         updated_ms: finished_ms.or(Some(first_ms)),
         finished_ms,
+        has_film: MediaPresence::Unknown,
+        has_picture: MediaPresence::Unknown,
     };
     let prs = vec![
         mk(1, StoryPullRequestState::Open, 100, None),

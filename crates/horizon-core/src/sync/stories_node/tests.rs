@@ -279,6 +279,8 @@ fn sync_stories_node_handles_none_loading_off_ready_and_unchanged() {
             agent: PanelKind::Codex as i32,
             updated_ms: 4_500,
         }],
+        film_sources: std::collections::HashMap::new(),
+        story_prs: std::collections::HashMap::new(),
     });
     let ready = StoriesNodeService::new(Some(StoryFeed::with_state(StoryFeedState::Ready(snap))));
 
@@ -314,6 +316,8 @@ fn sync_stories_node_fits_200_largest_stories_within_50ms_budget() {
         revision: 42,
         rows,
         loose,
+        film_sources: std::collections::HashMap::new(),
+        story_prs: std::collections::HashMap::new(),
     });
     let service = StoriesNodeService::new(Some(StoryFeed::with_state(StoryFeedState::Ready(snap))));
 
@@ -354,6 +358,8 @@ fn sync_stories_node_logs_only_operation_status_counts_and_size() {
             agent: PanelKind::Claude as i32,
             updated_ms: 4_000,
         }],
+        film_sources: std::collections::HashMap::new(),
+        story_prs: std::collections::HashMap::new(),
     });
     let service = StoriesNodeService::new(Some(StoryFeed::with_state(StoryFeedState::Ready(snap))));
 

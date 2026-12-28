@@ -291,7 +291,7 @@ fn a_picture_that_arrives_later_gives_a_new_revision_without_a_store_write() {
     let mut state = WorkerState::with_revisions(RevisionCounter::from_seed(1_000));
     let reader = feed.open_reader();
     let t0 = Instant::now();
-    let known = |has_picture| KnownPullRequest {
+    let known = |has_picture, summary: &str| KnownPullRequest {
         repository: RepositoryName::parse("example/board").expect("repo"),
         number: 7,
         title: "Add board".to_owned(),
@@ -302,13 +302,14 @@ fn a_picture_that_arrives_later_gives_a_new_revision_without_a_store_write() {
         finished_ms: None,
         present: PullRequestPresentFacts {
             has_picture,
+            summary: summary.to_owned(),
             ..PullRequestPresentFacts::default()
         },
     };
     let shown = || match reader.state() {
         StoryFeedState::Ready(snap) => {
             let pr = snap.rows[0].prs[0].row.clone().expect("row");
-            (snap.revision, pr.has_picture)
+            (snap.revision, pr.has_picture, pr.summary)
         }
         other => panic!("expected Ready, got {other:?}"),
     };
@@ -331,24 +332,36 @@ fn a_picture_that_arrives_later_gives_a_new_revision_without_a_store_write() {
         tokens_complete: false,
         now_ms: 1_200,
     }));
-    let _ = slot.replace(vec![known(false)]);
+    let _ = slot.replace(vec![known(false, "Initial summary")]);
     handle_worker_event_with_feed(&ctx, &mut state, &work, t0 + STORY_SNAPSHOT_INTERVAL);
-    let (before, has_picture) = shown();
+    let (before, has_picture, _) = shown();
     assert!(!has_picture);
 
-    let count_before = state.store_write_count();
-    let _ = slot.replace(vec![known(true)]);
+    // Persisted media presence (`has_picture`) updates both the snapshot and stories.sqlite.
+    let writes_before_picture = state.store_write_count();
+    let _ = slot.replace(vec![known(true, "Initial summary")]);
     let updated = StoryEvent::PullRequestsUpdated;
     handle_worker_event_with_feed(&ctx, &mut state, &updated, t0 + STORY_SNAPSHOT_INTERVAL * 2);
-    assert_eq!(shown(), (before + 1, true));
+    assert_eq!(shown(), (before + 1, true, "Initial summary".to_owned()));
     assert_eq!(
         state.store_write_count(),
-        count_before,
-        "the picture fact is not in the store"
+        writes_before_picture + 1,
+        "has_picture is persisted in stories.sqlite"
+    );
+
+    // A present-only fact (`summary`) changes the revision with zero store writes.
+    let writes_before_summary = state.store_write_count();
+    let _ = slot.replace(vec![known(true, "Updated summary")]);
+    handle_worker_event_with_feed(&ctx, &mut state, &updated, t0 + STORY_SNAPSHOT_INTERVAL * 3);
+    assert_eq!(shown(), (before + 2, true, "Updated summary".to_owned()));
+    assert_eq!(
+        state.store_write_count(),
+        writes_before_summary,
+        "present-only summary change must not write to SQLite"
     );
 
     // The same list again changes nothing.
-    let _ = slot.replace(vec![known(true)]);
-    handle_worker_event_with_feed(&ctx, &mut state, &updated, t0 + STORY_SNAPSHOT_INTERVAL * 3);
-    assert_eq!(shown(), (before + 1, true));
+    let _ = slot.replace(vec![known(true, "Updated summary")]);
+    handle_worker_event_with_feed(&ctx, &mut state, &updated, t0 + STORY_SNAPSHOT_INTERVAL * 4);
+    assert_eq!(shown(), (before + 2, true, "Updated summary".to_owned()));
 }

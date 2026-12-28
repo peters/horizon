@@ -2319,9 +2319,12 @@ message SyncEnvelope {
     PairedDevicesRequest paired_devices_request = 127;
     PairedDevicesReply paired_devices_reply = 128;
     // Fields 129 and 130 are free.
-    // Capability-gated by `stories-v1`. Fields 133 to 136 are for the actions and films of stories.
+    // Capability-gated by `stories-v1`. Fields 133 and 134 are reserved for story actions.
     StoryListRequest story_list_request = 131;
     StoryListReply story_list_reply = 132;
+    // Capability-gated by `story-films-v1`.
+    StoryFilmRequest story_film_request = 135;
+    StoryFilmReply story_film_reply = 136;
   }
 }
 
@@ -2556,4 +2559,49 @@ message StoryListReply {
   bool unchanged = 7;
   uint64 home_now_ms = 8;
   repeated StoryLooseAgent loose = 9;
+}
+
+// Which face of a two-face story film a device requests.
+enum StoryFilmFace {
+  STORY_FILM_FACE_UNSPECIFIED = 0;
+  STORY_FILM_FACE_CLOSED = 1;
+  STORY_FILM_FACE_OPEN = 2;
+}
+
+// Outcome of a `StoryFilmRequest`.
+enum StoryFilmStatus {
+  STORY_FILM_STATUS_UNSPECIFIED = 0;
+  STORY_FILM_STATUS_OK = 1;
+  STORY_FILM_STATUS_LOADING = 2;
+  STORY_FILM_STATUS_NOT_FOUND = 3;
+  STORY_FILM_STATUS_TOO_LARGE = 4;
+  STORY_FILM_STATUS_UNSUPPORTED = 5;
+  STORY_FILM_STATUS_ROLE_DENIED = 6;
+  STORY_FILM_STATUS_UNAVAILABLE = 7;
+  STORY_FILM_STATUS_CHANGED = 8;
+}
+
+// Away-device request for one chunk of a story film by home-issued key.
+message StoryFilmRequest {
+  string node_id = 1;
+  uint64 request_id = 2;
+  string film_key = 3;
+  StoryFilmFace face = 4;
+  uint64 offset = 5;
+  bytes known_sha256 = 6;
+}
+
+// Home-node or hub reply to a `StoryFilmRequest`.
+message StoryFilmReply {
+  string node_id = 1;
+  uint64 request_id = 2;
+  StoryFilmStatus status = 3;
+  uint64 total_bytes = 4;
+  uint64 offset = 5;
+  bytes data = 6;
+  bytes sha256 = 7;
+  string mime = 8;
+  uint32 width = 9;
+  uint32 height = 10;
+  uint32 duration_ms = 11;
 }

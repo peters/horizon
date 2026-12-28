@@ -44,9 +44,10 @@ enum BulkLane {
     Device,
     PanelFile,
     NetworkShare,
+    StoryFilm,
 }
 
-const BULK_LANES: [BulkLane; 9] = [
+const BULK_LANES: [BulkLane; 10] = [
     BulkLane::Logs,
     BulkLane::ConversationText,
     BulkLane::ConversationPictures,
@@ -56,6 +57,7 @@ const BULK_LANES: [BulkLane; 9] = [
     BulkLane::Device,
     BulkLane::PanelFile,
     BulkLane::NetworkShare,
+    BulkLane::StoryFilm,
 ];
 
 /// Whose turn it is on this connection. It lives as long as the session.
@@ -261,6 +263,10 @@ fn collect_bulk_turn(
             if let Some(chunk) = slot.pending_file_chunk.take() {
                 step.push(EnvelopePayload::PanelFileChunk(chunk));
             }
+        }
+        BulkLane::StoryFilm => {
+            let allow_data = slot.conversation.pictures.has_data_headroom() && !slot.is_control_queue_full();
+            slot.story_film.drain_one(allow_data, &mut step.frames);
         }
         BulkLane::Browser | BulkLane::Device | BulkLane::NetworkShare => {}
     }

@@ -8,6 +8,9 @@
 //! all writes so the UI thread never blocks on disk.
 
 pub mod feed;
+pub mod film_cache;
+pub mod film_media;
+pub mod film_source;
 pub mod identity;
 pub mod model;
 pub mod pieces;
@@ -19,16 +22,27 @@ pub mod worker;
 mod worker_state;
 
 pub use feed::{
-    LIVE_PANELS_INTERVAL, RevisionCounter, STORY_SNAPSHOT_INTERVAL, StoryFeed, StoryFeedReader, StoryFeedState,
-    StorySnapshot,
+    FilmKeyMap, LIVE_PANELS_INTERVAL, RevisionCounter, STORY_SNAPSHOT_INTERVAL, StoryFeed, StoryFeedReader,
+    StoryFeedState, StoryPrSnapshotMeta, StorySnapshot,
+};
+pub use film_cache::{
+    DEFAULT_STORY_FILM_CACHE_MAX_BYTES, DEFAULT_STORY_FILM_CACHE_MAX_FILES, STORY_FILMS_DIR_NAME, StoryFilmCache,
+    StoryFilmCacheError, format_sha256_hex, is_valid_sha256_hex,
+};
+pub use film_media::{
+    FilmInspectError, FilmKind, FilmMetadata, inspect_film_bytes, inspect_film_reader, sniff_film_kind,
+};
+pub use film_source::{
+    ShowFileError, ShowFileInspectError, StoryFilmSource, copy_show_film, current_user_uid, open_show_file,
+    select_piece_film_source,
 };
 pub use identity::{NewStoryFields, StoryDecision, StoryUpdate, decide_story};
 pub use model::{
     LiveHelperFacts, LivePanelFacts, MAX_STORIES, MAX_STORY_AGENT_CHARS, MAX_STORY_BRANCH_CHARS,
     MAX_STORY_DETAIL_CHARS, MAX_STORY_FOLDER_CHARS, MAX_STORY_PANEL_CHARS, MAX_STORY_PIECE_TITLE_CHARS,
     MAX_STORY_PIECES, MAX_STORY_PULL_REQUESTS, MAX_STORY_SESSION_ID_CHARS, MAX_STORY_SLUG_CHARS, MAX_STORY_STEP_CHARS,
-    MAX_STORY_STEPS, MAX_STORY_TITLE_CHARS, MAX_STORY_WORDS_CHARS, PanelStoryFacts, STORY_ID_HEX_LEN, Story,
-    StoryEvent, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession, StoryState,
+    MAX_STORY_STEPS, MAX_STORY_TITLE_CHARS, MAX_STORY_WORDS_CHARS, MediaPresence, PanelStoryFacts, STORY_ID_HEX_LEN,
+    Story, StoryEvent, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession, StoryState,
     StoryStep, StoryStepMark, StoryStoreError, StoryTokens, cut_chars, first_line, new_story_id,
     parse_pull_request_source, pull_request_source_as_str, story_agent_kind,
 };
@@ -40,7 +54,9 @@ pub use pieces::{
     select_evicted_story_prs_default, session_row_tokens, story_tokens_from_sessions, totals_went_down,
 };
 pub use schema::{SCHEMA_V1, SCHEMA_VERSION};
-pub use snapshot::{build_story_snapshot, build_story_snapshot_content};
+pub use snapshot::{
+    BuiltStorySnapshot, build_story_snapshot, build_story_snapshot_content, build_story_snapshot_with_keys,
+};
 pub use store::StoryStore;
 pub use work::{
     KnownPullRequest, MAX_CACHED_WORK_PANELS, PullRequestListSlot, PullRequestPresentFacts,

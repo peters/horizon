@@ -16,9 +16,9 @@ use horizon_sync_protocol::{
     CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
     CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
     CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1,
-    CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, CAPABILITY_STORIES_V1, CLIENT_INFO_UNKNOWN, DeviceRole,
-    Hello, MAX_CAPABILITIES, MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES, MAX_WELCOME_CAPABILITIES,
-    has_conversation_files_capabilities, sanitize_client_info_for_log,
+    CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, CAPABILITY_STORIES_V1, CAPABILITY_STORY_FILMS_V1,
+    CLIENT_INFO_UNKNOWN, DeviceRole, Hello, MAX_CAPABILITIES, MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES,
+    MAX_WELCOME_CAPABILITIES, has_conversation_files_capabilities, sanitize_client_info_for_log,
 };
 
 use super::SessionSlot;
@@ -101,6 +101,9 @@ pub(super) fn negotiate_capabilities(
     }
     if peer_caps.contains(CAPABILITY_STORIES_V1) && caps.len() < welcome_limit {
         caps.push(CAPABILITY_STORIES_V1.into());
+        if peer_caps.contains(CAPABILITY_STORY_FILMS_V1) && caps.len() < welcome_limit {
+            caps.push(CAPABILITY_STORY_FILMS_V1.into());
+        }
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(override_caps) = welcome_override {
@@ -111,6 +114,9 @@ pub(super) fn negotiate_capabilities(
     }
     if !caps.iter().any(|c| c == CAPABILITY_STORIES_V1) {
         peer_caps.remove(CAPABILITY_STORIES_V1);
+    }
+    if !caps.iter().any(|c| c == CAPABILITY_STORY_FILMS_V1) {
+        peer_caps.remove(CAPABILITY_STORY_FILMS_V1);
     }
     (caps, peer_caps)
 }
@@ -264,14 +270,31 @@ mod tests {
         // A peer that names `stories-v1` accepts up to 64 Welcome capabilities, so none of the optional ones give way.
         let mut with_stories = direct;
         with_stories.capabilities.push(CAPABILITY_STORIES_V1.into());
+        with_stories.capabilities.push(CAPABILITY_STORY_FILMS_V1.into());
         let (expanded, expanded_peer) = negotiate_capabilities(&hub_node, &with_stories, "store-1", None, None);
         assert!(expanded.len() > MAX_CAPABILITIES);
         assert!(expanded.len() <= MAX_WELCOME_CAPABILITIES);
         assert!(expanded.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_V1));
         assert!(expanded.iter().any(|c| c == CAPABILITY_GITHUB_REFERENCES_V1));
         assert!(expanded.iter().any(|c| c == CAPABILITY_STORIES_V1));
+        assert!(expanded.iter().any(|c| c == CAPABILITY_STORY_FILMS_V1));
         assert!(expanded_peer.contains(CAPABILITY_DIRECT_DESKTOP_V1));
         assert!(expanded_peer.contains(CAPABILITY_STORIES_V1));
+        assert!(expanded_peer.contains(CAPABILITY_STORY_FILMS_V1));
+
+        // A peer that names `story-films-v1` without `stories-v1` never gets `story-films-v1`.
+        let (films_only, films_only_peer) = negotiate_capabilities(
+            &full_away_device(),
+            &Hello {
+                capabilities: vec![CAPABILITY_STORY_FILMS_V1.into()],
+                ..Default::default()
+            },
+            "store-1",
+            None,
+            None,
+        );
+        assert!(!films_only.iter().any(|c| c == CAPABILITY_STORY_FILMS_V1));
+        assert!(!films_only_peer.contains(CAPABILITY_STORY_FILMS_V1));
     }
 
     #[test]

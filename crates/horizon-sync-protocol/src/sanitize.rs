@@ -49,6 +49,7 @@ use crate::repo_clone::{
     sanitize_repo_search_request,
 };
 use crate::stories::{sanitize_story_list_reply, sanitize_story_list_request};
+use crate::story_films::{sanitize_story_film_reply, sanitize_story_film_request};
 use crate::{
     AgentUpdateWait, Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello,
     INPUT_MODES_KNOWN, InputOutcome, MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE,
@@ -465,6 +466,8 @@ fn sanitize_github_payload(payload: EnvelopePayload) -> VResult<EnvelopePayload>
         }
         EnvelopePayload::StoryListRequest(m) => EnvelopePayload::StoryListRequest(sanitize_story_list_request(m)?),
         EnvelopePayload::StoryListReply(m) => EnvelopePayload::StoryListReply(sanitize_story_list_reply(m)?),
+        EnvelopePayload::StoryFilmRequest(m) => EnvelopePayload::StoryFilmRequest(sanitize_story_film_request(m)?),
+        EnvelopePayload::StoryFilmReply(m) => EnvelopePayload::StoryFilmReply(sanitize_story_film_reply(m)?),
         other => sanitize_push_target_payload(other)?,
     })
 }

@@ -1,5 +1,6 @@
 mod outbound;
 mod pull_requests;
+mod story_films;
 
 use std::collections::{HashMap, VecDeque};
 use std::ops::ControlFlow;
@@ -15,6 +16,8 @@ use horizon_sync_protocol::{
 
 pub(crate) use self::outbound::RepoCloneSlotOutbound;
 use self::outbound::is_terminal_clone_state;
+pub(crate) use self::story_films::StoryFilmOutboundQueue;
+use self::story_films::StoryFilmRelayState;
 use crate::server::HubState;
 use crate::session::SessionClientInfo;
 use crate::{MAX_REGISTERED_DEVICES, MAX_REPO_CLONES_PER_NODE};
@@ -87,6 +90,7 @@ pub(crate) struct RepoCloneRelayState {
     pull_request_pictures: RequestTable,
     github_references: RequestTable,
     stories: RequestTable,
+    story_films: StoryFilmRelayState,
     clones_by_relay_id: HashMap<u64, ActiveCloneRelay>,
     clone_by_device: HashMap<String, u64>,
     rate_windows: HashMap<String, VecDeque<Instant>>,
@@ -103,6 +107,7 @@ impl Default for RepoCloneRelayState {
             pull_request_pictures: RequestTable::default(),
             github_references: RequestTable::default(),
             stories: RequestTable::default(),
+            story_films: StoryFilmRelayState::default(),
             clones_by_relay_id: HashMap::new(),
             clone_by_device: HashMap::new(),
             rate_windows: HashMap::new(),
@@ -144,6 +149,7 @@ impl RepoCloneRelayState {
                 .by_relay_id
                 .get(&req.request_id)
                 .is_some_and(|r| r.node_id == req.node_id),
+            Some(EnvelopePayload::StoryFilmRequest(req)) => self.story_films.permits_queued(req),
             Some(EnvelopePayload::RepoCloneStart(req)) => self
                 .clones_by_relay_id
                 .get(&req.request_id)
@@ -162,6 +168,7 @@ impl RepoCloneRelayState {
                 && !self.pull_request_pictures.by_relay_id.contains_key(&id)
                 && !self.github_references.by_relay_id.contains_key(&id)
                 && !self.stories.by_relay_id.contains_key(&id)
+                && !self.story_films.contains_relay_id(id)
                 && !self.clones_by_relay_id.contains_key(&id)
             {
                 return id;
@@ -306,6 +313,12 @@ pub(crate) fn dispatch_repo_clone_payload(
         ),
         EnvelopePayload::StoryListReply(reply) => {
             ControlFlow::Break(pull_requests::handle_story_list_reply(st, owned, reply))
+        }
+        EnvelopePayload::StoryFilmRequest(req) => {
+            ControlFlow::Break(owned.is_none() && story_films::handle_story_film_request(st, cid, req, Instant::now()))
+        }
+        EnvelopePayload::StoryFilmReply(reply) => {
+            ControlFlow::Break(story_films::handle_story_film_reply(st, owned, reply))
         }
         EnvelopePayload::RepoCloneStart(req) => {
             ControlFlow::Break(owned.is_none() && handle_clone_start(st, cid, req, Instant::now()))
@@ -689,6 +702,7 @@ pub(crate) fn sweep_expired_repo_clones(st: &mut HubState, now: Instant) {
     }
 
     pull_requests::sweep_expired(st, now, search_limit);
+    story_films::sweep_expired(st, now, search_limit);
 
     let probe_limit = st.config.repo_clone_probe_timeout;
     for relay in st
@@ -732,6 +746,7 @@ pub(crate) fn on_client_disconnect(st: &mut HubState, conn_id: u64) {
         .github_references
         .drain_matching(|r| r.client_conn_id == conn_id);
     let _ = st.repo_clones.stories.drain_matching(|r| r.client_conn_id == conn_id);
+    story_films::on_client_disconnect(st, conn_id);
     // Running clones continue on the home (decision D4): keep the relay entry so
     // per-device and per-home limits stay true, and drop later events for this session.
     for relay in st.repo_clones.clones_by_relay_id.values_mut() {
@@ -748,6 +763,7 @@ pub(crate) fn on_device_revoked(st: &mut HubState, device_id: &str) {
     st.repo_clones.pull_request_pictures.remove_for_device(device_id);
     st.repo_clones.github_references.remove_for_device(device_id);
     st.repo_clones.stories.remove_for_device(device_id);
+    story_films::on_device_revoked(st, device_id);
     if let Some(relay_id) = st.repo_clones.clone_by_device.get(device_id).copied()
         && let Some(relay) = st.repo_clones.remove_clone(relay_id)
     {
@@ -764,6 +780,7 @@ pub(crate) fn on_device_revoked(st: &mut HubState, device_id: &str) {
 
 pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
     pull_requests::on_node_disconnect(st, node_id);
+    story_films::on_node_disconnect(st, node_id);
     for relay in st.repo_clones.searches.drain_matching(|r| r.node_id == node_id) {
         push_search_error(
             st,

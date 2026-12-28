@@ -207,6 +207,55 @@ pub fn parse_pull_request_source(raw: &str) -> Option<PullRequestSource> {
     }
 }
 
+/// Whether a pull request description is known to contain a media kind
+/// (still picture or moving picture).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MediaPresence {
+    #[default]
+    Unknown,
+    No,
+    Yes,
+}
+
+impl MediaPresence {
+    /// Stable SQLite representation of this media presence state.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::No => "no",
+            Self::Yes => "yes",
+        }
+    }
+
+    /// Parses a stored SQLite media presence string.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "unknown" => Some(Self::Unknown),
+            "no" => Some(Self::No),
+            "yes" => Some(Self::Yes),
+            _ => None,
+        }
+    }
+
+    /// Builds a known presence value from a boolean fact.
+    #[must_use]
+    pub const fn from_known_bool(present: bool) -> Self {
+        if present { Self::Yes } else { Self::No }
+    }
+
+    /// Replaces the kept value when `incoming` knows more (`Yes` or `No`),
+    /// preserving the kept value when `incoming` is `Unknown`.
+    #[must_use]
+    pub const fn merge(self, incoming: Self) -> Self {
+        match incoming {
+            Self::Unknown => self,
+            Self::No | Self::Yes => incoming,
+        }
+    }
+}
+
 /// One pull request joined to a [`Story`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoryPullRequest {
@@ -222,6 +271,8 @@ pub struct StoryPullRequest {
     pub created_ms: Option<i64>,
     pub updated_ms: Option<i64>,
     pub finished_ms: Option<i64>,
+    pub has_film: MediaPresence,
+    pub has_picture: MediaPresence,
 }
 
 /// Kind of finished deliverable recorded in `story_pieces`.

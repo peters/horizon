@@ -6,22 +6,22 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{MAX_PULL_REQUEST_PICTURE_BYTES, PullRequestPictureStatus, PullRequestRow};
-use pulldown_cmark::{Event, Parser, Tag};
 
+use super::description::{
+    DescriptionDownloadError, GITHUB_MEDIA_ORIGIN, PullRequestId, download_bounded, fetch_rendered_description,
+    first_picture_address,
+};
 use crate::picture::{PictureError, PreviewPicture, decode_preview};
-use crate::repo_clone::{DEFAULT_GITHUB_HOST, GhCall, GhClient, GhError, classify_call_failure, spawn_gh_call};
+use crate::repo_clone::{GhCall, GhClient, spawn_gh_call};
+use crate::stories::{MediaPresence, StoryPrSnapshotMeta};
 use crate::sync::frame_jpeg::encode_rgb_jpeg;
 
 /// GitHub serves the pictures of a rendered description from this origin only. The trailing slash ends the host name.
-const PICTURE_ORIGIN: &str = "https://private-user-images.githubusercontent.com/";
-
-/// Address of an uploaded file in the source of a description.
-const ATTACHMENT_ADDRESS: &str = "https://github.com/user-attachments/assets/";
+const PICTURE_ORIGIN: &str = GITHUB_MEDIA_ORIGIN;
 
 const GH_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
@@ -38,14 +38,8 @@ const MAX_JOBS: usize = 3;
 const MAX_SIDE: u32 = 960;
 const JPEG_QUALITIES: [u8; 3] = [80, 60, 40];
 
-const QUERY: &str = "query=query($owner:String!,$name:String!,$number:Int!){\
-    repository(owner:$owner,name:$name){pullRequest(number:$number){bodyHTML}}}";
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct PullRequestId {
-    repository: String,
-    number: u64,
-}
+/// Maximum number of story-only (non-listed) pull request pictures retained in memory.
+const MAX_STORY_FALLBACK_PICTURES: usize = 64;
 
 #[derive(Clone, Copy)]
 struct Listed {
@@ -67,6 +61,7 @@ struct Kept {
 struct Job {
     id: PullRequestId,
     updated_ms: u64,
+    from_story: bool,
     call: GhCall<Result<Option<Vec<u8>>, PictureFailure>>,
 }
 
@@ -93,19 +88,19 @@ impl Job {
 
 #[derive(Debug, PartialEq, thiserror::Error)]
 enum PictureFailure {
-    #[error("the download failed")]
-    Download,
-    #[error("the download ended with status {0}")]
-    Status(u16),
+    #[error(transparent)]
+    Download(#[from] DescriptionDownloadError),
     #[error(transparent)]
     Picture(#[from] PictureError),
 }
 
-/// Gets a few pictures at a time, and keeps the pictures of the pull requests in the last list.
+/// Gets a few pictures at a time, and keeps the pictures of the pull requests in the last list
+/// plus a bounded cache for pull requests that belong to stories of this home.
 pub(super) struct PullRequestPictures {
     origin: String,
     listed: HashMap<PullRequestId, Listed>,
     pictures: HashMap<PullRequestId, Kept>,
+    story_pictures: HashMap<PullRequestId, Kept>,
     jobs: Vec<Job>,
 }
 
@@ -121,6 +116,7 @@ impl PullRequestPictures {
             origin,
             listed: HashMap::new(),
             pictures: HashMap::new(),
+            story_pictures: HashMap::new(),
             jobs: Vec::new(),
         }
     }
@@ -148,7 +144,11 @@ impl PullRequestPictures {
     /// Takes the results of the finished jobs.
     pub(super) fn poll(&mut self, now: Instant) {
         let Self {
-            listed, pictures, jobs, ..
+            listed,
+            pictures,
+            story_pictures,
+            jobs,
+            ..
         } = self;
         jobs.retain(|job| {
             let Some(picture) = job.result(now) else {
@@ -157,12 +157,27 @@ impl PullRequestPictures {
             if is_current(listed, &job.id, job.updated_ms) {
                 let updated_ms = job.updated_ms;
                 pictures.insert(job.id.clone(), Kept { updated_ms, picture });
+            } else if job.from_story {
+                if !story_pictures.contains_key(&job.id)
+                    && story_pictures.len() >= MAX_STORY_FALLBACK_PICTURES
+                    && let Some(evict) = story_pictures.keys().next().cloned()
+                {
+                    story_pictures.remove(&evict);
+                }
+                story_pictures.insert(
+                    job.id.clone(),
+                    Kept {
+                        updated_ms: job.updated_ms,
+                        picture,
+                    },
+                );
             }
             false
         });
     }
 
-    /// Answers from the kept pictures. Starts a job when the picture is not there and fewer than [`MAX_JOBS`] run.
+    /// Answers from the kept pictures for a listed PR only.
+    #[cfg(test)]
     pub(super) fn answer(
         &mut self,
         repository: String,
@@ -170,30 +185,62 @@ impl PullRequestPictures {
         gh_program: Option<&Path>,
         now: Instant,
     ) -> Result<Vec<u8>, PullRequestPictureStatus> {
+        self.answer_with_story_fallback(repository, number, None, gh_program, now)
+    }
+
+    /// Answers from the kept pictures for a listed pull request or a pull request that belongs to a
+    /// story of this home. Starts a job when the picture is not cached and fewer than [`MAX_JOBS`] run.
+    pub(super) fn answer_with_story_fallback(
+        &mut self,
+        repository: String,
+        number: u64,
+        story_pr: Option<StoryPrSnapshotMeta>,
+        gh_program: Option<&Path>,
+        now: Instant,
+    ) -> Result<Vec<u8>, PullRequestPictureStatus> {
         let id = PullRequestId { repository, number };
-        let Some(&Listed {
+        let (updated_ms, has_picture, from_story) = if let Some(&Listed {
             updated_ms,
             has_picture,
         }) = self.listed.get(&id)
-        else {
+        {
+            (updated_ms, has_picture, false)
+        } else if let Some(meta) = story_pr {
+            (meta.updated_ms, meta.has_picture != MediaPresence::No, true)
+        } else {
             return Err(PullRequestPictureStatus::Failed);
         };
         if !has_picture {
             return Err(PullRequestPictureStatus::None);
         }
-        match self.pictures.get(&id).map(|kept| &kept.picture) {
-            Some(Picture::Jpeg(jpeg)) => return Ok(jpeg.clone()),
-            Some(Picture::Missing) => return Err(PullRequestPictureStatus::None),
-            Some(Picture::Failed { at }) if now.saturating_duration_since(*at) < FAILED_COOLDOWN => {
-                return Err(PullRequestPictureStatus::Failed);
+        let store = if from_story {
+            &self.story_pictures
+        } else {
+            &self.pictures
+        };
+        if let Some(kept) = store
+            .get(&id)
+            .filter(|kept| !from_story || kept.updated_ms == updated_ms)
+        {
+            match &kept.picture {
+                Picture::Jpeg(jpeg) => return Ok(jpeg.clone()),
+                Picture::Missing => return Err(PullRequestPictureStatus::None),
+                Picture::Failed { at } if now.saturating_duration_since(*at) < FAILED_COOLDOWN => {
+                    return Err(PullRequestPictureStatus::Failed);
+                }
+                Picture::Failed { .. } => {}
             }
-            Some(Picture::Failed { .. }) | None => {}
         }
         let is_running = self.jobs.iter().any(|job| job.id == id && job.updated_ms == updated_ms);
         if !is_running && self.jobs.len() < MAX_JOBS {
             let client = gh_program.map(|program| GhClient::with_program(program.to_owned()));
             let call = spawn_picture_call(client, id.clone(), self.origin.clone());
-            self.jobs.push(Job { id, updated_ms, call });
+            self.jobs.push(Job {
+                id,
+                updated_ms,
+                from_story,
+                call,
+            });
         }
         Err(PullRequestPictureStatus::Loading)
     }
@@ -209,82 +256,34 @@ fn spawn_picture_call(
     origin: String,
 ) -> GhCall<Result<Option<Vec<u8>>, PictureFailure>> {
     spawn_gh_call(client, move |client, cancel| {
-        let html = rendered_description(client, cancel, &id)?;
-        Ok(picture_address(&html, &origin)
-            .map(|address| download(&address).and_then(|bytes| small_jpeg(&bytes)))
+        let html = fetch_rendered_description(client, cancel, &id, GH_TIMEOUT)?;
+        let origins = [origin.as_str()];
+        Ok(first_picture_address(&html, &origins)
+            .map(|address| {
+                download_bounded(&address, &origins, DOWNLOAD_TIMEOUT, MAX_DOWNLOAD_BYTES)
+                    .map_err(map_download_error)
+                    .and_then(|bytes| small_jpeg(&bytes))
+            })
             .transpose())
     })
 }
 
+fn map_download_error(err: DescriptionDownloadError) -> PictureFailure {
+    match err {
+        DescriptionDownloadError::TooLarge => PictureError::TooLarge.into(),
+        other => PictureFailure::Download(other),
+    }
+}
+
 /// Tells if `description` shows a picture that a person uploaded to GitHub. A picture on another host does not count.
+#[cfg(test)]
 pub(super) fn has_picture(description: &str) -> bool {
-    Parser::new(description).any(|event| match event {
-        Event::Start(Tag::Image { dest_url, .. }) => dest_url.starts_with(ATTACHMENT_ADDRESS),
-        Event::Html(html) | Event::InlineHtml(html) => html.contains("<img") && html.contains(ATTACHMENT_ADDRESS),
-        _ => false,
-    })
+    super::description::has_markdown_picture(description)
 }
 
-fn rendered_description(client: &GhClient, cancel: &AtomicBool, id: &PullRequestId) -> Result<String, GhError> {
-    let (owner, name) = id.repository.split_once('/').ok_or(GhError::InvalidJson)?;
-    let client = client.clone().with_timeout(GH_TIMEOUT);
-    let output = client.run(
-        &[
-            "api",
-            "graphql",
-            "--hostname",
-            DEFAULT_GITHUB_HOST,
-            "-f",
-            QUERY,
-            "-f",
-            &format!("owner={owner}"),
-            "-f",
-            &format!("name={name}"),
-            "-F",
-            &format!("number={}", id.number),
-        ],
-        cancel,
-    )?;
-    if !output.status.success() {
-        return Err(classify_call_failure(&output));
-    }
-    let response: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(|_| GhError::InvalidJson)?;
-    response
-        .pointer("/data/repository/pullRequest/bodyHTML")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .ok_or(GhError::InvalidJson)
-}
-
-/// The address of the first picture in `html` that `origin` serves. GitHub escapes quotes and angle brackets in text and
-/// in attributes, so a description cannot write a tag that GitHub did not make.
+#[cfg(test)]
 fn picture_address(html: &str, origin: &str) -> Option<String> {
-    html.split("<img").skip(1).find_map(|rest| {
-        let tag = rest.split('>').next()?;
-        let (_, value) = tag.split_once(" src=\"")?;
-        let (address, _) = value.split_once('"')?;
-        address.starts_with(origin).then(|| address.replace("&amp;", "&"))
-    })
-}
-
-/// The errors of `ureq` can contain the address, so only the kind of a failure leaves this function.
-fn download(address: &str) -> Result<Vec<u8>, PictureFailure> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(DOWNLOAD_TIMEOUT))
-        .build()
-        .into();
-    let mut response = agent.get(address).call().map_err(|_| PictureFailure::Download)?;
-    let status = response.status().as_u16();
-    if status != 200 {
-        return Err(PictureFailure::Status(status));
-    }
-    let body = response.body_mut().with_config().limit(MAX_DOWNLOAD_BYTES);
-    body.read_to_vec().map_err(|error| match error {
-        ureq::Error::BodyExceedsLimit(_) => PictureError::TooLarge.into(),
-        _ => PictureFailure::Download,
-    })
+    first_picture_address(html, &[origin])
 }
 
 /// Decodes the first frame, and writes it as a JPEG within [`MAX_PULL_REQUEST_PICTURE_BYTES`].

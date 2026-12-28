@@ -44,6 +44,7 @@ mod repo_clone;
 mod sanitize;
 mod state;
 mod stories;
+mod story_films;
 
 use std::fmt;
 
@@ -90,6 +91,7 @@ pub use self::repo_clone::*;
 pub use self::sanitize::*;
 pub use self::state::*;
 pub use self::stories::*;
+pub use self::story_films::*;
 
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const PROTOCOL_VERSION_V2: u32 = PROTOCOL_VERSION;
@@ -149,6 +151,8 @@ pub const CAPABILITY_PULL_REQUEST_PICTURES_V1: &str = "pull-request-pictures-v1"
 pub const CAPABILITY_GITHUB_REFERENCES_V1: &str = "github-references-v1";
 /// A home node sends its stories list to a Full access away device, and a peer that names it accepts up to [`MAX_WELCOME_CAPABILITIES`] names in `Welcome`.
 pub const CAPABILITY_STORIES_V1: &str = "stories-v1";
+/// A home node serves bounded MP4 and animated GIF films of finished story pieces in 256 KiB chunks by random key.
+pub const CAPABILITY_STORY_FILMS_V1: &str = "story-films-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
 pub const SILENCE_TIMEOUT_MS: u64 = 25_000;
 pub const HELLO_TIMEOUT_MS: u64 = 5_000;

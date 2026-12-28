@@ -75,6 +75,10 @@ impl PictureOutboundQueue {
         self.data_chunks.len() < self.max_data_chunks && self.data_bytes < self.max_data_bytes
     }
 
+    pub(crate) fn data_bytes(&self) -> usize {
+        self.data_bytes
+    }
+
     pub(crate) fn can_accept_data_chunk(&self, payload_bytes: usize) -> bool {
         self.data_chunks.len() < self.max_data_chunks
             && self.data_bytes.saturating_add(payload_bytes) <= self.max_data_bytes

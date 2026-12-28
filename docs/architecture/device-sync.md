@@ -4679,8 +4679,108 @@ so optional capabilities had to give way for a peer with many capabilities.
   [the stories store ADR](stories.md) for feed and mapping details.
 
 **Limits.** Fields `127` to `130` stay free for direct desktop work, and fields
-`133` to `136` stay reserved for story actions and films. Horizon desktop has
-no view and no MCP tool for the story list yet.
+`133` and `134` stay reserved for story actions. Horizon desktop has no view
+and no MCP tool for the story list yet.
+
+### 57. Moving pictures of finished story pieces (`SYNC-233`, `SYNC-234`)
+
+An away device needs the moving picture of a finished story piece instead of
+only a still picture. A film can be up to 24 MiB, so it must cross Device Sync
+in bounded chunks without blocking terminal output or other story requests.
+
+**Decision.** Protocol version 2 adds capability `story-films-v1`,
+`StoryFilmRequest` (field `135`) and `StoryFilmReply` (field `136`) without a
+change of `PROTOCOL_VERSION`.
+
+- `StoryFilmRequest` carries `node_id`, a non-zero `request_id`, a home-issued
+  `film_key`, `face`, `offset` (`< 24 MiB`) and optional 32-byte
+  `known_sha256`. A device never sends a path or an address.
+- `StoryFilmReply` carries `status` (`OK`, `LOADING`, `NOT_FOUND`, `TOO_LARGE`,
+  `UNSUPPORTED`, `ROLE_DENIED`, `UNAVAILABLE` or `CHANGED`). An `OK` reply
+  carries one chunk of at most `256 KiB`, `total_bytes`, `offset`, 32-byte
+  `sha256`, `mime` (`video/mp4` up to `24 MiB` or `image/gif` up to `10 MiB`),
+  non-zero `width`, non-zero `height` and `duration_ms`. Non-`OK` replies carry
+  no bytes and zeroed metadata.
+- The hub adds `story-films-v1` to `Welcome` only when `Hello` names both
+  `stories-v1` and `story-films-v1`. A peer without `stories-v1` keeps the
+  exact prior `Welcome` list within `32` entries.
+- The hub relays `story-films-v1` in RAM only through a separate request table
+  (`story_films`) and its own rate window (240 requests per 60 seconds per
+  device) so film chunks never wait behind or replace list, picture or story
+  list requests. Each device holds at most one open film request, and the next
+  request is the acknowledgement. Film replies leave through a dedicated bulk
+  lane (`BulkLane::StoryFilm`) after urgent control frames, live screens and
+  visible terminal logs, and data chunks drain only while the picture outbound
+  queue has headroom. The hub keeps zero film bytes after relay and writes
+  nothing to SQLite.
+- On the home, `StoryPiece.film` carries `{ key, has_closed, has_open }` where
+  `key` is a 16-byte random hexadecimal token kept in memory for one process
+  run (`has_closed` and `has_open` stay `false` until a source has two faces).
+  A key from an earlier start returns `NOT_FOUND`.
+- Film source selection checks (1) a `show:` file inside the session folder
+  (source type and safety checks are present; no producer fills it yet), (2)
+  the first moving picture in the pull request description, and (3) none.
+  Only the bytes tell if a GIF moves. Thus the home tries at most 4 files of
+  the description in document order. It goes to the next file when one is not a
+  film or is too large. When GitHub does not give a file, the home stops and
+  tries again later, because that file can be the film.
+- `crates/horizon-core/src/sync/pull_requests_node/description.rs` shares the
+  GraphQL `bodyHTML` query, host rule and bounded no-redirect download between
+  `pull-request-pictures-v1` and `story-films-v1`. Measurement on public GitHub
+  pull requests with `gh api graphql` showed that GitHub serves both uploaded
+  videos (`<video src="https://private-user-images.githubusercontent.com/<user-id>/<file-id>.mp4?jwt=...">`)
+  and uploaded GIFs (`<img ... src="https://private-user-images.githubusercontent.com/<user-id>/<file-id>.gif?jwt=...">`)
+  from `https://private-user-images.githubusercontent.com/`. The extractor
+  accepts `<video src>`, `<img src="...gif">` and `<a href="...(mp4|gif)">`
+  from that origin only, and refuses redirects. Signed addresses stay inside
+  the worker and never appear in logs, replies or error strings.
+- The raw markdown does not say if an uploaded picture moves. The list query
+  does not ask for `bodyHTML`: on 141 pull requests, that field increased the
+  time from approximately 6 to 8 seconds and the answer from 490 to 1385 KiB.
+  The home sends the list first. `FilmCheck` then asks for `bodyHTML` of the
+  pull requests with an uploaded picture only, at most 20 in one call
+  (approximately 1 second), and publishes the rows again. It keeps an answer
+  until the update time of the pull request changes. After a failure, it waits
+  for the next list.
+- Format detection inspects bytes, not names: `ftyp` is MP4 (up to `24 MiB`),
+  `GIF8` with at least two frames is GIF (up to `10 MiB`), a single-frame GIF
+  and any damaged or other file return `UNSUPPORTED`, and larger files return
+  `TOO_LARGE`. A bounded reader parses `mvhd`/`tkhd` or GIF headers and frame
+  delays without panics or full-file buffers.
+- The home caches verified files at `<horizon home>/story-films/` (mode `0700`,
+  files `0600` named by SHA-256 hex, written to a temporary name then renamed,
+  at most `500 MiB` and `200` files, longest-unused evicted first). At most two
+  film jobs run at one time with a 60-second timeout, started only on a
+  `StoryFilmRequest`. Each job has its own thread. The publisher takes its
+  result, not the window, so `background_work_guard` lists the thread as
+  `NotWindow`. When no job runs, the next job first deletes temporary
+  files that are older than 10 minutes, because a home that stops in a download
+  leaves its file. The Horizon home can be a symbolic link, but `story-films`
+  cannot.
+- A pull request can get a new film after a device asked for the first one. When
+  the update time of the pull request changed, a request with `offset = 0`
+  returns `LOADING` while the home reads the description again. The home
+  downloads the film only when the path of the media address changed. GitHub
+  signs the query part again for each answer, so the home does not compare it. A
+  request for a later part continues with the kept film, and returns `CHANGED`
+  after a new film arrived. If the home cannot get a new film, the kept film
+  stays, and the home tries again after 1 minute. The home reads a `show:` file
+  again after 1 minute.
+- A `show:` file must resolve canonically inside the session folder, be a
+  regular file owned by the current user, traverse no symbolic link, open with
+  `O_NOFOLLOW` and `O_NONBLOCK`, and pass owner and inode checks again after
+  open. The home copies the file first, and then examines and hashes the copy,
+  because an agent can write to its file at the same time.
+- `stories.sqlite` migrates from schema version 2 to 3 through one
+  version-independent migration step that adds `has_film` and `has_picture`
+  (`unknown`, `no`, `yes`) to `story_prs`. A film request or still picture
+  request (`handle_picture`) also answers for a pull request attached to a
+  story of this home when the GitHub list does not hold it. Nothing else can be
+  asked for.
+
+**Limits.** Horizon has no video transcoder; a GIF above `10 MiB` returns
+`TOO_LARGE` and the device keeps the still picture. Two-face films and desktop
+UI playback are out of scope for this change.
 
 ## Consequences
 
@@ -4689,7 +4789,7 @@ no view and no MCP tool for the story list yet.
 - Trust boundaries stay documented and routed in `docs/review/trust-boundaries/`
   (`sync-protocol.md`, `sync-hub.md`, `sync-publisher.md`,
   `sync-subscriber.md`, `sync-device.md`, `sync-folder-list.md`,
-  `sync-pull-requests.md`, `sync-stories.md`).
+  `sync-pull-requests.md`, `sync-stories.md`, `sync-story-films.md`).
 - Horizon does not move a home to another computer. The recovery of a home on
   a rented VM is in [the home recovery ADR](home-recovery.md).
 - Automated tests alone are not sufficient when transport, discovery, terminal
@@ -5214,6 +5314,61 @@ and follow [the stories sync procedure](../testing/procedures/sync-stories.md).
   statuses. `sync_github_references_node_keeps_an_answer_for_its_time` and
   `sync_github_references_node_limits_the_calls_and_the_kept_answers` show the
   limits.
+
+### Moving pictures of finished story pieces (`SYNC-233`, `SYNC-234`)
+
+Run `cargo nextest run --locked -p horizon-sync-protocol --test story_films_v1`,
+`cargo nextest run --locked -p horizon-hub --test story_films_relay`,
+`cargo nextest run --locked -p horizon-hub --lib story_film_waits_for_picture_headroom`,
+`cargo nextest run --locked -p horizon-ui --test background_work_guard`,
+`cargo nextest run --locked -p horizon-core --lib film_media film_cache film_source description pictures film_check story_films_node migration snapshot`,
+and `cargo nextest run --locked -p horizon-core --test sync story_films`, and
+follow [the story films sync procedure](../testing/procedures/sync-story-films.md).
+
+- Normal cases: `sync_story_films_v1_wire_bytes_are_fixed` and
+  `sync_story_films_v1_round_trips_all_statuses_and_faces` prove fields `135`
+  and `136` and every status.
+  `sync_story_films_hub_relays_chunks_for_two_devices_without_store_writes` and
+  `sync_story_films_hub_coexists_with_story_list_and_pr_picture` prove
+  two-device isolation, zero SQLite writes and coexistence with lists and
+  pictures. `story_film_waits_for_picture_headroom_and_preserves_terminal_order_and_delay`
+  proves terminal priority and picture queue back pressure.
+  `valid_mp4_v0_v1_and_rotated_reads_dimensions_and_duration`,
+  `valid_animated_gif_reads_dimensions_and_summed_delays_while_still_gif_is_unsupported`,
+  `cache_sets_private_modes_writes_atomically_and_reads_chunks`,
+  `migration_step_adds_pr_media_presence_and_list_replaces_when_it_knows_more`,
+  `snapshot_fills_piece_film_key_and_falls_back_to_store_media_presence`,
+  `sync_pull_requests_node_picture_answers_for_story_pr_outside_list_and_refuses_others`,
+  `sync_story_films_node_serves_multi_chunk_show_file_handles_changed_wrong_offset_and_cache_delete`,
+  `sync_story_films_node_fetches_pr_gif_and_rejects_still_gif`,
+  `sync_story_films_node_tries_the_next_file_after_a_still_gif`,
+  `film_addresses_come_in_document_order_once_for_each_file_and_at_most_four`,
+  `sync_story_films_node_gets_the_new_film_of_a_changed_pull_request`,
+  `sync_film_check_asks_once_for_each_picture_that_can_move`
+  and `sync_story_films_end_to_end_multi_chunk_restart_key_and_hash_check`
+  prove the full home path.
+- Failure and boundary cases: `sync_story_films_v1_rejects_invalid_requests`
+  and `sync_story_films_v1_rejects_invalid_replies` prove wire bounds.
+  `sync_story_films_hub_refuses_role_capability_and_absent_home`,
+  `sync_story_films_hub_rejects_wrong_direction_and_foreign_node`,
+  `sync_story_films_hub_stops_in_middle_replaces_times_out_and_limits_rate` and
+  `sync_story_films_hub_logs_no_film_key` prove hub refusals, mid-transfer stop
+  cleanup, timeout, rate limit and log privacy.
+  `size_limits_reject_oversized_mp4_and_gif_without_reading_past_header`,
+  `damaged_mp4_and_gif_with_lying_sizes_return_unsupported_without_panic`,
+  `cache_evicts_longest_unused_entries_by_count_and_bytes`,
+  `cache_rejects_invalid_hashes_and_symlinked_cache_folder`,
+  `cache_works_in_a_horizon_home_behind_a_symbolic_link`,
+  `cache_deletes_only_old_files_of_a_stopped_download`,
+  `sync_film_check_waits_for_the_next_list_after_a_failure`,
+  `sync_film_check_drops_an_answer_for_an_older_description`,
+  `sync_story_films_node_caps_concurrent_jobs`,
+  `show_file_copy_stops_after_the_largest_film`,
+  `show_file_refuses_escape_symlinks_directories_and_wrong_user`,
+  `film_address_extracts_video_gif_img_and_links_only_from_allowed_origin` and
+  `download_film_detects_mp4_bytes_under_gif_name_refuses_redirects_and_never_logs_address`
+  prove every size, format, host, redirect, cache, `show:` file and log privacy
+  boundary.
 
 ### Back pressure in a session of the hub (`SYNC-179`)
 

@@ -36,6 +36,7 @@ mod pull_requests_node;
 mod repo_clone_client;
 mod repo_clone_node;
 mod stories_node;
+mod story_films_node;
 mod subscriber;
 mod ws_poll;
 

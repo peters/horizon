@@ -13,9 +13,9 @@ use horizon_sync_protocol::MAX_STORY_ROWS;
 
 use crate::{BackgroundWork, PeriodicGate, WorkTicket, current_unix_millis};
 
-use super::feed::{RevisionCounter, STORY_SNAPSHOT_INTERVAL, StoryFeedWriter, StorySnapshot};
+use super::feed::{FilmKeyMap, RevisionCounter, STORY_SNAPSHOT_INTERVAL, StoryFeedWriter, StorySnapshot};
 use super::model::{LivePanelFacts, StoryEvent, StoryStoreError};
-use super::snapshot::build_story_snapshot_content;
+use super::snapshot::build_story_snapshot_with_keys;
 use super::store::StoryStore;
 use super::work::{KnownPullRequest, MAX_CACHED_WORK_PANELS, PullRequestListSlot, SessionWorkFacts};
 
@@ -52,6 +52,7 @@ pub(super) struct WorkerState {
     snapshot_dirty: bool,
     snapshot_gate: PeriodicGate,
     revisions: RevisionCounter,
+    film_keys: FilmKeyMap,
     last_snapshot: Option<Arc<StorySnapshot>>,
 }
 
@@ -73,6 +74,7 @@ impl WorkerState {
             snapshot_dirty: false,
             snapshot_gate: PeriodicGate::new(),
             revisions,
+            film_keys: FilmKeyMap::new(),
             last_snapshot: None,
         }
     }
@@ -390,11 +392,13 @@ pub(super) fn publish_snapshot_if_due(ctx: &WorkerContext<'_>, state: &mut Worke
         return;
     };
 
-    let (rows, loose) = build_story_snapshot_content(&stories, &state.live_panels, &state.known_prs);
-    let unchanged = state
-        .last_snapshot
-        .as_ref()
-        .is_some_and(|prev| prev.rows == rows && prev.loose == loose);
+    let built = build_story_snapshot_with_keys(&stories, &state.live_panels, &state.known_prs, &mut state.film_keys);
+    let unchanged = state.last_snapshot.as_ref().is_some_and(|prev| {
+        prev.rows == built.rows
+            && prev.loose == built.loose
+            && prev.film_sources == built.film_sources
+            && prev.story_prs == built.story_prs
+    });
 
     if unchanged {
         if !feed_ready && let Some(prev) = &state.last_snapshot {
@@ -402,7 +406,13 @@ pub(super) fn publish_snapshot_if_due(ctx: &WorkerContext<'_>, state: &mut Worke
         }
     } else {
         let revision = state.revisions.next_revision();
-        let snapshot = Arc::new(StorySnapshot { revision, rows, loose });
+        let snapshot = Arc::new(StorySnapshot {
+            revision,
+            rows: built.rows,
+            loose: built.loose,
+            film_sources: built.film_sources,
+            story_prs: built.story_prs,
+        });
         state.last_snapshot = Some(Arc::clone(&snapshot));
         ctx.feed_writer.publish_ready(snapshot);
     }
