@@ -433,6 +433,7 @@ pub(super) fn publish_snapshot_if_due(ctx: &WorkerContext<'_>, state: &mut Worke
         prev.rows == built.rows
             && prev.loose == built.loose
             && prev.film_sources == built.film_sources
+            && prev.film_fallbacks == built.film_fallbacks
             && prev.story_prs == built.story_prs
     });
 
@@ -447,6 +448,7 @@ pub(super) fn publish_snapshot_if_due(ctx: &WorkerContext<'_>, state: &mut Worke
             rows: built.rows,
             loose: built.loose,
             film_sources: built.film_sources,
+            film_fallbacks: built.film_fallbacks,
             story_prs: built.story_prs,
         });
         state.last_snapshot = Some(Arc::clone(&snapshot));

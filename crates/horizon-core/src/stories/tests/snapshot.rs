@@ -95,6 +95,7 @@ fn full_story_prs_and_pieces(story_id: &str) -> (Vec<StoryPullRequest>, Vec<Stor
             step_key: Some("wire feed".to_owned()),
             repository: None,
             number: None,
+            show_key: None,
             title: "Wire feed".to_owned(),
             finished_ms: 2_300,
             tokens: Some(TokenTotals {
@@ -112,6 +113,7 @@ fn full_story_prs_and_pieces(story_id: &str) -> (Vec<StoryPullRequest>, Vec<Stor
             step_key: None,
             repository: Some("example/board".to_owned()),
             number: Some(15),
+            show_key: None,
             title: "Merged helper PR".to_owned(),
             finished_ms: 2_400,
             tokens: None,
@@ -385,6 +387,7 @@ fn oversized_story_fixture() -> Story {
             step_key: Some(format!("step {i}")),
             repository: None,
             number: None,
+            show_key: None,
             title: format!("Piece {i}"),
             finished_ms: 1_000 + i,
             tokens: None,

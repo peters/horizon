@@ -3,7 +3,7 @@
 mod actions;
 mod fit;
 
-use horizon_conversation::is_deceptive_display_char;
+use horizon_conversation::{is_deceptive_display_char, parse_try_address};
 use prost::Message as _;
 
 pub use self::actions::{
@@ -65,6 +65,9 @@ pub const MAX_STORY_SENTENCE_CHARS: usize = 240;
 
 /// Maximum character length of each field of [`crate::StoryPieceNumber`].
 pub const MAX_STORY_NUMBER_CHARS: usize = 32;
+
+/// Maximum UTF-8 byte length of a valid [`StoryPiece::try_address`].
+pub const MAX_STORY_TRY_ADDRESS_BYTES: usize = horizon_conversation::SHOW_TRY_ADDRESS_MAX_BYTES;
 
 /// Maximum character length of a sanitized [`StoryHelper::name`].
 pub const MAX_STORY_HELPER_NAME_CHARS: usize = 80;
@@ -198,6 +201,9 @@ fn sanitize_story_piece(piece: &mut StoryPiece) -> VResult {
         number.before = sanitize_plain_label(&number.before, MAX_STORY_NUMBER_CHARS);
         number.after = sanitize_plain_label(&number.after, MAX_STORY_NUMBER_CHARS);
         number.unit = sanitize_plain_label(&number.unit, MAX_STORY_NUMBER_CHARS);
+    }
+    if !piece.try_address.is_empty() {
+        piece.try_address = parse_try_address(&piece.try_address).unwrap_or_default();
     }
     Ok(())
 }

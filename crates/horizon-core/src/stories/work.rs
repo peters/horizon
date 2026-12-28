@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use horizon_sync_protocol::{PullRequestChecks, PullRequestMerge, PullRequestReview};
 
-use crate::agent_work::{RepositoryName, SessionPullRequests, TokenTotals};
+use crate::agent_work::{RepositoryName, SessionPullRequests, SessionShows, TokenTotals};
 
 use super::model::{MediaPresence, StoryPullRequestState};
 
@@ -18,13 +18,15 @@ pub const SESSION_WORK_TOKEN_INTERVAL: Duration = Duration::from_secs(60);
 /// worker keeps in memory.
 pub const MAX_CACHED_WORK_PANELS: usize = 256;
 
-/// Pull request and token facts observed for one agent panel on the home board.
+/// Pull request, show line, and token facts observed for one agent panel on the home board.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionWorkFacts {
     pub panel: String,
     pub agent: String,
     pub session_id: String,
+    pub folder: String,
     pub pull_requests: SessionPullRequests,
+    pub shows: SessionShows,
     pub tokens: Option<TokenTotals>,
     pub tokens_complete: bool,
     pub now_ms: i64,

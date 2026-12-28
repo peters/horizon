@@ -2470,6 +2470,8 @@ message StoryPiece {
   StoryTokens tokens = 7;
   StoryPieceFilm film = 8;
   StoryPieceNumber number = 9;
+  // Local loopback preview address (`http://` or `https://` on `localhost`, `127.0.0.1` or `[::1]` with a port).
+  string try_address = 10;
 }
 
 // A pull request attached to a story.

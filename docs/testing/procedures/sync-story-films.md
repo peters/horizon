@@ -21,8 +21,12 @@ This procedure proves four behaviors of `story-films-v1`:
 - The home inspects MP4 and GIF bytes safely, rejects damaged files, still
   GIFs, foreign hosts, redirects and unsafe `show:` paths, and bounds its disk
   cache.
-- The store migrates from schema 2 to 3, keeps film and picture presence across
-  restarts and answers film and still-picture requests for story pull requests.
+- The store migrates from schema 2 to 3 and from schema 4 to 5, keeps film,
+  picture and `show` records across restarts, and answers film and
+  still-picture requests for story pull requests.
+- Agent `show` lines parse safely, draw as quiet rows in the desktop view, join
+  finished story pieces in priority order, fall back to pull request films when
+  the home cannot send a local file, and carry validated `try_address` fields.
 
 ## 2. Applicability
 
@@ -146,3 +150,54 @@ sockets. They do not connect to a real tailnet or GitHub.
    SHA-256 verification, a changed hash returns `CHANGED`, a wrong offset
    returns `NOT_FOUND`, and a restarted home refuses the old key while issuing
    a new key in the next story list.
+
+### 6.5 FILMS-05: Agent `show` lines, store migration, fallback and view row
+
+1. Run the `show` parser and wire contract tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-conversation -- show lane
+   cargo nextest run --locked -p horizon-sync-protocol --test stories_v1
+   ```
+
+   Result: All tests pass. They prove these results:
+
+   - All five `show` kinds parse with shared field splitting and lane bounds.
+   - Missing or duplicate kinds, bad slugs, foreign `try:` hosts, and
+     over-4096-byte lines stay normal text.
+   - A `show` line directly above the lane line, without a blank row, keeps
+     both lines. A `show` line that wraps stays one line.
+   - `StoryPiece.try_address` (field `10`) encodes fixed wire bytes and clears
+     invalid hosts on decode.
+
+2. Run the transcript scanner, store migration, piece join, and fallback tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- session_shows stories::tests::shows stories::tests::migration sync::story_films_node::tests::pr_fetch::sync_story_films_node_falls_back_to_pr
+   ```
+
+   Result: All tests pass. They prove these results:
+
+   - Only agent prose in Claude Code, Codex, and Pi transcripts produces
+     `SessionShows` (at most 32 newest entries, deduplicated).
+   - Schema 4 migrates to 5 cleanly and rolls back on SQL error.
+   - Wrong slugs are ignored, pieces join in the four-step order, unfinished
+     steps wait, duplicate titles replace, and the 64-show cap evicts oldest
+     entries first.
+   - A line keeps its first step and folder when the plan or the folder changes
+     later. A line whose step left the plan becomes its own piece.
+   - Missing, outside, and symlinked `show:` files, and files that are no
+     film, fall back to the pull request film while a valid `show:` file wins.
+
+3. Run the desktop conversation view, copy, find, and background-thread guard
+   tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- copy_text find
+   cargo nextest run --locked -p horizon-ui -- lane_row
+   cargo nextest run --locked -p horizon-ui --test background_work_guard
+   ```
+
+   Result: All tests pass. They prove that valid `show` lines draw as quiet
+   `Shows <title> <kind>` rows before lane rows, copy and find match the drawn
+   text, and no new background thread starts.

@@ -64,6 +64,7 @@ fn sample_piece() -> StoryPiece {
             after: "28".into(),
             unit: "ms".into(),
         }),
+        try_address: "http://localhost:5173/demo?tab=1".into(),
     }
 }
 
@@ -208,6 +209,60 @@ fn sync_stories_v1_wire_bytes_are_fixed() {
     }
     assert!(has_stories_capability([CAPABILITY_STORIES_V1]));
     assert!(!has_stories_capability(["line_log_v2"]));
+
+    // StoryPiece field 10 (`try_address`) has fixed protobuf wire bytes (tag 0x52).
+    let try_piece = StoryPiece {
+        id: "p".into(),
+        try_address: "http://localhost:80".into(),
+        ..Default::default()
+    };
+    let expected_piece_bytes = b"\x0a\x01p\x52\x13http://localhost:80";
+    assert_eq!(try_piece.encode_to_vec(), expected_piece_bytes);
+    assert_eq!(
+        StoryPiece::decode(expected_piece_bytes.as_slice()).expect("decode"),
+        try_piece
+    );
+}
+
+#[test]
+fn sync_stories_v1_validates_piece_try_address_and_clears_invalid_hosts() {
+    let send_with_try = |addr: &str| {
+        let mut row = full_row("story-try");
+        row.pieces[0].kind = StoryPieceKind::Try as i32;
+        row.pieces[0].try_address = addr.to_owned();
+        let EnvelopePayload::StoryListReply(clean) =
+            decoded(EnvelopePayload::StoryListReply(ok_reply(vec![row], Vec::new()))).expect("decode")
+        else {
+            panic!("expected StoryListReply");
+        };
+        clean.rows[0].pieces[0].try_address.clone()
+    };
+
+    for valid in [
+        "http://localhost:3000",
+        "https://127.0.0.1:8443/app?tab=2",
+        "http://[::1]:5173/demo",
+    ] {
+        assert_eq!(send_with_try(valid), valid);
+    }
+
+    let over_512 = format!("http://localhost:3000/{}", "a".repeat(512));
+    for invalid in [
+        "http://example.com:3000",
+        "http://127.0.0.2:3000",
+        "http://user@localhost:3000",
+        "http://localhost",
+        "http://localhost:0",
+        "ftp://localhost:21",
+        "http://localhost:3000/a\x07b",
+        over_512.as_str(),
+    ] {
+        assert_eq!(
+            send_with_try(invalid),
+            "",
+            "bad try_address must become empty: {invalid}"
+        );
+    }
 }
 
 #[test]

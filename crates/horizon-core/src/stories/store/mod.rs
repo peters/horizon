@@ -8,6 +8,7 @@
 mod actions;
 pub use actions::PanelStorySeed;
 mod queries;
+mod shows;
 mod work;
 
 use std::path::Path;

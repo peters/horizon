@@ -213,6 +213,7 @@ fn build_film_snapshot(revision: u64, key: &str, session_dir: PathBuf, with_pr_m
         }],
         loose: Vec::new(),
         film_sources,
+        film_fallbacks: HashMap::new(),
         story_prs,
     })
 }

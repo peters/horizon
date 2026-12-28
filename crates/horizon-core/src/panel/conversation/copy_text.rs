@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use horizon_conversation::lane::lane_row_at;
+use horizon_conversation::quiet_row_at;
 use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Inline, ListItem, Node};
 
 /// A place in the text of a [`ConversationDocument`], in document order.
@@ -141,11 +141,11 @@ impl<'a> Runs<'a> {
         let gap = if list_level > 0 { LINE_GAP } else { PARAGRAPH_GAP };
         let mut after_lane_row = false;
         for (idx, node) in nodes.iter().enumerate() {
-            let lane_row = if lane_rows { lane_row_at(nodes, idx) } else { None };
-            let is_lane_row = lane_row.is_some();
+            let quiet_row = if lane_rows { quiet_row_at(nodes, idx) } else { None };
+            let is_quiet_row = quiet_row.is_some();
             match node {
-                Node::Paragraph(inlines) => match lane_row {
-                    Some(line) => self.push(if after_lane_row { LINE_GAP } else { gap }, line.row_text()),
+                Node::Paragraph(inlines) => match quiet_row {
+                    Some(row) => self.push(if after_lane_row { LINE_GAP } else { gap }, row.row_text()),
                     None => self.push(gap, inline_text(inlines)),
                 },
                 Node::Heading { text, .. } => self.push(gap, inline_text(text)),
@@ -165,7 +165,7 @@ impl<'a> Runs<'a> {
                 Node::Table { head, rows } => self.table(head, rows, gap),
                 Node::Embed(_) => {}
             }
-            after_lane_row = is_lane_row;
+            after_lane_row = is_quiet_row;
         }
     }
 

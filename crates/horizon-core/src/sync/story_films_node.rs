@@ -68,13 +68,20 @@ enum FilmEntry {
     Failed { status: StoryFilmStatus, at: Instant },
 }
 
+/// Lookup key pairing a primary film source with its optional pull-request fallback.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct FilmEntryKey {
+    pub(super) source: StoryFilmSource,
+    pub(super) fallback: Option<StoryFilmSource>,
+}
+
 /// Home-side service answering [`StoryFilmRequest`] without blocking the UI thread.
 #[derive(Default)]
 pub(crate) struct StoryFilmsNodeService {
     gh_program: Option<PathBuf>,
     allowed_origins: Vec<String>,
     cache: Option<StoryFilmCache>,
-    entries: HashMap<StoryFilmSource, FilmEntry>,
+    entries: HashMap<FilmEntryKey, FilmEntry>,
     jobs: Vec<FilmJob>,
 }
 
@@ -136,7 +143,7 @@ impl StoryFilmsNodeService {
     ) -> StoryFilmReply {
         self.poll(now);
         let reply = match self.source_for(&req, feed_state) {
-            Ok((source, version)) => self.serve_source(req, &source, version, now),
+            Ok((key, version)) => self.serve_source(req, &key, version, now),
             Err(status) => story_film_error_reply(req.node_id, req.request_id, status),
         };
         tracing::debug!(
@@ -150,12 +157,13 @@ impl StoryFilmsNodeService {
         reply
     }
 
-    /// The source that the home gave this key to, and the version of that source that the home knows.
+    /// The source that the home gave this key to, its optional fallback, and the
+    /// version of that source that the home knows.
     fn source_for(
         &self,
         req: &StoryFilmRequest,
         feed_state: &StoryFeedState,
-    ) -> Result<(StoryFilmSource, Option<u64>), StoryFilmStatus> {
+    ) -> Result<(FilmEntryKey, Option<u64>), StoryFilmStatus> {
         if self.cache.is_none() {
             return Err(StoryFilmStatus::Unavailable);
         }
@@ -170,8 +178,12 @@ impl StoryFilmsNodeService {
                 let source = snapshot
                     .film_sources
                     .get(&req.film_key)
-                    .ok_or(StoryFilmStatus::NotFound)?;
-                Ok((source.clone(), version_of(snapshot, source)))
+                    .ok_or(StoryFilmStatus::NotFound)?
+                    .clone();
+                let fallback = snapshot.film_fallbacks.get(&req.film_key).cloned();
+                let version =
+                    version_of(snapshot, &source).or_else(|| fallback.as_ref().and_then(|fb| version_of(snapshot, fb)));
+                Ok((FilmEntryKey { source, fallback }, version))
             }
         }
     }
@@ -179,44 +191,44 @@ impl StoryFilmsNodeService {
     fn serve_source(
         &mut self,
         req: StoryFilmRequest,
-        source: &StoryFilmSource,
+        key: &FilmEntryKey,
         version: Option<u64>,
         now: Instant,
     ) -> StoryFilmReply {
-        match self.entries.get(source) {
+        match self.entries.get(key) {
             Some(FilmEntry::Failed { status, at }) if now.saturating_duration_since(*at) < FAILED_COOLDOWN => {
                 return story_film_error_reply(req.node_id, req.request_id, *status);
             }
             // The first part of a film waits for the check. The other parts belong to a film that a device reads now.
-            Some(FilmEntry::Ready(ready)) if req.offset > 0 || !ready.needs_check(source, version, now) => {
+            Some(FilmEntry::Ready(ready)) if req.offset > 0 || !ready.needs_check(&key.source, version, now) => {
                 if let Some(reply) = self.cache.as_mut().and_then(|cache| read_part(cache, ready, &req)) {
                     return reply;
                 }
-                self.entries.remove(source);
+                self.entries.remove(key);
             }
             Some(_) | None => {}
         }
-        self.start_job(source, version);
+        self.start_job(key, version);
         story_film_error_reply(req.node_id, req.request_id, StoryFilmStatus::Loading)
     }
 
-    fn start_job(&mut self, source: &StoryFilmSource, version: Option<u64>) {
+    fn start_job(&mut self, key: &FilmEntryKey, version: Option<u64>) {
         let Some(cache) = &self.cache else {
             return;
         };
-        if self.jobs.len() >= MAX_FILM_JOBS || self.jobs.iter().any(|job| job.source == *source) {
+        if self.jobs.len() >= MAX_FILM_JOBS || self.jobs.iter().any(|job| job.key == *key) {
             return;
         }
         if self.jobs.is_empty() {
             cache.remove_abandoned_temp_files(ABANDONED_TEMP_AGE);
         }
-        let kept_media = match self.entries.get(source) {
+        let kept_media = match self.entries.get(key) {
             Some(FilmEntry::Ready(ready)) => ready.media.clone(),
             Some(FilmEntry::Failed { .. }) | None => None,
         };
         self.jobs.push(FilmJob::spawn(FilmJobStart {
             gh_program: self.gh_program.clone(),
-            source: source.clone(),
+            key: key.clone(),
             version,
             kept_media,
             cache_root: cache.root().to_path_buf(),
@@ -238,7 +250,7 @@ fn version_of(snapshot: &StorySnapshot, source: &StoryFilmSource) -> Option<u64>
 /// Keeps the result of a job. An earlier film stays when the home cannot get a new one.
 fn finish(
     cache: &mut StoryFilmCache,
-    entries: &mut HashMap<StoryFilmSource, FilmEntry>,
+    entries: &mut HashMap<FilmEntryKey, FilmEntry>,
     job: &FilmJob,
     outcome: Result<FetchOutcome, StoryFilmStatus>,
     now: Instant,
@@ -251,7 +263,7 @@ fn finish(
     let status = match outcome {
         Ok(FetchOutcome::Fetched(film)) => match keep(cache, film, check) {
             Ok(ready) => {
-                entries.insert(job.source.clone(), FilmEntry::Ready(ready));
+                entries.insert(job.key.clone(), FilmEntry::Ready(ready));
                 return;
             }
             Err(status) => Some(status),
@@ -260,10 +272,10 @@ fn finish(
         Err(status) => Some(status),
     };
     check.failed = status.is_some();
-    if let Some(FilmEntry::Ready(ready)) = entries.get_mut(&job.source) {
+    if let Some(FilmEntry::Ready(ready)) = entries.get_mut(&job.key) {
         ready.check = check;
     } else if let Some(status) = status {
-        entries.insert(job.source.clone(), FilmEntry::Failed { status, at: now });
+        entries.insert(job.key.clone(), FilmEntry::Failed { status, at: now });
     }
 }
 

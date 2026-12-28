@@ -15,6 +15,7 @@ pub(super) const HORIZON_CAST_SKILL: &str = "horizon-cast";
 pub(super) const HORIZON_DEVICE_SKILL: &str = "horizon-device";
 pub(super) const HORIZON_MACHINES_SKILL: &str = "horizon-machines";
 pub(super) const HORIZON_MOBILE_SKILL: &str = "horizon-mobile";
+pub(super) const HORIZON_STORIES_SKILL: &str = "horizon-stories";
 pub(super) const HORIZON_SYNC_SKILL: &str = "horizon-sync";
 // Recognized only for migration cleanup; never installed by this version.
 pub(super) const RETIRED_NOTIFY_SKILL: &str = "horizon-notify";
@@ -269,6 +270,7 @@ pub(super) fn remove_horizon_skill_dir(path: &Path) {
         && name != HORIZON_DEVICE_SKILL
         && name != HORIZON_MACHINES_SKILL
         && name != HORIZON_MOBILE_SKILL
+        && name != HORIZON_STORIES_SKILL
         && name != HORIZON_SYNC_SKILL
         && name != RETIRED_SPEECH_SKILL
         && name != RETIRED_OFFLOAD_SKILL

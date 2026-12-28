@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use horizon_conversation::lane::lane_row_at;
+use horizon_conversation::quiet_row_at;
 use horizon_conversation::{
     Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Inline, Node, questions_waiting_label,
 };
@@ -240,9 +240,9 @@ fn collect_nodes(nodes: &[Node], text_role: FindRole, depth: usize, allow_lane_r
             Node::Paragraph(inlines) => {
                 if allow_lane_rows
                     && depth == 0
-                    && let Some(line) = lane_row_at(nodes, idx)
+                    && let Some(row) = quiet_row_at(nodes, idx)
                 {
-                    out.lines.push(line.row_text());
+                    out.lines.push(row.row_text());
                     out.roles.push(text_role);
                 } else {
                     push_inlines(inlines, text_role, out);

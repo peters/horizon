@@ -21,6 +21,7 @@ mod prompt_harmless;
 mod repository;
 mod sent_pictures;
 mod session_pull_requests;
+mod session_shows;
 mod session_tokens;
 mod startup;
 mod store;
@@ -62,6 +63,7 @@ pub use session_pull_requests::{
     MAX_OPEN_PR_CREATE_CALLS, MAX_OPENED_PRS_PER_RESULT, MAX_SESSION_PULL_REQUESTS, PullRequestSource, RepositoryName,
     SessionPullRequest, SessionPullRequests, parse_github_pull_request_url,
 };
+pub use session_shows::{MAX_SESSION_SHOWS, SessionShow, SessionShows};
 pub use store::{ForeignSession, HookInput, PanelMark, StoredWork, WorkStore};
 pub(crate) use title::{ClaudeTitleMark, claude_title_mark};
 pub use title::{

@@ -4,7 +4,7 @@ use horizon_sync_protocol::{Attention as ProtoAttention, StoryState as ProtoStor
 use rusqlite::Connection;
 
 use crate::agent_work::sync_why::AgentLaneState;
-use crate::agent_work::{PullRequestSource, RepositoryName, SessionPullRequests};
+use crate::agent_work::{PullRequestSource, RepositoryName, SessionPullRequests, SessionShows};
 use crate::{BackgroundWork, PanelKind};
 
 use super::super::feed::{RevisionCounter, STORY_SNAPSHOT_INTERVAL, StoryFeed, StoryFeedState};
@@ -333,7 +333,9 @@ fn a_picture_that_arrives_later_gives_a_new_revision_without_a_store_write() {
         panel: "p-1".to_owned(),
         agent: "claude".to_owned(),
         session_id: "sess-1".to_owned(),
+        folder: "/example/board".to_owned(),
         pull_requests,
+        shows: SessionShows::default(),
         tokens: None,
         tokens_complete: false,
         now_ms: 1_200,

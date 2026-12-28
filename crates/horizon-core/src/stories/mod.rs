@@ -17,6 +17,7 @@ pub mod identity;
 pub mod model;
 pub mod pieces;
 mod schema;
+pub mod shows;
 pub mod snapshot;
 pub mod store;
 pub mod work;
@@ -57,11 +58,12 @@ pub use identity::{NewStoryFields, StoryDecision, StoryUpdate, decide_story};
 pub use model::{
     LiveHelperFacts, LivePanelFacts, MAX_STORIES, MAX_STORY_AGENT_CHARS, MAX_STORY_BRANCH_CHARS,
     MAX_STORY_DETAIL_CHARS, MAX_STORY_FOLDER_CHARS, MAX_STORY_PANEL_CHARS, MAX_STORY_PIECE_TITLE_CHARS,
-    MAX_STORY_PIECES, MAX_STORY_PULL_REQUESTS, MAX_STORY_SESSION_ID_CHARS, MAX_STORY_SLUG_CHARS, MAX_STORY_STEP_CHARS,
-    MAX_STORY_STEPS, MAX_STORY_TITLE_CHARS, MAX_STORY_WORDS_CHARS, MediaPresence, PanelStoryFacts, STORY_ID_HEX_LEN,
-    Story, StoryEvent, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession, StoryState,
-    StoryStep, StoryStepMark, StoryStoreError, StoryTokens, cut_chars, first_line, new_story_id,
-    parse_pull_request_source, pull_request_source_as_str, story_agent_kind,
+    MAX_STORY_PIECES, MAX_STORY_PULL_REQUESTS, MAX_STORY_SESSION_ID_CHARS, MAX_STORY_SHOW_SENTENCE_CHARS,
+    MAX_STORY_SHOW_VALUE_CHARS, MAX_STORY_SHOWS, MAX_STORY_SLUG_CHARS, MAX_STORY_STEP_CHARS, MAX_STORY_STEPS,
+    MAX_STORY_TITLE_CHARS, MAX_STORY_WORDS_CHARS, MediaPresence, PanelStoryFacts, STORY_ID_HEX_LEN, StoredShowNumber,
+    Story, StoryEvent, StoryPiece, StoryPieceKind, StoryPullRequest, StoryPullRequestState, StorySession, StoryShow,
+    StoryShowKind, StoryState, StoryStep, StoryStepMark, StoryStoreError, StoryTokens, cut_chars, first_line,
+    new_story_id, parse_pull_request_source, pull_request_source_as_str, story_agent_kind,
 };
 pub use pieces::{
     ExistingStoryPr, LINKED_PR_MAX_AGE_MS, PR_PIECE_POSITION, PrClaim, PrJoinDecision, ReconcilePiecesInput,
@@ -71,6 +73,10 @@ pub use pieces::{
     select_evicted_story_prs_default, session_row_tokens, story_tokens_from_sessions, totals_went_down,
 };
 pub use schema::{SCHEMA_V1, SCHEMA_VERSION};
+pub use shows::{
+    SHOW_PIECE_POSITION, ShowJoinTarget, decode_show_number, encode_show_number, find_story_pr, resolve_piece_shows,
+    select_evicted_story_shows, story_show_from_session_show,
+};
 pub use snapshot::{
     BuiltStorySnapshot, build_story_snapshot, build_story_snapshot_content, build_story_snapshot_with_keys,
 };

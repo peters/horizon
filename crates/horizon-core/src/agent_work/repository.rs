@@ -25,6 +25,7 @@ use super::prompt_detail::{
 };
 use super::sent_pictures::{SentPictureLog, line_may_hold_sent_message};
 use super::session_pull_requests::{PrCreateTracker, SessionPullRequests, apply_jsonl_pull_requests};
+use super::session_shows::{SessionShows, apply_jsonl_shows, line_may_contain_show};
 use super::session_tokens::SessionTokenTracker;
 use super::tokens::TokenTotals;
 
@@ -42,12 +43,43 @@ pub struct RawSessionGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<(u64, Option<String>)>,
     pub pull_requests: SessionPullRequests,
+    pub shows: SessionShows,
     pub model_in_use: Option<AgentModelInUse>,
     pub context_use: Option<AgentContextUse>,
     pub compaction_pace: Option<CompactionPace>,
     pub instructions: Option<InstructionUse>,
     pub tokens: Option<TokenTotals>,
     pub tokens_complete: bool,
+}
+
+impl RawSessionGitFacts {
+    /// Fills any unset fields from `fallback` and merges pull requests and shows.
+    pub(super) fn fill_missing_from(&mut self, fallback: Self, copy_tokens: bool) {
+        if self.branch.is_none() {
+            self.branch = fallback.branch;
+        }
+        if self.pull_request.is_none() {
+            self.pull_request = fallback.pull_request;
+        }
+        self.pull_requests.merge_from(&fallback.pull_requests);
+        self.shows.merge_from(&fallback.shows);
+        if self.model_in_use.is_none() {
+            self.model_in_use = fallback.model_in_use;
+        }
+        if self.context_use.is_none() {
+            self.context_use = fallback.context_use;
+        }
+        if self.compaction_pace.is_none() {
+            self.compaction_pace = fallback.compaction_pace;
+        }
+        if self.instructions.is_none() {
+            self.instructions = fallback.instructions;
+        }
+        if copy_tokens {
+            self.tokens = fallback.tokens;
+            self.tokens_complete = fallback.tokens_complete;
+        }
+    }
 }
 
 /// Sanitized Git branch and pull-request label (`PR #<n>`) for an agent panel,
@@ -59,12 +91,30 @@ pub struct PanelGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<String>,
     pub pull_requests: SessionPullRequests,
+    pub shows: SessionShows,
     pub model_in_use: Option<AgentModelInUse>,
     pub context_use: Option<AgentContextUse>,
     pub compaction_pace: Option<CompactionPace>,
     pub instructions: Option<InstructionUse>,
     pub tokens: Option<TokenTotals>,
     pub tokens_complete: bool,
+}
+
+impl PanelGitFacts {
+    /// Whether this record carries at least one populated fact.
+    #[must_use]
+    pub(super) fn has_any(&self) -> bool {
+        self.branch.is_some()
+            || self.pull_request.is_some()
+            || !self.pull_requests.is_empty()
+            || !self.shows.is_empty()
+            || self.model_in_use.is_some()
+            || self.context_use.is_some()
+            || self.compaction_pace.is_some()
+            || self.instructions.is_some()
+            || self.tokens.is_some()
+            || self.tokens_complete
+    }
 }
 
 /// Cleans a Git branch name into a single-line display token without control
@@ -195,10 +245,13 @@ pub fn resolve_panel_git_facts(
         .and_then(format_pull_request);
     let mut pull_requests = session.pull_requests.clone();
     pull_requests.merge_from(&ledger.pull_requests);
+    let mut shows = session.shows.clone();
+    shows.merge_from(&ledger.shows);
     PanelGitFacts {
         branch,
         pull_request,
         pull_requests,
+        shows,
         model_in_use: session.model_in_use.clone(),
         context_use: session.context_use,
         compaction_pace: session.compaction_pace,
@@ -506,7 +559,16 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8], file_session_i
     let want_brief = line_may_contain_brief(trimmed);
     let want_instructions = line_may_hold_instructions(trimmed);
     let want_sent = line_may_hold_sent_message(trimmed);
-    if !want_git && !want_model && !want_context && !want_tokens && !want_brief && !want_instructions && !want_sent {
+    let want_shows = line_may_contain_show(trimmed);
+    if !want_git
+        && !want_model
+        && !want_context
+        && !want_tokens
+        && !want_brief
+        && !want_instructions
+        && !want_sent
+        && !want_shows
+    {
         return;
     }
     let line = String::from_utf8_lossy(trimmed);
@@ -537,6 +599,9 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8], file_session_i
         }
         if want_sent {
             state.sent_pictures.apply(&val);
+        }
+        if want_shows {
+            apply_jsonl_shows(&mut state.facts.shows, &val);
         }
     }
     if want_brief {

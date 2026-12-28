@@ -22,6 +22,7 @@ pub mod markdown;
 pub mod model;
 pub mod reader;
 mod sent_pictures;
+pub mod show;
 pub mod started_with;
 pub mod why;
 
@@ -60,6 +61,12 @@ pub use reader::{
     extract_agent_input_field, extract_interrupt_marker, extract_model_info, read_model_and_session_start,
 };
 pub use sent_pictures::{AddedCards, SentPictures};
+pub use show::{
+    QuietRow, SHOW_LINE_MAX_BYTES, SHOW_MAX_PR_NUMBER, SHOW_NUMBER_PART_MAX_CHARS, SHOW_PATH_MAX_BYTES,
+    SHOW_SENTENCE_MAX_CHARS, SHOW_TITLE_MAX_CHARS, SHOW_TRY_ADDRESS_MAX_BYTES, ShowKind, ShowLine, ShowNumber,
+    ShowPrRef, is_quiet_row_candidate, is_show_row_candidate, parse_show_line, parse_try_address, quiet_row_at,
+    show_row_at,
+};
 pub use started_with::{StartedWith, sanitize_started_with, started_with_place};
 pub use why::{
     OUTLINE_ROW_MAX_CHARS, WHY_ASK_MAX_BYTES, WHY_ASK_MAX_CHARS, WHY_MAX_ASKS, WHY_MAX_EARLIER, WHY_QUESTION_MAX_BYTES,

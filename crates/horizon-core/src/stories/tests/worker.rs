@@ -9,7 +9,7 @@ use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Metadata, Subscriber};
 
 use crate::agent_work::sync_why::{AgentLaneMark, AgentLaneState};
-use crate::agent_work::{PullRequestSource, RepositoryName, SessionPullRequests, TokenTotals};
+use crate::agent_work::{PullRequestSource, RepositoryName, SessionPullRequests, SessionShows, TokenTotals};
 use crate::{BackgroundWork, WorkSource};
 
 use super::super::worker::{WorkerState, handle_worker_event};
@@ -19,7 +19,7 @@ use super::super::{
 };
 use super::{make_facts, make_lane, make_step, make_why};
 
-fn capture_tracing<F: FnOnce()>(f: F) -> Vec<BTreeMap<String, String>> {
+pub(super) fn capture_tracing<F: FnOnce()>(f: F) -> Vec<BTreeMap<String, String>> {
     struct Recorder(BTreeMap<String, String>);
     impl Visit for Recorder {
         fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
@@ -218,7 +218,9 @@ fn full_channel_never_loses_pull_request_slot_update() {
         panel: "panel-slot".to_owned(),
         agent: "claude".to_owned(),
         session_id: "sess-slot".to_owned(),
+        folder: "/example/board".to_owned(),
         pull_requests: prs,
+        shows: SessionShows::default(),
         tokens: None,
         tokens_complete: false,
         now_ms: 1_200,
@@ -288,7 +290,9 @@ fn make_work_event(
         panel: panel.to_owned(),
         agent: "claude".to_owned(),
         session_id: session_id.to_owned(),
+        folder: "/example/board".to_owned(),
         pull_requests: prs,
+        shows: SessionShows::default(),
         tokens,
         tokens_complete: tokens.is_some(),
         now_ms,

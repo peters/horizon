@@ -6,6 +6,7 @@ mod film_source;
 mod identity;
 mod migration;
 mod pieces;
+mod shows;
 mod snapshot;
 mod store;
 mod work;
@@ -101,6 +102,7 @@ pub(super) fn sample_story(
         }],
         pull_requests: Vec::new(),
         pieces: Vec::new(),
+        shows: Vec::new(),
         tokens: None,
         settings: None,
         notes: Vec::new(),

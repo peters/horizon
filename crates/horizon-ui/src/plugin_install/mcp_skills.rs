@@ -11,6 +11,77 @@ use sha2::{Digest, Sha256};
 
 use super::EmbeddedFile;
 
+pub(super) const BROWSER_SKILL_FILES: &[EmbeddedFile] = &[EmbeddedFile {
+    relative_path: "SKILL.md",
+    content: include_str!(concat!(
+        env!("OUT_DIR"),
+        "/assets/plugins/codex/skills/horizon-browser/SKILL.md"
+    )),
+}];
+
+pub(super) const CAST_SKILL_FILES: &[EmbeddedFile] = &[
+    EmbeddedFile {
+        relative_path: "SKILL.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-cast/SKILL.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/casting.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-cast/references/casting.md"
+        )),
+    },
+];
+
+pub(super) const DEVICE_SKILL_FILES: &[EmbeddedFile] = &[EmbeddedFile {
+    relative_path: "SKILL.md",
+    content: include_str!(concat!(
+        env!("OUT_DIR"),
+        "/assets/plugins/codex/skills/horizon-device/SKILL.md"
+    )),
+}];
+
+pub(super) const MOBILE_SKILL_FILES: &[EmbeddedFile] = &[
+    EmbeddedFile {
+        relative_path: "SKILL.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-mobile/SKILL.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/android.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-mobile/references/android.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/ios.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-mobile/references/ios.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/provider.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-mobile/references/provider.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "scripts/mobile_session.py",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-mobile/scripts/mobile_session.py"
+        )),
+    },
+];
+
 pub(super) const MACHINES_SKILL_FILES: &[EmbeddedFile] = &[
     EmbeddedFile {
         relative_path: "SKILL.md",
@@ -62,6 +133,14 @@ pub(super) const MACHINES_SKILL_FILES: &[EmbeddedFile] = &[
         )),
     },
 ];
+
+pub(super) const STORIES_SKILL_FILES: &[EmbeddedFile] = &[EmbeddedFile {
+    relative_path: "SKILL.md",
+    content: include_str!(concat!(
+        env!("OUT_DIR"),
+        "/assets/plugins/codex/skills/horizon-stories/SKILL.md"
+    )),
+}];
 
 pub(super) const SYNC_SKILL_FILES: &[EmbeddedFile] = &[
     EmbeddedFile {
