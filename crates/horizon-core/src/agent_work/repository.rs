@@ -22,7 +22,7 @@ use super::prompt_detail::{
     OVERSIZED_LINE_PREFIX_BYTES, OversizedLineAction, PromptDetail, inspect_oversized_jsonl_prefix,
 };
 use super::session_pull_requests::{PrCreateTracker, SessionPullRequests, apply_jsonl_pull_requests};
-use super::session_tokens::{SessionTokenTracker, line_may_hold_session_tokens};
+use super::session_tokens::SessionTokenTracker;
 use super::tokens::TokenTotals;
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -493,7 +493,7 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8], file_session_i
     let want_git = line_may_contain_git_facts(trimmed, state.pr_create_tracker.has_open());
     let want_model = line_may_name_model(trimmed);
     let want_context = line_may_hold_context(trimmed);
-    let want_tokens = line_may_hold_session_tokens(trimmed);
+    let want_tokens = state.tokens.wants_line(trimmed);
     let want_brief = line_may_contain_brief(trimmed);
     let want_instructions = line_may_hold_instructions(trimmed);
     if !want_git && !want_model && !want_context && !want_tokens && !want_brief && !want_instructions {

@@ -471,7 +471,9 @@ untrusted input.
   end of the file. For Codex, it adds `payload.info.last_token_usage` of a
   `token_count` event when `payload.info.total_token_usage` changes, and it
   ignores events in the first second after the first `session_meta` record,
-  because they are copies from a parent session. Antigravity, Pi, and other agent kinds return `None`
+  because they are copies from a parent session. The first total in a file
+  counts only after an own answer, reasoning record or tool call
+  (`codex_counts.rs`). Antigravity, Pi, and other agent kinds return `None`
   ("not known"). Nothing writes token totals to disk. Horizon draws branch
   names and `PR #<number>` labels in egui only and never passes them to a shell
   or child command. When a folder switches to another branch, Horizon hides a
@@ -674,8 +676,8 @@ untrusted input.
   re-check), and writes no database path to a log. Rollout base scans share
   one 16 MiB per-session per-pass budget with the 64 KiB line limit, and scan
   `Running` and `Unknown` helpers before the newest `Ended` helpers. Each scan
-  stops at the first `token_count` event at or after one second from the first
-  `session_meta` line. Horizon caches each known base in memory by helper ID
+  stops at the first `token_count` event of an own request, by the same rules
+  as the main session. Horizon caches each known base in memory by helper ID
   so those files never open again. Unknown bases keep the byte offset and read
   again only when the file size or time changed or the previous pass stopped
   at the budget.

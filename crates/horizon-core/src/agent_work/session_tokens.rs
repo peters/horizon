@@ -5,22 +5,12 @@ use serde_json::Value;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use super::codex_counts::CodexOwnCounts;
 use super::context_use::{record_time_ms, request_id};
 use super::tokens::TokenTotals;
 
 const SESSION_META_TYPE: &[u8] = b"\"type\":\"session_meta\"";
 const TIMESTAMP_KEY: &[u8] = b"\"timestamp\":\"";
-
-/// A Codex session that starts from another session first writes copies of its records, with new
-/// times, in one burst of about 100 ms. No request ends this soon after the start of a session, so
-/// a count in this time belongs to the other session.
-pub(super) const CODEX_COPY_WINDOW_MS: u64 = 1_000;
-
-/// Whether a JSONL transcript line can affect the session token total.
-pub(super) fn line_may_hold_session_tokens(bytes: &[u8]) -> bool {
-    let holds = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
-    (holds(b"\"usage\"") && holds(b"assistant")) || holds(b"\"token_count\"") || holds(b"\"session_meta\"")
-}
 
 /// Incremental in-memory token counter for one session transcript file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -33,15 +23,23 @@ pub(super) struct SessionTokenTracker {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CodexTokenState {
-    /// End of the time in which counts are copies, from the first `session_meta` record.
-    copied_until_ms: Option<u64>,
-    /// Running total of the newest record. Codex writes the same total more than once.
+    own_counts: CodexOwnCounts,
+    /// Running total of the newest record.
     newest_total: TokenTotals,
     /// Sum of the requests of this session, or `None` before the first one.
     used: Option<TokenTotals>,
 }
 
 impl SessionTokenTracker {
+    /// Whether a JSONL transcript line can affect the session token total.
+    pub(super) fn wants_line(&self, bytes: &[u8]) -> bool {
+        let holds = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+        (holds(b"\"usage\"") && holds(b"assistant"))
+            || holds(b"\"token_count\"")
+            || holds(b"\"session_meta\"")
+            || self.codex.own_counts.wants_output_line(bytes)
+    }
+
     /// Applies one parsed main-conversation JSONL record.
     pub(super) fn apply_record(&mut self, val: &Value, file_session_id: Option<&str>) {
         if val.get("isSidechain").and_then(Value::as_bool) == Some(true)
@@ -51,7 +49,8 @@ impl SessionTokenTracker {
         }
         match val.get("type").and_then(Value::as_str) {
             Some("assistant") => self.apply_claude_assistant(val, file_session_id),
-            Some("session_meta") => self.codex.apply_session_start(record_time_ms(val)),
+            Some("session_meta") => self.codex.own_counts.apply_session_start(record_time_ms(val)),
+            Some("response_item") => self.codex.own_counts.apply_output(val),
             Some("event_msg") => self.codex.apply_event_msg(val),
             _ => {}
         }
@@ -61,7 +60,7 @@ impl SessionTokenTracker {
     /// `session_meta` line, which can hold large instructions.
     pub(super) fn apply_oversized_prefix(&mut self, prefix: &[u8]) {
         if prefix_is_session_meta(prefix) {
-            self.codex.apply_session_start(prefix_time_ms(prefix));
+            self.codex.own_counts.apply_session_start(prefix_time_ms(prefix));
         }
     }
 
@@ -116,32 +115,24 @@ impl SessionTokenTracker {
 }
 
 impl CodexTokenState {
-    /// Only the first `session_meta` record counts: a copied session brings its own record with it.
-    fn apply_session_start(&mut self, start_ms: Option<u64>) {
-        self.copied_until_ms
-            .get_or_insert_with(|| start_ms.map_or(0, |start| start.saturating_add(CODEX_COPY_WINDOW_MS)));
-    }
-
-    /// Adds the newest request each time that the running total changes. The running total itself is
-    /// not the use of this session: it can start with the total of a copied session, and it goes down
-    /// when the person goes back in the conversation or when the context is full.
+    /// Adds the newest request each time that a request of this session ends. The running total itself
+    /// is not the use of this session: it can start with the total of a copied session, and it goes
+    /// down when the person goes back in the conversation or when the context is full.
     fn apply_event_msg(&mut self, val: &Value) {
         if val.pointer("/payload/type").and_then(Value::as_str) != Some("token_count") {
+            self.own_counts.apply_output(val);
             return;
         }
+        let is_own = self.own_counts.is_own_request(val);
         let Some(total) = codex_usage(val, "/payload/info/total_token_usage").filter(|total| !total.is_zero()) else {
             return;
         };
         let previous = std::mem::replace(&mut self.newest_total, total);
-        let is_copy = record_time_ms(val)
-            .zip(self.copied_until_ms)
-            .is_some_and(|(at_ms, until_ms)| at_ms < until_ms);
-        if total == previous || is_copy {
-            return;
+        if is_own {
+            let request =
+                codex_usage(val, "/payload/info/last_token_usage").unwrap_or_else(|| total.saturating_sub(previous));
+            self.used.get_or_insert(TokenTotals::ZERO).add_assign(request);
         }
-        let request =
-            codex_usage(val, "/payload/info/last_token_usage").unwrap_or_else(|| total.saturating_sub(previous));
-        self.used.get_or_insert(TokenTotals::ZERO).add_assign(request);
     }
 }
 
@@ -167,14 +158,6 @@ pub(super) fn codex_usage(val: &Value, pointer: &str) -> Option<TokenTotals> {
         cache_read,
         output: count("output_tokens"),
     })
-}
-
-/// Total token count of one Codex `total_token_usage` or `last_token_usage` object.
-pub(super) fn codex_usage_total_tokens(val: &Value, pointer: &str) -> Option<u64> {
-    if let Some(total) = val.pointer(pointer)?.get("total_tokens").and_then(Value::as_u64) {
-        return Some(total);
-    }
-    codex_usage(val, pointer).map(TokenTotals::total)
 }
 
 fn parse_rfc3339_ms(raw: &str) -> Option<u64> {
@@ -271,6 +254,18 @@ mod tests {
     fn codex_meta(timestamp: &str) -> String {
         json!({"timestamp": timestamp, "type": "session_meta", "payload": {"id": "codex-1", "timestamp": timestamp}})
             .to_string()
+    }
+
+    fn codex_record(record_type: &str, timestamp: Option<&str>, payload: &Value) -> String {
+        let mut record = json!({"type": record_type, "payload": payload});
+        if let Some(ts) = timestamp {
+            record["timestamp"] = json!(ts);
+        }
+        record.to_string()
+    }
+
+    fn codex_output(timestamp: Option<&str>) -> String {
+        codex_record("response_item", timestamp, &json!({"type": "reasoning", "summary": []}))
     }
 
     fn scan_codex(lines: &[String]) -> Option<TokenTotals> {
@@ -442,6 +437,7 @@ mod tests {
     fn codex_adds_each_request_once_and_continues_after_the_running_total_goes_down() {
         let tokens = scan_codex(&[
             codex_meta("2026-12-10T12:00:00.000Z"),
+            codex_output(Some("2026-12-10T12:00:04.000Z")),
             codex_token_count(
                 (10_000, 6_000, 400),
                 (10_000, 6_000, 400),
@@ -499,12 +495,6 @@ mod tests {
         lines.push(own.clone());
         assert_eq!(scan_codex(&lines), Some(codex_totals(3_000, 12_000, 500)));
 
-        // A total that continues from another session without copied records.
-        assert_eq!(
-            scan_codex(&[codex_meta(start), own.clone()]),
-            Some(codex_totals(3_000, 12_000, 500))
-        );
-
         // A `session_meta` line above the limit of the scan still gives the start time.
         let big_meta = format!(
             "{{\"timestamp\":\"{start}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"codex-2\",\"base_instructions\":\"{}\"}}}}",
@@ -515,6 +505,66 @@ mod tests {
         lines.extend(copied);
         lines.push(own);
         assert_eq!(scan_codex(&lines), Some(codex_totals(3_000, 12_000, 500)));
+    }
+
+    #[test]
+    fn codex_does_not_count_a_repeat_of_the_inherited_total_before_the_first_own_answer() {
+        let meta = codex_meta("2026-12-10T12:00:00.000Z");
+        let inherited =
+            |timestamp| codex_token_count((100_000, 80_000, 3_000), (60_000, 50_000, 2_000), Some(timestamp));
+        let repeat = inherited("2026-12-10T12:00:01.500Z");
+        let own = codex_token_count(
+            (115_000, 92_000, 3_500),
+            (15_000, 12_000, 500),
+            Some("2026-12-10T12:00:04.100Z"),
+        );
+        let before_answer = Some("2026-12-10T12:00:01.400Z");
+        let person = codex_record(
+            "response_item",
+            before_answer,
+            &json!({"type": "message", "role": "user", "content": []}),
+        );
+        let tool_result = codex_record(
+            "response_item",
+            before_answer,
+            &json!({"type": "function_call_output", "call_id": "call-1", "output": "done"}),
+        );
+        let completed = |timestamp, kind: &str| {
+            codex_record(
+                "event_msg",
+                Some(timestamp),
+                &json!({"type": "item_completed", "item": {"type": kind}}),
+            )
+        };
+        let person_event = completed("2026-12-10T12:00:01.450Z", "UserMessage");
+        let own_tokens = Some(codex_totals(3_000, 12_000, 500));
+        let answer = codex_output(Some("2026-12-10T12:00:04.000Z"));
+
+        // The other session gave no copied records, so the repeat is the first total in the file.
+        let mut lines = vec![meta.clone(), person, tool_result, person_event, repeat.clone()];
+        assert_eq!(scan_codex(&lines), None, "no own request has ended");
+        lines.extend([repeat.clone(), answer.clone(), own.clone()]);
+        assert_eq!(scan_codex(&lines), own_tokens, "continued without copied records");
+
+        // With copied records, the repeat comes after the same total and a copied answer.
+        let copied = [
+            codex_output(Some("2026-12-10T12:00:00.050Z")),
+            inherited("2026-12-10T12:00:00.100Z"),
+        ];
+        let mut lines = vec![meta.clone()];
+        lines.extend(copied);
+        lines.extend([repeat, answer.clone(), own.clone()]);
+        assert_eq!(scan_codex(&lines), own_tokens, "copied");
+
+        // Without a repeat, the first total is the end of an own request. Codex can write the record
+        // of the answer after the count: then only the event shows the answer.
+        let event = completed("2026-12-10T12:00:03.900Z", "Reasoning");
+        for (name, lines) in [
+            ("record before the count", [meta.clone(), answer.clone(), own.clone()]),
+            ("event before the count", [meta.clone(), event, own.clone()]),
+        ] {
+            assert_eq!(scan_codex(&lines), own_tokens, "{name}");
+        }
     }
 
     #[test]
@@ -633,6 +683,7 @@ mod tests {
         .expect("part1");
         let part2: Value =
             serde_json::from_str(&codex_token_count((1_000, 500, 500), (1_000, 500, 500), None)).expect("part2");
+        codex.apply_record(&serde_json::from_str(&codex_output(None)).expect("output"), None);
         codex.apply_record(&part1, None);
         codex.apply_record(&part2, None);
         let codex_totals = codex.tokens().expect("codex totals");
@@ -710,8 +761,9 @@ mod tests {
         fs::write(
             &rollout,
             format!(
-                "{}\n{}\n",
+                "{}\n{}\n{}\n",
                 json!({"type": "session_meta", "payload": {"id": codex_sid, "source": "cli"}}),
+                codex_output(None),
                 codex_token_count((10_000, 7_000, 400), (10_000, 7_000, 400), None),
             ),
         )

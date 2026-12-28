@@ -1,13 +1,9 @@
 //! Incremental rollout reader that finds the parent token base of a Codex helper.
 //!
 //! When Codex copies a parent conversation into a helper, `threads.tokens_used` starts with the
-//! running total of the parent. The copied records appear in one burst within
-//! [`CODEX_COPY_WINDOW_MS`] of the first `session_meta` line. The first `token_count` event of an own
-//! request carries `base = total_token_usage.total_tokens - last_token_usage.total_tokens`
+//! running total of the parent. The first `token_count` event of an own request (see
+//! [`CodexOwnCounts`]) carries `base = total_token_usage.total_tokens - last_token_usage.total_tokens`
 //! (saturating), which works both with and without copied records.
-//!
-//! Codex also writes a `token_count` event that only repeats the newest total, for example before the
-//! first own request ends. Such an event still has the last request of the parent, so it is not own.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -18,12 +14,11 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use serde_json::Value;
 
+use super::super::codex_counts::{CodexOwnCounts, codex_usage_total_tokens};
 use super::super::context_use::record_time_ms;
 use super::super::prompt_detail::OVERSIZED_LINE_PREFIX_BYTES;
 use super::super::repository::{MAX_JSONL_LINE_BYTES, MAX_JSONL_SCAN_BYTES};
-use super::super::session_tokens::{
-    CODEX_COPY_WINDOW_MS, codex_usage_total_tokens, prefix_is_session_meta, prefix_time_ms,
-};
+use super::super::session_tokens::{prefix_is_session_meta, prefix_time_ms};
 use super::scan::{FileIdentity, FileStamp, contains_bytes, is_same_user, open_regular_owned};
 
 #[cfg(test)]
@@ -66,47 +61,22 @@ pub(super) struct CodexBaseScan {
     eof_stamp: Option<FileStamp>,
     offset: u64,
     skipping_oversized_line: bool,
-    copied_until_ms: Option<u64>,
-    /// The newest running total in the file, also from copied records and repeats.
-    newest_total: Option<u64>,
-    /// The helper wrote an own answer or tool call, so a request of its own can have ended.
-    has_own_output: bool,
+    own_counts: CodexOwnCounts,
 }
 
 impl CodexBaseScan {
-    fn is_copy(&self, val: &Value) -> bool {
-        record_time_ms(val)
-            .zip(self.copied_until_ms)
-            .is_some_and(|(at_ms, until_ms)| at_ms < until_ms)
-    }
-
-    fn apply_response_item(&mut self, val: &Value) {
-        if !self.has_own_output && is_model_output(val) && !self.is_copy(val) {
-            self.has_own_output = true;
-        }
-    }
-
     /// Returns the inherited base when this event is the end of the first own request.
     fn apply_event_msg(&mut self, val: &Value) -> Option<u64> {
         if val.pointer("/payload/type").and_then(Value::as_str) != Some("token_count") {
+            self.own_counts.apply_output(val);
             return None;
         }
-        let total = codex_usage_total_tokens(val, "/payload/info/total_token_usage").filter(|&total| total > 0)?;
-        let previous = self.newest_total.replace(total);
-        if self.is_copy(val) {
+        if !self.own_counts.is_own_request(val) {
             return None;
         }
-        let is_own = previous.map_or(self.has_own_output, |previous| previous != total);
-        if !is_own {
-            return None;
-        }
+        let total = codex_usage_total_tokens(val, "/payload/info/total_token_usage")?;
         let last = codex_usage_total_tokens(val, "/payload/info/last_token_usage")?;
         Some(total.saturating_sub(last))
-    }
-
-    fn apply_session_start(&mut self, start_ms: Option<u64>) {
-        self.copied_until_ms
-            .get_or_insert_with(|| start_ms.map_or(0, |start| start.saturating_add(CODEX_COPY_WINDOW_MS)));
     }
 }
 
@@ -294,7 +264,7 @@ fn scan_base_lines(
 }
 
 fn inspect_oversized_base_line(scan: &mut CodexBaseScan, head: &[u8], tail: &[u8]) {
-    if scan.copied_until_ms.is_some() {
+    if !scan.own_counts.wants_start() {
         return;
     }
     let mut prefix = [0u8; OVERSIZED_LINE_PREFIX_BYTES];
@@ -304,7 +274,7 @@ fn inspect_oversized_base_line(scan: &mut CodexBaseScan, head: &[u8], tail: &[u8
     prefix[first_len..first_len + rest_len].copy_from_slice(&tail[..rest_len]);
     let prefix = &prefix[..first_len + rest_len];
     if prefix_is_session_meta(prefix) {
-        scan.apply_session_start(prefix_time_ms(prefix));
+        scan.own_counts.apply_session_start(prefix_time_ms(prefix));
     }
 }
 
@@ -313,33 +283,24 @@ fn inspect_base_line(scan: &mut CodexBaseScan, raw: &[u8]) -> Option<u64> {
     if trimmed.is_empty() {
         return None;
     }
-    let want_meta = scan.copied_until_ms.is_none() && contains_bytes(trimmed, b"\"session_meta\"");
+    let want_meta = scan.own_counts.wants_start() && contains_bytes(trimmed, b"\"session_meta\"");
     let want_tokens = contains_bytes(trimmed, b"\"token_count\"");
-    let want_output = !scan.has_own_output && contains_bytes(trimmed, b"\"response_item\"");
+    let want_output = scan.own_counts.wants_output_line(trimmed);
     if !want_meta && !want_tokens && !want_output {
         return None;
     }
     let val: Value = serde_json::from_slice(trimmed).ok()?;
     match val.get("type").and_then(Value::as_str)? {
         "session_meta" => {
-            scan.apply_session_start(record_time_ms(&val));
+            scan.own_counts.apply_session_start(record_time_ms(&val));
             None
         }
         "response_item" => {
-            scan.apply_response_item(&val);
+            scan.own_counts.apply_output(&val);
             None
         }
         "event_msg" => scan.apply_event_msg(&val),
         _ => None,
-    }
-}
-
-/// An answer, a reasoning record or a tool call. The text of a person and the result of a tool are input.
-fn is_model_output(val: &Value) -> bool {
-    match val.pointer("/payload/type").and_then(Value::as_str) {
-        Some("message") => val.pointer("/payload/role").and_then(Value::as_str) == Some("assistant"),
-        Some(kind) => !kind.ends_with("_output"),
-        None => false,
     }
 }
 

@@ -61,6 +61,13 @@ Antigravity and Pi, do not expose compatible session token or helper records.
      more than 10,000 session files, each burst ended in 0.11 seconds, and the
      fastest request ended after 1.14 seconds. Read the start time from the
      4 KiB prefix when the `session_meta` line is above the limit of the scan.
+     Codex can also continue a session without copied records, and then repeat
+     the total of the parent before the first own request ends. So the first
+     total in a file counts only after an own output: an answer, a reasoning
+     record or a tool call. Codex writes an output as a `response_item` record
+     and as an `item_completed` event. Read both: in about 1 of 10
+     checked main sessions, only the event came before the first count. `codex_counts.rs`
+     has these rules for sessions and for helpers.
    - **Unsupported agent kinds:** Antigravity, Pi, and all other agent kinds
      keep `tokens` as `None` and `tokens_complete` as `false`.
 4. **Classify Claude Code helpers from parent liveness, metadata, record
@@ -83,7 +90,7 @@ Antigravity and Pi, do not expose compatible session token or helper records.
    one second from the first `session_meta` line. Its total is different from
    the newest total before it, because Codex also writes events that only
    repeat a total. When the file has no total before it, the helper must have an
-   own answer or tool call first. The inherited base is
+   own output first (step 3). The inherited base is
    `total_token_usage.total_tokens - last_token_usage.total_tokens`
    (saturating), which works both with and without copied records. Helper
    tokens are `tokens_used - base` in `input`, so only the total is correct
@@ -170,6 +177,7 @@ Antigravity and Pi, do not expose compatible session token or helper records.
 | Copied parent record and sidechain record | Records with another `sessionId`, no `sessionId`, or `isSidechain: true` do not count. | `a_copied_record_of_a_parent_session_and_sidechain_do_not_count` |
 | Codex repeated total, and a total that goes down | A repeat adds nothing; each request counts once, also after the total goes down. | `codex_adds_each_request_once_and_continues_after_the_running_total_goes_down` |
 | Codex session with a copied conversation | Copied requests do not count, also with an oversized `session_meta` line; a session with only copies has no count. | `codex_does_not_count_the_requests_that_were_copied_from_another_session` |
+| Codex session that repeats the inherited total before its first own request ends | The repeat does not count, with and without copied records. The first own request counts once, also when only the `item_completed` event shows the answer before the count. | `codex_does_not_count_a_repeat_of_the_inherited_total_before_the_first_own_answer` |
 | Main transcript line above 64 KiB limit | Oversized line skips safely; later lines still count. | `a_line_above_the_limit_skips_safely_and_later_lines_still_count` |
 | Main transcript file that shrinks | Offset and sums reset and scan starts again from byte 0. | `a_file_that_shrinks_or_is_replaced_resets_tokens_from_zero` |
 | Main session saturating token sums | Claude Code and Codex totals saturate at `u64::MAX` without overflow. | `saturating_sums_do_not_overflow_for_claude_or_codex` |
