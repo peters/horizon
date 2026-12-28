@@ -576,6 +576,13 @@ type ClaudeCard = (
     Option<PermissionPromptCode>,
 );
 
+fn is_command_heading(row: &str) -> bool {
+    let row = trim_spaces(row).to_lowercase();
+    ["bash command", "run command", "shell command"]
+        .iter()
+        .any(|heading| row.starts_with(heading))
+}
+
 /// `None` means that the rows ask to proceed but are not a complete form.
 fn classify_claude_prompt(
     title: &str,
@@ -632,12 +639,7 @@ fn classify_claude_prompt(
             .then(|| (PermissionPromptKind::Tool, None, None, Vec::new(), None));
     }
 
-    let is_command = first_lower.is_some_and(|l| {
-        ["bash command", "run command", "shell command"]
-            .iter()
-            .any(|heading| l.starts_with(heading))
-    });
-    if is_command {
+    if first_non_empty.is_some_and(is_command_heading) {
         let (target, cmd_lines, description) = extract_command_target_and_description(&non_border_pairs);
         if !cmd_lines.is_empty() {
             let code = build_bounded_code(Some("bash"), &cmd_lines);

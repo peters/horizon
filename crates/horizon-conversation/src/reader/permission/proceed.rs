@@ -22,11 +22,13 @@
 //! Claude Code indents each argument and puts ` │` before each row of the server, so neither can draw a row of
 //! the form. Any other row gives the card without answers. So does a form without its opening rule: a long
 //! command can hold the text of a heading.
+//!
+//! Below a command, Claude Code can draw a note about its danger, also with ` │` before each row.
 
 use super::body::{build_bounded_code, clean_rows, is_dashed_rule};
 use super::frame::is_opening_rule;
 use super::rows::has_question_frame;
-use super::{NumberedOption, clamp_text, classify_claude_prompt, find_prompt_block_start};
+use super::{NumberedOption, clamp_text, classify_claude_prompt, find_prompt_block_start, is_command_heading};
 use crate::model::{PermissionPrompt, PermissionPromptKind};
 use crate::reader::common::trim_spaces;
 use crate::reader::input::TerminalLine;
@@ -48,6 +50,7 @@ pub(super) fn claude_form(
 ) -> Option<(usize, PermissionPrompt)> {
     let title = trim_spaces(&above[question]);
     let mut start = find_prompt_block_start(above, question);
+    let mut can_hold_note = false;
     if title.eq_ignore_ascii_case(QUESTION) {
         if above[question + 1..].iter().any(|row| !is_blank(row)) {
             return None;
@@ -56,8 +59,9 @@ pub(super) fn claude_form(
         if trim_spaces(&above[start]) == TOOL_HEADING {
             return Some((start, tool_use(title, &above[start + 1..question])?));
         }
+        can_hold_note = is_command_heading(&above[start]);
     }
-    if has_question_frame(&above[start..]) {
+    if has_question_frame(&above[start..], can_hold_note) {
         return None;
     }
     let (kind, target, description, fields, code) =

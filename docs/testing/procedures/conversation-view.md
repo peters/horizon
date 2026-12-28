@@ -5249,6 +5249,17 @@ board for the run before and the run after.
   5. Look at the replies to `[sayblank]`, `[boldblank]` and `[boldcall]`.
      Result: each reply starts with `build_order`. There is no tool row below
      these three prompts.
+- **CV-338** Check the approval of a command with a note about its danger (`CONV-338`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_command_note`.
+     Result: all tests pass.
+  2. On an isolated desktop, open a Claude Code panel in Conversation that runs
+     `scripts/conversation-smoke/replay_fixture.py --fixture crates/horizon-conversation/tests/fixtures/claude-2-1-358-command-with-warning.txt`.
+     Result: the card shows the command `rm -f "$pools/$TIDE.timer"`, the text
+     `Dangerous rm operation` and the answers `Yes` and `No`. There is no card with
+     the title `Question`.
+  3. Do step 2 again with `claude-2-1-358-command-with-warning-long.txt`.
+     Result: the card shows the start of the command, the same text and the same
+     two answers.
 - **CV-323** Check the approval of a tool of an MCP server (`CONV-323`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_mcp_prompt`.
      Result: all tests pass.

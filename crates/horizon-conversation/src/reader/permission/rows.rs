@@ -9,7 +9,7 @@ use crate::reader::common::trim_spaces;
 use crate::reader::input::TerminalLine;
 use crate::reader::wrap::{first_word_display_width, str_display_width as display_width};
 
-const COMMAND_GUTTER: &str = " │";
+pub(super) const COMMAND_GUTTER: &str = " │";
 
 /// Claude Code and Codex keep one or two free columns at the right edge.
 const RIGHT_MARGIN: usize = 2;
@@ -24,13 +24,20 @@ fn ruled_rows(above: &[String]) -> Option<Range<usize>> {
 /// Whether the frame of a question box stands above the options.
 ///
 /// A question box never stands between dashed rules. The rows there are the
-/// command or the payload, and these can hold any character.
-pub(super) fn has_question_frame(above: &[String]) -> bool {
-    let ruled = ruled_rows(above).unwrap_or(0..0);
+/// command or the payload, and these can hold any character. `can_hold_note`
+/// tells that the form can have a note below the lower rule. Claude Code draws
+/// the gutter of a command before each row of it. A box also has corners.
+pub(super) fn has_question_frame(above: &[String], can_hold_note: bool) -> bool {
+    let ruled = ruled_rows(above);
+    let is_known = |idx: usize, line: &str| {
+        ruled.as_ref().is_some_and(|ruled| {
+            ruled.contains(&idx) || (can_hold_note && idx > ruled.end && line.starts_with(COMMAND_GUTTER))
+        })
+    };
     above
         .iter()
         .enumerate()
-        .filter(|(idx, _)| !ruled.contains(idx))
+        .filter(|(idx, line)| !is_known(*idx, line))
         .any(|(_, line)| trim_spaces(line).starts_with(['┌', '╭', '│', '└', '╰']))
 }
 

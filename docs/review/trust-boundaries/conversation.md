@@ -1436,7 +1436,10 @@ until validated.
   All three are untrusted. `permission/proceed.rs` accepts only the full recorded
   form with zero or two dashed rules, and each other row gives the fallback card
   without answers. The marks of Claude Code for a cut name or description stay on
-  the card. An agent process that draws the full screen itself
+  the card. A note of Claude Code below a command quotes the command, so its text
+  is untrusted too. It must have the gutter ` │` before each row and stand below
+  the lower dashed rule (`CONV-338`). An agent process that draws the full screen
+  itself
   can draw any form. A prompt whose options have no numbers gets no options, so
   no button can send a key for it. Before painting any
   permission prompt text, `escape_untrusted_display_text` renders C0, DEL, C1,
