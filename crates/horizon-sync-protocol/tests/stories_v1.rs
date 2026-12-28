@@ -576,6 +576,47 @@ fn sync_stories_v1_refuses_reply_above_768_kib_and_largest_reply_fits_one_frame(
     assert_eq!(decode_and_sanitize_envelope(&wire).expect("decode fitted"), env);
 }
 
+#[test]
+fn sync_stories_v1_fitted_reply_stays_valid_with_the_longest_request_id() {
+    // Build a reply of exactly 768 KiB under the short relay identifier of the hub.
+    let rows: Vec<StoryRow> = (0..196)
+        .map(|i| StoryRow {
+            id: format!("story-{i:03}"),
+            words: "w".repeat(MAX_STORY_WORDS_CHARS),
+            newest_words: "n".repeat(MAX_STORY_WORDS_CHARS - 100),
+            state: StoryState::Done as i32,
+            finished_ms: 1_000 + i,
+            updated_ms: 1_000 + i,
+            ..Default::default()
+        })
+        .collect();
+    let mut reply = ok_reply(rows, Vec::new());
+    reply.request_id = 1;
+    let mut gap = MAX_STORY_LIST_REPLY_BYTES - reply.encoded_len();
+    for row in &mut reply.rows {
+        let more = gap.min(100);
+        row.newest_words.push_str(&"n".repeat(more));
+        gap -= more;
+    }
+    assert_eq!(reply.encoded_len(), MAX_STORY_LIST_REPLY_BYTES);
+
+    // Without the fit, the reply is valid at the hub and too large after the hub restores the identifier.
+    let restored = |reply: &StoryListReply| {
+        decoded(EnvelopePayload::StoryListReply(StoryListReply {
+            request_id: u64::MAX,
+            ..reply.clone()
+        }))
+    };
+    assert!(decoded(EnvelopePayload::StoryListReply(reply.clone())).is_ok());
+    assert!(restored(&reply).is_err());
+
+    // The fit leaves room for the longest identifier.
+    fit_story_list_reply(&mut reply);
+    assert!(reply.truncated);
+    assert_eq!(reply.rows.len(), 195);
+    assert!(restored(&reply).is_ok());
+}
+
 fn make_fit_row(id: &str, state: StoryState, updated_ms: u64, finished_ms: u64, live: bool) -> StoryRow {
     StoryRow {
         id: id.into(),

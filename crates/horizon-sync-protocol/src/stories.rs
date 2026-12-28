@@ -36,6 +36,12 @@ pub const MAX_STORY_LOOSE_AGENTS: usize = 64;
 /// Maximum encoded byte size of a [`StoryListReply`].
 pub const MAX_STORY_LIST_REPLY_BYTES: usize = 768 * 1024;
 
+/// Largest encoded size of `StoryListReply.request_id`: one tag byte and the longest varint.
+///
+/// The hub puts the request identifier of the away device in the place of its own shorter relay
+/// identifier, so a fitted reply keeps this room free.
+const REQUEST_ID_ROOM_BYTES: usize = 1 + 10;
+
 /// Maximum character length of a sanitized story or piece title.
 pub const MAX_STORY_TITLE_CHARS: usize = 120;
 
@@ -317,13 +323,14 @@ pub fn sanitize_story_row(row: &mut StoryRow) -> VResult {
 
 /// Trims `reply` so its row count, loose count, and encoded size fit within
 /// [`MAX_STORY_LIST_REPLY_BYTES`], setting `truncated = true` whenever anything leaves or shrinks.
+/// The reply stays within the limit with every `request_id` that the hub can put in it.
 ///
 /// Eviction order:
 /// 1. Oldest finished rows without a live agent.
 /// 2. Oldest remaining rows without a live agent.
 /// 3. Live rows never leave for size: first their `newest_words` gets shorter, then their finished pieces.
 pub fn fit_story_list_reply(reply: &mut StoryListReply) {
-    fit_story_list_reply_to(reply, MAX_STORY_LIST_REPLY_BYTES);
+    fit_story_list_reply_to(reply, MAX_STORY_LIST_REPLY_BYTES - REQUEST_ID_ROOM_BYTES);
 }
 
 /// Like [`fit_story_list_reply`] with an explicit encoded-size ceiling `max_bytes`.

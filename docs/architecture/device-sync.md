@@ -4539,7 +4539,9 @@ so optional capabilities had to give way for a peer with many capabilities.
   or `truncated`. `fit_story_list_reply` cuts an oversized reply before send:
   oldest finished rows without a live agent leave first, then oldest remaining
   rows without a live agent, and live rows shorten `newest_words` and then
-  finished pieces while setting `truncated`.
+  finished pieces while setting `truncated`. The fit leaves `11` bytes free,
+  because the hub replaces its short relay identifier with the `request_id` of
+  the away device, which can be the longest one.
 - The hub relays `StoryListRequest` and `StoryListReply` in RAM only through a
   fourth `Exchange` table (`stories`) with the admission, role, capability,
   10-second timeout, replacement and rate rules of `github-references-v1`, and
@@ -5056,6 +5058,8 @@ and follow [the stories sync procedure](../testing/procedures/sync-stories.md).
   `sync_stories_v1_refuses_reply_above_768_kib_and_largest_reply_fits_one_frame`
   and `sync_stories_v1_fit_evicts_in_order_and_never_drops_live_row` prove the
   768 KiB ceiling and eviction order.
+  `sync_stories_v1_fitted_reply_stays_valid_with_the_longest_request_id` proves
+  that a fitted reply stays valid after the hub restores the identifier.
   `sync_stories_hub_refuses_role_capability_and_absent_home`,
   `sync_stories_hub_rejects_wrong_direction`,
   `sync_stories_hub_replaces_times_out_and_limits_rate` and
