@@ -140,6 +140,9 @@ access, the site must change the policy on the target. An SSH key or
 group change alone cannot close an accepted socket.
 
 A lock or **Stop sharing** must end capture and release input.
+Check that standard error is separate from the desktop stream before
+writing any message in service mode. Fail silently if this check fails.
+The administrator must also prevent indirect forwarding of the journal.
 Use the journal for target admission, denial and session end. Include
 the operator UID and requested mode when known. Never log key material,
 raw commands, input or frames. The [managed desktop procedure](../../testing/procedures/managed-desktop.md)
