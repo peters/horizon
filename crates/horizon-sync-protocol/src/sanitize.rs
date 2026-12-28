@@ -418,6 +418,21 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         }
         EnvelopePayload::RepoSearchRequest(m) => EnvelopePayload::RepoSearchRequest(sanitize_repo_search_request(m)?),
         EnvelopePayload::RepoSearchReply(m) => EnvelopePayload::RepoSearchReply(sanitize_repo_search_reply(m)?),
+        EnvelopePayload::RepoCloneProbeRequest(m) => {
+            EnvelopePayload::RepoCloneProbeRequest(sanitize_repo_clone_probe_request(m)?)
+        }
+        EnvelopePayload::RepoCloneProbeReply(m) => {
+            EnvelopePayload::RepoCloneProbeReply(sanitize_repo_clone_probe_reply(m)?)
+        }
+        EnvelopePayload::RepoCloneStart(m) => EnvelopePayload::RepoCloneStart(sanitize_repo_clone_start(m)?),
+        EnvelopePayload::RepoCloneEvent(m) => EnvelopePayload::RepoCloneEvent(sanitize_repo_clone_event(m)?),
+        EnvelopePayload::RepoCloneCancel(m) => EnvelopePayload::RepoCloneCancel(sanitize_repo_clone_cancel(m)?),
+        other => sanitize_github_payload(other)?,
+    })
+}
+
+fn sanitize_github_payload(payload: EnvelopePayload) -> VResult<EnvelopePayload> {
+    Ok(match payload {
         EnvelopePayload::PullRequestListRequest(m) => {
             EnvelopePayload::PullRequestListRequest(sanitize_pull_request_list_request(m)?)
         }
@@ -436,15 +451,6 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         EnvelopePayload::GithubReferenceReply(m) => {
             EnvelopePayload::GithubReferenceReply(sanitize_github_reference_reply(m)?)
         }
-        EnvelopePayload::RepoCloneProbeRequest(m) => {
-            EnvelopePayload::RepoCloneProbeRequest(sanitize_repo_clone_probe_request(m)?)
-        }
-        EnvelopePayload::RepoCloneProbeReply(m) => {
-            EnvelopePayload::RepoCloneProbeReply(sanitize_repo_clone_probe_reply(m)?)
-        }
-        EnvelopePayload::RepoCloneStart(m) => EnvelopePayload::RepoCloneStart(sanitize_repo_clone_start(m)?),
-        EnvelopePayload::RepoCloneEvent(m) => EnvelopePayload::RepoCloneEvent(sanitize_repo_clone_event(m)?),
-        EnvelopePayload::RepoCloneCancel(m) => EnvelopePayload::RepoCloneCancel(sanitize_repo_clone_cancel(m)?),
         other => sanitize_push_target_payload(other)?,
     })
 }
