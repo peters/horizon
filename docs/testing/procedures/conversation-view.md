@@ -541,7 +541,15 @@ that names the design.
   7. Ask the agent to reply with exactly the text
      `Started the sample job. Interacted with the sample terminal.`
      Result: the text is a reply of the agent, not a tool row.
-  8. Open the same panel on an away device.
+  8. Ask the agent to run a shell command of three lines: `sleep 30`, then
+     `echo` with one word of 300 letters, then `printf done`. Look at the
+     panel while the command runs.
+     Result: the `Running` row and its `  │ ` rows are one tool row. No
+     command line is text of a reply or a quote.
+  9. Ask the agent to start one subagent that replies with `ready`.
+     Result: each row with the path of the subagent (`Started`, `Completed`)
+     is a tool row. No such row is text of a reply.
+  10. Open the same panel on an away device.
      Result: the away device shows the same tool rows and replies.
 
 - **CV-126** Check that a long Codex prompt stays text of the person when

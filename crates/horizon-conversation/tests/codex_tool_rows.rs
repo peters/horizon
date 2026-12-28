@@ -404,6 +404,76 @@ fn unstyled_background_command_stays_a_reply() {
     }
 }
 
+/// Codex 0.180 draws a command with a word of more than 256 bytes without
+/// syntax colors. A running command has no result hook yet.
+#[test]
+fn a_command_without_syntax_colors_is_a_tool_call() {
+    for (label, name) in [
+        ("Running", "Running"),
+        ("Ran", "Ran"),
+        ("Started", "Started"),
+        ("You ran", "Shell (you)"),
+    ] {
+        for bullet in ["38;2;224;230;241", "38;2;35;40;49"] {
+            let header = format!("\x1b[1;{bullet}m•\x1b[0m \x1b[1m{label}\x1b[0m tide load 'set -eu");
+            let doc = document(&[
+                &header,
+                "\x1b[2m  │ \x1b[0mpier=north",
+                "\x1b[2m  │ … +269 lines\x1b[0m",
+            ]);
+            assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{header:?}: {doc:#?}");
+            assert_eq!(
+                calls(&doc),
+                [&call(name, "tide load 'set -eu\npier=north\n… +269 lines", &[])]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_reply_that_begins_with_a_bold_command_verb_stays_a_reply() {
+    for reply in [
+        "\x1b[2m• \x1b[0;1mRunning\x1b[0m the tide import now.",
+        "\x1b[2m• \x1b[0;1mRan\x1b[0m the tide import at noon.",
+        "\x1b[2m•\x1b[0m \x1b[1mRunning\x1b[0m the tide import now.",
+        "\x1b[1;38;2;224;230;241m•\x1b[0m Running the tide import now.",
+        "\x1b[1;38;2;224;230;241m•\x1b[0m \x1b[1mUpdated\x1b[0m the tide import now.",
+    ] {
+        let doc = document(&[reply]);
+        assert_eq!(kinds(&doc), ["person", "agent", "agent"], "{reply:?}: {doc:#?}");
+        assert!(calls(&doc).is_empty(), "{reply:?}: {doc:#?}");
+    }
+}
+
+/// The rows that Codex 0.180 writes when a subagent starts, stops or ends.
+#[test]
+fn a_subagent_row_is_a_tool_call() {
+    for label in ["Started", "Interrupted", "Completed"] {
+        let row = format!("\x1b[2m• \x1b[0;1m{label} \x1b[0;4m\x1b[38;2;99;168;248m`/root/tide_check`\x1b[0m");
+        let doc = document(&[&row, "", RAN]);
+        assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{label}: {doc:#?}");
+        assert_eq!(
+            calls(&doc),
+            [&call(label, "`/root/tide_check`", &[]), &call("Ran", "printf a", &[])]
+        );
+    }
+}
+
+#[test]
+fn a_reply_that_begins_like_a_subagent_row_stays_a_reply() {
+    for reply in [
+        "\x1b[2m• \x1b[0mCompleted the tide import.",
+        "\x1b[2m• \x1b[0;1mCompleted\x1b[0m \x1b[38;5;6m/srv/tide/watch_plan\x1b[0m",
+        "\x1b[2m• \x1b[0;1mCompleted \x1b[0m`/srv/tide/watch_plan`",
+        "\x1b[2m• \x1b[0;1mCompleted \x1b[0;38;2;99;168;248m`/srv/tide/watch_plan`\x1b[0m and more",
+        "\x1b[2m• \x1b[0;1mCompleted \x1b[0;38;2;99;168;248m`/srv/tide`\x1b[0m and \x1b[38;2;99;168;248m`/srv/pier`\x1b[0m",
+    ] {
+        let doc = document(&[reply]);
+        assert_eq!(kinds(&doc), ["person", "agent", "agent"], "{reply:?}: {doc:#?}");
+        assert!(calls(&doc).is_empty(), "{reply:?}: {doc:#?}");
+    }
+}
+
 /// Codex 0.178 writes this usage notice into the history, bold and yellow.
 #[test]
 fn a_warning_row_below_a_tool_call_is_not_its_result() {

@@ -580,12 +580,25 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   `Started`, because a reply of another agent can start with that word. For
   Codex, `• Started` is a tool call only with the style of the program: a
   bullet with a color that is not dim, the verb bold in the default color and
-  a command with a syntax color. `• Interacted with` is a tool call only when
+  a command with a syntax color or a bold bullet. `• Interacted with` is a tool call only when
   the label is bold in the default color, the text after it is in backticks,
   the opening backtick has a color and no text after the label is bold. Codex
   shows code in a reply without its backticks, so a reply with the same
   words stays a reply. Limit: a background command row without styles stays
   text of a reply.
+  Codex 0.180 draws a command without syntax colors when it is large, for
+  example when one word has more than 256 bytes. While the command runs, it
+  also has no result hook. The reader then uses the bullet: the program draws
+  the bullet of a command bold and in a color, and the bullet of a reply dim.
+  This rule applies only to the verbs of a command (`Ran`, `Running`,
+  `Started` and `You ran`). Limit: when the animations of Codex are off, the
+  bullet of a command that runs is dim. Such a command stays text until its
+  result comes.
+  Codex 0.180 writes one row when a subagent starts, stops or ends:
+  `• Started`, `• Interrupted` or `• Completed`, then the path of the subagent
+  in backticks. These rows are tool calls with the same proof as
+  `• Interacted with`, and the path must be the only text after the label.
+  Limit: a path that wraps to a second row stays text of a reply.
   A command that the person runs with `!` has the header `• You ran`. It
   becomes a `Shell (you)` call, as in Claude Code, because the agent did not
   run it. It needs the same style as `• Started`.
@@ -6486,6 +6499,10 @@ in the default color, stays a reply.
 `a_command_of_the_person_is_not_a_reply` checks a `You ran` row that passes
 and one that fails. `a_reply_that_begins_with_you_ran_stays_a_reply` checks
 the same words with a dim bullet and without styles.
+`a_command_without_syntax_colors_is_a_tool_call` checks a large command that
+runs. `a_subagent_row_is_a_tool_call` checks the three rows of a subagent. The
+boundary cases are `a_reply_that_begins_with_a_bold_command_verb_stays_a_reply`
+and `a_reply_that_begins_like_a_subagent_row_stays_a_reply`.
 
 For the checked row of `CONV-31`, run
 `cargo nextest run -p horizon-conversation --test claude_question_rows`,

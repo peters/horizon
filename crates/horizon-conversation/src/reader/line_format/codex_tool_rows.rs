@@ -11,7 +11,7 @@ use crate::model::PERSON_SHELL_TOOL_NAME;
 use std::borrow::Cow;
 
 use super::LineFormatState;
-use super::codex_tool_header::is_codex_styled_tool_header;
+use super::codex_tool_header::{is_codex_command_header, is_codex_styled_tool_header};
 use crate::model::AgentKind;
 use crate::reader::agent_common::{AGENT_TOOL_VERBS, parse_result_hook, split_verb_arg};
 use crate::reader::common::{ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, trim_spaces};
@@ -30,8 +30,12 @@ const PERSON_COMMAND_LABEL: &str = "You ran";
 /// The shared verb list does not have it, because a reply of another agent
 /// can start with the same word. Only the styled tool header proves it.
 const BACKGROUND_COMMAND_VERB: &str = "Started";
-/// The label of a row that sends input to a background terminal.
+/// The label of a row that sends input to a background terminal or to a
+/// subagent.
 const INTERACTION_LABEL: &str = "Interacted with";
+/// The labels of a row that tells what happened to a subagent. The path of
+/// the subagent in backticks is the only text after the label.
+const SUBAGENT_LABELS: [&str; 3] = ["Started", "Interrupted", "Completed"];
 /// The label of the row above the questions that the person answered.
 const QUESTIONS_LABEL: &str = "Questions";
 const QUESTION_ROW: &str = "  • ";
@@ -67,6 +71,7 @@ pub(super) fn codex_tool_header(
 ) -> Option<(String, String)> {
     if let Some(action) = web_action(rest, terminal_line)
         .or_else(|| interaction(rest, terminal_line))
+        .or_else(|| subagent_activity(rest, terminal_line))
         .or_else(|| answered_questions(rest, terminal_line))
     {
         return Some(action);
@@ -74,14 +79,15 @@ pub(super) fn codex_tool_header(
     let (verb, arg) = person_command(rest)
         .or_else(|| split_verb_arg(rest, AGENT_TOOL_VERBS, false))
         .or_else(|| split_verb_arg(rest, &[BACKGROUND_COMMAND_VERB], true))?;
-    if verb.eq_ignore_ascii_case(BACKGROUND_COMMAND_VERB) && !is_codex_styled_tool_header(terminal_line, &verb, &arg) {
+    if verb.eq_ignore_ascii_case(BACKGROUND_COMMAND_VERB) && !is_codex_command_header(terminal_line, &verb, &arg) {
         return None;
     }
     if verb == PERSON_SHELL_TOOL_NAME {
-        return is_codex_styled_tool_header(terminal_line, PERSON_COMMAND_LABEL, &arg).then_some((verb, arg));
+        return is_codex_command_header(terminal_line, PERSON_COMMAND_LABEL, &arg).then_some((verb, arg));
     }
+    let is_command = is_verb(&verb, &COMMAND_VERBS);
     let mut next = idx + 1;
-    if is_verb(&verb, &COMMAND_VERBS) {
+    if is_command {
         let limit = body_end.min(next + MAX_COMMAND_ROWS);
         while next < limit && command_row(&plain_slice[next]).is_some() {
             next += 1;
@@ -93,7 +99,12 @@ pub(super) fn codex_tool_header(
     let has_diff = is_file_change(&verb, &arg)
         && (is_styled_file_change(terminal_line, &verb)
             || (next < body_end && is_diff_row(&unmarked(&plain_slice[next]))));
-    (has_result_hook || has_diff || is_codex_styled_tool_header(terminal_line, &verb, &arg)).then_some((verb, arg))
+    let has_program_style = if is_command {
+        is_codex_command_header(terminal_line, &verb, &arg)
+    } else {
+        is_codex_styled_tool_header(terminal_line, &verb, &arg)
+    };
+    (has_result_hook || has_diff || has_program_style).then_some((verb, arg))
 }
 
 impl LineFormatState<'_, '_> {
@@ -289,13 +300,27 @@ fn person_command(rest: &str) -> Option<(String, String)> {
 }
 
 /// Read the row that sends input to a background terminal:
-/// ``• Interacted with `<terminal>` ``, with an optional `` , sent `<input>` ``. The
-/// label is bold in the default color. The program writes the backticks in
-/// a colored run that is not bold; a reply shows code without its backticks.
+/// ``• Interacted with `<terminal>` ``, with an optional `` , sent `<input>` ``.
 fn interaction(rest: &str, line: &TerminalLine) -> Option<(String, String)> {
-    let detail = rest.strip_prefix(INTERACTION_LABEL)?.strip_prefix(' ')?;
+    quoted_activity(rest, line, INTERACTION_LABEL)
+}
+
+/// Read a row that tells what happened to a subagent, for example
+/// ``• Completed `/root/tide` ``.
+fn subagent_activity(rest: &str, line: &TerminalLine) -> Option<(String, String)> {
+    SUBAGENT_LABELS
+        .iter()
+        .find_map(|label| quoted_activity(rest, line, label))
+        .filter(|(_, detail)| detail.matches('`').count() == 2)
+}
+
+/// Read a label and the text in backticks after it. The label is bold in the
+/// default color. The program writes the backticks in a colored run that is
+/// not bold; a reply shows code without its backticks.
+fn quoted_activity(rest: &str, line: &TerminalLine, label: &str) -> Option<(String, String)> {
+    let detail = rest.strip_prefix(label)?.strip_prefix(' ')?;
     let label_start = BULLET.len();
-    let label_end = label_start + INTERACTION_LABEL.len();
+    let label_end = label_start + label.len();
     let detail_start = label_end + 1;
     let detail = trim_spaces(detail);
     let is_quoted = detail.len() > 2 && detail.starts_with('`') && detail.ends_with('`');
@@ -313,12 +338,12 @@ fn interaction(rest: &str, line: &TerminalLine) -> Option<(String, String)> {
         .iter()
         .any(|run| run.start <= opening_tick && opening_tick < run.end && run.fg != TerminalColor::DefaultForeground);
     (line.text.starts_with(BULLET)
-        && line.text.get(label_start..label_end) == Some(INTERACTION_LABEL)
+        && line.text.get(label_start..label_end) == Some(label)
         && is_program_bold(line, label_start, label_end)
         && is_quoted
         && !detail_has_bold
         && tick_is_colored)
-        .then(|| (INTERACTION_LABEL.to_owned(), detail.to_owned()))
+        .then(|| (label.to_owned(), detail.to_owned()))
 }
 
 /// Read `• Questions <n>/<m> answered`. Codex prints it with the questions

@@ -402,7 +402,16 @@ const LABEL_SHAPES: &[LabelShape] = &[
         body: "\x1b[1mRan\x1b[0m \x1b[38;2;137;180;250mls\x1b[39m -la",
         proved_tool_verb: Some("Ran"),
     },
+    LabelShape {
+        name: "plain_ran_header",
+        body: "\x1b[1mRan\x1b[0m tide load",
+        proved_tool_verb: None,
+    },
 ];
+
+/// The labels of a command without syntax colors, with the verb of the
+/// command. Only a bold bullet in a color proves such a header.
+const PLAIN_COMMAND_LABELS: &[(&str, &str)] = &[("one_word_bold_running", "Running"), ("plain_ran_header", "Ran")];
 
 const TAIL_SHAPES: &[TailShape] = &[
     TailShape {
@@ -462,8 +471,13 @@ fn differential_generated_matrix_preserves_main_status_and_prose_except_proved_t
                 // The ONLY allowed difference: main=Prose -> current=ToolHeader(verb)
                 // on the narrow proved form (colored non-dim bullet + default-fg bold
                 // tool verb + syntax-colored non-bold argument, without interrupt hint).
+                // A command verb with a plain argument needs a bold bullet too.
+                let plain_command_verb = PLAIN_COMMAND_LABELS
+                    .iter()
+                    .find(|(name, _)| *name == label.name && bullet.prefix.starts_with("\x1b[1m"))
+                    .map(|(_, verb)| *verb);
                 let expected_tool = if bullet.is_colored_non_dim && !tail.has_interrupt_hint {
-                    label.proved_tool_verb
+                    label.proved_tool_verb.or(plain_command_verb)
                 } else {
                     None
                 };
