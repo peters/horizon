@@ -2562,13 +2562,10 @@ dependencies = [
 name = "horizon-desktop-host"
 version = "0.2.7"
 dependencies = [
- "horizon-core",
  "horizon-desktop",
  "rustix 1.1.7",
  "signal-hook",
- "tempfile",
- "thiserror 2.0.21",
- "uuid",
+ "turbojpeg",
 ]
 
 [[package]]

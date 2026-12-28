@@ -1,9 +1,11 @@
 """One private GNOME portal session. The parent owns transport and authorization."""
 from collections import deque
 import os
+import re
 import secrets
 import select
 import signal
+import stat
 import sys
 import threading
 import time
@@ -30,6 +32,10 @@ SCREEN = "org.freedesktop.portal.ScreenCast"
 REMOTE = "org.freedesktop.portal.RemoteDesktop"
 LOCK = "org.gnome.ScreenSaver"
 LOCK_PATH = "/org/gnome/ScreenSaver"
+SHELL = "org.gnome.Shell"
+LOGIN = "org.freedesktop.login1"
+LOGIN_PATH = "/org/freedesktop/login1"
+PROPERTIES = "org.freedesktop.DBus.Properties"
 MAX_LINE = 5 + 4096 * 2
 # Shift, Alt, Mode_switch and ISO_Level3_Shift can accompany composed text.
 TEXT_MODIFIERS = (0xffe1, 0xffe2, 0xffe9, 0xffea, 0xff7e, 0xfe03)
@@ -39,6 +45,68 @@ BUTTONS = ((1, 0x110), (2, 0x112), (4, 0x111))  # left, middle, right
 def require(condition):
     if not condition:
         raise ValueError("invalid desktop session data")
+
+
+def property_call(bus, destination, path, interface, method, args, result):
+    return bus.call_sync(destination, path, interface, method, args, GLib.VariantType.new(result),
+                         Gio.DBusCallFlags.NO_AUTO_START, 1200, None).unpack()[0]
+
+
+def local_session(bus, uid):
+    sessions = property_call(bus, LOGIN, LOGIN_PATH, LOGIN + ".Manager",
+                             "ListSessions", None, "(a(susso))")
+    matches = []
+    for _, owner, _, seat, path in sessions:
+        if owner != uid or not seat:
+            continue
+        props = property_call(bus, LOGIN, path, PROPERTIES, "GetAll",
+                              GLib.Variant("(s)", (LOGIN + ".Session",)), "(a{sv})")
+        if (props.get("Type") == "wayland" and props.get("Class") == "user"
+                and props.get("Active") is True and props.get("Remote") is False
+                and props.get("LockedHint") is False):
+            matches.append(path)
+    require(len(matches) == 1)
+    return matches[0]
+
+
+def owned_socket(path, uid):
+    info = os.stat(path, follow_symlinks=False)
+    require(os.path.isabs(path) and stat.S_ISSOCK(info.st_mode) and info.st_uid == uid)
+
+
+def desktop_session():
+    uid = os.geteuid()
+    require(uid != 0 and uid == os.getuid() and "WAYLAND_SOCKET" not in os.environ)
+    display = os.environ.get("WAYLAND_DISPLAY")
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    address = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    # SSH needs only the account's session bus. The portal supplies the PipeWire FD.
+    discover = "SSH_CONNECTION" in os.environ or not (display and runtime and address)
+    if discover:
+        runtime = f"/run/user/{uid}"
+        address = f"unix:path={runtime}/bus"
+    info = os.stat(runtime, follow_symlinks=False)
+    require(os.path.isabs(runtime) and stat.S_ISDIR(info.st_mode)
+            and info.st_uid == uid and not info.st_mode & 0o077)
+    match = re.fullmatch(r"unix:path=([^,;%]+)(?:,guid=[0-9a-fA-F]{32})?", address)
+    require(match)
+    owned_socket(match.group(1), uid)
+    login = None
+    if discover:
+        os.environ.pop("DBUS_SYSTEM_BUS_ADDRESS", None)
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        login = bus, local_session(bus, uid)
+        os.environ["XDG_RUNTIME_DIR"] = runtime
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = address
+    else:
+        require(os.path.basename(display) == display)
+        owned_socket(os.path.join(runtime, display), uid)
+    session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    owner = property_call(session, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                          "org.freedesktop.DBus", "GetConnectionUnixUser",
+                          GLib.Variant("(s)", (SHELL,)), "(u)")
+    require(owner == uid)
+    return login
 
 
 def monitor(result, control):
@@ -302,7 +370,8 @@ def pipeline_for(fd, node, serial):
 
 
 class Host:
-    def __init__(self, output, control):
+    def __init__(self, output, control, login=None):
+        self.login = login
         self.control = control
         self.api = REMOTE if control else SCREEN
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -345,6 +414,9 @@ class Host:
                                          Gio.DBusSignalFlags.NONE, receive)
 
     def unlocked(self):
+        if self.login:
+            bus, path = self.login
+            require(local_session(bus, os.geteuid()) == path)
         reply = self.bus.call_sync(LOCK, LOCK_PATH, LOCK, "GetActive", None,
                                    GLib.VariantType.new("(b)"), Gio.DBusCallFlags.NONE, 1200, None)
         require(not reply.unpack()[0])
@@ -352,7 +424,12 @@ class Host:
     def start(self):
         try:
             self.bus.connect("closed", lambda *_: self.stop("Session bus closed"))
-            for name in (PORTAL, LOCK):
+            if self.login:
+                bus, path = self.login
+                bus.connect("closed", lambda *_: self.stop("System bus closed"))
+                bus.signal_subscribe(LOGIN, PROPERTIES, "PropertiesChanged", path, LOGIN + ".Session",
+                                     Gio.DBusSignalFlags.NONE, self.session_changed)
+            for name in (PORTAL, LOCK, SHELL):
                 self.watch("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
                            "/org/freedesktop/DBus",
                            lambda _, old, new: self.stop("Desktop service changed") if old != "" else None,
@@ -366,6 +443,12 @@ class Host:
         except Exception:
             self.stop("Cannot start the GNOME portal on an unlocked desktop")
         return False
+
+    def session_changed(self, _bus, _name, _path, _iface, _signal, params, *_):
+        _, props, invalid = params.unpack()
+        if (props.get("Active", True) is not True or props.get("LockedHint", False) is not False
+                or {"Active", "LockedHint"}.intersection(invalid)):
+            self.stop()
 
     def request(self, interface, method, signature, args, options, done):
         # Subscribe before calling. The portal can respond before the method reply arrives.
@@ -495,10 +578,11 @@ def main():
         os.dup2(null.fileno(), 1)
     os.set_blocking(output, False)
     try:
+        login = desktop_session()
         Gst.init(None)
         require(all(Gst.ElementFactory.find(name) for name in
                     ("pipewiresrc", "videoconvert", "videoscale", "appsink")))
-        return Host(output, "--control" in sys.argv).run()
+        return Host(output, "--control" in sys.argv, login).run()
     except Exception:
         print("GNOME desktop services or GStreamer plugins unavailable", file=sys.stderr)
         return 1

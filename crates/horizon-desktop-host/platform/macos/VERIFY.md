@@ -25,3 +25,41 @@ The `composedText` test checks these results.
 
 The test checks the event sequence. For a live test, use only an isolated
 desktop. Follow the [attended desktop procedure](../../../../docs/testing/procedures/attended-desktop.md).
+
+## Check the standard I/O worker
+
+Use a private test account with an active, unlocked console session.
+Use a synthetic document and a test viewer. Keep SSH host key checks active.
+
+1. Run `cargo test --locked -p horizon-desktop-host`.
+2. Run `cargo build --locked -p horizon-desktop-host`.
+3. Run `bash crates/horizon-desktop-host/platform/macos/build.sh target/debug`.
+4. Install `horizon-desktop-host` and `horizon-desktop-macos` from `target/debug` together in `~/.local/lib/horizon/`.
+5. Start the viewer with pipes to the test account. Use this command.
+
+   ```sh
+   ssh -T user@host 'exec "$HOME/.local/lib/horizon/horizon-desktop-host" --stdio'
+   ```
+
+6. Cancel the display picker.
+   Result: The helper stops without a `READY` record.
+7. Start the viewer again.
+
+   > **CAUTION:** SHARE ONLY THE SYNTHETIC DISPLAY. The viewer can see all windows on this display.
+
+8. Select one display. After `READY view`, send `rate 15`.
+   Result: The viewer receives JPEG images. Input has no effect.
+9. Close SSH. Repeat the connection with `--control` after `--stdio`.
+   Result: Without Accessibility permission the helper refuses control.
+
+   > **CAUTION:** USE A TEST ACCOUNT. Control permits input in any active application.
+
+10. With Accessibility permission, allow control and select one synthetic display.
+    Result: The viewer receives `READY control`.
+11. Send `rate 15`. Wait for a complete JPEG image.
+12. Click in the test document. Send the composed text cases above.
+    Result: The document shows the expected characters.
+13. Send `rate 0` with a modifier and a mouse button down.
+    Result: Both inputs are up before `PAUSED`. The stream waits for a new positive rate.
+14. Select **Stop control**. Repeat the test with screen lock and SSH disconnection.
+    Result: Each action ends the session. A new connection requires new consent.

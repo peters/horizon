@@ -21,7 +21,7 @@ timeout 15s /usr/bin/python3 -I -B crates/horizon-desktop-host/platform/linux/te
 
 Result: All tests pass. A test double supplies D-Bus responses.
 GStreamer generates the pixels. The tests use no real display or input device.
-The tests examine consent requests, revocation, input limits, pause, resume, scale and a blocked output pipe.
+The tests check session ownership, lock state, consent, revocation, input limits, pause, resume, scale and blocked pipes.
 
 ## GNOME session
 
@@ -29,46 +29,61 @@ Use a disposable VM with a private home and an unlocked GNOME Wayland session.
 Use a regular account. Use only a synthetic document and a test viewer.
 The session needs an active screen lock service, PipeWire, WirePlumber,
 `xdg-desktop-portal` and `xdg-desktop-portal-gnome`.
-Keep the default loopback listener. Record only results and dimensions.
+For SSH, the account needs one active, local Wayland session in systemd-logind.
+The helper checks the owner of the runtime directory, the session bus socket and the GNOME Shell service.
+The portal supplies the PipeWire connection. Do not copy session variables from another account.
 
-1. Run `horizon-desktop-host` in a foreground terminal.
-2. Click **Cancel** in the GNOME dialog.
-   Result: The helper stops before it shows a code.
-3. Run `horizon-desktop-host --control`.
-4. Leave **Allow Remote Interaction** off.
+1. Run `cargo test --locked -p horizon-desktop-host`.
+2. Run `cargo build --locked -p horizon-desktop-host`.
+3. Install `target/debug/horizon-desktop-host` in the test account's `~/.local/lib/horizon/` directory.
+4. Configure the test viewer to run this command with pipes for standard input and output.
+
+   ```sh
+   ssh -T user@host 'exec "$HOME/.local/lib/horizon/horizon-desktop-host" --stdio'
+   ```
+
+   Use the test account and host. Keep the SSH host key check active.
+   Record only results and dimensions. Never send the binary output to a terminal.
+
+5. Start the viewer. Click **Cancel** in the GNOME dialog.
+   Result: The helper stops before it sends `READY`.
+6. Start the viewer again.
 
    > **CAUTION:** SELECT ONLY THE SYNTHETIC DISPLAY. The viewer can see all windows on this display.
 
-5. Click **Share** for one display.
-   Result: The helper rejects the incomplete grant.
-6. Run `horizon-desktop-host` again.
+7. Click **Share** for one display.
+   Result: The viewer receives `READY view`. It receives no image until it sends `rate 15`.
+8. Send `rate 15` and decode the first image.
+   Result: A `JPEG width height length` line precedes exactly that many JPEG bytes.
+   The viewer shows the desktop. Pointer and keyboard commands have no effect.
+9. Close SSH and start a new session with `--control` after `--stdio`.
+10. Leave **Allow Remote Interaction** off.
 
-   > **CAUTION:** SHARE ONLY WITH THE TEST VIEWER. The code gives access to the display.
+    > **CAUTION:** SELECT ONLY THE SYNTHETIC DISPLAY. Sharing exposes the display to the test viewer.
 
-7. Share one display with the test viewer.
-   Result: The viewer shows the desktop. Pointer and keyboard commands have no effect.
-8. Stop the helper with Ctrl+C.
-9. Run `horizon-desktop-host --control` again.
-   Result: GNOME requests new consent.
+11. Click **Share** for one display.
+    Result: The helper rejects the incomplete grant.
+12. Start the viewer again with `--control`.
 
-   > **CAUTION:** USE ONLY THE TEST ACCOUNT. The viewer can control that account.
+    > **CAUTION:** USE ONLY THE TEST ACCOUNT. The viewer can control any active application.
 
-10. Enable **Allow Remote Interaction** for one display.
-
-    > **CAUTION:** SEND THE CODE ONLY TO THE TEST VIEWER. It gives control of the display.
-
-11. Connect the test viewer with the new code.
-12. In the synthetic document, click, scroll and type five characters.
+13. Enable **Allow Remote Interaction** and share one display.
+    Result: The viewer receives `READY control`. Input has no effect before the first image.
+14. Send `rate 15`. Wait for the first image.
+15. In the synthetic document, click, scroll and type five characters.
     Result: The input reaches the correct location. The document contains five characters.
-13. Send a burst of 121 left arrow keystrokes to a local test window with an event counter.
+16. Send 121 left arrow keystrokes to a test window with an event counter.
     Result: The counter shows 121 key presses and 121 key releases.
-14. Pause the stream with a key and a mouse button down.
-15. Resume the stream.
-    Result: The viewer gets a new frame. The key and button are up.
-16. Lock the desktop.
+17. Send `rate 0` twice with a key and a mouse button down.
+    Result: Both inputs are up. The viewer receives two `PAUSED` records after the last image.
+18. Send `rate 15` again.
+    Result: The viewer gets a new image. Control resumes only after that image.
+19. Hold a modifier key. Send no input for 12 seconds.
+    Result: The modifier is up. Image delivery resumes without an extra `PAUSED` record.
+20. Lock the desktop.
     Result: The helper stops. Unlock does not resume the session.
-17. Repeat the test with the GNOME stop control instead of the lock.
-    Result: The helper stops. The next session needs new consent.
+21. Repeat the test with the GNOME stop control and with SSH disconnection.
+    Result: Both actions stop the helper and release all held inputs. A new session requires new consent.
 
 The [ScreenCast portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html)
 supplies the monitor stream. The [RemoteDesktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)

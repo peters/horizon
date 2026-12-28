@@ -445,16 +445,12 @@ the foreground terminal, an unavailable workspace or a panel ID conflict
 ends the share. A separate VNC panel keeps its own connection and access
 rules. The home never selects it automatically.
 
-#### One desktop in a separate Home (SYNC-210)
+#### Desktop input grant (SYNC-210)
 
-A temporary Home can set `desktop_only` before it starts. Only the local
-publisher can register the selected node. The Home must have a new data
-directory and a catalog with one workspace and one Device. A viewer code
-cannot replace the local publisher, grant a node or recover a publisher.
-The hub limits the viewer to session control, subscriptions and the Device
-protocol for this node and `desktop-stream-screen`. Even a **Full access**
-viewer cannot send terminal input or request other Home operations.
-This restriction is necessary because the role alone permits other actions.
+A display source must not start a second Home. It has no pairing endpoint,
+publisher identity or listener. A desktop is a Device in the current Home.
+The Home retains its normal access checks. The host of the display must
+also obtain local permission. Do not copy the Home credentials to it.
 
 Field 6 of `DevicePanelMeta` is `desktop_control`. The hub keeps the flag
 only for the connected desktop with `view_only` clear. A missing flag
@@ -4392,9 +4388,9 @@ in **Device Sync**.
 ## Verification
 
 For SYNC-210, run [DESK-04](../testing/procedures/native-desktop.md).
-A viewer can use the Device protocol. A request to publish another node
-fails before it consumes the code. A terminal input closes the connection.
 The desktop stays read-only if the live grant is absent.
+The [attended host](native-desktop.md) accepts no Home listener options.
+Run its tests in the [host procedure](../testing/procedures/attended-desktop.md).
 
 ### The painted document during a network break
 

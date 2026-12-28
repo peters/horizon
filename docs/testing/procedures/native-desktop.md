@@ -98,16 +98,13 @@ The live test uses temporary credentials and a local hub on a free port.
 
    Result: The process rejects the request. No share starts.
 
-### 6.4 DESK-04 — Check a separate desktop grant
+### 6.4 DESK-04 — Check the desktop grant
 
-Use the protocol tests on Linux or macOS. No display is necessary.
-
-1. Run `cargo nextest run --locked -p horizon-hub -p horizon-sync-protocol -- sync_desktop`.
-2. Check that the local publisher ID and a node request both fail.
-3. Check that a viewer can use the same code after those requests.
-4. Check that a terminal input closes the viewer connection.
-5. Check that an absent grant, a disconnected source and a read-only
+1. Run `cargo nextest run --locked -p horizon-sync-protocol -- sync_desktop`.
+2. Check that a missing grant, a disconnected source and a read-only
    source all prevent control. An ordinary Device keeps its access rules.
+3. Follow the [host procedure](attended-desktop.md) to check that the
+   helper cannot issue a pairing code or start a listener.
 
 ## 7. Pass criteria
 
