@@ -263,3 +263,45 @@ fn non_home_desktop_does_not_run_home_why_pass_or_start_conversation_read() {
         );
     }
 }
+
+#[test]
+fn replacing_the_board_ends_the_live_sessions_of_its_panels() {
+    let (_temp, mut app) = test_app();
+    app.template_config.sync.mode = SyncMode::Home;
+    let ws = app.board.create_workspace("Work");
+    let pid = app
+        .board
+        .create_panel(
+            PanelOptions {
+                name: Some("Agent".to_owned()),
+                kind: PanelKind::Claude,
+                command: Some("/bin/sh".to_owned()),
+                ..PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("create panel");
+    let local_id = app.board.panel(pid).expect("panel").local_id.clone();
+    let mut ledger = TurnLedger::default();
+    ledger.session_id = "sess-replaced-1".to_owned();
+    ledger.updated_at_millis = 1_000;
+    let ctx = egui::Context::default();
+    app.apply_attention_values(vec![(pid, local_id.clone(), Some(ledger))], &ctx);
+    app.sync
+        .published
+        .agent_why
+        .observe_for_test(&local_id, Some(ask_only_summary("Fix example/board")));
+    app.record_stories_from_board();
+
+    app.stories.reset_board();
+    assert!(app.stories.shutdown());
+
+    // Read the row directly: a new open of the store ends every live row with
+    // `ended_ms = last_ms`, which would hide a missing end.
+    let path = app.session_store.home().stories_path();
+    let conn = rusqlite::Connection::open(path).expect("open database");
+    let ended_ms: Option<i64> = conn
+        .query_row("SELECT ended_ms FROM story_sessions", [], |row| row.get(0))
+        .expect("one session row");
+    assert!(ended_ms.is_some(), "the replaced board must end its sessions");
+}

@@ -260,6 +260,15 @@ impl StoryRecorder {
         match event {
             StoryEvent::PanelObserved(facts) => {
                 let entry = self.pending.entry(facts.panel.clone()).or_default();
+                // The panel is live again, so an unsent end that is older than this value must not follow it.
+                entry.closed_at_ms = None;
+                if entry
+                    .ended_session
+                    .as_ref()
+                    .is_some_and(|(agent, session_id, _)| *agent == facts.agent && *session_id == facts.session_id)
+                {
+                    entry.ended_session = None;
+                }
                 entry.observed = Some(facts);
             }
             StoryEvent::SessionEnded {

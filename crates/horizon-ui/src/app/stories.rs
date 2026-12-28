@@ -39,10 +39,14 @@ impl StoriesController {
         }
     }
 
-    /// Clears per-board UI cache when the active board is replaced. Persisted
-    /// stories in `stories.sqlite` remain intact.
+    /// Ends the live sessions of every panel of the board that is replaced and
+    /// clears the per-board UI cache. The stories stay in `stories.sqlite`, and
+    /// a panel that comes back reopens its session row.
     pub(in crate::app) fn reset_board(&mut self) {
-        self.cached.clear();
+        let ended_ms = current_unix_millis();
+        for (panel, _) in self.cached.drain() {
+            self.recorder.send(StoryEvent::PanelClosed { panel, ended_ms });
+        }
     }
 
     /// Drains queued writes on normal exit within [`STORY_EXIT_FLUSH_TIMEOUT`].

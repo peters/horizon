@@ -118,6 +118,68 @@ fn full_channel_marks_panel_and_loses_no_last_value() {
 }
 
 #[test]
+fn full_channel_drops_an_unsent_end_when_the_panel_is_observed_again() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("stories.sqlite");
+    let bg = BackgroundWork::new();
+    let mut recorder = StoryRecorder::with_limits(path.clone(), bg, 1, 100);
+    let observed = |ask: &str, now_ms| {
+        let lane = make_lane("returns", AgentLaneState::Working, ask);
+        StoryEvent::PanelObserved(Box::new(make_facts(
+            "panel-returns",
+            "claude",
+            "sess-r",
+            "/example/board",
+            Some(make_why(ask, ask, Some(lane))),
+            now_ms,
+        )))
+    };
+
+    let (release_tx, release_rx) = mpsc::channel();
+    assert!(recorder.hold_for_test(release_rx));
+
+    // Fill the channel, then end and close the panel, and then observe it again.
+    recorder.send(StoryEvent::PanelClosed {
+        panel: "filler".to_owned(),
+        ended_ms: 1_000,
+    });
+    recorder.send(observed("Before", 2_000));
+    recorder.send(StoryEvent::SessionEnded {
+        panel: "panel-returns".to_owned(),
+        agent: "claude".to_owned(),
+        session_id: "sess-r".to_owned(),
+        ended_ms: 2_100,
+    });
+    recorder.send(StoryEvent::PanelClosed {
+        panel: "panel-returns".to_owned(),
+        ended_ms: 2_200,
+    });
+    recorder.send(observed("After", 2_300));
+    assert_eq!(recorder.pending_panel_count(), 1);
+
+    drop(release_tx);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while recorder.has_pending() {
+        assert!(Instant::now() < deadline, "pending panel never drained");
+        recorder.flush_pending();
+        std::thread::yield_now();
+    }
+    assert!(recorder.shutdown(STORY_EXIT_FLUSH_TIMEOUT));
+
+    // Read the rows directly: a new open of the store ends every live row.
+    let conn = rusqlite::Connection::open(&path).expect("open database");
+    let (title, ended_ms): (String, Option<i64>) = conn
+        .query_row(
+            "SELECT st.title, ss.ended_ms FROM stories st JOIN story_sessions ss ON ss.story_id = st.id",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("one story with one session");
+    assert_eq!(title, "After");
+    assert_eq!(ended_ms, None, "the panel is live, so its session row must be live");
+}
+
+#[test]
 fn exit_flush_respects_timeout_limit() {
     assert_eq!(STORY_EXIT_FLUSH_TIMEOUT, Duration::from_secs(2));
 

@@ -100,11 +100,12 @@ does not reorder `StoryStore::recent`.
 - **Single writer thread.** `StoryRecorder` owns one worker thread started with
   `BackgroundWork::spawn_service` under `WorkSource::Stories`. The UI thread
   sends events with non-blocking `try_send` on a bounded channel of 256 slots
-  only when a panel's cached value changes, when a panel leaves the board or
-  when its session ends.
+  only when a panel's cached value changes, when a panel leaves the board, when
+  the board is replaced or when its session ends.
 - **Full channel.** When the channel is full, `StoryRecorder` marks that panel
-  in memory with its newest state and retries on a later pass. No send waits on
-  the UI thread.
+  in memory with its newest state and retries on a later pass. A new
+  observation of the panel drops an unsent end that is older than it. No send
+  waits on the UI thread.
 - **Normal exit.** `StoryRecorder::shutdown` closes the channel and waits at
   most 2 seconds (`STORY_EXIT_FLUSH_TIMEOUT`) for queued events to write. Events
   that do not finish in 2 seconds are not saved.
@@ -152,6 +153,6 @@ cargo nextest run -p horizon-ui --test background_work_guard
 | STR-7 | New store uses mode `0600`, WAL, `user_version = 1` and random 32-hex IDs; field bounds cut on UTF-8 character boundaries and set cut flags. | `stories::tests::store::store_creates_private_wal_v1_database_with_random_32_hex_id`, `stories::tests::store::bounds_cut_text_at_character_boundaries_and_set_cut_flags` |
 | STR-8 | A newer schema version is never opened for writing, never deleted, logs once and records nothing; a damaged file moves one time to `stories.sqlite.damaged-<unix seconds>`. | `stories::tests::store::newer_schema_version_is_never_opened_for_writing_or_deleted`, `stories::tests::worker::worker_logs_newer_schema_version_once_and_records_nothing`, `stories::tests::store::damaged_file_is_moved_aside_once_and_replaced_by_empty_store` |
 | STR-9 | Eviction above the cap deletes oldest finished stories without a live session first, then oldest unfinished stories without a live session, and never deletes a story with a live session. | `stories::tests::store::eviction_drops_oldest_finished_then_oldest_without_live_session_and_keeps_live_stories` |
-| STR-10 | A full bounded channel marks the panel without a UI wait and persists its newest value; normal exit stops after the bounded timeout when the writer blocks. | `stories::tests::worker::full_channel_marks_panel_and_loses_no_last_value`, `stories::tests::worker::exit_flush_respects_timeout_limit` |
-| STR-11 | A story survives panel close and a store restart; an away device records nothing and creates no `stories.sqlite`; a non-home desktop does not run `poll_home_mode` or start any conversation read. | `stories::tests::store::story_survives_closed_panel_and_new_start_of_store`, `app::stories::tests::desktop_home_records_story_session_end_and_survives_panel_close`, `app::stories::tests::away_device_records_nothing_and_creates_no_stories_file`, `app::stories::tests::non_home_desktop_does_not_run_home_why_pass_or_start_conversation_read` |
+| STR-10 | A full bounded channel marks the panel without a UI wait and persists its newest value; normal exit stops after the bounded timeout when the writer blocks. | `stories::tests::worker::full_channel_marks_panel_and_loses_no_last_value`, `stories::tests::worker::full_channel_drops_an_unsent_end_when_the_panel_is_observed_again`, `stories::tests::worker::exit_flush_respects_timeout_limit` |
+| STR-11 | A story survives panel close and a store restart; a replaced board ends the live session rows of its panels; an away device records nothing and creates no `stories.sqlite`; a non-home desktop does not run `poll_home_mode` or start any conversation read. | `stories::tests::store::story_survives_closed_panel_and_new_start_of_store`, `app::stories::tests::desktop_home_records_story_session_end_and_survives_panel_close`, `app::stories::tests::replacing_the_board_ends_the_live_sessions_of_its_panels`, `app::stories::tests::away_device_records_nothing_and_creates_no_stories_file`, `app::stories::tests::non_home_desktop_does_not_run_home_why_pass_or_start_conversation_read` |
 | STR-12 | No story text appears in `tracing` logs across writes, eviction and recovery; worker registration passes the `BackgroundWork` source guard. | `stories::tests::worker::no_story_text_appears_in_tracing_logs`, `background_work_guard` |
