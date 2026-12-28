@@ -52,7 +52,7 @@ temporary loopback hub. They do not connect to a real tailnet or real home.
    cargo nextest run --locked -p horizon-sync-protocol --test stories_v1
    ```
 
-   Result: All 9 tests pass. They prove these results:
+   Result: All 10 tests pass. They prove these results:
 
    - Envelope fields `131` and `132` encode and decode with fixed wire bytes.
    - A full `StoryRow` and loose agents round trip cleanly.
@@ -66,6 +66,8 @@ temporary loopback hub. They do not connect to a real tailnet or real home.
    - A reply above 768 KiB is refused, the largest fitted reply fits one frame,
      and eviction drops oldest finished rows, then oldest non-live rows, and
      shortens live rows without removing them.
+   - A fitted reply stays within 768 KiB after the hub puts back the longest
+     `request_id` (`u64::MAX`).
 
 ### 6.2 STORIES-02: Hub relay, capability negotiation and log privacy
 
