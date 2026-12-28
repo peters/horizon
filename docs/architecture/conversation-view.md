@@ -1501,8 +1501,34 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   reply has this place. Without the box, and with an empty row below it, the
   rows are read by the rule for one row, as before. An open question, list or
   screen in these rows is not a status line: the reader examines them with the
-  same rules as a question without a box, and then does not remove them. A
-  shaded box keeps the proof of `CONV-192`.
+  same rules as a question without a box, and then does not remove them. For the
+  rows below a shaded box, see `CONV-339`.
+- **All rows below the live shaded box of Codex (`CONV-339`).** The row below
+  the status line of Codex 0.180.0 has many forms: `Persistent (34s)` while Codex
+  works, `∞ Persistent` while it is idle, a count of warnings, a goal, or the
+  mode of the editor. Its words come from the settings and from the state of the
+  program. The reader knew the row by its words. With another form it found no
+  box. The text of the box was then unknown, and the working row, the box and the
+  status line became a part of the reply. Now the place is the proof here too,
+  because a list of words is never complete. From one to six indented rows
+  without a background color are the last rows of the screen. They stand directly
+  below the last shaded row of a box, and the `›` of that box is bold and not dim.
+  The box of a sent message has a dim `›`, so the reply below it is not in this
+  place. Codex also draws the box dim or without bold while another part of its
+  window reads the keys, and the older rules then apply. An open question, list
+  or screen in these rows stays open, also with a hint row below it. If a row in
+  this place is a part of a reply, the conversation does not show it while it
+  stands there. The reader keeps no memory of this row, so it is in the
+  conversation again when it has another place. Two searches of Codex use a row
+  below the box and read the keys: the search in the history
+  (`reverse-i-search:`) and the search in the draft (`/` or `?` in cyan). `Enter`
+  then does not send the text of the box, and the history search shows an earlier
+  message in the box. So the input field has the text of the search row while a
+  search is open. Horizon refuses a message as it does for any other text in the
+  field. The attention state, **Clear context**, the messages that wait and the
+  desktop composer read the box with the same function. Limits: the rule of
+  `CONV-192` stays for a box with a dim `›`, and a terminal without background
+  colors has no shaded box.
 - **A long command in an Agy answer (`CONV-180`).** The label of the answer
   that permits a command again contains the command and can use more than one
   row. The reader joined `ls` and `-v` without a space. In a command, a row
@@ -6441,8 +6467,9 @@ text that was in the input box, and no row of the box or of the status line is i
 the chat. Boundary cases: a hint row below the two rows, a draft whose last rows
 look like a status line, a name with wide characters, a break that the window
 does not force, a third row, an empty row between the box and the status line,
-and two rows of plain text. The last four give no proof, so the field stays
-unknown. Also run
+and two rows of plain text. The last four give no proof in a box with a dim `›`,
+so the reader does not say that the box is empty. In the live box, the place of
+the rows is the proof (`CONV-339`). Also run
 `cargo nextest run -p horizon-core -- wrapped_codex_status_line`. In each of the
 three windows, Horizon refuses a message while the box holds text.
 
@@ -6455,6 +6482,24 @@ The text of the box is readable. Boundary cases: a reply whose last row looks
 like a status row, above the box and without a box, and a reply with two rules
 keep all of their text. A question, a model list and a `[y/N]` row directly
 below the box stay an open question.
+
+For `CONV-339`, run
+`cargo nextest run -p horizon-conversation --test codex_shaded_box_status`.
+Fifteen forms of the hint row, with no status row and with one to three, and
+status lines of one to four rows, at 40, 44, 48, 60, 80 and 120 columns, while
+Codex is idle and while it works, give the same chat, the same working row and
+the same draft as the box without rows below it. The drafts have no row, one, two
+and many rows, `å`, and wide characters. The recorded `/clear` list and a list of
+names above the box read the same with each hint row. Boundary cases: a question,
+a model list and a `[y/N]` row below the box stay open, also with a hint row below
+them. Rows below a sent message, rows after an empty row and a row with a
+background color stay in the reply. A row that leaves the place below the box is
+in the reply again. An open search is the text of the field, and a status row that
+starts with a path is no search. Also run
+`cargo nextest run -p horizon-core -- codex_rows`. The state of the panel is the
+same with each hint row: an idle agent waits, a working agent works, and an open
+permission or list stays open. The tests of the message and its `Enter` are in
+`SYNC-214` of [the sync contract](sync-contract.md).
 
 For `CONV-190`, run `cargo nextest run -p horizon-conversation -- agy_covered`
 and `cargo nextest run -p horizon-ui -- conversation_jump_tests::covered`. A

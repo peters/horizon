@@ -21,6 +21,7 @@ macro_rules! screen {
 }
 
 mod clear_command;
+mod codex_rows;
 mod enter_list;
 mod one_character;
 mod permission;

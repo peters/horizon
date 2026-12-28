@@ -396,7 +396,11 @@ workstation. The receiver examines the block again.
   bottom edge (`OpenCode`, Kilo Code). Answer text above that box stays in the
   conversation. A Codex status line of two rows is footer chrome only directly
   below the shaded box, with a break that the width of the window forces
-  (`CONV-192`). A person turn exists only when the program shows it as
+  (`CONV-192`). Other rows below the box are footer chrome only by their place:
+  at most six indented rows without a band, at the end of the screen, directly
+  below a box whose `›` is `BOLD` and not `DIM`, with no open question or list in
+  them (`CONV-339`). An open search below the box is the text of the input field,
+  because it reads the keys. A person turn exists only when the program shows it as
   submitted (`CONV-73`): in Codex, submitted status is decided once at the first
   row of the turn by the structure only a submitted turn has (`› ` with
   `BOLD | DIM` on a neutral or default background). The marker has the

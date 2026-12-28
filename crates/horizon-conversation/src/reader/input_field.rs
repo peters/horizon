@@ -8,6 +8,7 @@
 
 use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{locate_codex_composer_span, special_field_marker};
+use crate::reader::agent_common::codex_status_rows::open_search;
 use crate::reader::agent_common::{drop_agent_tail, is_agent_empty_prompt, is_agent_footer_hint, is_dim_placeholder};
 use crate::reader::claude::{self, input_box_span, is_queue_edit_hint};
 use crate::reader::common::{is_border, strip_left, trim_right, trim_spaces};
@@ -185,6 +186,10 @@ fn extract_codex_input_field(
     let Some(span) = locate_codex_composer_span(terminal_slice, plain_slice) else {
         return (AgentInputField::Unavailable, None);
     };
+    if let Some(search) = open_search(&terminal_slice[span.box_end..], &plain_slice[span.box_end..]) {
+        // The keys go to the search, not to the box. Its text blocks each input for an empty box or for a known text.
+        return (collect_field_lines(search, &[], 2), None);
+    }
     let first_plain = &plain_slice[span.prompt_idx];
     let first_term = &terminal_slice[span.prompt_idx];
     let cont_terms = &terminal_slice[(span.prompt_idx + 1)..span.content_end];
