@@ -1,4 +1,5 @@
-//! One explicitly requested, consent-bound desktop session on a private SSH channel.
+//! One explicitly requested desktop session on a private SSH channel.
+mod managed;
 mod protocol;
 mod transport;
 
@@ -11,6 +12,21 @@ use std::time::{Duration, Instant};
 
 use super::{DeviceEventWaker, DeviceFrame, DeviceFrameSlot, DeviceInputCommand, DeviceSessionBridge};
 use crate::ssh::SshConnection;
+
+pub use managed::ManagedTargetId;
+
+/// Managed requests carry only a local alias. Only the worker may resolve its route.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DesktopTarget {
+    Attended(SshConnection),
+    Managed(ManagedTargetId),
+}
+
+impl From<SshConnection> for DesktopTarget {
+    fn from(ssh: SshConnection) -> Self {
+        Self::Attended(ssh)
+    }
+}
 
 const MAX_FPS: u32 = 60;
 const HOLD_TIMEOUT: Duration = Duration::from_secs(10);
@@ -26,6 +42,10 @@ enum Failure {
     Launch,
     #[error("Desktop sharing did not start. Check SSH trust, the installed helper and local approval.")]
     Approval,
+    #[error("Managed desktop unavailable. Check the local target setup and its permitted access.")]
+    ManagedTarget,
+    #[error("Managed desktop did not start. Check the pinned SSH host, operator key and administrator policy.")]
+    ManagedAccess,
     #[error("The desktop helper sent an invalid response.")]
     Protocol,
     #[error("The desktop connection closed.")]
@@ -44,7 +64,7 @@ pub struct AttendedProgress {
     pub last_frame: Option<Instant>,
 }
 
-/// The sole owner of one attended connection. A bridge retained by Sync cannot keep it running.
+/// The sole owner of one desktop connection. A bridge retained by Sync cannot keep it running.
 pub struct AttendedDesktop {
     session: Arc<Session>,
 }
@@ -53,12 +73,18 @@ impl AttendedDesktop {
     /// Start after an explicit user request, with a bridge dedicated to this session.
     /// The worker never retries. The remote helper must approve the exact requested access.
     #[must_use]
-    pub fn start(ssh: SshConnection, control: bool, bridge: Arc<DeviceSessionBridge>, wake: DeviceEventWaker) -> Self {
+    pub fn start(
+        target: impl Into<DesktopTarget>,
+        control: bool,
+        bridge: Arc<DeviceSessionBridge>,
+        wake: DeviceEventWaker,
+    ) -> Self {
+        let target = target.into();
         let session = Session::new(control, bridge, wake);
         let worker = Arc::clone(&session);
         if thread::Builder::new()
             .name("attended-desktop".into())
-            .spawn(move || transport::run(&worker, &ssh))
+            .spawn(move || transport::run(&worker, &target))
             .is_err()
         {
             session.end(Some(Failure::Worker));

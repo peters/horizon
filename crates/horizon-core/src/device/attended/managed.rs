@@ -1,0 +1,240 @@
+//! Resolve one operator-provisioned alias on the desktop worker. No routes come from a request.
+use std::fs::File;
+use std::io::{self, Read};
+use std::net::Ipv4Addr;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use rustix::fs::{Mode, OFlags, open};
+
+use super::Failure;
+use crate::HorizonHome;
+
+const TARGETS: &str = "managed-desktops";
+const ACKNOWLEDGEMENT: &str = "acknowledge all-paired-devices-can-view-and-full-can-control";
+const MAX_TEXT: u64 = 1024;
+const MAX_KEY: u64 = 16 * 1024;
+
+/// A public, case-stable local name. It cannot designate an arbitrary file or SSH destination.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManagedTargetId(String);
+
+impl ManagedTargetId {
+    /// Validate without opening the operator's files.
+    ///
+    /// # Errors
+    /// Rejects names outside the ASCII pattern `[a-z0-9][a-z0-9_-]{0,47}`.
+    pub fn parse(value: &str) -> crate::Result<Self> {
+        if value.len() > 48 || !value.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) || !valid_name(value) {
+            return Err(crate::Error::Config("Invalid managed desktop target ID".into()));
+        }
+        Ok(Self(value.to_owned()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn valid_name(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+}
+
+fn valid_host(host: &str) -> bool {
+    if host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return host.parse::<Ipv4Addr>().is_ok();
+    }
+    host.len() <= 253
+        && host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+struct Destination<'a> {
+    host: &'a str,
+    user: &'a str,
+    port: u16,
+}
+
+impl<'a> Destination<'a> {
+    fn parse(text: &'a str, control: bool) -> Option<Self> {
+        let mut lines = text.strip_suffix('\n')?.split('\n');
+        if lines.next()? != "horizon-managed-v1" {
+            return None;
+        }
+        let host = lines.next()?.strip_prefix("host ")?;
+        let port = lines.next()?.strip_prefix("port ")?;
+        let user = lines.next()?.strip_prefix("user ")?;
+        let allowed = match lines.next()? {
+            "access view" => !control,
+            "access control" => true,
+            _ => false,
+        };
+        if !allowed
+            || lines.next()? != ACKNOWLEDGEMENT
+            || lines.next().is_some()
+            || !valid_host(host)
+            || port.starts_with('0')
+            || !port.bytes().all(|b| b.is_ascii_digit())
+            || user.len() > 32
+            || !user.as_bytes().first()?.is_ascii_lowercase()
+            || !valid_name(user)
+            || user == "root"
+        {
+            return None;
+        }
+        Some(Self {
+            host,
+            user,
+            port: port.parse().ok()?,
+        })
+    }
+}
+
+fn private_directory(home: &HorizonHome, id: &ManagedTargetId) -> io::Result<PathBuf> {
+    let root = home.root();
+    let uid = crate::current_effective_uid();
+    let meta = root.symlink_metadata()?;
+    if !root.is_absolute()
+        || root.canonicalize()? != root
+        || !meta.is_dir()
+        || meta.uid() != uid
+        || meta.mode() & 0o022 != 0
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    // A different account must not be able to replace a checked directory before SSH starts.
+    for parent in root.ancestors().skip(1) {
+        let dir = parent.symlink_metadata()?;
+        if (dir.uid() != 0 && dir.uid() != uid) || (dir.mode() & 0o022 != 0 && dir.mode() & 0o1000 == 0) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    let base = root.join(TARGETS);
+    let target = base.join(id.as_str());
+    for path in [&base, &target] {
+        let meta = path.symlink_metadata()?;
+        if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o7777 != 0o700 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    Ok(target)
+}
+
+fn private_file(path: &Path, max: u64) -> io::Result<File> {
+    if !path.symlink_metadata()?.is_file() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
+    let file = File::from(open(path, flags, Mode::empty())?);
+    let meta = file.metadata()?;
+    if !meta.is_file()
+        || meta.uid() != crate::current_effective_uid()
+        || meta.mode() & 0o7777 != 0o600
+        || meta.nlink() != 1
+        || !(1..=max).contains(&meta.len())
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(file)
+}
+
+fn read_text(path: &Path) -> io::Result<String> {
+    let file = private_file(path, MAX_TEXT)?;
+    let len = file.metadata()?.len();
+    let mut text = String::new();
+    if file.take(MAX_TEXT + 1).read_to_string(&mut text)? as u64 != len || len > MAX_TEXT {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(text)
+}
+
+fn single_pin(text: &str, alias: &str) -> bool {
+    let Some(key) = text
+        .strip_prefix(&format!("{alias} ssh-ed25519 "))
+        .and_then(|line| line.strip_suffix('\n'))
+    else {
+        return false;
+    };
+    STANDARD
+        .decode(key)
+        .is_ok_and(|bytes| bytes.len() == 51 && bytes.starts_with(b"\0\0\0\x0bssh-ed25519\0\0\0\x20"))
+}
+
+pub(super) fn ssh_command(id: &ManagedTargetId, control: bool) -> Result<Command, Failure> {
+    command_for(&HorizonHome::resolve(), id, control).map_err(|_| Failure::ManagedTarget)
+}
+
+fn command_for(home: &HorizonHome, id: &ManagedTargetId, control: bool) -> io::Result<Command> {
+    let dir = private_directory(home, id)?;
+    let text = read_text(&dir.join("target"))?;
+    let destination = Destination::parse(&text, control).ok_or(io::ErrorKind::InvalidData)?;
+    let alias = format!("horizon-managed-{}", id.as_str());
+    if !single_pin(&read_text(&dir.join("known_hosts"))?, &alias) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    // Leave private key material to OpenSSH. Reject its implicit public key and certificate sidecars.
+    drop(private_file(&dir.join("identity"), MAX_KEY)?);
+    for sidecar in ["identity.pub", "identity-cert.pub"] {
+        if !matches!(dir.join(sidecar).symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+
+    // Fixed relative filenames avoid option expansion of a user directory containing '%' or spaces.
+    let mut command = Command::new("/usr/bin/ssh");
+    command.env_clear().current_dir(dir).args(["-F", "none", "-T"]);
+    for option in [
+        "BatchMode=yes",
+        "ConnectTimeout=10",
+        "ServerAliveInterval=15",
+        "ServerAliveCountMax=1",
+        "ClearAllForwardings=yes",
+        "ForwardAgent=no",
+        "ForwardX11=no",
+        "PermitLocalCommand=no",
+        "EscapeChar=none",
+        "IdentityAgent=none",
+        "IdentitiesOnly=yes",
+        "IdentityFile=./identity",
+        "CertificateFile=none",
+        "PreferredAuthentications=publickey",
+        "PubkeyAcceptedAlgorithms=ssh-ed25519",
+        "HostKeyAlgorithms=ssh-ed25519",
+        "StrictHostKeyChecking=yes",
+        "CheckHostIP=no",
+        "VerifyHostKeyDNS=no",
+        "UpdateHostKeys=no",
+        "GlobalKnownHostsFile=/dev/null",
+        "UserKnownHostsFile=./known_hosts",
+    ] {
+        command.args(["-o", option]);
+    }
+    command
+        .arg("-o")
+        .arg(format!("HostKeyAlias={alias}"))
+        .arg("-p")
+        .arg(destination.port.to_string())
+        .arg("-l")
+        .arg(destination.user)
+        .arg(destination.host)
+        .arg(if control {
+            "horizon-desktop managed-v1 control"
+        } else {
+            "horizon-desktop managed-v1 view"
+        });
+    Ok(command)
+}
+
+#[cfg(test)]
+mod tests;

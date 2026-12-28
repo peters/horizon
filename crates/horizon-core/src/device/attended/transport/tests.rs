@@ -73,15 +73,21 @@ fn direct_destination_only_no_shell_arguments_or_forwarding() {
 
 const WAIT: Duration = Duration::from_secs(3);
 
-fn fixture() -> (
+type Fixture = (
     AttendedDesktop,
     BufReader<UnixStream>,
     mpsc::Receiver<()>,
     thread::JoinHandle<()>,
-) {
+);
+
+fn fixture() -> Fixture {
+    fixture_for(DesktopTarget::Attended(SshConnection::default()), true)
+}
+
+fn fixture_for(target: DesktopTarget, control: bool) -> Fixture {
     let (wake, events) = mpsc::channel();
     let session = Session::new(
-        true,
+        control,
         Arc::default(),
         Arc::new(move || {
             wake.send(()).expect("test event receiver");
@@ -95,7 +101,7 @@ fn fixture() -> (
     peer.set_read_timeout(Some(WAIT)).expect("bounded read");
     let worker = thread::spawn(move || {
         let mut channel = Channel::new(&session, client).expect("channel");
-        let result = channel.receive();
+        let result = channel.receive(&target);
         session.end(result.err());
         channel.close();
     });
@@ -168,4 +174,50 @@ fn wrong_grant_ends_without_rates_and_never_echoes_remote_content() {
     assert!(!owner.error().expect("failure").contains("confidential"));
     assert_eq!(line(&mut peer), "");
     worker.join().expect("worker exit");
+}
+
+fn managed_target() -> DesktopTarget {
+    DesktopTarget::Managed(crate::device::ManagedTargetId::parse("lab-42").unwrap())
+}
+
+#[test]
+fn managed_never_accepts_attended_or_mismatched_grants() {
+    for (control, reply) in [
+        (false, "READY view\n"),
+        (true, "READY control\n"),
+        (true, "READY managed-v1 view\n"),
+        (false, "READY managed-v1 control\n"),
+        (true, "READY managed-v1 control confidential\n"),
+    ] {
+        let (owner, mut peer, events, worker) = fixture_for(managed_target(), control);
+        peer.get_mut().write_all(reply.as_bytes()).unwrap();
+        events.recv_timeout(WAIT).unwrap();
+        assert!(owner.stopped());
+        assert!(!owner.connected());
+        assert_eq!(owner.error(), Some(Failure::ManagedAccess.to_string()));
+        assert_eq!(line(&mut peer), "");
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn managed_grant_starts_only_the_requested_access_after_ready() {
+    for (control, reply) in [(true, "READY managed-v1 control\n"), (false, "READY managed-v1 view\n")] {
+        let (owner, mut peer, events, worker) = fixture_for(managed_target(), control);
+        peer.get_mut().write_all(reply.as_bytes()).unwrap();
+        events.recv_timeout(WAIT).unwrap();
+        assert!(owner.connected());
+        assert_eq!(line(&mut peer), "rate 20\n");
+        assert!(!owner.input(DeviceInputCommand::Text("before".into())));
+        peer.get_mut().write_all(&jpeg(2)).unwrap();
+        events.recv_timeout(WAIT).unwrap();
+        assert!(owner.latest_frame().is_some());
+        assert_eq!(owner.input(DeviceInputCommand::Text("ok".into())), control);
+        if control {
+            assert_eq!(line(&mut peer), "text 6f6b\n");
+        }
+        owner.stop();
+        assert_eq!(line(&mut peer), "stop\n");
+        worker.join().unwrap();
+    }
 }

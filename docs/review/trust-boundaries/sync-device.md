@@ -145,6 +145,26 @@ the operator UID and requested mode when known. Never log key material,
 raw commands, input or frames. The [managed desktop procedure](../../testing/procedures/managed-desktop.md)
 gives the setup and failure cases.
 
+## Managed client profiles
+
+Treat target IDs, requested access and all channel output as untrusted.
+Accept a bounded lowercase ASCII ID only. The caller cannot supply a
+route, key, path, SSH setting or command. Reject missing or ambiguous
+profiles. Require the directory and its parents to be under the control
+of the current account or root. The target directory and its parent
+must be private. Reject linked or public profile files. Require one
+pinned Ed25519 host key and the dedicated identity. Ignore SSH config,
+other trusted hosts and the user's key agent. Never echo SSH diagnostics
+or profile data in an error.
+
+The operator account, host key provisioning and local SSH executable
+are trusted. Processes with the same UID can replace files or start the
+client themselves. The profile binds a Home to a site operator, not a
+particular paired viewer. Require explicit acceptance of the Home audience
+before connecting. The worker on the target remains responsible for
+live revocation. A failed managed handshake must not expose pixels or
+forward input. Never substitute an attended session or another transport.
+
 ## Untrusted: device frames, watch demands, desktop names, and device actions
 
 Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,

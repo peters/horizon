@@ -217,9 +217,11 @@ fn bounded_input_and_hex_only_text() {
 
 #[test]
 fn rejects_both_consent_mismatches_and_malformed_records() {
-    assert!(protocol::handshake(&mut &b"READY view\n"[..], true).is_err());
-    assert!(protocol::handshake(&mut &b"READY control\n"[..], false).is_err());
-    assert!(protocol::handshake(&mut &b"READY control trailing\n"[..], true).is_err());
+    let target = DesktopTarget::Attended(SshConnection::default());
+    assert!(protocol::handshake(&mut &b"READY view\n"[..], &target, true).is_err());
+    assert!(protocol::handshake(&mut &b"READY control\n"[..], &target, false).is_err());
+    assert!(protocol::handshake(&mut &b"READY control trailing\n"[..], &target, true).is_err());
+    assert!(protocol::handshake(&mut &b"READY managed-v1 view\n"[..], &target, false).is_err());
     let mut decoder = protocol::Decoder::new().expect("decoder");
     for record in [
         "FRAME 1 1 1\nx",

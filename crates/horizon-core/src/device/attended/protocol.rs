@@ -6,7 +6,7 @@ use horizon_sync_protocol::{
 };
 use turbojpeg::{Decompressor, Image, PixelFormat};
 
-use super::{Command, DeviceInputCommand};
+use super::{Command, DesktopTarget, DeviceInputCommand};
 
 const MAX_JPEG: u32 = 16 * 1024 * 1024;
 
@@ -30,8 +30,13 @@ fn line(reader: &mut impl BufRead) -> io::Result<String> {
     Ok(line)
 }
 
-pub(super) fn handshake(reader: &mut impl BufRead, control: bool) -> io::Result<()> {
-    let expected = if control { "READY control" } else { "READY view" };
+pub(super) fn handshake(reader: &mut impl BufRead, target: &DesktopTarget, control: bool) -> io::Result<()> {
+    let expected = match (target, control) {
+        (DesktopTarget::Attended(_), false) => "READY view",
+        (DesktopTarget::Attended(_), true) => "READY control",
+        (DesktopTarget::Managed(_), false) => "READY managed-v1 view",
+        (DesktopTarget::Managed(_), true) => "READY managed-v1 control",
+    };
     if line(reader)? != expected {
         return Err(invalid());
     }

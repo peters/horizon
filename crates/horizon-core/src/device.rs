@@ -11,7 +11,7 @@ use crate::browser::manifest::device::DeviceIdentity;
 use crate::ssh::SshConnection;
 use crate::{Error, Result};
 
-pub use attended::{AttendedDesktop, AttendedProgress};
+pub use attended::{AttendedDesktop, AttendedProgress, DesktopTarget, ManagedTargetId};
 #[cfg(target_os = "linux")]
 pub use desktop::DesktopSource;
 pub use frame_slot::{

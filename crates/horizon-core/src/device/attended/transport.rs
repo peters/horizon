@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use mio::{Events, Interest, Poll, Token, Waker};
 
-use super::{Command, Failure, Session, SshConnection, protocol};
+use super::{Command, DesktopTarget, Failure, Session, SshConnection, managed, protocol};
 use crate::machines_file::{validate_ssh_host, validate_ssh_user};
 
 const APPROVAL_LIMIT: Duration = Duration::from_mins(2);
@@ -49,8 +49,11 @@ fn ssh_command(ssh: &SshConnection, control: bool) -> Result<Process, Failure> {
     Ok(command)
 }
 
-fn launch(session: &Session, ssh: &SshConnection, peer: UnixStream) -> Result<Child, Failure> {
-    let mut command = ssh_command(ssh, session.control)?;
+fn launch(session: &Session, target: &DesktopTarget, peer: UnixStream) -> Result<Child, Failure> {
+    let mut command = match target {
+        DesktopTarget::Attended(ssh) => ssh_command(ssh, session.control)?,
+        DesktopTarget::Managed(id) => managed::ssh_command(id, session.control)?,
+    };
     let input = peer.try_clone().map_err(|_| Failure::Launch)?;
     command
         .stdin(Stdio::from(OwnedFd::from(input)))
@@ -62,16 +65,16 @@ fn launch(session: &Session, ssh: &SshConnection, peer: UnixStream) -> Result<Ch
     command.spawn().map_err(|_| Failure::Launch)
 }
 
-pub(super) fn run(session: &Session, ssh: &SshConnection) {
+pub(super) fn run(session: &Session, target: &DesktopTarget) {
     let open = || {
         let (local, peer) = UnixStream::pair().map_err(|_| Failure::Launch)?;
         let channel = Channel::new(session, local).map_err(|_| Failure::Worker)?;
-        let child = launch(session, ssh, peer)?;
+        let child = launch(session, target, peer)?;
         Ok((channel, child))
     };
     match open() {
         Ok((mut channel, mut child)) => {
-            let error = channel.receive().err();
+            let error = channel.receive(target).err();
             session.end(error);
             channel.close();
             reap(&mut child);
@@ -143,12 +146,14 @@ impl<'a> Channel<'a> {
         })
     }
 
-    fn receive(&mut self) -> Result<(), Failure> {
+    fn receive(&mut self, target: &DesktopTarget) -> Result<(), Failure> {
         let session = self.session;
         let mut reader = BufReader::new(self);
-        protocol::handshake(&mut reader, session.control).map_err(|error| {
+        protocol::handshake(&mut reader, target, session.control).map_err(|error| {
             if error.kind() == io::ErrorKind::TimedOut {
                 Failure::Timeout
+            } else if matches!(target, DesktopTarget::Managed(_)) {
+                Failure::ManagedAccess
             } else {
                 Failure::Approval
             }

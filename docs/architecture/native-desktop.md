@@ -210,7 +210,35 @@ ends the session.
 The worker cannot unlock the screen or reconnect. The service journal
 receives admission, denial and end events from standard error.
 
+### Managed client transport
+
+The client accepts a target ID and a request for view or control.
+Resolve the ID only on the connection worker. Read one profile from
+`managed-desktops/<id>` in the operator's Horizon directory. The profile
+must acknowledge the existing Home audience. A site must use one trusted
+operator per Home and review all paired devices. The target sees an
+operator account. It cannot distinguish clients within a Home.
+
+Use a separate key and one pinned host key for that ID. A local view
+profile cannot request control. A control profile still needs the target
+grant. Use one direct SSH process with a fixed command. Disable external
+configuration, the key agent, forwarding, password prompts and host key
+updates. Accept only the managed reply for the requested mode. Keep the
+attended and managed handshakes separate. Do not retry with another
+identity or protocol.
+
+The operating system account and the site administrator are trusted.
+A process with the same account can use or replace the operator key.
+Local profile edits affect new requests. Only target-side revocation
+or session termination can withdraw current access.
+
 ## Verification
+
+Run the [managed transport procedure](../testing/procedures/managed-desktop-transport.md).
+A valid profile and grant must deliver a frame. A wrong pin must prevent
+worker admission. A view profile must refuse a control request before
+SSH starts. Run `managed_never_accepts_attended_or_mismatched_grants` to
+check that a wrong protocol or mode cannot open a stream.
 
 Run `policy_selects_exact_users_and_maximum_access` and
 `any_change_or_expiry_invalidates_an_active_grant`. Run the
