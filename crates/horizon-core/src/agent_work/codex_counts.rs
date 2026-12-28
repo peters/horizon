@@ -79,14 +79,27 @@ pub(super) fn codex_usage_total_tokens(val: &Value, pointer: &str) -> Option<u64
     codex_usage(val, pointer).map(super::tokens::TokenTotals::total)
 }
 
-/// An answer, a reasoning record or a tool call. The text of a person and the result of a tool are input.
+/// An answer, a reasoning record or a tool call. All other kinds are no proof of an answer: input such
+/// as the text of a person or the result of a tool, and records that Codex writes before the model
+/// answers, such as `ghost_snapshot` or `configuration_update`.
 fn is_model_output(val: &Value) -> bool {
     let kind = val.pointer("/payload/type").and_then(Value::as_str);
     match (val.get("type").and_then(Value::as_str), kind) {
         (Some("response_item"), Some("message")) => {
             val.pointer("/payload/role").and_then(Value::as_str) == Some("assistant")
         }
-        (Some("response_item"), Some(kind)) => !kind.ends_with("_output"),
+        (
+            Some("response_item"),
+            Some(
+                "reasoning"
+                | "function_call"
+                | "custom_tool_call"
+                | "local_shell_call"
+                | "web_search_call"
+                | "tool_search_call"
+                | "image_generation_call",
+            ),
+        ) => true,
         (Some("event_msg"), Some("item_completed")) => matches!(
             val.pointer("/payload/item/type").and_then(Value::as_str),
             Some(

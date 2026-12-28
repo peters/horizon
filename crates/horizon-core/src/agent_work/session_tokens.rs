@@ -529,6 +529,7 @@ mod tests {
             before_answer,
             &json!({"type": "function_call_output", "call_id": "call-1", "output": "done"}),
         );
+        let snapshot = codex_record("response_item", before_answer, &json!({"type": "ghost_snapshot"}));
         let completed = |timestamp, kind: &str| {
             codex_record(
                 "event_msg",
@@ -541,7 +542,14 @@ mod tests {
         let answer = codex_output(Some("2026-12-10T12:00:04.000Z"));
 
         // The other session gave no copied records, so the repeat is the first total in the file.
-        let mut lines = vec![meta.clone(), person, tool_result, person_event, repeat.clone()];
+        let mut lines = vec![
+            meta.clone(),
+            person,
+            tool_result,
+            snapshot,
+            person_event,
+            repeat.clone(),
+        ];
         assert_eq!(scan_codex(&lines), None, "no own request has ended");
         lines.extend([repeat.clone(), answer.clone(), own.clone()]);
         assert_eq!(scan_codex(&lines), own_tokens, "continued without copied records");

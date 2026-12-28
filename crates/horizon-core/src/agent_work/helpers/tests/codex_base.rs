@@ -274,11 +274,12 @@ fn codex_helper_base_skips_a_repeat_of_the_inherited_total() {
         "2026-12-28T12:00:01.450Z",
         &json!({"type": "function_call_output", "call_id": "call-1", "output": "done"}),
     );
+    let snapshot = codex_response_item_line("2026-12-28T12:00:01.460Z", &json!({"type": "ghost_snapshot"}));
     let output = codex_output_line("2026-12-28T12:00:04.000Z");
     let own = codex_token_count_line("2026-12-28T12:00:04.100Z", 112_000, 12_000);
 
     let with_copies = format!("{start}{copied}{repeat}{repeat}{output}{own}");
-    let without_copies = format!("{start}{person}{tool_result}{repeat}{output}{own}");
+    let without_copies = format!("{start}{person}{tool_result}{snapshot}{repeat}{output}{own}");
     for (name, rollout) in [("copied", with_copies), ("continued", without_copies)] {
         assert_eq!(
             tokens_of_one_helper(&rollout, 130_000),
@@ -288,7 +289,7 @@ fn codex_helper_base_skips_a_repeat_of_the_inherited_total() {
     }
     for (name, rollout) in [
         ("copied", format!("{start}{copied}{repeat}")),
-        ("continued", format!("{start}{person}{tool_result}{repeat}")),
+        ("continued", format!("{start}{person}{tool_result}{snapshot}{repeat}")),
     ] {
         assert_eq!(
             tokens_of_one_helper(&rollout, 100_000),
