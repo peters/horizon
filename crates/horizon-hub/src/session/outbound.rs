@@ -122,6 +122,7 @@ fn collect_urgent(st: &mut HubState, conn_id: u64, step: &mut Step) -> Result<Op
         panel_heads,
         panel_files,
         folder_lists,
+        direct_desktops,
         repo_clones,
         ..
     } = st;
@@ -146,12 +147,14 @@ fn collect_urgent(st: &mut HubState, conn_id: u64, step: &mut Step) -> Result<Op
         drained_control = true;
         if panel_files.permits_queued(env.payload.as_ref())
             && folder_lists.permits_queued(env.payload.as_ref())
+            && direct_desktops.permits_queued(conn_id, env.payload.as_ref())
             && repo_clones.permits_queued(env.payload.as_ref())
         {
             step.frames.push(env);
         }
     }
     if drained_control {
+        crate::device::direct::flush(slot);
         crate::device::attended::flush(slot);
     }
     slot.input_status.collect(

@@ -162,7 +162,15 @@ impl ConnCtx<'_> {
             return ControlFlow::Break(None);
         }
         let had_output = !self.writer.is_empty();
-        if self.writer.advance(&mut self.ws).is_err() || self.writer.stalled_for() >= self.write_stall_to {
+        let permits_direct = |payload: &EnvelopePayload| {
+            self.shared
+                .lock()
+                .direct_desktops
+                .permits_queued(self.conn_id, Some(payload))
+        };
+        if self.writer.advance_checked(&mut self.ws, permits_direct).is_err()
+            || self.writer.stalled_for() >= self.write_stall_to
+        {
             return ControlFlow::Break(None);
         }
         let no_more_input = self.read_available()?;

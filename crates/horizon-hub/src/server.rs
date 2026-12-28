@@ -69,6 +69,7 @@ pub(crate) struct HubState {
     pub(crate) device_demands: HashMap<(String, String), DeviceWatchDemand>,
     pub(crate) device_key_frames: HashMap<(String, String), PanelKeyFrameState>,
     pub(crate) panel_files: PanelFileRelayState,
+    pub(crate) direct_desktops: crate::device::direct::Grants,
     pub(crate) folder_lists: FolderListRelayState,
     pub(crate) network_share: NetworkShareState,
     pub(crate) conversations: ConversationRelayState,
@@ -441,6 +442,7 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         device_demands: HashMap::new(),
         device_key_frames: HashMap::new(),
         panel_files: PanelFileRelayState::default(),
+        direct_desktops: crate::device::direct::Grants::default(),
         folder_lists: FolderListRelayState::default(),
         network_share: NetworkShareState::default(),
         conversations: ConversationRelayState::default(),
@@ -708,7 +710,7 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
             }
         }
     }
-    crate::device::recompute_device_demands(st, attended);
+    crate::device::on_slots_disconnected(st, attended);
     for dev_id in device_ids {
         on_device_revoked(st, &dev_id);
         on_folder_list_device_revoked(st, &dev_id);
@@ -779,6 +781,7 @@ pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {
     }
     let now = Instant::now();
     sweep_expired_panel_files(st, now);
+    crate::device::direct::sweep(st, now);
     sweep_expired_folder_lists(st, now);
     sweep_expired_repo_clones(st, now);
     sweep_expired_network_streams(st, now);

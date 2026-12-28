@@ -611,6 +611,15 @@ turn off. A restored connection needs a new frame. Never use a
 cached image as evidence that a share is live. See DESK-05 in
 `docs/testing/procedures/native-desktop.md`.
 
+### Direct desktop connection grants
+
+`direct-desktop-v1` is a Sync protocol capability. The hub grants one
+viewer access to one direct panel. It cannot relay pictures or input
+for that panel. Support for the grant alone does not start a listener
+or make an existing desktop direct. Never change network access,
+forward a Home token or try a relay when a direct connection fails.
+See DESK-06 in `docs/testing/procedures/native-desktop.md`.
+
 ### Attended desktop worker
 
 `horizon-desktop-host --stdio` runs only behind an authenticated client.

@@ -2271,5 +2271,46 @@ message SyncEnvelope {
     // Capability-gated by `github-references-v1`.
     GithubReferenceRequest github_reference_request = 123;
     GithubReferenceReply github_reference_reply = 124;
+    // RAM-only signalling, gated by direct-desktop-v1 on both connections.
+    DirectDesktopRequest direct_desktop_request = 125;
+    DirectDesktopReply direct_desktop_reply = 126;
   }
+}
+
+// One connection grant. Only Open carries the proof digest and control request.
+// Renew and Close repeat the same node, panel and nonzero request ID.
+message DirectDesktopRequest {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  DirectDesktopOperation operation = 4;
+  bytes proof_sha256 = 5;
+  bool control = 6;
+}
+
+enum DirectDesktopOperation {
+  DIRECT_DESKTOP_OPERATION_UNSPECIFIED = 0;
+  DIRECT_DESKTOP_OPERATION_OPEN = 1;
+  DIRECT_DESKTOP_OPERATION_RENEW = 2;
+  DIRECT_DESKTOP_OPERATION_CLOSE = 3;
+}
+
+// Only Ready carries the target IPv4, SHA-256 of the DER leaf certificate
+// and permission ceiling. The target port is fixed at TCP 33589.
+message DirectDesktopReply {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  DirectDesktopOutcome outcome = 4;
+  string ipv4 = 5;
+  bytes certificate_sha256 = 6;
+  bool control = 7;
+}
+
+enum DirectDesktopOutcome {
+  DIRECT_DESKTOP_OUTCOME_UNSPECIFIED = 0;
+  DIRECT_DESKTOP_OUTCOME_READY = 1;
+  DIRECT_DESKTOP_OUTCOME_RENEWED = 2;
+  DIRECT_DESKTOP_OUTCOME_UNAVAILABLE = 3;
+  DIRECT_DESKTOP_OUTCOME_CLOSED = 4;
 }

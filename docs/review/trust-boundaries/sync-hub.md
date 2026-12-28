@@ -201,6 +201,24 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   each step leave one bulk frame in each second step. The size limits for a
   received frame stay, so a frame of a peer can still be as large as before.
 
+## Direct desktop signalling
+
+The [connection grant](../../architecture/device-sync.md#direct-desktop-connection-grant-sync-215)
+uses envelope fields 125 and 126. Require the negotiated capability
+on both connections. Derive the viewer role from the authenticated
+session. Never trust a request to give itself control. The publisher
+must own the live node and must publish a connected Device.
+Require a unique grant ID for each attempt. Match both connection IDs,
+the node, the panel and the grant ID before delivery.
+
+Keep the grant, endpoint and digests out of logs, the board and SQLite.
+Rate limit attempts per device. Discard queued grants and renewals
+on cancellation, timeout, role loss, disconnect or replacement.
+Check again before a blocked writer starts the next frame.
+A write that started can finish. Each peer must stop on timeout.
+Reject direct input before the hub writes an input row.
+Do not pass media through the hub or the network share.
+
 ## Untrusted: multi-node publications, terminal logs, inputs, database paths, and deployment CLI inputs
 
 - **Each node owns only its granted `node_id`.** `Hello` must match the exact

@@ -74,6 +74,11 @@ impl<S: Write> Write for CountedStream<S> {
     }
 }
 
+struct PendingFrame {
+    bytes: Vec<u8>,
+    direct: Option<Box<EnvelopePayload>>,
+}
+
 /// The frames of a session in their order, and what the socket did with them.
 ///
 /// One frame at a time goes to the `WebSocket`, which keeps the part that the
@@ -81,7 +86,7 @@ impl<S: Write> Write for CountedStream<S> {
 /// of it would put it on the wire twice.
 #[derive(Default)]
 pub(super) struct SessionWriter {
-    frames: VecDeque<Vec<u8>>,
+    frames: VecDeque<PendingFrame>,
     unflushed: bool,
     blocked: Option<Blocked>,
 }
@@ -95,7 +100,16 @@ impl SessionWriter {
     /// # Errors
     /// Returns a protocol error when the payload is larger than a frame can be.
     pub(super) fn queue(&mut self, envelope: &SyncEnvelope) -> Result {
-        self.frames.push_back(encode_envelope(envelope)?);
+        let direct = match &envelope.payload {
+            Some(p @ (EnvelopePayload::DirectDesktopRequest(_) | EnvelopePayload::DirectDesktopReply(_))) => {
+                Some(Box::new(p.clone()))
+            }
+            _ => None,
+        };
+        self.frames.push_back(PendingFrame {
+            bytes: encode_envelope(envelope)?,
+            direct,
+        });
         Ok(())
     }
 
@@ -131,6 +145,15 @@ impl SessionWriter {
     /// # Errors
     /// Returns the error of a socket that failed or closed.
     pub(super) fn advance<S: Read + Write>(&mut self, ws: &mut WebSocket<CountedStream<S>>) -> Result {
+        self.advance_checked(ws, |_| false)
+    }
+
+    /// Another frame can block the writer after it takes a grant from the control queue.
+    pub(super) fn advance_checked<S: Read + Write>(
+        &mut self,
+        ws: &mut WebSocket<CountedStream<S>>,
+        permits_direct: impl Fn(&EnvelopePayload) -> bool,
+    ) -> Result {
         loop {
             if self.unflushed {
                 if !accepted_all(ws.flush())? {
@@ -143,8 +166,11 @@ impl SessionWriter {
                 self.blocked = None;
                 return Ok(());
             };
+            if frame.direct.as_deref().is_some_and(|p| !permits_direct(p)) {
+                continue;
+            }
             self.unflushed = true;
-            accepted_all(ws.write(Message::Binary(frame.into())))?;
+            accepted_all(ws.write(Message::Binary(frame.bytes.into())))?;
         }
     }
 

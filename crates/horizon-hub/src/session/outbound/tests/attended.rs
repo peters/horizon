@@ -8,7 +8,7 @@ const PANEL: &str = "desktop-stream-0aef348b-2395-4513-bab8-c987123456ef";
 const HOME: u64 = CLIENT + 1;
 const SECOND: u64 = CLIENT + 2;
 
-fn add_session(st: &mut HubState, id: u64, device: &str, node: Option<&str>) {
+pub(super) fn add_session(st: &mut HubState, id: u64, device: &str, node: Option<&str>) {
     let viewer = &st.sessions[&CLIENT];
     let auth = AuthenticatedDevice {
         info: DeviceInfo {

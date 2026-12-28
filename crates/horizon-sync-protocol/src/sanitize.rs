@@ -27,6 +27,7 @@ use crate::device::{
     sanitize_device_action, sanitize_device_frame, sanitize_device_frame_ack, sanitize_device_panel_meta,
     sanitize_device_watch, sanitize_device_watch_demand,
 };
+use crate::direct_desktop::{validate_direct_reply, validate_direct_request};
 use crate::folder_list::{sanitize_folder_list_reply, sanitize_folder_list_request};
 use crate::github_references::{sanitize_github_reference_reply, sanitize_github_reference_request};
 use crate::home_health::{sanitize_home_health, sanitize_pong_node_health};
@@ -363,6 +364,14 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         EnvelopePayload::DeviceWatchDemand(m) => EnvelopePayload::DeviceWatchDemand(sanitize_device_watch_demand(m)?),
         EnvelopePayload::DeviceFrame(m) => EnvelopePayload::DeviceFrame(sanitize_device_frame(m)?),
         EnvelopePayload::DeviceFrameAck(m) => EnvelopePayload::DeviceFrameAck(sanitize_device_frame_ack(m)?),
+        EnvelopePayload::DirectDesktopRequest(m) => {
+            validate_direct_request(&m)?;
+            EnvelopePayload::DirectDesktopRequest(m)
+        }
+        EnvelopePayload::DirectDesktopReply(m) => {
+            validate_direct_reply(&m)?;
+            EnvelopePayload::DirectDesktopReply(m)
+        }
         EnvelopePayload::FolderListRequest(m) => EnvelopePayload::FolderListRequest(sanitize_folder_list_request(m)?),
         EnvelopePayload::FolderListReply(m) => EnvelopePayload::FolderListReply(sanitize_folder_list_reply(m)?),
         EnvelopePayload::NetworkShareOffer(m) => EnvelopePayload::NetworkShareOffer(sanitize_network_share_offer(m)?),
@@ -573,6 +582,10 @@ fn sanitize_panel_summary(
         )?;
     }
     p.kind = PanelKind::try_from(p.kind).map_or(0, |v| v as i32);
+    ensure(
+        !crate::is_direct_desktop_id(&p.panel_id) || p.kind == PanelKind::Device as i32,
+        VErr::InvalidPayload("panel_summary.kind"),
+    )?;
     p.attention = Attention::try_from(p.attention).map_or(0, |v| v as i32);
     p.name = fallback_label(&p.name, "Panel");
     p.title = sanitize_label(&p.title, MAX_LABEL_CHARS);
@@ -636,6 +649,10 @@ fn sanitize_screen_snapshot(mut s: ScreenSnapshot) -> VResult<ScreenSnapshot> {
 fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
     validate_sync_id(&input.device_id, "client_input.device_id")?;
     validate_sync_id(&input.target_node_id, "client_input.target")?;
+    ensure(
+        !crate::is_direct_desktop_id(&input.target_panel_id),
+        VErr::InvalidPayload("client_input.target"),
+    )?;
     if matches!(input.payload, Some(ClientInputPayload::BoardAction(_))) {
         validate_opt_id(&input.target_panel_id, "client_input.target")?;
     } else {

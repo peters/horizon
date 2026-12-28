@@ -14,6 +14,7 @@ use horizon_sync_protocol::{
 };
 
 mod attended;
+mod direct;
 mod lines;
 mod results;
 
