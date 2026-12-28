@@ -434,7 +434,13 @@ Use a disposable Linux computer or a network namespace for the away device.
 
    Result: Each message shows its own pictures, in the order of the numbers.
 
-5. In a Claude Code panel, send a picture while the agent works.
+5. In the Codex panel, send a picture with no text. Send `/new`. Then send a
+   different picture with no text, and then the text `Compare them.`
+
+   Result: The message below `/new` shows its own picture. The message above
+   `/new` shows no picture or its own picture, and not the later one.
+
+6. In a Claude Code panel, send a picture while the agent works.
 
    Result: The message shows its text. It shows its own picture or no picture.
 

@@ -176,8 +176,9 @@ impl SentPictures {
     fn pairs(&self, document: &ConversationDocument) -> Vec<(usize, usize)> {
         let shown = Turns::read(document);
         let mut pairs: Vec<(usize, usize)> = Vec::new();
-        // First each message has the same number of messages below it in the log and on the screen.
-        // The other fits are for a log that is behind, or that does not have each message.
+        // First the log and the screen have the same messages above and below. The other fits are
+        // for a log that is behind, that does not have each message, or that starts later than the
+        // screen.
         self.pair_up(&shown, COMPARED_MESSAGES, 0..=0, &mut pairs);
         for depth in 1..=COMPARED_MESSAGES {
             self.pair_up(&shown, depth, isize::MIN..=MAX_NOT_LOGGED, &mut pairs);
@@ -203,10 +204,12 @@ impl SentPictures {
                 (0..self.messages.len())
                     .filter(|message| self.messages[*message].key.as_ref() == Some(key))
                     .filter(|message| {
-                        not_logged.contains(&below.cast_signed().wrapping_sub_unsigned(self.messages.len() - message))
-                    })
-                    .filter(|message| {
-                        self.agrees_before(shown, turn, *message, depth)
+                        let missing = below.cast_signed().wrapping_sub_unsigned(self.messages.len() - message);
+                        // Codex keeps the messages of the earlier session above a new one, with no
+                        // divider. The log of the new session does not have them.
+                        let can_start_here = self.dropped || (*not_logged.start() < 0 && missing >= 0);
+                        not_logged.contains(&missing)
+                            && self.agrees_before(shown, turn, *message, depth, can_start_here)
                             && self.agrees_after(shown, turn, *message, depth)
                     })
                     .map(|message| (turn, message)),
@@ -222,13 +225,13 @@ impl SentPictures {
         pairs.extend(found);
     }
 
-    fn agrees_before(&self, shown: &Turns, turn: usize, message: usize, depth: usize) -> bool {
+    /// `can_start_here`: the log can start below other messages of the screen.
+    fn agrees_before(&self, shown: &Turns, turn: usize, message: usize, depth: usize, can_start_here: bool) -> bool {
         for step in 1..=depth {
             match (turn.checked_sub(step), message.checked_sub(step)) {
                 (Some(turn), Some(message)) if self.can_be(&shown.turns[turn], message) => {}
                 (Some(_), Some(_)) => return false,
-                // The log is the full session when it dropped nothing.
-                (Some(_), None) => return self.dropped,
+                (Some(_), None) => return can_start_here,
                 // The terminal does not show what is above, except when it shows the start.
                 (None, Some(_)) => return !shown.starts_log,
                 (None, None) => return true,
@@ -472,9 +475,24 @@ mod tests {
         );
         // The first message scrolled away.
         assert_eq!(cards(&sent, &["[Image #1]"]), [at(0, "new")]);
-        // The log does not have the last message yet.
+        // The log does not have the last message yet, or it does not have the first one.
         let shown = ["[Image #1]", "[Image #1]", "[Image #1]"];
-        assert_eq!(cards(&sent, &shown), [at(0, "old"), at(1, "new")]);
+        assert_eq!(cards(&sent, &shown), []);
+    }
+
+    #[test]
+    fn a_new_session_below_the_earlier_one_without_a_divider_gives_no_wrong_picture() {
+        let sent = log(&[("[Image #1]", &["new"])]);
+        // The one picture can be of each message.
+        assert_eq!(cards(&sent, &["[Image #1]", "[Image #1]"]), []);
+        assert_eq!(cards(&sent, &["other", "[Image #1]"]), [at(1, "new")]);
+        // The next message shows where the log starts.
+        let sent = log(&[("[Image #1]", &["new"]), ("next", &[])]);
+        assert_eq!(cards(&sent, &["[Image #1]", "[Image #1]", "next"]), [at(1, "new")]);
+        assert_eq!(
+            cards(&sent, &["[Image #1]", "last", "[Image #1]", "next"]),
+            [at(2, "new")]
+        );
     }
 
     #[test]

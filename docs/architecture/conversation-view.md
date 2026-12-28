@@ -5843,10 +5843,13 @@ sizes a picture from its original pixel dimensions (`original_width` x
     a pair must have the same number of messages below it in the log and on the
     screen, and up to four messages on each side must agree. Then the match
     looks at the pairs that remain, for a log that does not have the last
-    message yet, or that does not have each message. If more than one pair is
-    still possible, the message keeps its text only.
+    message yet, that does not have each message, or that starts later than the
+    screen. If more than one pair is still possible, the message keeps its text
+    only.
   - A clear starts a new session log. The messages above it get no cards from
-    the new log.
+    the new log. Codex `/new` also starts a new log, but it keeps the earlier
+    messages on the screen with no divider. Two equal messages, one on each side
+    of `/new`, thus get no card until a later message shows where the log starts.
   - The log gives a name and no access. Each picture goes through the same
     access check as other pictures. A picture outside the permitted places
     shows as not available. An older page on an away device gives only a
@@ -5858,6 +5861,7 @@ sizes a picture from its original pixel dimensions (`original_width` x
   shows it. In this time, a message can show the picture of an older message
   with the same text. This occurs only when the first message on the screen is
   one of the last four before it, or when the messages around them are equal.
+  Equal messages near the end can also lose their cards in this time.
   A message that the person sends to Claude Code while it works has no known
   record with the path, so it keeps its text only. If the screen shows at least
   two more messages below a message than the log has, that message keeps its text
@@ -6372,7 +6376,8 @@ with `[Image #1]` gets its card when the log names the file, without new
 terminal output, and the revision increases. An older page has the card too, and
 the home serves the picture. Two equal messages with different pictures each get
 their own picture. At the boundary, equal messages that the log cannot place get
-no card. A message that the log does not have gets no older picture. A picture
+no card, and a message above a Codex `/new` does not get the picture of a message
+below it. A message that the log does not have gets no older picture. A picture
 outside the permitted places has a card, and the home does not serve it.
 `CONVO-PIC-11` does the check with the real programs.
 
