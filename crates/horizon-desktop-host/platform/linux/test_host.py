@@ -18,7 +18,7 @@ if __name__ == "__main__" and "--gi-only" in sys.argv:
         sys.modules["gi.overrides." + name] = None
 
 host = types.ModuleType("host")
-for filename in ("remember.py", "host.py"):
+for filename in ("remember.py", "managed.py", "host.py"):
     source = Path(__file__).with_name(filename)
     exec(compile(source.read_bytes(), str(source), "exec"), host.__dict__)
 host.Gst.init(None)
@@ -218,6 +218,135 @@ class RememberTest(unittest.TestCase):
             service.authorized(self.approval())
         self.assertEqual(list(self.folder.iterdir()), [])
         self.assertIsNone(service.worker)
+
+
+class ManagedTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("builtins.print"))
+        self.enterContext(patch.object(host, "local_session", return_value="/seat"))
+        self.enterContext(patch.object(host.threading, "Thread"))
+        self.enterContext(patch.object(host.Gio, "SettingsSchemaSource"))
+        settings = self.enterContext(patch.object(host.Gio, "Settings"))
+        self.banners = settings.new_full.return_value.get_boolean
+        self.banners.return_value = True
+        self.properties = {"ShellVersion": "50.1", "SupportedDeviceTypes": 3,
+                           "SessionId": "id", "Parameters": {"size": (640, 360)}}
+        self.logical = (0, 0, 1.0, 0, True, [("Display", "", "", "")], {})
+        self.displays = [self.logical]
+        self.replies = {"GetCapabilities": ["actions", "body"], "Notify": 7,
+                        "GetConnectionUnixProcessID": 23, "GetActive": False, "RecordMonitor": "/stream"}
+        self.denied = None
+
+    def reply(self, service, path, interface, method, params, expected, *_):
+        self.calls.append((service, method, params))
+        if self.denied == method:
+            raise PermissionError
+        if method == "GetCurrentState":
+            return host.GLib.Variant(expected.dup_string(), (1, [], self.displays, {}))
+        if method == "Get":
+            name = params.unpack()[1]
+            value = self.properties.get(name, 4 if service == host.CAST else 1)
+        elif method == "CreateSession":
+            value = "/desktop" if service == host.DESKTOP else "/cast"
+        else:
+            value = self.replies.get(method)
+        return Mock(unpack=lambda: (value,))
+
+    def launch(self, control=True, operator="Support_1", seat=True):
+        self.calls = []
+        bus = Mock()
+        bus.call_sync.side_effect = self.reply
+        login = (Mock(), "/seat") if seat else None
+        with patch.object(host.Gio, "bus_get_sync", return_value=bus):
+            service = host.Host(-1, control, login, host.Managed(operator))
+        self.addCleanup(service.preferences.close)
+        service.start()
+        self.assertNotIn(host.PORTAL, [name for name, _, _ in self.calls])
+        return service
+
+    def signal(self, service, name, *values):
+        for args, _ in service.bus.signal_subscribe.call_args_list:
+            if args[2] == name:
+                args[6](None, None, None, None, None, Mock(unpack=lambda: values))
+                return
+        self.fail(f"missing subscription: {name}")
+
+    def test_view_has_no_input_service_and_dismissal_stops_sharing(self):
+        service = self.launch(control=False)
+        self.assertFalse(service.failed)
+        self.assertIsNone(service.worker)
+        self.assertNotIn(host.DESKTOP, [name for name, _, _ in self.calls])
+        methods = [method for _, method, _ in self.calls]
+        self.assertLess(methods.index("Notify"), methods.index("Start"))
+        note = self.calls[methods.index("Notify")][2].unpack()
+        self.assertEqual(note[4:6], ("Support_1 can view this desktop.", ["stop", "Stop sharing"]))
+        self.signal(service, "PipeWireStreamAdded", 18)
+        service.worker.start.assert_called_once()
+        self.assertIsNone(service.inputs)
+        self.signal(service, "ActionInvoked", 9, "stop")
+        self.assertFalse(service.capture.stopped.is_set())
+        self.signal(service, "NotificationClosed", 7, 2)
+        self.assertTrue(service.capture.stopped.is_set())
+        service.preferences.close()
+        self.assertEqual([call.args[3] for call in service.bus.call.call_args_list], ["Stop", "CloseNotification"])
+
+    def test_control_uses_one_linked_stream_and_releases_input_on_pause(self):
+        service = self.launch()
+        options = [params.unpack()[0] for name, method, params in self.calls
+                   if name == host.CAST and method == "CreateSession"]
+        self.assertEqual(options, [{"remote-desktop-session-id": "id"}])
+        self.signal(service, "PipeWireStreamAdded", 18)
+        self.assertFalse(service.failed)
+        service.command(b"pointer 3 4 1")
+        self.assertFalse(service.inputs.queued)
+        service.capture.frame = (1280, 720)
+        service.inputs.keyboard_ready_at = 0
+        with patch.object(host.GLib, "timeout_add"), patch.object(host.time, "monotonic", return_value=1):
+            service.command(b"pointer 3 4 1")
+            service.command(b"key 65505 1")
+            self.assertFalse(service.dispatch())
+        service.command(b"rate 0")
+        self.assertEqual([(method, params.unpack()) for name, method, params in self.calls
+                          if name == host.DESKTOP and method.startswith("Notify")], [
+            ("NotifyPointerMotionAbsolute", ("/stream", 1.75, 2.25)), ("NotifyPointerButton", (272, True)),
+            ("NotifyKeyboardKeysym", (65505, True)), ("NotifyPointerButton", (272, False)),
+            ("NotifyKeyboardKeysym", (65505, False))])
+
+    def test_stop_lock_display_change_and_invalid_stream_prevent_first_frame(self):
+        for name, values in (("ActionInvoked", (7, "stop")), ("ActiveChanged", (True,)), ("Closed", ()),
+                             ("MonitorsChanged", ()), ("PipeWireStreamAdded", (0,))):
+            with self.subTest(signal=name):
+                service = self.launch()
+                self.signal(service, name, *values)
+                self.signal(service, "PipeWireStreamAdded", 18)
+                self.assertTrue(service.capture.stopped.is_set())
+                self.assertIsNone(service.worker)
+        service = self.launch()
+        self.replies["GetActive"] = True
+        self.signal(service, "PipeWireStreamAdded", 18)
+        self.assertTrue(service.failed)
+        self.assertIsNone(service.worker)
+
+    def test_no_fallback_on_denial_or_unsupported_configuration(self):
+        for method in ("CreateSession", "Notify", "RecordMonitor", "Start"):
+            self.denied = method
+            self.assertTrue(self.launch().failed)
+        self.denied = None
+        for operator in ("", "user name", "bad\n", "a" * 33, "--control", "ø"):
+            self.assertTrue(self.launch(operator=operator).failed)
+        self.assertTrue(self.launch(seat=False).failed)
+        for key, value in (("ShellVersion", "51.0"), ("Version", 8), ("SupportedDeviceTypes", 2)):
+            with patch.dict(self.properties, {key: value}):
+                self.assertTrue(self.launch().failed)
+        for key, value in (("GetActive", True), ("Notify", 0), ("GetCapabilities", ["body"])):
+            with patch.dict(self.replies, {key: value}):
+                self.assertTrue(self.launch().failed)
+                self.assertNotIn("Start", [method for _, method, _ in self.calls])
+        self.banners.return_value = False
+        self.assertTrue(self.launch().failed)
+        self.banners.return_value = True
+        for self.displays in ([], [self.logical, self.logical]):
+            self.assertTrue(self.launch().failed)
 
 
 class PortalTest(unittest.TestCase):

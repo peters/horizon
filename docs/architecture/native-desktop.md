@@ -7,6 +7,10 @@ encode that framebuffer again for an away device. During a large scroll,
 the viewer can receive different parts of a screen at different times.
 A Linux home that runs the desktop can get a complete image directly.
 
+An organization can also assign support operators to a managed computer.
+The organization needs separate view and control permissions and a way
+to withdraw access during a session.
+
 ## Decision
 
 Only a person at a Linux foreground terminal can start the optional
@@ -150,7 +154,71 @@ choice for future requests. The helper refuses a change while a request
 uses the saved choice. A lock ends the session even with a saved selection.
 The helper cannot unlock the desktop.
 
+### Managed desktop worker on GNOME 50
+
+Managed access requires a separate decision by the administrator of the
+computer. The site assigns a trusted operator a Home and a restricted
+SSH account on the computer. The operator can use only the access that
+the site grants to that account. The target sees only the operator UID.
+The site must restrict access to the assigned Home and its operator key.
+
+The attended worker uses local approval or a saved portal selection.
+The managed worker uses administrator authorization. It reads no portal
+restore token. Neither `--stdio` nor `--remember-control` enables managed
+access. The managed worker supplies the host protocol only. The current
+Home, panel and MCP tool cannot select this mode.
+
+The site must provision the restricted accounts, keys, sockets, service
+and policy separately. Without this setup the host denies access.
+No install step supplies credentials or starts a service automatically.
+The site controls policy distribution, revocation and log collection.
+There is no central policy connection from the worker. A central change
+takes effect on the target only after the site delivers it there.
+
+For each connection, SSH runs the fixed `--managed-relay` command.
+It accepts only a request for view or control. Each mode has a separate
+local socket. The service manager starts `--managed-session` as the
+desktop user for each accepted connection. The worker checks the socket
+and the peer UID against the local policy. The operator label identifies
+the operator in the notification. A label cannot grant access.
+
+The relay requires a live, empty SSH channel and a local listener
+owned by root. The viewer requires the exact `READY managed-v1 view`
+or `READY managed-v1 control` reply. Reject an attended reply.
+Use the same demand, JPEG frame and input records as an attended
+viewer. A request for view access stays read-only even when the
+policy also permits control.
+
+This mode uses the private ScreenCast interface of GNOME 50 on Wayland.
+Control also needs the private RemoteDesktop interface.
+The desktop user must have one active, local, unlocked seat.
+Require one logical monitor with one output. Reject extended or cloned layouts.
+GNOME shows the share indicator. A local notification shows the operator
+label and a **Stop sharing** action.
+
+The operator can see all windows on that monitor. Control can change
+the active application. Do not select another session, monitor or
+transport on failure.
+
+The worker checks the policy and socket every 500 ms. Any change to
+the policy text ends all sessions, even a change for another operator.
+Policy removal, grant expiry or loss of the required socket permissions
+also ends the session. Allow time for bounded shutdown after detection.
+
+A screen lock, **Stop sharing**, disconnection or the one-hour limit
+ends the session.
+The worker cannot unlock the screen or reconnect. The service journal
+receives admission, denial and end events from standard error.
+
 ## Verification
+
+Run `policy_selects_exact_users_and_maximum_access` and
+`any_change_or_expiry_invalidates_an_active_grant`. Run the
+[managed desktop procedure](../testing/procedures/managed-desktop.md).
+A view grant must supply frames and refuse input. A control grant must
+permit input only after the first frame. A missing policy or ambiguous
+seat must prevent access. A live policy change, a lock or **Stop sharing**
+must end the stream. The journal must exclude images and input data.
 
 Run `sync_attended_desktop_belongs_to_the_conversation_and_is_not_saved`.
 The panel must have its calling agent as its owner. A restart must not

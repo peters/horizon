@@ -89,6 +89,23 @@ See `docs/testing/procedures/attended-desktop.md`.
 Keep the existing VNC panel as a separate fallback. Select it explicitly.
 Never open a different display automatically.
 
+### Managed desktop worker on GNOME 50
+
+This is a separate host protocol for an organization that has assigned
+a trusted operator a restricted account and a Home. The administrator
+must provision the SSH restriction, local sockets, service and expiring
+policy separately. No ordinary SSH login or saved portal selection
+enables it. The site must trust every person with access to the operator
+key. The target checks the local peer UID for view or control.
+
+The current Home and `device_panel` cannot select managed mode.
+Do not pass managed commands as SSH options, change access or try
+another transport on failure. The worker requires one active unlocked
+local GNOME 50 Wayland seat and one logical monitor. GNOME shows a
+share indicator. The notification identifies the operator and offers
+**Stop sharing**. A lock, local stop or loss of authorization ends the session.
+See `docs/testing/procedures/managed-desktop.md` in the source checkout.
+
 ## Native VNC Device panel
 
 Observe interactive native tests live through a **Horizon native VNC Device

@@ -1,6 +1,6 @@
 ---
 procedure: sync-pull-requests
-feature: Device Sync pull request list and pictures of a home (pull-requests-v1, pull-request-pictures-v1)
+feature: Device Sync pull requests, pictures and GitHub items of a home (pull-requests-v1, pull-request-pictures-v1, github-references-v1)
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -12,10 +12,11 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that the `pull-requests-v1` and `pull-request-pictures-v1`
-wire contracts accept only valid messages, that the hub relays them with its
-limits, and that a home answers from one `gh` call. It also proves that the home
-gets a picture only from GitHub, and sends a small copy of it.
+This procedure proves that the `pull-requests-v1`, `pull-request-pictures-v1` and
+`github-references-v1` wire contracts accept only valid messages, that the hub
+relays them with its limits, and that a home answers from one `gh` call. It also
+proves that the home gets a picture only from GitHub, and sends a small copy of
+it, and that it finds one item that is not in its list.
 
 ## 2. Applicability
 
@@ -49,14 +50,14 @@ picture host.
 1. Run the protocol tests:
 
    ```bash
-   cargo nextest run --locked -p horizon-sync-protocol --test pull_requests_v1 --test pull_request_pictures_v1
+   cargo nextest run --locked -p horizon-sync-protocol --test pull_requests_v1 --test pull_request_pictures_v1 --test github_references_v1
    ```
 
-   Result: All ten tests pass. They prove the wire bytes of envelope fields
-   `119` to `122`, the round trip of each state, the text limits, the refusal
+   Result: All 14 tests pass. They prove the wire bytes of envelope fields
+   `119` to `124`, the round trip of each state, the text limits, the refusal
    of invalid values, that an unknown merge state reads as unspecified, that
    the largest list fits in one frame, and that only an `OK` reply has a
-   picture.
+   picture or an item.
 
 ### 6.2 PR-LIST-02: Hub relay checks
 
@@ -66,10 +67,11 @@ picture host.
    cargo nextest run --locked -p horizon-hub --test pull_requests_relay
    ```
 
-   Result: All six tests pass. They prove the route to the device that asked,
+   Result: All eight tests pass. They prove the route to the device that asked,
    the refusals for the role, the capability and an absent home, the direction
    checks, the replacement of an older request, the time limit, the rate limit,
-   zero writes to the store, and a picture request beside an open list request.
+   zero writes to the store, and a picture request and a lookup beside an open
+   list request.
 
 ### 6.3 PR-LIST-03: Home service checks
 
@@ -88,7 +90,18 @@ picture host.
    prove the only permitted host, the size of the copy, one job for one version
    of a pull request, the limit of three jobs, and the wait after a failure.
 
-2. Run the tests of the repository list, which uses the same `gh` runner:
+2. Run the tests of the lookup of one item:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- sync_github_references_node
+   ```
+
+   Result: All seven tests pass. They prove the arguments of `gh`, the states of an
+   issue, a commit and a workflow run, the difference between a missing item and a
+   failure, the time that an answer stays, and the limits of three calls and 64
+   answers.
+
+3. Run the tests of the repository list, which uses the same `gh` runner:
 
    ```bash
    cargo nextest run --locked -p horizon-core -- repo_clone

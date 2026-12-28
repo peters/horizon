@@ -83,6 +83,8 @@ impl State {
 
 pub struct Bridge {
     control: bool,
+    #[cfg(target_os = "linux")]
+    managed: bool,
     state: Mutex<State>,
 }
 
@@ -90,7 +92,20 @@ impl Bridge {
     pub fn new(control: bool) -> Self {
         Self {
             control,
+            #[cfg(target_os = "linux")]
+            managed: false,
             state: Mutex::default(),
+        }
+    }
+
+    pub(super) fn for_access(access: &super::Access) -> Self {
+        match access {
+            super::Access::Attended(control) => Self::new(*control),
+            #[cfg(target_os = "linux")]
+            super::Access::Managed(session) => Self {
+                managed: true,
+                ..Self::new(session.control())
+            },
         }
     }
 
@@ -142,6 +157,13 @@ impl Bridge {
 
     pub fn stream(&self, mut reader: impl BufRead, viewer: &Writer<impl AsFd>, stopped: &AtomicBool) -> io::Result<()> {
         let ready = protocol::handshake(&mut reader, self.control)?;
+        // A managed client must never accept an attended worker, or vice versa.
+        #[cfg(target_os = "linux")]
+        let ready: &[u8] = match (self.managed, self.control) {
+            (true, true) => b"READY managed-v1 control\n",
+            (true, false) => b"READY managed-v1 view\n",
+            (false, _) => ready,
+        };
         let mut encoder = protocol::compressor()?;
         self.state()?.ready = true;
         viewer.send(ready, stopped)?;
