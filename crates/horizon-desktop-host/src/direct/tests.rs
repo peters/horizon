@@ -107,6 +107,11 @@ fn authenticated_viewer_gets_media_and_input_directly_while_ssh_carries_only_aut
             control::offer(1, Ipv4Addr::LOCALHOST, digest, true)
         );
 
+        // Close before the worker calls accept. The reset can surface at
+        // accept, during socket setup or on the first read, depending on the OS.
+        let reset = TcpStream::connect_timeout(&addr, TIMEOUT).unwrap();
+        rustix::net::sockopt::set_socket_linger(&reset, Some(Duration::ZERO)).unwrap();
+        drop(reset);
         let viewer = scope.spawn(move || {
             // An unresponsive peer and a valid TLS client with a bad proof never see READY.
             let _silent = TcpStream::connect(addr).unwrap();

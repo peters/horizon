@@ -286,7 +286,9 @@ input. They need no display access or change to the network policy.
 
 1. Run `cargo nextest run --locked -p horizon-desktop-host`.
    Check `authenticated_viewer_gets_media_and_input_directly_while_ssh_carries_only_authority`.
-   A silent connection and an incorrect proof must not take the grant.
+   Reset a connection before the worker accepts it. The next viewer
+   can still connect. A silent connection and an incorrect proof
+   must not take the grant.
    The accepted viewer gets a JPEG and an H.264 picture. A click
    before the first acknowledgment has no effect. After the acknowledgment,
    the source gets one press and one release. Close the connection.

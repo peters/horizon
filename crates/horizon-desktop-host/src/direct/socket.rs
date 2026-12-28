@@ -114,11 +114,22 @@ impl Invitation {
             match self.listener.accept() {
                 Ok((socket, addr)) => {
                     let IpAddr::V4(ip) = addr.ip() else { return Ok(None) };
-                    if allowed(ip) || (cfg!(test) && ip.is_loopback()) {
-                        self.candidates.push(Peer::new(socket, Arc::clone(&self.config), now)?);
+                    // The peer can reset between accept and socket setup. It has not
+                    // authenticated, so a failed setup must not cancel the invitation.
+                    if (allowed(ip) || (cfg!(test) && ip.is_loopback()))
+                        && let Ok(peer) = Peer::new(socket, Arc::clone(&self.config), now)
+                    {
+                        self.candidates.push(peer);
                     }
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::Interrupted
+                    ) => {}
                 Err(e) => return Err(e),
             }
         }

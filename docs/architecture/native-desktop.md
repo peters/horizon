@@ -368,7 +368,8 @@ has moved. Never store the route or restore a managed session.
 
 Run [HOST-06](../testing/procedures/attended-desktop.md#66-host-06--check-the-direct-worker).
 The loopback viewer receives a picture and sends a click. Only grant
-commands and replies use the authorization channel. An incorrect proof,
+commands and replies use the authorization channel. A connection reset
+before authentication must leave the invitation open. An incorrect proof,
 a second viewer and a click from a view grant fail. A stalled viewer
 loses its grant. A new viewer cannot receive the previous picture.
 
