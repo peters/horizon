@@ -92,9 +92,9 @@ pub use config::{
 #[cfg(target_os = "linux")]
 pub use device::DesktopSource;
 pub use device::{
-    DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInput, DeviceInputCommand,
-    DeviceInputDispatcher, DeviceLiveFn, DevicePanelState, DeviceSessionBridge, DeviceViewTarget, SyncDeviceActionSink,
-    SyncDeviceMirrorHandle,
+    AttendedDesktop, AttendedProgress, DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInput,
+    DeviceInputCommand, DeviceInputDispatcher, DeviceLiveFn, DevicePanelState, DeviceSessionBridge, DeviceViewTarget,
+    SyncDeviceActionSink, SyncDeviceMirrorHandle,
 };
 pub use error::{Error, Result};
 pub use folder_id::{folder_identity, lexical_folder_identity, same_folder};

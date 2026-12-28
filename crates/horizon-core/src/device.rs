@@ -1,3 +1,4 @@
+mod attended;
 #[cfg(target_os = "linux")]
 mod desktop;
 mod frame_slot;
@@ -10,6 +11,7 @@ use crate::browser::manifest::device::DeviceIdentity;
 use crate::ssh::SshConnection;
 use crate::{Error, Result};
 
+pub use attended::{AttendedDesktop, AttendedProgress};
 #[cfg(target_os = "linux")]
 pub use desktop::DesktopSource;
 pub use frame_slot::{
@@ -77,6 +79,9 @@ pub struct DevicePanelState {
     pub connect_on_start: bool,
     /// Reach `target` through `ssh -W` on this host instead of connecting directly.
     pub ssh_tunnel: Option<SshConnection>,
+    /// Only for one locally approved desktop on a direct SSH channel.
+    pub attended_ssh: Option<SshConnection>,
+
     /// Off-UI-thread bridge exposing latest frames and liveness for Sync v2.
     bridge: Arc<DeviceSessionBridge>,
     /// Present only for remote Sync v2 device mirrors backed by `DeviceFrame`s.
@@ -95,6 +100,7 @@ impl DevicePanelState {
             identity: None,
             connect_on_start: false,
             ssh_tunnel: None,
+            attended_ssh: None,
             bridge: Arc::new(DeviceSessionBridge::new()),
             sync_mirror: None,
         }
@@ -109,6 +115,9 @@ impl DevicePanelState {
     /// Where the desktop lives, for titles and connection details.
     #[must_use]
     pub fn endpoint_label(&self) -> String {
+        if let Some(ssh) = &self.attended_ssh {
+            return format!("Shared desktop on {}", ssh.display_label());
+        }
         match &self.ssh_tunnel {
             Some(connection) => format!("{} via {}", self.target.address(), connection.display_label()),
             None => self.target.address().to_string(),

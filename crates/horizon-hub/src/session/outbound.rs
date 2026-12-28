@@ -151,6 +151,9 @@ fn collect_urgent(st: &mut HubState, conn_id: u64, step: &mut Step) -> Result<Op
             step.frames.push(env);
         }
     }
+    if drained_control {
+        crate::device::attended::flush(slot);
+    }
     slot.input_status.collect(
         store,
         &slot.device_id,

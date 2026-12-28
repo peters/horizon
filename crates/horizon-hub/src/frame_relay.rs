@@ -278,7 +278,7 @@ impl<F: RelayFrame> FrameCache<F> {
         }
     }
 
-    fn remove_entry(&mut self, key: &PanelKey) {
+    pub(crate) fn remove_entry(&mut self, key: &PanelKey) {
         if let Some((evicted, _)) = self.entries.remove(key) {
             self.total_bytes = self.total_bytes.saturating_sub(evicted.bytes());
         }

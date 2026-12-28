@@ -93,8 +93,27 @@ pub fn aggregate_device_watch_demand<'a>(
 /// Shared identifier for the foreground, non-persistent desktop source.
 pub const DESKTOP_STREAM_PANEL_ID: &str = "desktop-stream-screen";
 
+/// A short-lived desktop uses a fresh canonical ID for each permission grant.
+#[must_use]
+pub fn is_attended_desktop_id(panel_id: &str) -> bool {
+    let Some(id) = panel_id.strip_prefix("desktop-stream-") else {
+        return false;
+    };
+    id.len() == 36
+        && id.bytes().enumerate().all(|(index, ch)| match index {
+            8 | 13 | 18 | 23 => ch == b'-',
+            _ => ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch),
+        })
+}
+
+/// Matches the foreground display and single-session desktop shares.
+#[must_use]
+pub fn is_desktop_stream_panel(panel_id: &str) -> bool {
+    panel_id == DESKTOP_STREAM_PANEL_ID || is_attended_desktop_id(panel_id)
+}
+
 pub(crate) fn sanitize_device_panel_meta(mut meta: DevicePanelMeta, panel_id: &str) -> DevicePanelMeta {
-    let desktop = panel_id == DESKTOP_STREAM_PANEL_ID;
+    let desktop = is_desktop_stream_panel(panel_id);
     meta.desktop_control &= desktop && meta.connected && !meta.view_only;
     if desktop && !meta.desktop_control {
         meta.view_only = true;

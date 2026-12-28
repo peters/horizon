@@ -1,5 +1,6 @@
 //! Native VNC rendering, read-only unless a person turns Interact on; agent
 //! device actions stay in the CLI/MCP crate.
+mod attended;
 mod capture;
 mod controls;
 mod details;
@@ -52,6 +53,7 @@ pub(crate) struct DeviceUiState {
     /// `session` so drop detaches the live source before joining the worker.
     bridge: Option<BridgeGuard>,
     session: Option<Session>,
+    attended: Option<horizon_core::AttendedDesktop>,
     /// Last `sync_demanded_fps` value applied to `session` (`0` = no watcher).
     applied_sync_demanded_fps: u32,
     /// Last full desktop from the worker. View controls crop/scale this locally.
@@ -193,6 +195,10 @@ impl DeviceUiState {
     }
 
     pub(crate) fn sync_framebuffer_size(&self) -> Option<(u32, u32)> {
+        if self.attended.is_some() {
+            // The worker owns these dimensions even if only remote viewers request frames.
+            return None;
+        }
         let [width, height] = self.desktop.or(self.server.desktop_size)?;
         Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?))
     }
@@ -234,6 +240,12 @@ impl DeviceUiState {
         // workspace, another panel fullscreen) cannot see a release, so let go
         // of everything now rather than leave a key or button held remotely.
         if !self.rendered {
+            if self.previous_rendered
+                && let Some(desktop) = &self.attended
+            {
+                desktop.set_local_fps(0);
+                self.forget_attended_frame();
+            }
             if let Some(mirror) = self.mirror_handle.take() {
                 self.release_mirror_input(&mirror);
             }
@@ -261,6 +273,9 @@ impl DeviceUiState {
     /// Costs one lock and `Option::take` when no status change is waiting, so
     /// it is safe to call from `logic_pass` and the headless tick loop.
     pub(crate) fn sync_session_status(&mut self) -> bool {
+        if self.attended.is_some() {
+            return self.sync_attended_status();
+        }
         let Some(session) = self.session.as_ref() else {
             return false;
         };
@@ -389,6 +404,10 @@ impl DeviceUiState {
         pointer_interactive: bool,
     ) {
         self.rendered = true;
+        if device.attended_ssh.is_some() {
+            self.show_attended(ui, device, interactive, pointer_interactive);
+            return;
+        }
         if let Some(mirror) = device.sync_mirror() {
             self.show_sync_mirror(ui, device, mirror, interactive, pointer_interactive);
             return;
@@ -787,6 +806,10 @@ impl DeviceUiState {
     }
 
     pub(crate) fn disconnect(&mut self) {
+        if let Some(desktop) = self.attended.take() {
+            desktop.stop();
+            self.forget_attended_frame();
+        }
         self.recording.stop();
         if let Some(full) = self.session.as_ref().and_then(Session::latest_full) {
             self.source = Some(full);
@@ -797,6 +820,12 @@ impl DeviceUiState {
     }
 
     pub(crate) fn reconnect(&mut self, ctx: &egui::Context, device: &DevicePanelState) {
+        if let Some(ssh) = &device.attended_ssh {
+            if !self.initialized {
+                self.begin_attended(ctx, device, ssh.clone());
+            }
+            return;
+        }
         self.disconnect();
         self.initialized = true;
         self.connection_generation = self.connection_generation.saturating_add(1);

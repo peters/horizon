@@ -634,43 +634,110 @@ fn device_h264_watch_demand_and_key_frame_epoch() {
     assert_eq!(mixed.format, DeviceFrameFormat::Jpeg as i32);
 }
 
+const ATTENDED: &str = "desktop-stream-0aef348b-2395-4513-bab8-c987123456ef";
+
+#[test]
+fn sync_attended_desktop_id_requires_the_exact_prefix_and_canonical_uuid_shape() {
+    use horizon_sync_protocol::is_attended_desktop_id;
+
+    assert!(is_attended_desktop_id(ATTENDED));
+    for other in [
+        horizon_sync_protocol::DESKTOP_STREAM_PANEL_ID,
+        "0aef348b-2395-4513-bab8-c987123456ef",
+        "desktop-stream-",
+        "desktop-stream-0AEF348B-2395-4513-BAB8-C987123456EF",
+        "desktop-stream-0aef348b-2395-4513-bab8-c987123456eg",
+        "desktop-stream-0aef348-b2395-4513-bab8-c987123456ef",
+        "desktop-stream-0aef348b_2395-4513-bab8-c987123456ef",
+        "desktop-stream-0aef348b-2395-4513-bab8-c987123456e",
+        "desktop-stream-0aef348b-2395-4513-bab8-c987123456eff",
+        "desktop-stream-0aef348b-2395-4513-bab8-c987123456ø",
+    ] {
+        assert!(!is_attended_desktop_id(other), "{other}");
+    }
+}
+
 #[test]
 fn sync_desktop_control_requires_an_explicit_live_grant_on_the_reserved_panel() {
-    for (desktop, connected, view_only, grant, expected) in [
-        (true, true, false, false, false),
-        (true, false, false, true, false),
-        (true, true, true, true, false),
-        (true, true, false, true, true),
-        (false, true, false, true, false),
-    ] {
-        let panel_id = if desktop {
-            horizon_sync_protocol::DESKTOP_STREAM_PANEL_ID
-        } else {
-            "regular"
-        };
-        let payload = EnvelopePayload::NodePublish(NodePublish {
-            node_id: "sender".into(),
-            catalog_rev: 1,
-            panels: vec![PanelSummary {
-                node_id: "sender".into(),
-                panel_id: panel_id.into(),
-                workspace_id: "workspace".into(),
-                kind: PanelKind::Device as i32,
-                device_meta: Some(DevicePanelMeta {
-                    connected,
-                    view_only,
-                    desktop_control: grant,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-        let EnvelopePayload::NodePublish(clean) = roundtrip(payload).expect("publish") else {
-            panic!("expected NodePublish");
-        };
-        let meta = clean.panels[0].device_meta.as_ref().expect("metadata");
-        assert_eq!(meta.desktop_control, expected);
-        assert_eq!(meta.view_only, if desktop { !expected } else { view_only });
+    for panel_id in [horizon_sync_protocol::DESKTOP_STREAM_PANEL_ID, ATTENDED] {
+        for (connected, view_only, grant, expected) in [
+            (true, false, false, false),
+            (false, false, true, false),
+            (true, true, true, false),
+            (true, false, true, true),
+        ] {
+            let clean = desktop_meta(panel_id, connected, view_only, grant);
+            assert_eq!(clean.desktop_control, expected, "{panel_id}");
+            assert_eq!(clean.view_only, !expected, "{panel_id}");
+        }
     }
+}
+
+#[test]
+fn sync_attended_desktop_lookalikes_keep_normal_device_policy() {
+    for panel_id in ["regular", "desktop-stream-0aef348b-2395-4513-bab8-c987123456eg"] {
+        for view_only in [true, false] {
+            let clean = desktop_meta(panel_id, true, view_only, true);
+            assert!(!clean.desktop_control, "{panel_id}");
+            assert_eq!(clean.view_only, view_only, "{panel_id}");
+        }
+    }
+}
+
+#[test]
+fn sync_attended_desktop_grant_cannot_override_the_viewer_role() {
+    let mut input = mk_device_input(
+        Some(DeviceActionKind::Key(DeviceKeyAction {
+            keysym: 0xff0d,
+            down: true,
+        })),
+        DEFAULT_DEVICE_ACTION_TTL_MS,
+    );
+    input.target_panel_id = ATTENDED.into();
+    let EnvelopePayload::ClientInput(clean) = roundtrip(EnvelopePayload::ClientInput(input)).expect("input") else {
+        panic!("expected client input");
+    };
+    let grant = desktop_meta(ATTENDED, true, false, true);
+    assert!(grant.desktop_control);
+    for role in [DeviceRole::Unspecified, DeviceRole::ViewAndApprove] {
+        assert_eq!(
+            evaluate_node_input(role, &clean, 11_000, grant.connected, None),
+            InputOutcome::RoleDenied
+        );
+    }
+    assert_eq!(
+        evaluate_node_input(DeviceRole::Full, &clean, 11_000, grant.connected, None),
+        InputOutcome::Delivered
+    );
+}
+
+fn desktop_meta(panel_id: &str, connected: bool, view_only: bool, grant: bool) -> DevicePanelMeta {
+    let payload = EnvelopePayload::NodePublish(NodePublish {
+        node_id: "sender".into(),
+        catalog_rev: 1,
+        panels: vec![PanelSummary {
+            node_id: "sender".into(),
+            panel_id: panel_id.into(),
+            workspace_id: "workspace".into(),
+            kind: PanelKind::Device as i32,
+            device_meta: Some(DevicePanelMeta {
+                connected,
+                view_only,
+                desktop_control: grant,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let EnvelopePayload::NodePublish(clean) = roundtrip(payload).expect("publish") else {
+        panic!("expected NodePublish");
+    };
+    clean
+        .panels
+        .into_iter()
+        .next()
+        .expect("device")
+        .device_meta
+        .expect("metadata")
 }

@@ -619,3 +619,26 @@ fn device_mirror_from_home_picture_matches_manifest_mirror() {
         assert_eq!(device_mirror.reason, manifest_mirror.reason);
     }
 }
+
+#[test]
+fn desktop_requires_an_explicit_route_and_never_accepts_a_command_or_endpoint() {
+    let request: DevicePanelInput = serde_json::from_value(serde_json::json!({
+        "operation":"desktop", "ssh":{"host":"lab.invalid"}
+    }))
+    .unwrap();
+    assert!(matches!(
+        request.into_operation(),
+        Operation::Desktop {
+            request_control: false,
+            ..
+        }
+    ));
+    for invalid in [
+        serde_json::json!({"operation":"desktop"}),
+        serde_json::json!({"operation":"desktop","ssh":{"host":"lab.invalid","remote_command":"true"}}),
+        serde_json::json!({"operation":"desktop","ssh":{"host":"lab.invalid"},"endpoint":"127.0.0.1:1"}),
+        serde_json::json!({"operation":"desktop","ssh":{"host":"lab.invalid"},"interact":true}),
+    ] {
+        assert!(serde_json::from_value::<DevicePanelInput>(invalid).is_err());
+    }
+}

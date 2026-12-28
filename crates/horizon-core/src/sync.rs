@@ -202,8 +202,9 @@ pub use horizon_sync_protocol::{
     SetAgentModelAction as SyncSetAgentModelAction, SetAgentModelWait as SyncSetAgentModelWait,
     SetBrowserEngineAction as SyncSetBrowserEngineAction, WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset,
     WorkspaceSummary as SyncWorkspaceSummary, decode_short_pairing_code, detect_allowed_panel_file_media_type,
-    encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk,
-    sanitize_home_health, sanitize_label, validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
+    encode_short_pairing_code, format_short_pairing_code, is_desktop_stream_panel, normalize_pairing_code,
+    panel_file_terminal_chunk, sanitize_home_health, sanitize_label, validate_pairing_code_format, validate_sync_id,
+    with_kitty_keyboard_flags,
 };
 use horizon_sync_protocol::{
     DeviceRole, HELLO_TIMEOUT_MS, InputStatus, PING_INTERVAL_MS, ProtocolValidationError, SILENCE_TIMEOUT_MS,
