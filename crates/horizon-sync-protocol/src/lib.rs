@@ -42,6 +42,7 @@ mod push_target;
 mod repo_clone;
 mod sanitize;
 mod state;
+mod stories;
 
 use std::fmt;
 
@@ -86,6 +87,7 @@ pub use self::push_target::*;
 pub use self::repo_clone::*;
 pub use self::sanitize::*;
 pub use self::state::*;
+pub use self::stories::*;
 
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const PROTOCOL_VERSION_V2: u32 = PROTOCOL_VERSION;
@@ -143,6 +145,8 @@ pub const CAPABILITY_PULL_REQUESTS_V1: &str = "pull-requests-v1";
 pub const CAPABILITY_PULL_REQUEST_PICTURES_V1: &str = "pull-request-pictures-v1";
 /// A home node tells what one pull request, issue, commit or workflow run on GitHub is, for a Full access away device.
 pub const CAPABILITY_GITHUB_REFERENCES_V1: &str = "github-references-v1";
+/// A home node sends its stories list to a Full access away device, and a peer that names it accepts up to [`MAX_WELCOME_CAPABILITIES`] names in `Welcome`.
+pub const CAPABILITY_STORIES_V1: &str = "stories-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
 pub const SILENCE_TIMEOUT_MS: u64 = 25_000;
 pub const HELLO_TIMEOUT_MS: u64 = 5_000;
@@ -157,7 +161,10 @@ pub const MAX_FRAME_BYTES: usize = 1_048_576;
 pub const MAX_HELLO_BYTES: usize = 4_096;
 /// The length of `Hello.client_instance`. The hub takes another length as "not set".
 pub const CLIENT_INSTANCE_BYTES: usize = 16;
+/// Maximum number of capabilities allowed in a `Hello` handshake (kept at 32 for older peers).
 pub const MAX_CAPABILITIES: usize = 32;
+/// Maximum number of capabilities accepted in a `Welcome` handshake for peers that declare [`CAPABILITY_STORIES_V1`].
+pub const MAX_WELCOME_CAPABILITIES: usize = 64;
 pub const MAX_ID_BYTES: usize = 128;
 pub const MAX_LABEL_CHARS: usize = 128;
 /// The longest reason of a [`PendingRestart`], the same bound as the restart notice of a home.

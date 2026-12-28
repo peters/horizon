@@ -2274,6 +2274,10 @@ message SyncEnvelope {
     // RAM-only signalling, gated by direct-desktop-v1 on both connections.
     DirectDesktopRequest direct_desktop_request = 125;
     DirectDesktopReply direct_desktop_reply = 126;
+    // Fields 127 to 130 are free.
+    // Capability-gated by `stories-v1`. Fields 133 to 136 are for the actions and films of stories.
+    StoryListRequest story_list_request = 131;
+    StoryListReply story_list_reply = 132;
   }
 }
 
@@ -2313,4 +2317,199 @@ enum DirectDesktopOutcome {
   DIRECT_DESKTOP_OUTCOME_RENEWED = 2;
   DIRECT_DESKTOP_OUTCOME_UNAVAILABLE = 3;
   DIRECT_DESKTOP_OUTCOME_CLOSED = 4;
+}
+
+// Delivery status carried on `StoryListReply`.
+enum StoryListStatus {
+  STORY_LIST_STATUS_UNSPECIFIED = 0;
+  STORY_LIST_STATUS_OK = 1;
+  // The home has not built its first snapshot yet. The away device asks again.
+  STORY_LIST_STATUS_LOADING = 2;
+  STORY_LIST_STATUS_ROLE_DENIED = 3;
+  STORY_LIST_STATUS_UNAVAILABLE = 4;
+}
+
+// High-level state of a story on the home. "Ready" is derived by the away device, not sent on the wire.
+enum StoryState {
+  STORY_STATE_UNSPECIFIED = 0;
+  STORY_STATE_NEEDS_YOU = 1;
+  STORY_STATE_WORKING = 2;
+  STORY_STATE_WAITS = 3;
+  STORY_STATE_PARKED = 4;
+  STORY_STATE_DONE = 5;
+  STORY_STATE_NONE = 6;
+}
+
+// Progress mark of one step in a story plan.
+enum StoryStepMark {
+  STORY_STEP_MARK_UNSPECIFIED = 0;
+  STORY_STEP_MARK_OPEN = 1;
+  STORY_STEP_MARK_WORKING = 2;
+  STORY_STEP_MARK_WAITS = 3;
+  STORY_STEP_MARK_DONE = 4;
+}
+
+// Presentation kind of a finished piece in a story.
+enum StoryPieceKind {
+  STORY_PIECE_KIND_UNSPECIFIED = 0;
+  STORY_PIECE_KIND_FILM = 1;
+  STORY_PIECE_KIND_PICTURES = 2;
+  STORY_PIECE_KIND_NUMBER = 3;
+  STORY_PIECE_KIND_TRY = 4;
+  STORY_PIECE_KIND_QUESTION = 5;
+  STORY_PIECE_KIND_GROUP = 6;
+}
+
+// How a pull request was attached to a story.
+enum StoryPullRequestMatch {
+  STORY_PULL_REQUEST_MATCH_UNSPECIFIED = 0;
+  STORY_PULL_REQUEST_MATCH_OPENED = 1;
+  STORY_PULL_REQUEST_MATCH_LINKED = 2;
+}
+
+// Runtime state of a helper agent spawned by a story session.
+enum StoryHelperState {
+  STORY_HELPER_STATE_UNSPECIFIED = 0;
+  STORY_HELPER_STATE_RUNNING = 1;
+  STORY_HELPER_STATE_ENDED = 2;
+  STORY_HELPER_STATE_UNKNOWN = 3;
+}
+
+// Token usage counters for a story, piece, agent, or helper. `known = false` means no source, never zero.
+message StoryTokens {
+  bool known = 1;
+  uint64 input = 2;
+  uint64 cache_write = 3;
+  uint64 cache_read = 4;
+  uint64 output = 5;
+  bool complete = 6;
+}
+
+// One plan step of a story. `text` and `waits` are untrusted text.
+message StoryStep {
+  string text = 1;
+  StoryStepMark mark = 2;
+  string waits = 3;
+}
+
+// Moving picture reference on a story piece. `key` is a random token from the home, never a path.
+message StoryPieceFilm {
+  string key = 1;
+  bool has_closed = 2;
+  bool has_open = 3;
+}
+
+// Before/after measurement carried on a NUMBER story piece.
+message StoryPieceNumber {
+  string before = 1;
+  string after = 2;
+  string unit = 3;
+}
+
+// One finished piece of a story.
+message StoryPiece {
+  string id = 1;
+  string title = 2;
+  string sentence = 3;
+  StoryPieceKind kind = 4;
+  uint64 finished_ms = 5;
+  repeated string pr_keys = 6;
+  StoryTokens tokens = 7;
+  StoryPieceFilm film = 8;
+  StoryPieceNumber number = 9;
+}
+
+// A pull request attached to a story.
+message StoryPullRequest {
+  PullRequestRow row = 1;
+  string piece_id = 2;
+  // OPENED when a session opened the pull request, LINKED when it was matched heuristically.
+  StoryPullRequestMatch match_kind = 3;
+}
+
+// One helper (subagent) of a story agent session.
+message StoryHelper {
+  string name = 1;
+  string model = 2;
+  StoryHelperState state = 3;
+  uint64 last_activity_ms = 4;
+  StoryTokens tokens = 5;
+}
+
+// One agent session participating in a story.
+message StoryAgent {
+  string panel_id = 1;
+  PanelKind agent = 2;
+  string model = 3;
+  string effort = 4;
+  bool is_live = 5;
+  uint64 started_ms = 6;
+  uint64 ended_ms = 7;
+  uint64 context_tokens = 8;
+  StoryTokens tokens = 9;
+  repeated StoryHelper helpers = 10;
+}
+
+// Per-story agent and permission preferences (advisory note text for the home).
+message StorySettings {
+  PanelKind agent = 1;
+  string model = 2;
+  string effort = 3;
+  string speed = 4;
+  bool may_merge = 5;
+  uint32 runpod_usd = 6;
+  bool may_install_phone = 7;
+  bool may_restart_home = 8;
+}
+
+// One story in a `StoryListReply`. All display strings are untrusted text.
+// Full folder paths are never sent; `place` carries at most the last segment of the folder name.
+message StoryRow {
+  string id = 1;
+  string title = 2;
+  string words = 3;
+  string newest_words = 4;
+  bool words_cut = 5;
+  StoryState state = 6;
+  string next = 7;
+  string waits = 8;
+  uint64 created_ms = 9;
+  uint64 updated_ms = 10;
+  uint64 finished_ms = 11;
+  repeated StoryStep steps = 12;
+  repeated StoryPiece pieces = 13;
+  repeated StoryPullRequest prs = 14;
+  repeated StoryAgent agents = 15;
+  StoryTokens tokens = 16;
+  StorySettings settings = 17;
+  // Last segment of the working folder name only, never a full path.
+  string place = 18;
+}
+
+// An agent panel on the home that has no story.
+message StoryLooseAgent {
+  string panel_id = 1;
+  string name = 2;
+  PanelKind agent = 3;
+  uint64 updated_ms = 4;
+}
+
+// Away-device request for the stories of a home node.
+message StoryListRequest {
+  string node_id = 1;
+  uint64 request_id = 2;
+  uint64 known_revision = 3;
+}
+
+// Home-node or hub reply to a `StoryListRequest`.
+message StoryListReply {
+  string node_id = 1;
+  uint64 request_id = 2;
+  StoryListStatus status = 3;
+  repeated StoryRow rows = 4;
+  bool truncated = 5;
+  uint64 revision = 6;
+  bool unchanged = 7;
+  uint64 home_now_ms = 8;
+  repeated StoryLooseAgent loose = 9;
 }

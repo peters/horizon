@@ -47,15 +47,17 @@ use crate::repo_clone::{
     sanitize_repo_clone_probe_request, sanitize_repo_clone_start, sanitize_repo_search_reply,
     sanitize_repo_search_request,
 };
+use crate::stories::{sanitize_story_list_reply, sanitize_story_list_request};
 use crate::{
     AgentUpdateWait, Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello,
     INPUT_MODES_KNOWN, InputOutcome, MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE,
     MAX_ID_BYTES, MAX_LABEL_CHARS, MAX_PATH_BYTES, MAX_PROMPT_REPLY_BYTES, MAX_RAW_INPUT_BYTES,
     MAX_RESTART_REASON_CHARS, MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS, MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES,
     MAX_SYNC_NODES, MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOKEN_BYTES,
-    MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MIN_SYNC_TOKEN_BYTES,
-    PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, PromptAction, PromptDecision,
-    ScreenSnapshot, SyncEnvelope, WorkspaceLayoutPreset, WorkspaceSummary, effective_client_input_ttl_ms,
+    MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MAX_WELCOME_CAPABILITIES,
+    MIN_SYNC_TOKEN_BYTES, PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, PromptAction,
+    PromptDecision, ScreenSnapshot, SyncEnvelope, WorkspaceLayoutPreset, WorkspaceSummary,
+    effective_client_input_ttl_ms,
 };
 use horizon_conversation::DocumentLimits;
 
@@ -249,7 +251,12 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
     let clean = match payload {
         EnvelopePayload::Hello(m) => EnvelopePayload::Hello(validate_and_sanitize_hello(m)?),
         EnvelopePayload::Welcome(mut m) => {
-            check_handshake(m.protocol_version, &m.capabilities, "welcome.capability")?;
+            check_handshake(
+                m.protocol_version,
+                &m.capabilities,
+                MAX_WELCOME_CAPABILITIES,
+                "welcome.capability",
+            )?;
             validate_sync_id(&m.store_id, "welcome.store_id")?;
             m.role = DeviceRole::try_from(m.role).map_or(0, |v| v as i32);
             EnvelopePayload::Welcome(m)
@@ -460,6 +467,8 @@ fn sanitize_github_payload(payload: EnvelopePayload) -> VResult<EnvelopePayload>
         EnvelopePayload::GithubReferenceReply(m) => {
             EnvelopePayload::GithubReferenceReply(sanitize_github_reference_reply(m)?)
         }
+        EnvelopePayload::StoryListRequest(m) => EnvelopePayload::StoryListRequest(sanitize_story_list_request(m)?),
+        EnvelopePayload::StoryListReply(m) => EnvelopePayload::StoryListReply(sanitize_story_list_reply(m)?),
         other => sanitize_push_target_payload(other)?,
     })
 }
@@ -489,7 +498,12 @@ fn sanitize_push_target_payload(payload: EnvelopePayload) -> VResult<EnvelopePay
 /// # Errors
 /// Returns [`ProtocolValidationError`] if version, IDs, role, or capabilities are invalid.
 pub fn validate_and_sanitize_hello(mut hello: Hello) -> Result<Hello, ProtocolValidationError> {
-    check_handshake(hello.protocol_version, &hello.capabilities, "hello.capability")?;
+    check_handshake(
+        hello.protocol_version,
+        &hello.capabilities,
+        MAX_CAPABILITIES,
+        "hello.capability",
+    )?;
     validate_sync_id(&hello.device_id, "hello.device_id")?;
     let role = DeviceRole::try_from(hello.role).unwrap_or(DeviceRole::Unspecified);
     let role_ok = role != DeviceRole::Unspecified && (hello.node_id.is_empty() || role == DeviceRole::Full);
@@ -710,9 +724,9 @@ fn sanitize_prompt_action(mut action: PromptAction) -> VResult<PromptAction> {
     }
 }
 
-fn check_handshake(version: u32, caps: &[String], field: &'static str) -> VResult {
+fn check_handshake(version: u32, caps: &[String], max_caps: usize, field: &'static str) -> VResult {
     ensure(version == PROTOCOL_VERSION, VErr::UnsupportedProtocolVersion(version))?;
-    check_count(caps.len(), MAX_CAPABILITIES, field)?;
+    check_count(caps.len(), max_caps, field)?;
     caps.iter().try_for_each(|cap| validate_sync_id(cap, field))
 }
 

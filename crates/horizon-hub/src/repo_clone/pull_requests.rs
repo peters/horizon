@@ -1,14 +1,16 @@
-//! Relay of `pull-requests-v1`, `pull-request-pictures-v1` and `github-references-v1`. They use the request tables, the
-//! admission and the rate limit of repository clones.
+//! Relay of `pull-requests-v1`, `pull-request-pictures-v1`, `github-references-v1`, and `stories-v1`.
+//! They use the request tables, the admission and the rate limit of repository clones.
 
 use std::fmt::Debug;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_GITHUB_REFERENCES_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1, EnvelopePayload,
-    GithubReferenceReply, GithubReferenceRequest, GithubReferenceStatus, PullRequestListReply, PullRequestListRequest,
-    PullRequestListStatus, PullRequestPictureReply, PullRequestPictureRequest, PullRequestPictureStatus,
+    CAPABILITY_GITHUB_REFERENCES_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1,
+    CAPABILITY_STORIES_V1, EnvelopePayload, GithubReferenceReply, GithubReferenceRequest, GithubReferenceStatus,
+    PullRequestListReply, PullRequestListRequest, PullRequestListStatus, PullRequestPictureReply,
+    PullRequestPictureRequest, PullRequestPictureStatus, StoryListReply, StoryListRequest, StoryListStatus,
     github_reference_error_reply, pull_request_list_error_reply, pull_request_picture_error_reply,
+    story_list_error_reply,
 };
 
 use super::{
@@ -82,6 +84,24 @@ impl Exchange for Reference {
     }
 }
 
+struct StoryList;
+
+impl Exchange for StoryList {
+    type Status = StoryListStatus;
+    const CAPABILITY: &'static str = CAPABILITY_STORIES_V1;
+    const OPERATION: &'static str = "story_list";
+    const ROLE_DENIED: Self::Status = StoryListStatus::RoleDenied;
+    const UNAVAILABLE: Self::Status = StoryListStatus::Unavailable;
+
+    fn table(relays: &mut RepoCloneRelayState) -> &mut RequestTable {
+        &mut relays.stories
+    }
+
+    fn refusal(node_id: &str, request_id: u64, status: Self::Status) -> EnvelopePayload {
+        EnvelopePayload::StoryListReply(story_list_error_reply(node_id, request_id, status))
+    }
+}
+
 pub(super) fn handle_list_request(st: &mut HubState, cid: u64, req: PullRequestListRequest, now: Instant) -> bool {
     let (node_id, request_id) = (req.node_id.clone(), req.request_id);
     relay_request::<List>(st, cid, &node_id, request_id, now, |relay_id| {
@@ -111,6 +131,16 @@ pub(super) fn handle_reference_request(st: &mut HubState, cid: u64, req: GithubR
     let (node_id, request_id) = (req.node_id.clone(), req.request_id);
     relay_request::<Reference>(st, cid, &node_id, request_id, now, |relay_id| {
         EnvelopePayload::GithubReferenceRequest(GithubReferenceRequest {
+            request_id: relay_id,
+            ..req
+        })
+    })
+}
+
+pub(super) fn handle_story_list_request(st: &mut HubState, cid: u64, req: StoryListRequest, now: Instant) -> bool {
+    let (node_id, request_id) = (req.node_id.clone(), req.request_id);
+    relay_request::<StoryList>(st, cid, &node_id, request_id, now, |relay_id| {
+        EnvelopePayload::StoryListRequest(StoryListRequest {
             request_id: relay_id,
             ..req
         })
@@ -152,17 +182,29 @@ pub(super) fn handle_reference_reply(st: &mut HubState, owned: Option<&str>, rep
     })
 }
 
+pub(super) fn handle_story_list_reply(st: &mut HubState, owned: Option<&str>, reply: StoryListReply) -> bool {
+    let status = reply.status();
+    let is_expected = matches!(status, StoryListStatus::Ok | StoryListStatus::Loading);
+    let failure = (!is_expected).then_some(status);
+    let (node_id, relay_id) = (reply.node_id.clone(), reply.request_id);
+    relay_reply::<StoryList>(st, owned, &node_id, relay_id, failure, |request_id| {
+        EnvelopePayload::StoryListReply(StoryListReply { request_id, ..reply })
+    })
+}
+
 pub(super) fn sweep_expired(st: &mut HubState, now: Instant, limit: Duration) {
     let is_expired = |relay: &ActiveRequestRelay| now.saturating_duration_since(relay.started_at) >= limit;
     fail_matching::<List>(st, is_expired);
     fail_matching::<Picture>(st, is_expired);
     fail_matching::<Reference>(st, is_expired);
+    fail_matching::<StoryList>(st, is_expired);
 }
 
 pub(super) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
     fail_matching::<List>(st, |relay| relay.node_id == node_id);
     fail_matching::<Picture>(st, |relay| relay.node_id == node_id);
     fail_matching::<Reference>(st, |relay| relay.node_id == node_id);
+    fail_matching::<StoryList>(st, |relay| relay.node_id == node_id);
 }
 
 fn relay_request<E: Exchange>(

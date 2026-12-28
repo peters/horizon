@@ -86,6 +86,7 @@ pub(crate) struct RepoCloneRelayState {
     pull_requests: RequestTable,
     pull_request_pictures: RequestTable,
     github_references: RequestTable,
+    stories: RequestTable,
     clones_by_relay_id: HashMap<u64, ActiveCloneRelay>,
     clone_by_device: HashMap<String, u64>,
     rate_windows: HashMap<String, VecDeque<Instant>>,
@@ -101,6 +102,7 @@ impl Default for RepoCloneRelayState {
             pull_requests: RequestTable::default(),
             pull_request_pictures: RequestTable::default(),
             github_references: RequestTable::default(),
+            stories: RequestTable::default(),
             clones_by_relay_id: HashMap::new(),
             clone_by_device: HashMap::new(),
             rate_windows: HashMap::new(),
@@ -137,6 +139,11 @@ impl RepoCloneRelayState {
                 .by_relay_id
                 .get(&req.request_id)
                 .is_some_and(|r| r.node_id == req.node_id),
+            Some(EnvelopePayload::StoryListRequest(req)) => self
+                .stories
+                .by_relay_id
+                .get(&req.request_id)
+                .is_some_and(|r| r.node_id == req.node_id),
             Some(EnvelopePayload::RepoCloneStart(req)) => self
                 .clones_by_relay_id
                 .get(&req.request_id)
@@ -154,6 +161,7 @@ impl RepoCloneRelayState {
                 && !self.pull_requests.by_relay_id.contains_key(&id)
                 && !self.pull_request_pictures.by_relay_id.contains_key(&id)
                 && !self.github_references.by_relay_id.contains_key(&id)
+                && !self.stories.by_relay_id.contains_key(&id)
                 && !self.clones_by_relay_id.contains_key(&id)
             {
                 return id;
@@ -292,6 +300,12 @@ pub(crate) fn dispatch_repo_clone_payload(
         }
         EnvelopePayload::GithubReferenceReply(reply) => {
             ControlFlow::Break(pull_requests::handle_reference_reply(st, owned, reply))
+        }
+        EnvelopePayload::StoryListRequest(req) => ControlFlow::Break(
+            owned.is_none() && pull_requests::handle_story_list_request(st, cid, req, Instant::now()),
+        ),
+        EnvelopePayload::StoryListReply(reply) => {
+            ControlFlow::Break(pull_requests::handle_story_list_reply(st, owned, reply))
         }
         EnvelopePayload::RepoCloneStart(req) => {
             ControlFlow::Break(owned.is_none() && handle_clone_start(st, cid, req, Instant::now()))
@@ -717,6 +731,7 @@ pub(crate) fn on_client_disconnect(st: &mut HubState, conn_id: u64) {
         .repo_clones
         .github_references
         .drain_matching(|r| r.client_conn_id == conn_id);
+    let _ = st.repo_clones.stories.drain_matching(|r| r.client_conn_id == conn_id);
     // Running clones continue on the home (decision D4): keep the relay entry so
     // per-device and per-home limits stay true, and drop later events for this session.
     for relay in st.repo_clones.clones_by_relay_id.values_mut() {
@@ -732,6 +747,7 @@ pub(crate) fn on_device_revoked(st: &mut HubState, device_id: &str) {
     st.repo_clones.pull_requests.remove_for_device(device_id);
     st.repo_clones.pull_request_pictures.remove_for_device(device_id);
     st.repo_clones.github_references.remove_for_device(device_id);
+    st.repo_clones.stories.remove_for_device(device_id);
     if let Some(relay_id) = st.repo_clones.clone_by_device.get(device_id).copied()
         && let Some(relay) = st.repo_clones.remove_clone(relay_id)
     {

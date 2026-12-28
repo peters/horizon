@@ -16,9 +16,9 @@ use horizon_sync_protocol::{
     CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
     CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
     CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1,
-    CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, CLIENT_INFO_UNKNOWN, DeviceRole, Hello, MAX_CAPABILITIES,
-    MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES, has_conversation_files_capabilities,
-    sanitize_client_info_for_log,
+    CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, CAPABILITY_STORIES_V1, CLIENT_INFO_UNKNOWN, DeviceRole,
+    Hello, MAX_CAPABILITIES, MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES, MAX_WELCOME_CAPABILITIES,
+    has_conversation_files_capabilities, sanitize_client_info_for_log,
 };
 
 use super::SessionSlot;
@@ -87,12 +87,20 @@ pub(super) fn negotiate_capabilities(
     if has_conversation_files_capabilities(&peer_caps) {
         caps.push(CAPABILITY_CONVERSATION_FILES_V1.into());
     }
-    if peer_caps.contains(CAPABILITY_DIRECT_DESKTOP_V1) && caps.len() < MAX_CAPABILITIES {
+    let welcome_limit = if peer_caps.contains(CAPABILITY_STORIES_V1) {
+        MAX_WELCOME_CAPABILITIES
+    } else {
+        MAX_CAPABILITIES
+    };
+    if peer_caps.contains(CAPABILITY_DIRECT_DESKTOP_V1) && caps.len() < welcome_limit {
         caps.push(CAPABILITY_DIRECT_DESKTOP_V1.into());
     }
-    // A device rejects a longer list and cannot connect. It works without this capability, so this one gives way.
-    if peer_caps.contains(CAPABILITY_GITHUB_REFERENCES_V1) && caps.len() < MAX_CAPABILITIES {
+    // A device without `stories-v1` rejects a list above `MAX_CAPABILITIES` and cannot connect.
+    if peer_caps.contains(CAPABILITY_GITHUB_REFERENCES_V1) && caps.len() < welcome_limit {
         caps.push(CAPABILITY_GITHUB_REFERENCES_V1.into());
+    }
+    if peer_caps.contains(CAPABILITY_STORIES_V1) && caps.len() < welcome_limit {
+        caps.push(CAPABILITY_STORIES_V1.into());
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(override_caps) = welcome_override {
@@ -100,6 +108,9 @@ pub(super) fn negotiate_capabilities(
     }
     if !caps.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_V1) {
         peer_caps.remove(CAPABILITY_DIRECT_DESKTOP_V1);
+    }
+    if !caps.iter().any(|c| c == CAPABILITY_STORIES_V1) {
+        peer_caps.remove(CAPABILITY_STORIES_V1);
     }
     (caps, peer_caps)
 }
@@ -248,5 +259,80 @@ mod tests {
         assert!(with_room.len() <= MAX_CAPABILITIES);
         assert!(with_room.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_V1));
         assert!(peer.contains(CAPABILITY_DIRECT_DESKTOP_V1));
+        assert!(!with_room.iter().any(|c| c == CAPABILITY_STORIES_V1));
+
+        // A peer that names `stories-v1` accepts up to 64 Welcome capabilities, so none of the optional ones give way.
+        let mut with_stories = direct;
+        with_stories.capabilities.push(CAPABILITY_STORIES_V1.into());
+        let (expanded, expanded_peer) = negotiate_capabilities(&hub_node, &with_stories, "store-1", None, None);
+        assert!(expanded.len() > MAX_CAPABILITIES);
+        assert!(expanded.len() <= MAX_WELCOME_CAPABILITIES);
+        assert!(expanded.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_V1));
+        assert!(expanded.iter().any(|c| c == CAPABILITY_GITHUB_REFERENCES_V1));
+        assert!(expanded.iter().any(|c| c == CAPABILITY_STORIES_V1));
+        assert!(expanded_peer.contains(CAPABILITY_DIRECT_DESKTOP_V1));
+        assert!(expanded_peer.contains(CAPABILITY_STORIES_V1));
+    }
+
+    #[test]
+    fn sync_welcome_for_peer_without_stories_matches_legacy_bytes_exactly() {
+        let legacy_caps = [
+            "line_log_v2",
+            "paged_scrollback_v2",
+            CAPABILITY_BOARD_ACTIONS_V1,
+            CAPABILITY_BROWSER_ENGINE_V1,
+            CAPABILITY_BROWSER_FRAMES_V1,
+            CAPABILITY_BROWSER_HOST_REF_V1,
+            CAPABILITY_BROWSER_VIDEO_V1,
+            CAPABILITY_CONVERSATION_V1,
+            CAPABILITY_CONVERSATION_EPOCH_V1,
+            CAPABILITY_CONVERSATION_HISTORY_V1,
+            CAPABILITY_CONVERSATION_PICTURES_V1,
+            CAPABILITY_CONVERSATION_RESUME_V1,
+            CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1,
+            CAPABILITY_DEVICE_FRAMES_V1,
+            CAPABILITY_DEVICE_SELF_REVOKE_V1,
+            CAPABILITY_DEVICE_VIDEO_V1,
+            CAPABILITY_FOLDER_LIST_V1,
+            CAPABILITY_INPUT_SUBMIT_V1,
+            CAPABILITY_NETWORK_SHARE_V1,
+            CAPABILITY_PANEL_FILE_FETCH_V1,
+            CAPABILITY_PANEL_RESTART_V1,
+            CAPABILITY_REPO_CLONE_V1,
+            CAPABILITY_PULL_REQUEST_PICTURES_V1,
+            CAPABILITY_PULL_REQUESTS_V1,
+        ]
+        .map(String::from)
+        .to_vec();
+        let (got, _) = negotiate_capabilities(&full_away_device(), &Hello::default(), "store-1", None, None);
+        assert_eq!(got, legacy_caps);
+        let expected_welcome = horizon_sync_protocol::SyncEnvelope {
+            payload: Some(horizon_sync_protocol::EnvelopePayload::Welcome(
+                horizon_sync_protocol::Welcome {
+                    protocol_version: horizon_sync_protocol::PROTOCOL_VERSION,
+                    store_id: "store-1".into(),
+                    role: DeviceRole::Full as i32,
+                    capabilities: legacy_caps,
+                    server_time_ms: 42,
+                    acked_input_seq: 0,
+                },
+            )),
+        };
+        let actual_welcome = horizon_sync_protocol::SyncEnvelope {
+            payload: Some(horizon_sync_protocol::EnvelopePayload::Welcome(
+                horizon_sync_protocol::Welcome {
+                    protocol_version: horizon_sync_protocol::PROTOCOL_VERSION,
+                    store_id: "store-1".into(),
+                    role: DeviceRole::Full as i32,
+                    capabilities: got,
+                    server_time_ms: 42,
+                    acked_input_seq: 0,
+                },
+            )),
+        };
+        assert_eq!(
+            horizon_sync_protocol::encode_envelope(&actual_welcome).expect("encode actual"),
+            horizon_sync_protocol::encode_envelope(&expected_welcome).expect("encode expected"),
+        );
     }
 }
