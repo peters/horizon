@@ -411,6 +411,8 @@ checks the digest before it uses the file. Thus the target always runs
 the version of the Home, and an update of Horizon needs no separate
 rollout. The command writes only in `~/.local/lib/horizon/unattended`.
 It needs no administrator. It refuses a different system or processor.
+A Home that is not Linux has no helper for the target. Refuse there
+before any connection.
 
 The worker accepts a locked local session only in this mode. It uses
 these steps:
@@ -505,7 +507,10 @@ without a viewer must end after two minutes. An attended share must stay.
 
 Run `installs_one_private_verified_copy_and_starts_only_that_version`
 and `damaged_copy_is_never_installed`. A second connection must keep the
-copy. A copy with a wrong digest must not stay on the target.
+copy. A copy with a wrong digest must not stay on the target. Run
+`another_processor_gets_no_copy` and
+`home_without_a_linux_helper_refuses_before_a_connection`. No file must
+reach a target that cannot run the helper.
 
 Run `unattended_route_is_explicit_control_only_and_can_use_network_authentication`
 and `sync_unattended_desktop_accepts_only_its_own_control_reply`.

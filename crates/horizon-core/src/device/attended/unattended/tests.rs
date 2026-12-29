@@ -73,6 +73,28 @@ fn damaged_copy_is_never_installed() {
 }
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "installs only on a Linux computer")]
+fn another_processor_gets_no_copy() {
+    let computer = Computer::new();
+    let tools = computer.temp.path().join("tools");
+    fs::create_dir(&tools).unwrap();
+    let uname = tools.join("uname");
+    fs::write(&uname, "#!/bin/sh\necho Linux other\n").unwrap();
+    fs::set_permissions(&uname, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut shell = computer.shell();
+    shell.env("PATH", format!("{}:/usr/bin:/bin", tools.display()));
+    let helper = computer.helper("one");
+    assert!(matches!(helper.install(shell, || false), Err(Failure::Install)));
+    assert!(computer.files().is_empty());
+}
+
+// Runs on both platforms. The test program has no helper beside it on Linux.
+#[test]
+fn home_without_a_linux_helper_refuses_before_a_connection() {
+    assert!(matches!(Helper::beside_horizon(), Err(Failure::Helper)));
+}
+
+#[test]
 fn cancelled_install_ends_the_connection() {
     let computer = Computer::new();
     let helper = computer.helper("one");

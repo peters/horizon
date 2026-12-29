@@ -23,6 +23,10 @@ pub(super) struct Helper {
 
 impl Helper {
     pub(super) fn beside_horizon() -> Result<Self, Failure> {
+        // The helper beside a macOS Horizon cannot run on the computer.
+        if !cfg!(target_os = "linux") {
+            return Err(Failure::Helper);
+        }
         let program = std::env::current_exe().map_err(|_| Failure::Helper)?;
         Self::open(&program.with_file_name(PROGRAM)).map_err(|_| Failure::Helper)
     }

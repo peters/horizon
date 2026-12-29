@@ -65,7 +65,7 @@ enum Failure {
     ManagedTarget,
     #[error("Managed desktop did not start. Check the pinned SSH host, operator key and administrator policy.")]
     ManagedAccess,
-    #[error("This Horizon has no desktop helper to install. Install the complete Horizon package on the home.")]
+    #[error("This home has no desktop helper for Linux. Use a Linux home with the complete Horizon package.")]
     Helper,
     #[error("Cannot install the desktop helper. Check SSH access and that the computer runs Linux.")]
     Install,
