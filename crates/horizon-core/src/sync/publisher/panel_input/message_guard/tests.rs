@@ -26,6 +26,7 @@ mod enter_list;
 mod one_character;
 mod permission;
 mod placeholder;
+mod plain_question;
 mod question_digit;
 mod reply;
 mod submit;

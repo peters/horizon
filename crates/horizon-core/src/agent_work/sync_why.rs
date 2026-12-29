@@ -1,8 +1,40 @@
 //! Converts the derived why summary of an agent conversation to the `PanelSummary.agent_why` wire message and back.
 
+use std::fmt::Write as _;
+
 use horizon_conversation::{BlockId, LaneMark, LaneState, LaneStep, LaneSummary, WhyAsk, WhySummary};
 use horizon_sync_protocol::sanitize_agent_why;
-pub use horizon_sync_protocol::{AgentLane, AgentLaneMark, AgentLaneState, AgentLaneStep, AgentWhy};
+pub use horizon_sync_protocol::{AgentLane, AgentLaneMark, AgentLaneState, AgentLaneStep, AgentQuestion, AgentWhy};
+use sha2::{Digest, Sha256};
+
+use crate::Attention;
+
+/// Stable 16-character lowercase hex identifier for a plain-text agent question:
+/// SHA-256 over the lane slug, one zero byte, and the question text without any white space.
+#[must_use]
+pub fn plain_question_id(slug: &str, question: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(slug.as_bytes());
+    hasher.update([0u8]);
+    for word in question.split_whitespace() {
+        hasher.update(word.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut id = String::with_capacity(16);
+    for byte in &digest[..8] {
+        let _ = write!(&mut id, "{byte:02x}");
+    }
+    id
+}
+
+/// Whether a home panel may publish or alert on a plain-text question right now:
+/// the program runs, the turn of the agent ended, and no prompt is active in the summary.
+///
+/// An agent often asks while its own tasks still run in the background, and it takes a message in that state too.
+#[must_use]
+pub const fn plain_question_is_live(attention: Attention, has_active_prompt: bool, running: bool) -> bool {
+    running && !has_active_prompt && matches!(attention, Attention::Idle | Attention::Done | Attention::Background)
+}
 
 /// Returns the wire form of `summary`, sanitized and bounded, or `None` when it has no request and no lane.
 ///
@@ -16,11 +48,19 @@ pub fn agent_why_from_summary(summary: &WhySummary) -> Option<AgentWhy> {
         .find(|ask| ask.answers.is_none())
         .or_else(|| summary.asks.first());
     let first = summary.asks.last();
+    let question = summary.lane.as_ref().and_then(|lane| {
+        let text = lane.question.as_deref()?;
+        Some(AgentQuestion {
+            id: plain_question_id(&lane.slug, text),
+            text: text.to_owned(),
+        })
+    });
     let why = AgentWhy {
         first_ask: first.map(|ask| ask.text.clone()).unwrap_or_default(),
         newest_ask: newest.map(|ask| ask.text.clone()).unwrap_or_default(),
         ask_count: u32::try_from(summary.asks.len()).unwrap_or(u32::MAX),
         lane: summary.lane.as_ref().map(agent_lane_from_summary),
+        question,
     };
     sanitize_agent_why(Some(why))
 }
@@ -78,6 +118,7 @@ fn summary_from_agent_lane(lane: &AgentLane) -> Option<LaneSummary> {
             .collect(),
         next: present(&lane.next),
         waits: present(&lane.waits),
+        question: None,
         block: NO_BLOCK,
         fresh: !lane.stale,
     })
@@ -160,6 +201,7 @@ mod tests {
                 ],
                 next: None,
                 waits: Some("your yes".into()),
+                question: Some("Should I merge?".into()),
                 block: BlockId(9),
                 fresh: true,
             }),
@@ -168,6 +210,9 @@ mod tests {
         assert_eq!(why.newest_ask, "Also show the plan");
         assert_eq!(why.first_ask, "Add the reason to the board");
         assert_eq!(why.ask_count, 3);
+        let question = why.question.as_ref().expect("question");
+        assert_eq!(question.text, "Should I merge?");
+        assert_eq!(question.id, plain_question_id("why-sync", "Should I merge?"));
         let lane = why.lane.expect("lane");
         assert_eq!(lane.state, AgentLaneState::NeedsYou as i32);
         assert!(!lane.stale);
@@ -175,15 +220,33 @@ mod tests {
         assert_eq!(lane.steps[1].note, "your yes");
         assert_eq!(lane.waits, "your yes");
 
-        // The way back keeps the two requests and the whole lane, and no line to jump to.
+        // The way back keeps the two requests and the whole lane, ignores question, and has no line to jump to.
         let mut back = summary_from_agent_why(&agent_why_from_summary(&summary).expect("why")).expect("summary");
         let texts: Vec<_> = back.asks.iter().map(|ask| ask.text.as_str()).collect();
         assert_eq!(texts, ["Also show the plan", "Add the reason to the board"]);
         assert!(back.asks.iter().all(|ask| ask.block == NO_BLOCK));
         let lane = back.lane.as_mut().expect("lane");
         assert_eq!(lane.block, NO_BLOCK);
+        assert_eq!(lane.question, None);
         lane.block = BlockId(9);
+        lane.question = Some("Should I merge?".into());
         assert_eq!(back.lane, summary.lane);
+    }
+
+    #[test]
+    fn plain_question_id_ignores_whitespace_and_changes_with_word_or_slug() {
+        let a = plain_question_id("harbor", "Should I merge #218?");
+        let b = plain_question_id("harbor", "Should I\n  merge\t#218?");
+        let c = plain_question_id("harbor", "Should I merge #219?");
+        let d = plain_question_id("tide", "Should I merge #218?");
+        assert_eq!(a.len(), 16);
+        assert!(
+            a.bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+        );
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_ne!(a, d);
     }
 
     #[test]

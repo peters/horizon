@@ -6,7 +6,7 @@ use crate::agent_context::sanitize_agent_context;
 use crate::agent_model::{
     is_valid_agent_effort, is_valid_agent_model_id, sanitize_agent_model_catalogs, sanitize_agent_model_wait,
 };
-use crate::agent_why::sanitize_agent_why;
+use crate::agent_why::{is_valid_question_id, sanitize_agent_why};
 use crate::board_action_rules::{
     clamp_machine_timestamp_ms, current_unix_ms, sanitize_board_action, sanitize_machines,
 };
@@ -56,7 +56,7 @@ use crate::{
     MAX_SYNC_NODES, MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOKEN_BYTES,
     MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MAX_WELCOME_CAPABILITIES,
     MIN_SYNC_TOKEN_BYTES, PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, PromptAction,
-    PromptDecision, ScreenSnapshot, SyncEnvelope, WorkspaceLayoutPreset, WorkspaceSummary,
+    PromptDecision, QuestionReply, ScreenSnapshot, SyncEnvelope, WorkspaceLayoutPreset, WorkspaceSummary,
     effective_client_input_ttl_ms,
 };
 use horizon_conversation::DocumentLimits;
@@ -684,6 +684,9 @@ fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
             )?;
             ClientInputPayload::OpenWaitingQuestions(open)
         }
+        Some(ClientInputPayload::QuestionReply(reply)) => {
+            ClientInputPayload::QuestionReply(sanitize_question_reply(reply)?)
+        }
         None => return Err(VErr::InvalidPayload("client_input.payload")),
     });
     let raw = matches!(input.payload, Some(ClientInputPayload::RawBytes(_)));
@@ -715,6 +718,19 @@ fn sanitize_prompt_action(mut action: PromptAction) -> VResult<PromptAction> {
         }
         _ => Err(VErr::InvalidPayload("prompt_decision")),
     }
+}
+
+fn sanitize_question_reply(mut reply: QuestionReply) -> VResult<QuestionReply> {
+    ensure(
+        is_valid_question_id(&reply.question_id),
+        VErr::InvalidPayload("question_reply.question_id"),
+    )?;
+    check_len(reply.text.len(), MAX_PROMPT_REPLY_BYTES, "question_reply.text")?;
+    let keep = |ch: &char| matches!(ch, '\n' | '\t') || !ch.is_control();
+    let clean: String = reply.text.chars().filter(keep).collect();
+    ensure(!clean.trim().is_empty(), VErr::InvalidPayload("question_reply.text"))?;
+    reply.text = clean;
+    Ok(reply)
 }
 
 fn check_handshake(version: u32, caps: &[String], max: usize, field: &'static str) -> VResult {

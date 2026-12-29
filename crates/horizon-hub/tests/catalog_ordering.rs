@@ -417,16 +417,20 @@ fn hub_relays_panel_summary_agent_why() {
         ask_count: 1,
         lane: Some(AgentLane {
             slug: "why-sync".into(),
-            state: AgentLaneState::Working as i32,
+            state: AgentLaneState::NeedsYou as i32,
             title: "Agent why".into(),
             steps: vec![AgentLaneStep {
                 text: "Wire field".into(),
                 mark: AgentLaneMark::Working as i32,
                 note: String::new(),
             }],
-            next: "Relay test".into(),
-            waits: String::new(),
+            next: String::new(),
+            waits: "your yes".into(),
             stale: false,
+        }),
+        question: Some(horizon_sync_protocol::AgentQuestion {
+            id: "0123456789abcdef".into(),
+            text: "Should I merge #218?".into(),
         }),
     });
     let expected = panel.agent_why.clone();

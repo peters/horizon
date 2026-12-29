@@ -225,6 +225,14 @@ input.
   itself, `MAX_TEXT_BYTES` (256 KiB). A longer one is an error for the frame. The field
   gives no authority. Because of it, the home can only refuse a digit or write it later.
   An older peer drops the field and reads an ordinary digit.
+  `ClientInputPayload::QuestionReply` (field `16` of `ClientInput`, `SYNC-239`)
+  names a plain-text question by `question_id` (1 to 64 ASCII `0-9a-z` bytes)
+  and carries `text` (at most `MAX_PROMPT_REPLY_BYTES`, non-empty after
+  control characters other than line break and tab, and Escape, are removed).
+  Only `DeviceRole::Full` can send it; `DeviceRole::ViewAndApprove` gets
+  `RoleDenied`. Sanitizing clears `submit`, `direct_terminal_input`, and
+  `question_answer` on it. An older peer skips field `16`, decodes an empty
+  payload, refuses the frame, and types nothing.
 - **The cursor row of a question is a hint, not authority.**
   `ConversationQuestion.focus` (field `9`) tells an away device which row of
   the question the home terminal has the cursor on. An unknown or missing
@@ -419,11 +427,16 @@ person typed or that the agent wrote. `sanitize_panel_summary` runs
   clears `first_ask` when it is the same as `newest_ask`.
 - It keeps the text of one value at or below `MAX_AGENT_WHY_BYTES` (`4096`).
   It removes step notes first, then the last steps, then `first_ask`.
-- It removes the value when it has no ask and no lane.
+- It sanitizes `AgentWhy.question` (field `5`, `SYNC-238`): `id` must have 1 to
+  64 ASCII `0-9a-z` characters, and `text` becomes one plain line up to `240`
+  characters (`480` bytes). A bad `id` or empty `text` removes only `question`
+  and keeps the rest. `question` counts in `agent_why_text_bytes` and stays
+  when step notes and steps drop.
+- It removes the value when it has no ask, no lane, and no question.
 
-Older peers ignore field `39`. A missing field means that the home sends no
-why for the panel. The value is display text only and grants no input or
-action.
+Older peers ignore field `39` and field `5`. A missing field means that the
+home sends no why or no question for the panel. The value is display text only
+and grants no input or action.
 
 ## Count of waiting questions
 

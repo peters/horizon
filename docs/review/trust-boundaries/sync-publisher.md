@@ -977,6 +977,24 @@ home`) only when `features.conversation_view` is enabled.
   the log or into the result. A prompt that opens after the last look and before
   the agent reads the Enter is the remaining gap. The two inputs of an older
   device have the same gap.
+- **Plain-text agent questions and replies (`SYNC-238`, `SYNC-239`).** The home
+  publishes `AgentWhy.question` only while the program runs, the turn of the
+  agent ended, and no prompt is active in the catalog
+  (`published_plain_question`). A `ClientInputPayload::QuestionReply` is
+  untrusted text from a **Full access** device and waits in `HeldPanelInputs`
+  during model switches like other terminal input.
+  `panel_input/plain_question.rs` checks on one copy of the
+  live screen and under the same terminal input count that the agent waits for
+  input (`WaitingForInput`), no non-input prompt is active, and the live
+  document yields the same SHA-256 `question_id`. Otherwise it returns
+  `PromptStale` and writes zero bytes. For an unfolded reply whose last word
+  starts with `@`, `/`, `$`, or `#`, the home appends one space to the paste so
+  the cursor does not hold an agent completion list open; command, `?`, and
+  trailing-backslash replies stay `SubmitUnavailable`, and unreadable agents
+  return `SubmitUnsupported`. After the paste goes out, the Enter follows the
+  exact `SYNC-183` checks above. An older home skips tag `16`, decodes an empty
+  payload, and types nothing. A program in the terminal can forge the screen
+  text; the reply then goes to that same program.
 - **The digit of a question card (`SYNC-190`).** `ClientInput.question_answer` names
   the question and the row of a digit. The name is untrusted text of the device. The
   home compares it with the live screen (`panel_input/question_digit.rs`) and never

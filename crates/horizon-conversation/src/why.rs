@@ -599,7 +599,7 @@ enum LastLineSearch {
 
 /// Extract the trailing question sentence from an [`BlockBody::Agent`] block's
 /// last non-empty text line, if that line ends with `?`.
-fn trailing_agent_question(nodes: &[Node]) -> Option<String> {
+pub(crate) fn trailing_agent_question(nodes: &[Node]) -> Option<String> {
     match find_last_line_question_in_nodes(nodes, 0) {
         LastLineSearch::FoundQuestion(question) => Some(question),
         LastLineSearch::Empty | LastLineSearch::FoundNonQuestion => None,

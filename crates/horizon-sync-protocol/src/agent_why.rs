@@ -2,7 +2,7 @@
 //! from agent output and from requests that the person typed, so it is untrusted display text on each hop.
 
 use crate::brief::sanitize_display_line;
-use crate::pb::{AgentLane, AgentLaneMark, AgentLaneState, AgentLaneStep, AgentWhy};
+use crate::pb::{AgentLane, AgentLaneMark, AgentLaneState, AgentLaneStep, AgentQuestion, AgentWhy};
 
 /// The most characters of one request of the person.
 pub const MAX_AGENT_WHY_ASK_CHARS: usize = 280;
@@ -20,6 +20,8 @@ pub const MAX_AGENT_LANE_STEPS: usize = 10;
 pub const MAX_AGENT_LANE_STEP_CHARS: usize = 120;
 /// The most characters of the `next` or the `waits` text of a lane.
 pub const MAX_AGENT_LANE_DETAIL_CHARS: usize = 240;
+/// The most UTF-8 bytes of a plain-text question identifier (`0-9a-z`).
+pub const MAX_AGENT_QUESTION_ID_BYTES: usize = 64;
 /// The most UTF-8 bytes of all text of one `AgentWhy`. Notes go first, then the last steps, until it fits.
 pub const MAX_AGENT_WHY_BYTES: usize = 4_096;
 
@@ -48,8 +50,31 @@ pub fn sanitize_agent_why(why: Option<AgentWhy>) -> Option<AgentWhy> {
         why.ask_count.clamp(1, MAX_AGENT_WHY_ASK_COUNT)
     };
     why.lane = why.lane.and_then(sanitize_agent_lane);
+    why.question = why.question.and_then(sanitize_agent_question);
     fit_agent_why(&mut why);
-    (!why.newest_ask.is_empty() || why.lane.is_some()).then_some(why)
+    (!why.newest_ask.is_empty() || why.lane.is_some() || why.question.is_some()).then_some(why)
+}
+
+/// Whether `id` is a valid plain-text question identifier: 1 to 64 ASCII `0-9a-z` characters.
+#[must_use]
+pub fn is_valid_question_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_AGENT_QUESTION_ID_BYTES
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase())
+}
+
+fn sanitize_agent_question(mut question: AgentQuestion) -> Option<AgentQuestion> {
+    if !is_valid_question_id(&question.id) {
+        return None;
+    }
+    question.text = sanitize_display_line(
+        &question.text,
+        MAX_AGENT_LANE_DETAIL_CHARS,
+        byte_cap(MAX_AGENT_LANE_DETAIL_CHARS),
+    );
+    (!question.text.is_empty()).then_some(question)
 }
 
 fn sanitize_agent_lane(mut lane: AgentLane) -> Option<AgentLane> {
@@ -111,7 +136,11 @@ pub fn agent_why_text_bytes(why: &AgentWhy) -> usize {
                 .map(|step| step.text.len() + step.note.len())
                 .sum::<usize>()
     });
-    why.first_ask.len() + why.newest_ask.len() + lane
+    let question = why
+        .question
+        .as_ref()
+        .map_or(0, |question| question.id.len() + question.text.len());
+    why.first_ask.len() + why.newest_ask.len() + lane + question
 }
 
 fn fit_agent_why(why: &mut AgentWhy) {
@@ -163,6 +192,7 @@ mod tests {
             newest_ask: "  Fix \x1b[31mthe\x1b[0m\tbuild\n".into(),
             ask_count: 40,
             lane: Some(lane_with(2, "step")),
+            question: None,
         };
         let clean = sanitize_agent_why(Some(why)).expect("why stays");
         assert_eq!(clean.newest_ask, "Fix the build");
@@ -229,12 +259,69 @@ mod tests {
             newest_ask: "å".repeat(400),
             ask_count: 3,
             lane: Some(lane),
+            question: Some(AgentQuestion {
+                id: "0123456789abcdef".into(),
+                text: "Should I merge #218?".into(),
+            }),
         }))
         .expect("why stays");
         assert!(agent_why_text_bytes(&why) <= MAX_AGENT_WHY_BYTES);
+        assert_eq!(
+            why.question.as_ref().map(|q| (q.id.as_str(), q.text.as_str())),
+            Some(("0123456789abcdef", "Should I merge #218?"))
+        );
         let lane = why.lane.expect("lane stays");
         assert!(lane.steps.iter().all(|step| step.note.is_empty()));
         assert!(lane.steps.len() < MAX_AGENT_LANE_STEPS);
         assert_ne!(lane.steps.len(), 0, "a step stays");
+    }
+
+    #[test]
+    fn bad_question_id_or_empty_text_removes_only_the_question_and_keeps_limits() {
+        for bad in [
+            AgentQuestion {
+                id: String::new(),
+                text: "Should I merge?".into(),
+            },
+            AgentQuestion {
+                id: "UPPER0123456789a".into(),
+                text: "Should I merge?".into(),
+            },
+            AgentQuestion {
+                id: "bad-dash".into(),
+                text: "Should I merge?".into(),
+            },
+            AgentQuestion {
+                id: "a".repeat(MAX_AGENT_QUESTION_ID_BYTES + 1),
+                text: "Should I merge?".into(),
+            },
+            AgentQuestion {
+                id: "0123456789abcdef".into(),
+                text: " \x1b[31m\t\n ".into(),
+            },
+        ] {
+            let clean = sanitize_agent_why(Some(AgentWhy {
+                newest_ask: "Ship it".into(),
+                question: Some(bad),
+                ..AgentWhy::default()
+            }))
+            .expect("the ask stays");
+            assert_eq!(clean.newest_ask, "Ship it");
+            assert_eq!(clean.question, None);
+        }
+
+        let long_question = AgentQuestion {
+            id: "a".repeat(MAX_AGENT_QUESTION_ID_BYTES),
+            text: "ø".repeat(500),
+        };
+        let clean = sanitize_agent_why(Some(AgentWhy {
+            question: Some(long_question),
+            ..AgentWhy::default()
+        }))
+        .expect("question alone keeps why");
+        let q = clean.question.expect("valid question stays");
+        assert_eq!(q.id.len(), MAX_AGENT_QUESTION_ID_BYTES);
+        assert!(q.text.chars().count() <= MAX_AGENT_LANE_DETAIL_CHARS);
+        assert!(q.text.len() <= byte_cap(MAX_AGENT_LANE_DETAIL_CHARS));
     }
 }

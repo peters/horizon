@@ -113,6 +113,7 @@ fn sample_lane() -> LaneSummary {
         ],
         next: Some("finish running harbour regression checks".to_owned()),
         waits: Some("approve the schema export change".to_owned()),
+        question: None,
         block: BlockId::new(40),
         fresh: true,
     }
