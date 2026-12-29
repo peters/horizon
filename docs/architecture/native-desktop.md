@@ -271,8 +271,8 @@ Use the limits in [Encode a picture at the source](#encode-a-picture-at-the-sour
 SEQ starts at 1 and increases by one, also across pauses. Send `ack SEQ`
 after each decode, in order. Limit the window to four pictures. Stop
 after four seconds without the oldest acknowledgment. Keep the shortest
-reply time of the connection, at most 250 ms. It shows the length of
-the route. Reduce
+reply time of the last five to ten seconds, at most 250 ms. It shows the
+length of the route, also after a change to another network. Reduce
 the source rate when a reply takes 140 ms longer, and at least 180 ms.
 Increase the rate up to the request when a reply takes less than 60 ms
 longer, or less than 90 ms. Fixed limits alone keep a distant viewer at
@@ -548,7 +548,9 @@ Only a rate above the caps can start a new sequence.
 
 Run `rate_returns_to_the_request_after_a_short_dip_of_the_route`. The rate
 falls during the interruption and returns to 30, also with a route of
-250 ms. Run `rate_stays_low_on_a_route_that_cannot_carry_the_request` and
+250 ms. Run `rate_returns_to_the_request_after_the_route_becomes_longer`.
+A change from 20 ms to 200 ms must not keep the rate low. Run
+`rate_stays_low_on_a_route_that_cannot_carry_the_request` and
 `slow_viewer_has_a_bounded_window_and_rate_recovers_below_the_request`.
 A route that is slow from the first picture must reduce the rate.
 

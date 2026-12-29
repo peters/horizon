@@ -13,6 +13,29 @@ const QUEUED: Duration = Duration::from_millis(140);
 const CLEAR: Duration = Duration::from_millis(60);
 /// A route that is slow from its first picture must not become the normal delay.
 const LONGEST_ROUTE: Duration = Duration::from_millis(250);
+/// Forget a shorter route after one to two of these periods.
+const ROUTE_PERIOD: Duration = Duration::from_secs(5);
+
+/// The shortest reply of the current and the previous period.
+#[derive(Default)]
+struct Route {
+    since: Option<Instant>,
+    current: Option<Duration>,
+    previous: Option<Duration>,
+}
+
+impl Route {
+    fn best(&mut self, latency: Duration, now: Instant) -> Duration {
+        let since = *self.since.get_or_insert(now);
+        if now.saturating_duration_since(since) >= ROUTE_PERIOD {
+            self.previous = self.current.take();
+            self.since = Some(now);
+        }
+        let current = self.current.map_or(latency, |best| best.min(latency));
+        self.current = Some(current);
+        self.previous.unwrap_or(LONGEST_ROUTE).min(current).min(LONGEST_ROUTE)
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Flow {
@@ -21,7 +44,7 @@ pub(super) struct Flow {
     sent: u64,
     outstanding: VecDeque<(u64, Instant)>,
     last_adjusted: Option<Instant>,
-    best: Option<Duration>,
+    route: Route,
     playable: bool,
     paused_after: u64,
 }
@@ -69,8 +92,7 @@ impl Flow {
         }
         self.playable = true;
         let latency = now.saturating_duration_since(sent);
-        let best = self.best.unwrap_or(LONGEST_ROUTE).min(latency);
-        self.best = Some(best);
+        let best = self.route.best(latency, now);
         if self
             .last_adjusted
             .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_millis(500))
@@ -115,7 +137,7 @@ mod tests {
 
     /// Constant motion over one route. Each picture has the size that the encoder
     /// gives it at 4 Mbit/s and 30 pictures per second, at every active rate.
-    fn rate_after(route: Duration, kbits: impl Fn(u64) -> u64, seconds: u64) -> u32 {
+    fn rate_after(route: impl Fn(u64) -> Duration, kbits: impl Fn(u64) -> u64, seconds: u64) -> u32 {
         const PICTURE_KBITS: u64 = 4000 / 30;
         let start = Instant::now();
         let mut flow = Flow::default();
@@ -133,7 +155,7 @@ mod tests {
             if now >= next && flow.may_send() {
                 let id = flow.sent(start + now);
                 link = link.max(now) + Duration::from_millis(PICTURE_KBITS * 1000 / kbits(ms / 1000));
-                replies.push_back((id, link + route));
+                replies.push_back((id, link + route(ms / 1000)));
                 next = now + Duration::from_secs(1) / active;
             }
         }
@@ -145,16 +167,26 @@ mod tests {
         for route in [20, 60, 120, 250].map(Duration::from_millis) {
             for kbits in [6000, 15000, 40000] {
                 let dip = |second| if (5..7).contains(&second) { 500 } else { kbits };
-                assert!(rate_after(route, dip, 7) < 15, "no dip: {route:?} {kbits}");
-                assert_eq!(rate_after(route, dip, 20), 30, "{route:?} {kbits}");
+                assert!(rate_after(|_| route, dip, 7) < 15, "no dip: {route:?} {kbits}");
+                assert_eq!(rate_after(|_| route, dip, 20), 30, "{route:?} {kbits}");
             }
         }
     }
 
     #[test]
+    fn rate_returns_to_the_request_after_the_route_becomes_longer() {
+        let route = |second| Duration::from_millis(if second < 5 { 20 } else { 200 });
+        assert!(rate_after(route, |_| 15000, 9) < 15);
+        assert_eq!(rate_after(route, |_| 15000, 25), 30);
+    }
+
+    #[test]
     fn rate_stays_low_on_a_route_that_cannot_carry_the_request() {
-        for route in [20, 60, 120].map(Duration::from_millis) {
-            assert!((5..15).contains(&rate_after(route, |_| 1000, 20)), "{route:?}");
+        for route in [20, 60, 120, 250].map(Duration::from_millis) {
+            for seconds in 5..60 {
+                let rate = rate_after(|_| route, |_| 1000, seconds);
+                assert!((5..=15).contains(&rate), "{route:?} {seconds} s: {rate}");
+            }
         }
     }
 
