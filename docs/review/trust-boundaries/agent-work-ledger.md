@@ -226,7 +226,10 @@ untrusted input.
   `TitleClaim` for `Claude`. A title-derived wait names no approval cause.
   A real hook has precedence. Without hooks a desktop or headless home
   can show approval buttons after the background worker proves the known
-  command or edit choices on a settled live screen. The worker shares
+  command or edit choices on a settled live screen. A choice that Codex
+  cut into rows counts only when each cut has a proof and the rows give
+  the exact label (`CONV-341`). A doubtful cut, a command that the screen
+  shows only in part and a second heading give no buttons. The worker shares
   the existing limit of eight snapshots every 500 ms. Only a blink
   between the two known title prefixes can keep an outstanding decision
   during a rebuild. The terminal instance, title suffix, size and digest

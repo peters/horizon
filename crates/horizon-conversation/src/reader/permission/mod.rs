@@ -10,6 +10,7 @@ mod body;
 mod codex_screens;
 mod draft;
 mod frame;
+mod option_rows;
 mod plan;
 mod proceed;
 mod rows;
@@ -41,6 +42,7 @@ use unnumbered::question_above_unnumbered_options;
 
 pub(crate) use agy::{AgyForm, AgyFormContent, is_full_rule, open_agy_form};
 pub(crate) use body::terminal_question;
+pub use option_rows::join_codex_option_rows;
 
 const TAIL_SCAN_LIMIT: usize = 80;
 
@@ -562,7 +564,7 @@ fn parse_claude_permission(
     }
 
     let (start, mut prompt) = claude_form(header_lines, term_tail, title_idx, is_open_above, &options)?;
-    join_wrapped_labels(&mut options, tail, term_tail);
+    join_wrapped_labels(&mut options, tail, term_tail, None);
     name_change_field(&mut options, tail);
     (prompt.options, prompt.default_option) = build_numbered_prompt_options(&options);
     Some((start, prompt))
@@ -792,7 +794,8 @@ fn parse_codex_permission(tail: &[String], term_tail: &[TerminalLine]) -> Option
     };
 
     let code = build_bounded_code(language, &code_lines);
-    join_wrapped_labels(&mut options, tail, term_tail);
+    let command = code.as_ref().map(|code| code.text.as_str());
+    join_wrapped_labels(&mut options, tail, term_tail, command);
     let (prompt_options, default_option) = build_numbered_prompt_options(&options);
 
     Some((
