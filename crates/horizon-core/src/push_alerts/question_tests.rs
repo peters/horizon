@@ -37,7 +37,7 @@ fn permission_prompt(id: &str, panel: &str) -> PromptInput {
 fn plain_question_delay_is_120s_permission_stays_20s_and_presence_releases_after_10s() {
     let mut sched = PushAlertScheduler::new();
     let away = Presence::default();
-    let asks = plain_question_asks_hash("Check example/board", 1);
+    let asks = plain_question_asks_hash(1, "Check example/board");
 
     let q = plain_prompt("0123456789abcdef", "panel-1", "Should I merge #42?\nNow?", asks);
     sched.record_prompt(q, 1_000, away).expect("record q");
@@ -98,7 +98,7 @@ fn plain_question_quiet_hours_emit_single_or_digest_without_text_or_subject() {
         end_minute: 7 * 60,
         timezone: "UTC".into(),
     };
-    let (away, asks) = (Presence::default(), plain_question_asks_hash("Check example/board", 1));
+    let (away, asks) = (Presence::default(), plain_question_asks_hash(1, "Check example/board"));
 
     let mut one = PushAlertScheduler::new();
     one.set_quiet_hours(Some(qh.clone())).expect("qh");
@@ -133,7 +133,7 @@ fn plain_question_quiet_hours_emit_single_or_digest_without_text_or_subject() {
 #[test]
 fn plain_question_snooze_wake_mark_handled_and_clear_use_prompt_id() {
     let mut sched = PushAlertScheduler::new();
-    let (away, asks) = (Presence::default(), plain_question_asks_hash("Check example/board", 1));
+    let (away, asks) = (Presence::default(), plain_question_asks_hash(1, "Check example/board"));
     let q = plain_prompt("0123456789abcdef", "panel-1", "Apply patch?", asks);
     let pid = q.prompt_id.clone();
 
@@ -165,8 +165,9 @@ fn plain_question_snooze_wake_mark_handled_and_clear_use_prompt_id() {
 fn repeated_plain_question_mutes_without_new_ask_sounds_with_new_ask_or_after_24h_and_caps_at_64() {
     let mut sched = PushAlertScheduler::new();
     let away = Presence::default();
-    let asks_v1 = plain_question_asks_hash("Check example/board", 1);
-    let asks_v2 = plain_question_asks_hash("Yes, proceed", 2);
+    let asks_v1 = plain_question_asks_hash(12, "yes");
+    let asks_v2 = plain_question_asks_hash(40, "yes");
+    assert_ne!(asks_v1, asks_v2, "the same short answer again is a new message");
 
     let q1 = plain_prompt("0123456789abcdef", "panel-1", "Merge #99?", asks_v1);
     sched.record_prompt(q1.clone(), 10_000, away).expect("first");
@@ -291,7 +292,7 @@ fn store_loads_in_both_directions_with_same_signing_key_and_never_persists_quest
         "0123456789abcdef",
         "panel-2",
         secret,
-        plain_question_asks_hash("Check example/board", 1),
+        plain_question_asks_hash(1, "Check example/board"),
     );
     new_sched
         .record_prompt(q.clone(), 2_000, Presence::default())

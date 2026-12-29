@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use horizon_conversation::WhySummary;
+use horizon_conversation::{WhyAsk, WhySummary};
 use horizon_core::Panel;
 use horizon_core::agent_work::sync_why::{AgentQuestion, AgentWhy, agent_why_from_summary, plain_question_is_live};
 use horizon_core::{BackgroundWork, PeriodicGate};
@@ -49,6 +49,11 @@ impl AgentWhyCache {
     /// The value to publish for the panel, if it has one.
     pub(super) fn get(&self, local_id: &str) -> Option<&AgentWhy> {
         self.entries.get(local_id).and_then(|entry| entry.why.as_ref())
+    }
+
+    /// The newest message of the person in the session of the panel, short answers included.
+    pub(super) fn newest_message(&self, local_id: &str) -> Option<&WhyAsk> {
+        self.entries.get(local_id)?.source.as_deref()?.newest()
     }
 
     /// A hash of the value to publish for the panel, `0` when it has none.
@@ -211,7 +216,7 @@ impl HorizonApp {
 
 #[cfg(test)]
 mod tests {
-    use horizon_conversation::{BlockId, WhyAsk};
+    use horizon_conversation::BlockId;
 
     use super::*;
 

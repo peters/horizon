@@ -30,8 +30,7 @@ impl HorizonApp {
             &panel.local_id,
             &question.id,
             &question.text,
-            &why.newest_ask,
-            why.ask_count,
+            self.newest_message_for_alert(panel),
         )
             .hash(hasher);
         match lane_title(why) {
@@ -55,6 +54,7 @@ impl HorizonApp {
             .panel_workspace_id(panel.id)
             .and_then(|ws| self.board.workspace(ws))
             .map(|ws| ws.name.clone());
+        let (line, message) = self.newest_message_for_alert(panel);
         Some(PromptInput {
             prompt_id,
             panel_id: panel.local_id.clone(),
@@ -64,9 +64,19 @@ impl HorizonApp {
             question: Some(PlainQuestion {
                 id: question.id.clone(),
                 text: question.text.clone(),
-                asks: plain_question_asks_hash(&why.newest_ask, why.ask_count),
+                asks: plain_question_asks_hash(line, message),
             }),
         })
+    }
+
+    /// The line and the text of the newest message. Each message of the person changes it, also a short answer in a
+    /// long session. `AgentWhy` cannot tell this: `newest_ask` skips short answers and `ask_count` stops at a limit.
+    fn newest_message_for_alert(&self, panel: &Panel) -> (u64, &str) {
+        self.sync
+            .published
+            .agent_why
+            .newest_message(&panel.local_id)
+            .map_or((0, ""), |message| (message.block.0, message.text.as_str()))
     }
 }
 
@@ -82,11 +92,13 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use horizon_conversation::{BlockId, LaneState, LaneSummary, WhyAsk, WhySummary};
+    use horizon_conversation::{BlockId, LaneState, LaneSummary, WHY_MAX_ASKS, WhyAsk, WhySummary};
     use horizon_core::agent_work::sync_why::{plain_question_id, plain_question_prompt_id};
     use horizon_core::agent_work::{HookEvent, TurnLedger};
     use horizon_core::push_alerts::{PromptKindLabel, plain_question_asks_hash};
-    use horizon_core::{PanelKind, PanelOptions};
+    use horizon_core::{PanelId, PanelKind, PanelOptions};
+
+    use super::HorizonApp;
 
     fn why_q(title: Option<&str>, text: &str, fresh: bool) -> Arc<WhySummary> {
         Arc::new(WhySummary {
@@ -111,9 +123,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn collect_push_alert_prompts_handles_plain_questions_precedence_filters_and_stamp() {
-        let (_tmp, mut app) = crate::app::test_support::test_app();
+    fn agent_panel(app: &mut HorizonApp) -> (PanelId, String) {
         let ws = app.board.create_workspace("example/board");
         let pid = app
             .board
@@ -128,7 +138,44 @@ mod tests {
                 ws,
             )
             .expect("create panel");
-        let local_id = app.board.panel(pid).expect("panel").local_id.clone();
+        (pid, app.board.panel(pid).expect("panel").local_id.clone())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_short_answer_in_a_long_session_counts_as_a_new_message() {
+        let (_tmp, mut app) = crate::app::test_support::test_app();
+        let (_, local_id) = agent_panel(&mut app);
+        // As many messages as a summary keeps. The newest ones are short answers at these lines.
+        let observe = |app: &mut HorizonApp, answers: &[u64]| {
+            let mut summary = Arc::unwrap_or_clone(why_q(Some("Fix"), "Merge #99?", true));
+            let short = answers.iter().map(|&line| WhyAsk {
+                block: BlockId(line),
+                text: "yes".into(),
+                answers: Some("Merge #99?".into()),
+            });
+            let tasks = std::iter::repeat_n(summary.asks[0].clone(), WHY_MAX_ASKS - answers.len());
+            summary.asks = short.chain(tasks).collect();
+            let cache = &mut app.sync.published.agent_why;
+            cache.observe_for_test(&local_id, Some(Arc::new(summary)));
+            let published = cache.get(&local_id).cloned();
+            let question = app.collect_push_alert_prompts().remove(0).question.expect("question");
+            (published, question.asks, app.push_alert_prompt_stamp())
+        };
+
+        let first = observe(&mut app, &[100]);
+        assert_eq!(observe(&mut app, &[100]), first, "no new message");
+        let second = observe(&mut app, &[200, 100]);
+        assert_eq!(second.0, first.0, "the published value cannot tell the new answer");
+        assert_ne!(second.1, first.1);
+        assert_ne!(second.2, first.2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collect_push_alert_prompts_handles_plain_questions_precedence_filters_and_stamp() {
+        let (_tmp, mut app) = crate::app::test_support::test_app();
+        let (pid, local_id) = agent_panel(&mut app);
 
         app.sync
             .published
@@ -151,7 +198,7 @@ mod tests {
             (
                 qid.as_str(),
                 "Merge #7?",
-                plain_question_asks_hash("Check example/board", 1)
+                plain_question_asks_hash(1, "Check example/board")
             )
         );
 
@@ -175,7 +222,7 @@ mod tests {
             .agent_why
             .observe_for_test(&local_id, Some(why_q(Some("Fix"), "Merge #9?", true)));
         let mut ledger = TurnLedger::default();
-        let mut observe = |app: &mut crate::app::HorizonApp, name: &str, at_ms: i64| {
+        let mut observe = |app: &mut HorizonApp, name: &str, at_ms: i64| {
             let ev = HookEvent {
                 session_id: "sess-1".into(),
                 prompt_id: Some("turn-1".into()),

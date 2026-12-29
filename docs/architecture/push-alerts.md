@@ -212,11 +212,16 @@ persistence, `push-target-v1` hub routing, background home runtime
 - **Repeated plain-text questions (`QUESTION_REPEAT_SILENT_SECS = 86_400`,
   `MAX_RECENT_QUESTIONS = 64`):** an agent with background work can wake, work
   briefly, and repeat the same question. Each plain-text question carries
-  `asks`, a SHA-256 digest over `newest_ask` and `ask_count`. When a plain-text
-  question that gave an alert returns within 24 hours with the same prompt ID
-  and the same `asks`, its new alert sets `sound = false` without resetting the
-  5-minute sound window. When `asks` changed, the person wrote in between and
-  the alert uses sound as for a new question. The store keeps at most 64 recent
+  `asks`, a SHA-256 digest of the newest message of the person: its line in the
+  terminal log and its text, short answers included. The digest does not use
+  `AgentWhy`, because `newest_ask` skips a short answer and `ask_count` stops at
+  `WHY_MAX_ASKS = 9`. When a plain-text question that gave an alert returns
+  within 24 hours with the same prompt ID and the same `asks`, its new alert
+  sets `sound = false` without resetting the 5-minute sound window. When `asks`
+  changed, the person wrote in between and the alert uses sound as for a new
+  question. The line numbers can start again when the home restarts or the
+  terminal gets a new size. A repeated question can then sound one more time.
+  The store keeps at most 64 recent
   entries (`prompt_id`, `asks`, `alerted_at`) in an optional list and removes
   the oldest on overflow. The `push_id` of a plain-text question includes
   `opened_at`, so a returning question gets a new relay idempotency key while a
@@ -324,6 +329,10 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   - `horizon_ui::app::sync::home_ctrl::plain_question_alerts::tests::collect_push_alert_prompts_handles_plain_questions_precedence_filters_and_stamp`
     checks collection, lane-title and fallback labels, open-permission
     precedence, working/stale/mirror/exited filters, and stamp stability.
+    `a_short_answer_in_a_long_session_counts_as_a_new_message` in the same
+    module checks that a second short answer changes `asks` and the stamp in a
+    session with `WHY_MAX_ASKS` messages, and that a read without a new message
+    changes neither.
   - `horizon_core::push_alerts::question_tests` checks the 120-second delay,
     20-second permission delay, 10-second release after presence, quiet hours
     single and digest outputs, snooze/wake/mark-handled/clear with

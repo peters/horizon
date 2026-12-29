@@ -40,13 +40,14 @@ pub struct RecentQuestionAlert {
     pub alerted_at: u64,
 }
 
-/// Stable SHA-256 digest over `newest_ask` and `ask_count` to detect person replies between repeats.
+/// SHA-256 digest of the newest message of the person, short answers included, to detect a reply between repeats.
+///
+/// `line` is the line of the message in the terminal log, so two messages with the same words give two digests.
 #[must_use]
-pub fn plain_question_asks_hash(newest_ask: &str, ask_count: u32) -> [u8; 32] {
+pub fn plain_question_asks_hash(line: u64, text: &str) -> [u8; 32] {
     let mut hasher = Sha256::new();
-    hasher.update(ask_count.to_le_bytes());
-    hasher.update([0u8]);
-    hasher.update(newest_ask.as_bytes());
+    hasher.update(line.to_le_bytes());
+    hasher.update(text.as_bytes());
     hasher.finalize().into()
 }
 

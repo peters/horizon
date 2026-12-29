@@ -14,7 +14,7 @@ fn plain_input(qid: &str, panel_id: &str, text: &str) -> PromptInput {
         question: Some(PlainQuestion {
             id: qid.to_owned(),
             text: text.to_owned(),
-            asks: plain_question_asks_hash("Check example/board", 1),
+            asks: plain_question_asks_hash(1, "Check example/board"),
         }),
     }
 }
