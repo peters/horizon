@@ -17,6 +17,8 @@ use crate::sync::horizon_build_commit;
 /// whose `SUCCESS` description starts with [`DELIVERED_DESCRIPTION_PREFIX`] and ends with the build number.
 pub(super) const TEST_BUILD_STATUS_CONTEXT: &str = "internal-beta";
 pub(super) const DELIVERED_DESCRIPTION_PREFIX: &str = "Delivered";
+/// How many commits of this Horizon build the query asks for, its own commit first. One page of GitHub.
+const HOME_HISTORY_COMMITS: usize = 100;
 
 static LIST_QUERY: OnceLock<String> = OnceLock::new();
 
@@ -48,13 +50,13 @@ impl<'a> OwnRepo<'a> {
         self.name_with_owner.eq_ignore_ascii_case(repository)
     }
 
-    fn home_commit_query_field(self, build_commit: Option<&str>) -> String {
+    fn home_history_query_field(self, build_commit: Option<&str>) -> String {
         let Some(commit) = build_commit.and_then(checked_hex_commit) else {
             return String::new();
         };
         let (owner, name) = (self.owner, self.name);
         format!(
-            r#" home:repository(owner:"{owner}",name:"{name}"){{object(expression:"{commit}"){{... on Commit{{committedDate}}}}}}"#
+            r#" home:repository(owner:"{owner}",name:"{name}"){{object(expression:"{commit}"){{... on Commit{{history(first:{HOME_HISTORY_COMMITS}){{nodes{{oid committedDate}}}}}}}}}}"#
         )
     }
 }
@@ -91,10 +93,60 @@ pub(super) struct HomeRepository {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(super) struct HomeObject {
     #[serde(default)]
-    pub(super) committed_date: Option<String>,
+    history: Option<HomeHistory>,
+}
+
+#[derive(Deserialize)]
+struct HomeHistory {
+    #[serde(default)]
+    nodes: Option<Vec<Option<HomeCommit>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HomeCommit {
+    #[serde(default)]
+    oid: Option<String>,
+    #[serde(default)]
+    committed_date: Option<String>,
+}
+
+/// The newest commits that this Horizon build contains, also when it was built from another branch.
+struct HomeCommits {
+    oids: HashSet<String>,
+    /// Commit date of the last listed commit. The build can contain an older commit that the list does not have.
+    oldest_ns: i128,
+}
+
+impl HomeCommits {
+    fn from_repository(home: &HomeRepository) -> Option<Self> {
+        let commits = home.object.as_ref()?.history.as_ref()?.nodes.as_ref()?;
+        let oldest_ns = commits
+            .last()?
+            .as_ref()?
+            .committed_date
+            .as_deref()
+            .and_then(parse_rfc3339_ns)?;
+        let oids = commits
+            .iter()
+            .flatten()
+            .filter_map(|commit| commit.oid.as_deref())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        Some(Self { oids, oldest_ns })
+    }
+
+    fn reach(&self, merge_oid: &str, committed_at_ns: i128) -> PullRequestReach {
+        if self.oids.contains(&merge_oid.to_ascii_lowercase()) {
+            PullRequestReach::OnHome
+        } else if committed_at_ns > self.oldest_ns {
+            PullRequestReach::WaitsForHome
+        } else {
+            PullRequestReach::Unspecified
+        }
+    }
 }
 
 pub(super) struct FinishedRow {
@@ -121,7 +173,7 @@ pub(super) fn list_query() -> &'static str {
 
 pub(super) fn build_list_query(own_repo: Option<OwnRepo<'_>>, build_commit: Option<&str>) -> String {
     let home_field = own_repo
-        .map(|repo| repo.home_commit_query_field(build_commit))
+        .map(|repo| repo.home_history_query_field(build_commit))
         .unwrap_or_default();
     format!(
         "query=query{{viewer{{\
@@ -135,12 +187,9 @@ pub(super) fn build_list_query(own_repo: Option<OwnRepo<'_>>, build_commit: Opti
     )
 }
 
-/// Sets `reach` and `test_build` on merged rows from their merge commit statuses and the home commit date.
+/// Sets `reach` and `test_build` on merged rows from their merge commit statuses and the commits of this build.
 pub(super) fn apply_reach(entries: &mut [FinishedRow], own_repo: Option<OwnRepo<'_>>, home: Option<&HomeRepository>) {
-    let home_committed_ns = home
-        .and_then(|repo| repo.object.as_ref())
-        .and_then(|object| object.committed_date.as_deref())
-        .and_then(parse_rfc3339_ns);
+    let home_commits = home.and_then(HomeCommits::from_repository);
 
     let (reports_test_builds, delivered_by_repo) = collect_test_builds(entries, own_repo);
 
@@ -148,7 +197,7 @@ pub(super) fn apply_reach(entries: &mut [FinishedRow], own_repo: Option<OwnRepo<
         let (reach, test_build) = row_reach(
             entry,
             own_repo,
-            home_committed_ns,
+            home_commits.as_ref(),
             &reports_test_builds,
             &delivered_by_repo,
         );
@@ -206,7 +255,7 @@ fn collect_test_builds(
 fn row_reach(
     entry: &FinishedRow,
     own_repo: Option<OwnRepo<'_>>,
-    home_committed_ns: Option<i128>,
+    home_commits: Option<&HomeCommits>,
     reports_test_builds: &HashSet<String>,
     delivered_by_repo: &HashMap<String, Vec<DeliveredBuild>>,
 ) -> (PullRequestReach, String) {
@@ -220,12 +269,12 @@ fn row_reach(
         return (PullRequestReach::Unspecified, String::new());
     };
 
+    let oid = commit.oid.as_deref().unwrap_or("");
+
     if own_repo.is_some_and(|repo| repo.matches(&entry.row.repository)) {
-        let reach = match home_committed_ns {
-            Some(home_ns) if committed_at_ns <= home_ns => PullRequestReach::OnHome,
-            Some(_) => PullRequestReach::WaitsForHome,
-            None => PullRequestReach::Unspecified,
-        };
+        let reach = home_commits
+            .filter(|_| !oid.is_empty())
+            .map_or(PullRequestReach::Unspecified, |home| home.reach(oid, committed_at_ns));
         return (reach, String::new());
     }
 
@@ -234,7 +283,6 @@ fn row_reach(
         return (PullRequestReach::Unspecified, String::new());
     }
 
-    let oid = commit.oid.as_deref().unwrap_or("");
     let own_build = commit
         .status
         .as_ref()
@@ -412,30 +460,54 @@ mod tests {
         );
     }
 
+    fn home(commits: &[(&str, &str)]) -> Value {
+        let nodes: Vec<_> = commits
+            .iter()
+            .map(|(oid, at)| json!({"oid": oid, "committedDate": format!("2026-03-10T{at}Z")}))
+            .collect();
+        json!({"object": {"history": {"nodes": nodes}}})
+    }
+
     #[test]
-    fn sync_pull_requests_node_reach_own_repository_compares_home_commit_and_ignores_test_builds() {
+    fn sync_pull_requests_node_reach_own_repository_needs_the_merge_commit_in_this_build() {
         let finished = [
-            merged("Example/Board", 1, "aaa", "08:00:00", Some(ok("Delivered 99"))),
-            merged("example/board", 2, "bbb", "09:00:00", None),
-            merged("EXAMPLE/BOARD", 3, "ccc", "10:00:00", Some(ok("Delivered 100"))),
+            merged("example/board", 1, "aaa", "07:00:00", None),
+            merged("Example/Board", 2, "bbb", "08:00:00", Some(ok("Delivered 99"))),
+            merged("EXAMPLE/BOARD", 3, "CCC", "09:00:00", Some(ok("Delivered 100"))),
+            merged("example/board", 4, "ddd", "10:00:00", None),
+            merged("example/board", 5, "", "10:00:00", None),
         ];
-        let home = json!({"object": {"committedDate": "2026-03-10T09:00:00Z"}});
+        let on_default_branch = home(&[("ccc", "09:00:00"), ("bbb", "08:00:00"), ("b00", "07:30:00")]);
         assert_eq!(
-            run(&[], &finished, &home, None).0,
+            run(&[], &finished, &on_default_branch, None).0,
             [
-                (1, R::OnHome, String::new()),
+                (1, R::Unspecified, String::new()),
                 (2, R::OnHome, String::new()),
-                (3, R::WaitsForHome, String::new()),
+                (3, R::OnHome, String::new()),
+                (4, R::WaitsForHome, String::new()),
+                (5, R::Unspecified, String::new()),
             ]
         );
-        for missing_home in [Value::Null, json!({"object": null}), json!({"object": {}})] {
+        // Built at 11:00 from a branch that left the default branch before pull requests 3 and 4 merged.
+        let on_other_branch = home(&[("f00", "11:00:00"), ("bbb", "08:00:00"), ("b00", "07:30:00")]);
+        assert_eq!(
+            run(&[], &finished[1..4], &on_other_branch, None).0,
+            [
+                (2, R::OnHome, String::new()),
+                (3, R::WaitsForHome, String::new()),
+                (4, R::WaitsForHome, String::new()),
+            ]
+        );
+        for unknown_build in [
+            Value::Null,
+            json!({"object": null}),
+            json!({"object": {}}),
+            json!({"object": {"history": {"nodes": null}}}),
+            home(&[]),
+        ] {
             assert_eq!(
-                run(&[], &finished, &missing_home, None).0,
-                [
-                    (1, R::Unspecified, String::new()),
-                    (2, R::Unspecified, String::new()),
-                    (3, R::Unspecified, String::new()),
-                ]
+                run(&[], &finished[1..3], &unknown_build, None).0,
+                [(2, R::Unspecified, String::new()), (3, R::Unspecified, String::new())]
             );
         }
     }
@@ -474,7 +546,7 @@ mod tests {
     #[test]
     fn sync_pull_requests_node_reach_query_checks_repo_and_hex_commit() {
         let with_home = build_list_query(own_repo(), Some("a1b2c3d"));
-        let home_part = r#"home:repository(owner:"example",name:"board"){object(expression:"a1b2c3d"){... on Commit{committedDate}}}"#;
+        let home_part = r#"home:repository(owner:"example",name:"board"){object(expression:"a1b2c3d"){... on Commit{history(first:100){nodes{oid committedDate}}}}}"#;
         let commit_part = r#"mergeCommit{oid committedDate status{context(name:"internal-beta"){state description}}}"#;
         assert!(with_home.contains(home_part));
         assert!(with_home.contains(commit_part));

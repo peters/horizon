@@ -105,8 +105,9 @@ picture host.
    Result: All seven tests pass. They prove test build delivery on the merge
    commit or a newer commit, first-build selection, non-delivered statuses and
    absent statuses. They also prove repository isolation, same-second commits,
-   Horizon commit comparison, absent commits, non-merged rows, withheld errors,
-   checked query parts and `gh` execution (`SYNC-240`).
+   the history of a Horizon build (also of a build from another branch), absent
+   commits, non-merged rows, withheld errors, checked query parts and `gh`
+   execution (`SYNC-240`).
 
 3. Run the transcript `pr-link`, session wiring and observed-session tests:
 

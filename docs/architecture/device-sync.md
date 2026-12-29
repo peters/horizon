@@ -2914,7 +2914,8 @@ search:
 - In the same GraphQL call, the home asks for `mergeCommit` (`oid`,
   `committedDate` and the `internal-beta` commit status) on finished rows.
   When a checked repository and hex build commit exist, the query also asks
-  for the commit date of this Horizon build.
+  for the history of this Horizon build: its commit and the ones before it
+  (`oid` and `committedDate`), at most 100.
 - A repository with at least one `internal-beta` status on a merged row
   reports test builds. A `SUCCESS` status whose description starts with
   `Delivered` and ends with a valid build number (1 to 32 ASCII characters in
@@ -2922,10 +2923,14 @@ search:
   `IN_TEST_BUILD` with the first delivered build on its own merge commit or a
   newer commit, or `WAITS_FOR_TEST_BUILD` when none covers it.
 - For Horizon's own repository (from `CARGO_PKG_REPOSITORY`, without ASCII
-  case), the home compares the merge commit date to the home commit date. It
-  sends `ON_HOME` when the merge commit is not newer, `WAITS_FOR_HOME` when
-  it is newer, and `UNSPECIFIED` when the build commit is absent or unknown.
-  Horizon's own repository does not read test builds.
+  case), the home looks for the merge commit in that history. It sends
+  `ON_HOME` when the history has the merge commit. It sends `WAITS_FOR_HOME`
+  when the history does not have it and the merge commit is newer than the
+  last commit of the history. In all other conditions it sends `UNSPECIFIED`,
+  also when the build commit is absent or GitHub does not know it. The two
+  dates alone are not sufficient: a home that was built from another branch
+  can be newer than a change that it does not have. Horizon's own repository
+  does not read test builds.
 - Non-merged rows, rows without a merge commit or readable date, repositories
   without the status, and `GithubReferenceReply` stay `UNSPECIFIED` with an
   empty `test_build`. Receive sanitization cleans invalid values and keeps the
@@ -2945,9 +2950,11 @@ session. A panel that is not published in the catalog never appears in
 `panel_id`. Drawn desktop frames, undrawn window passes and windowless home
 ticks push changed links through `HorizonApp::sync_linked_pull_requests`. A
 repository without the `internal-beta` status shows nothing (`UNSPECIFIED`).
-The commit date comparison needs a linear default branch, as squash merges
-give. Two different commits in the same second do not claim each other's test
-build. Withheld GraphQL parts (`errors`, null `home`) keep the rows.
+The first test build with a change is found by commit date. This needs a linear
+default branch, as squash merges give. Two different commits in the same second
+do not claim each other's test build. A change of Horizon that is older than the
+100 commits of the history gets no value. Withheld GraphQL parts (`errors`, null
+`home`) keep the rows.
 Titles, branch names, summaries and status descriptions are untrusted text.
 Read [the trust boundary](../review/trust-boundaries/sync-pull-requests.md).
 
@@ -5229,9 +5236,10 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   `sync_pull_requests_hub_relays_reach_and_cleans_bad_values` proves that the
   hub relays valid reach fields.
   `sync_pull_requests_node_reach_delivered_on_self_newer_and_first_of_two`,
-  `sync_pull_requests_node_reach_own_repository_compares_home_commit_and_ignores_test_builds`
+  `sync_pull_requests_node_reach_own_repository_needs_the_merge_commit_in_this_build`
   and `sync_pull_requests_node_fetch_list_returns_reach_from_gh` prove test
-  build delivery matching and home commit comparison.
+  build delivery matching and the search in the history of the home build,
+  also for a build from another branch.
 - Failure and boundary cases:
   The same test shows `NONE` for a blocked, unstable, unknown or absent GitHub
   value, and for a draft that has no conflict.
