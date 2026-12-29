@@ -298,6 +298,9 @@ input. They need no display access or change to the network policy.
    before the first acknowledgment has no effect. After the acknowledgment,
    the source gets one press and one release. Close the connection.
    The authorization pipe has only grant replies.
+   Check `picture_is_committed_before_a_viewer_can_acknowledge_it`.
+   The network reader gets no wake byte before the delivery callback.
+   Check this order for both JPEG and H.264.
 2. Check `jpeg_only_viewer_cannot_send_input_and_the_next_viewer_can_select_video`.
    A view grant can select JPEG. A click ends that grant. The next
    viewer gets video only after the previous pause marker.

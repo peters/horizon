@@ -122,6 +122,10 @@ checks paired access. Pictures and input go directly between the viewer and
 the helper over TLS. Never open a port, change a policy or try an older
 helper or VNC to work around a refusal.
 
+Wait for the first decoded picture before input. A direct control session
+accepts the first click after the viewer acknowledges that picture.
+A pause requires a new picture and acknowledgment.
+
 Only one viewer can connect at a time. On a graphical Home select
 **Open here** to see the picture. **Close here** or hiding the local
 panel releases the local slot. On a paired phone or away desktop, open
