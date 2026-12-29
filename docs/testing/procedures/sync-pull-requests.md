@@ -85,7 +85,7 @@ picture host.
    cargo nextest run --locked -p horizon-core -- sync_pull_requests_node
    ```
 
-   Result: All 34 tests pass. They prove the conversion of each state, that a row
+   Result: All 35 tests pass. They prove the conversion of each state, that a row
    is ready or in conflict only when GitHub says so, the
    order, the 14-day limit, the mark for an incomplete list, one `gh` call for
    many requests, the status and the wait after a failure, the join of
