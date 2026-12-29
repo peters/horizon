@@ -16,13 +16,12 @@ use horizon_conversation::composer::{
 };
 use horizon_sync_protocol::{
     BoardAction, BoardActionKind, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutcome,
-    InputStatus, PromptDecision, evaluate_node_input,
+    InputStatus, evaluate_node_input,
 };
 
 use self::delayed_enter::{DelayedEnter, LIST_FULL_DETAIL};
 use self::message_guard::Reply;
 use super::{SessionCtx, send_payload};
-use crate::attention::TitleAnswer;
 use crate::sync::device::dispatch_device_action;
 use crate::sync::{SyncActivePrompt, SyncInboundBoardAction, SyncPanelRegistration, split_prompt_submit_bytes};
 
@@ -31,6 +30,7 @@ pub(super) mod home_hold;
 mod message_guard;
 mod permission_guard;
 mod placeholder;
+mod plain_question;
 mod question_digit;
 mod text_submit;
 mod waiting_questions;
@@ -253,6 +253,7 @@ impl HeldPanelInputs {
                 ClientInputPayload::RawBytes(_)
                     | ClientInputPayload::PromptAction(_)
                     | ClientInputPayload::OpenWaitingQuestions(_)
+                    | ClientInputPayload::QuestionReply(_)
             )
         );
         if !is_terminal_input {
@@ -811,22 +812,7 @@ pub(super) fn evaluate_panel_input(
     pending_submit: bool,
     now: Instant,
 ) -> PanelInputEvaluation {
-    if let Some(ClientInputPayload::BrowserAction(action)) = &inp.payload {
-        let browser = panel.and_then(|p| p.browser.as_ref());
-        let live = browser.is_some_and(crate::sync::SyncBrowserHandle::is_live);
-        let mut oc = evaluate_node_input(DeviceRole::Full, inp, now_ms, live, None);
-        if oc == InputOutcome::Delivered && !browser.is_some_and(|b| b.dispatch_action(action)) {
-            oc = InputOutcome::TargetMissing;
-        }
-        return PanelInputEvaluation::bare(oc);
-    }
-    if let Some(ClientInputPayload::DeviceAction(action)) = &inp.payload {
-        let oc = evaluate_node_input(DeviceRole::Full, inp, now_ms, true, None);
-        if oc != InputOutcome::Delivered {
-            return PanelInputEvaluation::bare(oc);
-        }
-        let device = panel.and_then(|p| p.device.as_ref());
-        let oc = device.map_or(InputOutcome::TargetMissing, |d| dispatch_device_action(d, action));
+    if let Some(oc) = evaluate_non_terminal_input(inp, panel, now_ms) {
         return PanelInputEvaluation::bare(oc);
     }
     let term = panel.and_then(|p| p.terminal.as_ref());
@@ -840,7 +826,9 @@ pub(super) fn evaluate_panel_input(
     {
         held_inputs.purge_expired_pastes(now);
         let busy = pending_submit || held_inputs.active_pastes.contains_key(&inp.target_panel_id);
-        return PanelInputEvaluation::bare(screen_decision(inp, now_ms, busy, action, permission, terminal));
+        return PanelInputEvaluation::bare(permission_guard::screen_decision(
+            inp, now_ms, busy, action, permission, terminal,
+        ));
     }
     if let Some(ClientInputPayload::OpenWaitingQuestions(open)) = &inp.payload {
         if oc == InputOutcome::Delivered {
@@ -849,6 +837,9 @@ pub(super) fn evaluate_panel_input(
             oc = waiting_questions::open(inp, now_ms, busy, open.count, panel, term);
         }
         return PanelInputEvaluation::bare(oc);
+    }
+    if let Some(evaluation) = plain_question::evaluate(inp, oc, panel, now_ms, held_inputs, now) {
+        return evaluation;
     }
     if oc == InputOutcome::Delivered && inp.submit {
         return text_submit::type_message(inp, panel, now_ms, held_inputs, now);
@@ -913,33 +904,32 @@ pub(super) fn evaluate_panel_input(
     }
 }
 
-fn screen_decision(
-    input: &ClientInput,
+fn evaluate_non_terminal_input(
+    inp: &ClientInput,
+    panel: Option<&SyncPanelRegistration>,
     now_ms: u64,
-    busy: bool,
-    action: &crate::sync::SyncPromptAction,
-    permission: &crate::TitlePermission,
-    terminal: &crate::SyncTerminalHandle,
-) -> InputOutcome {
-    // The hub normalizes future timestamps. A client with a longer TTL
-    // still gets only this window, including time spent in a model hold.
-    if input.created_at_ms == 0
-        || !matches!(now_ms.checked_sub(input.created_at_ms), Some(age) if age <= u64::from(crate::TitlePermission::MAX_AGE_MS))
-    {
-        return InputOutcome::Expired;
-    }
-    if busy {
-        return InputOutcome::Refused;
-    }
-    let choice = match action.decision() {
-        PromptDecision::Approve => b'1',
-        PromptDecision::Reject => permission.refusal,
-        _ => return InputOutcome::Refused,
-    };
-    match permission.answer_remote(&action.prompt_id, choice, terminal) {
-        TitleAnswer::Sent => InputOutcome::Delivered,
-        TitleAnswer::Stale => InputOutcome::PromptStale,
-        TitleAnswer::NoProcess => InputOutcome::TargetMissing,
+) -> Option<InputOutcome> {
+    match &inp.payload {
+        Some(ClientInputPayload::BrowserAction(action)) => {
+            let browser = panel.and_then(|p| p.browser.as_ref());
+            let live = browser.is_some_and(crate::sync::SyncBrowserHandle::is_live);
+            let mut oc = evaluate_node_input(DeviceRole::Full, inp, now_ms, live, None);
+            if oc == InputOutcome::Delivered && !browser.is_some_and(|b| b.dispatch_action(action)) {
+                oc = InputOutcome::TargetMissing;
+            }
+            Some(oc)
+        }
+        Some(ClientInputPayload::DeviceAction(action)) => {
+            let oc = evaluate_node_input(DeviceRole::Full, inp, now_ms, true, None);
+            Some(if oc == InputOutcome::Delivered {
+                panel
+                    .and_then(|p| p.device.as_ref())
+                    .map_or(InputOutcome::TargetMissing, |d| dispatch_device_action(d, action))
+            } else {
+                oc
+            })
+        }
+        _ => None,
     }
 }
 
@@ -965,7 +955,8 @@ pub(super) fn deliver_panel_input(ctx: &mut SessionCtx<'_>, inp: ClientInput, at
     if let Some(enter) = eval.delayed_submit {
         ctx.rt.held_inputs.wait_for_enter(enter);
     }
-    let ready = if eval.outcome == InputOutcome::Delivered && !inp.submit {
+    let is_plain_reply = matches!(inp.payload, Some(ClientInputPayload::QuestionReply(_)));
+    let ready = if eval.outcome == InputOutcome::Delivered && !inp.submit && !is_plain_reply {
         ctx.rt.held_inputs.note_delivered(&inp, Instant::now())
     } else {
         ctx.rt.held_inputs.take_ready_board_actions(now)

@@ -2748,7 +2748,7 @@ The save and the window both keep the fields that the earlier write changed.
 An explicit later change to the same field takes precedence. The local editor
 opens after the window applies the reply, so it uses the new name list.
 
-### 22. Why and plan of an agent panel (`SYNC-169`)
+### 22. Why and plan of an agent panel (`SYNC-169`, `SYNC-238`)
 
 The why strip of the home desktop shows why an agent session runs and its
 plan. An away device that lists agent panels needs the same facts, but it
@@ -2769,6 +2769,20 @@ form of the same value in the catalog.
   (`CONV-71`, `CONV-291`). `stale` is true when the person wrote
   after the newest lane line. An away device then shows only the step marks,
   the same as the why strip.
+- `question` (field `5`, `AgentQuestion`, `SYNC-238`) carries the plain-text
+  question when the newest lane is fresh and in `NeedsYou`. It uses the
+  question sentence directly above the lane row in the same block, else the
+  `waits` text, else none. A lane from `KeptLanes` uses `waits`. The ID is 16
+  lowercase hex characters from SHA-256 over the slug, one zero byte, and the
+  question without white space (`plain_question_id`), so the same words keep
+  the same ID across restarts and terminal widths.
+- One shared rule (`published_plain_question` and `plain_question_is_live`)
+  controls when the home publishes `question`. The home keeps `question` only
+  while the program runs, the agent is idle (`Idle` or `Done`), and no prompt
+  is active in the summary. Because the cached document can be up to 10 seconds
+  old, the rule reads the live catalog state, not the document. A question that
+  appears or clears changes the catalog hash at once. `summary_from_agent_why`
+  ignores `question`, so the away desktop strip does not change.
 
 The home makes the value from the `WhySummary` of the conversation worker.
 The why strip of the home shows the same summary, so the two cannot disagree.
@@ -3144,7 +3158,7 @@ The bytes do not change, so the time for all of the data together stays the same
 One kind of bulk data can end later than before when other kinds wait with it,
 because the lanes take turns.
 
-### 30. A message and its Enter in one input (`SYNC-183`)
+### 30. A message and its Enter in one input (`SYNC-183`, `SYNC-239`)
 
 An away device sends a message as two inputs. The first one is the text as a
 bracketed paste. The second one is the Enter, after a settle time. The link can
@@ -3223,6 +3237,24 @@ Enter:
   An older home does not know the mark. It would type the text and report it as
   delivered. The hub gives such a home no marked input, and the device gets
   `SubmitUnsupported`. A device without the mark keeps its two inputs.
+- **A reply to a plain-text agent question (`SYNC-239`).**
+  `ClientInputPayload::QuestionReply` (field `16` of `ClientInput`) carries
+  `question_id` and `text` as its own payload, not as a mark on `raw_bytes`. An
+  older hub or home skips field `16`, decodes an empty payload, and types
+  nothing. Only a **Full access** device can send it, and the hub forwards it
+  only to a home with `input-submit-v1` (`SubmitUnsupported` otherwise). The
+  home holds it as a terminal input during a model switch (`try_hold_at`).
+  Before it types, `panel_input/plain_question.rs` uses the shared `start` path
+  of `text_submit.rs` on one copy of the live screen and under the same input
+  count. It types only while the agent waits for input (`WaitingForInput`), no
+  non-input prompt is active, and the live document yields `question_id`.
+  Otherwise it returns `PromptStale` and types nothing. For an unfolded reply
+  whose last word starts with `@`, `/`, `$`, or `#`, the home adds one space at
+  the end of the paste so the cursor does not keep a completion list open. A
+  reply that starts with `/`, `!`, `#`, or `&`, is `?`, or ends with `\` stays
+  `SubmitUnavailable`, and an agent without a readable field returns
+  `SubmitUnsupported`. After the paste goes out, the Enter follows the exact
+  rules of `SYNC-183`.
 
 **A long text as a placeholder.** An agent shows a long paste as one placeholder,
 for example `[Pasted text #1 +7 lines]` in Claude Code and
@@ -5105,11 +5137,12 @@ Run `cargo nextest run -p horizon-core -p horizon-ui -- off_screen back_on_scree
 | Limits | A panel stays after 29 minutes and is gone after 30 minutes. The count and the bytes stay below their limits, and the oldest panel goes first. | `sync_a_held_conversation_ends_after_its_time`, `sync_held_conversations_stay_below_their_limits` |
 | End of a session | A new connection, another home store, a lost connection, a removed device, and a closed, ended or offline panel leave no held state. | `sync_a_new_connection_ends_each_held_conversation`, `sync_only_a_live_panel_of_the_board_stays_held`, `sync_a_removed_device_holds_no_conversation` |
 
-### Why and plan of an agent panel (`SYNC-169`)
+### Why and plan of an agent panel (`SYNC-169`, `SYNC-238`)
 
 Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- agent_why`,
 `cargo nextest run -p horizon-conversation -- lane`,
-and [WHY-01 and WHY-02](../testing/procedures/sync-agent-why.md).
+`cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- plain_question`,
+and [WHY-01, WHY-02, and WHY-03](../testing/procedures/sync-agent-why.md).
 
 - Normal case:
   `the_catalog_of_a_home_carries_the_why_and_plan_of_an_agent_panel` starts a
@@ -5120,9 +5153,16 @@ and [WHY-01 and WHY-02](../testing/procedures/sync-agent-why.md).
   `horizon_conversation::lane::kept::tests` show that a new `plan:` line without
   a `title:` keeps the earlier title of the same slug in both the document and
   `KeptLanes`. Old marks, `next`, and `waits` stay clear.
+  `horizon_conversation::lane::question_tests`,
+  `plain_question_id_ignores_whitespace_and_changes_with_word_or_slug`, and
+  `catalog_publishes_plain_question_only_while_idle_without_prompt_and_running`
+  prove question extraction, stable IDs, and live catalog gating.
 - Failure and boundary cases: the `sanitize_agent_why` tests drop a lane with
   an invalid slug or an unknown state, map an unknown mark to no mark, cut long
-  text, and remove notes and then the last steps above `4096` bytes.
+  text, and remove notes and then the last steps above `4096` bytes while
+  keeping `question`. `bad_question_id_or_empty_text_removes_only_the_question_and_keeps_limits`
+  and `sync_agent_question_wire_compat_old_and_new` prove field `5` bounds and
+  older-peer compatibility.
   `panel_summary_agent_why_roundtrips_sanitized_and_old_peer_ignores_field_39`
   shows that an older peer decodes the summary without the field. The title
   tests cover `Conversation cleared`, `session_start`, `LANE_MAX_SCAN_BLOCKS`,
@@ -5365,7 +5405,7 @@ The tests in `urgent_first` need the socket limit, so they run on Linux only.
 - For the time on a link with a delay and with losses, do
   [CONVO-LINK-07](../testing/procedures/sync-conversation-poor-link.md#57-convo-link-07-send-urgent-messages-before-a-large-document).
 
-### A message and its Enter in one input (`SYNC-183`)
+### A message and its Enter in one input (`SYNC-183`, `SYNC-239`)
 
 Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- submit enter placeholder longest_welcome`
 and the scenario for one input in
@@ -5445,6 +5485,19 @@ and the scenario for one input in
 - Older peers: `sync_hub_sends_a_message_with_its_enter_only_to_a_home_that_submits_it`.
   `sync_longest_welcome_stays_within_the_capability_limit` shows that a device can
   still read the longest `Welcome` of the hub.
+- Plain-text question reply (`SYNC-239`): run
+  `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- question_reply plain_question`
+  and [WHY-03](../testing/procedures/sync-agent-why.md).
+  `sync_plain_question_reply_types_text_and_enter_when_question_matches` and
+  `sync_plain_question_reply_trailing_list_word_adds_space_and_arrives` cover
+  the normal case and a trailing `#218` word on Claude Code and Codex.
+  `sync_plain_question_reply_returns_stale_when_screen_moved_on`,
+  `sync_plain_question_reply_refuses_non_empty_input_field`,
+  `sync_plain_question_reply_rejects_commands_and_unsupported_agents`,
+  `sync_plain_question_reply_types_nothing_when_input_count_changes`,
+  `sync_question_reply_decodes_empty_in_older_peer_and_types_nothing`, and
+  `hub_relays_plain_question_and_reply_and_enforces_role_and_capability` cover
+  the failure, role, and compatibility cases.
 
 The digit of a question card (`SYNC-190`): run
 `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- question`

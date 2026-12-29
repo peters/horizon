@@ -33,7 +33,7 @@ use horizon_conversation::{AgentKind, QuestionCardForm, clear_command_for_agent}
 use horizon_sync_protocol::{ClientInput, ClientInputPayload, InputOutcome, effective_client_input_ttl_ms};
 
 use super::delayed_enter::{DelayedEnter, LIST_FULL_DETAIL, Look};
-use super::{HeldPanelInputs, PanelInputEvaluation, message_guard, placeholder};
+use super::{HeldPanelInputs, PanelInputEvaluation, message_guard, placeholder, plain_question};
 use crate::panel::conversation::take_back::{TakeBack, TakeBackLook};
 use crate::sync::SyncPanelRegistration;
 use crate::sync::conversation::agent_kind_from_sync_panel;
@@ -129,6 +129,13 @@ impl Untyped {
     }
 }
 
+/// Whether `start` types an ordinary submitted message or a reply to a plain-text question.
+#[derive(Clone, Copy)]
+pub(super) enum SubmitPurpose<'a> {
+    Message,
+    QuestionReply { question_id: &'a str, text: &'a str },
+}
+
 /// Type the text of `input` and let its Enter wait, or say why nothing was typed.
 pub(super) fn type_message(
     input: &ClientInput,
@@ -137,7 +144,19 @@ pub(super) fn type_message(
     held: &mut HeldPanelInputs,
     now: Instant,
 ) -> PanelInputEvaluation {
-    match start(input, panel, now_ms, held, now) {
+    type_submitted(input, SubmitPurpose::Message, panel, now_ms, held, now)
+}
+
+/// Type the text of a submitted message or a plain-text question reply and let its Enter wait.
+pub(super) fn type_submitted(
+    input: &ClientInput,
+    purpose: SubmitPurpose<'_>,
+    panel: Option<&SyncPanelRegistration>,
+    now_ms: u64,
+    held: &mut HeldPanelInputs,
+    now: Instant,
+) -> PanelInputEvaluation {
+    match start(input, purpose, panel, now_ms, held, now, None) {
         Ok(message) => PanelInputEvaluation {
             outcome: InputOutcome::Delivered,
             detail: None,
@@ -151,20 +170,93 @@ pub(super) fn type_message(
     }
 }
 
-fn start(
+#[cfg(test)]
+pub(super) fn type_submitted_at_count(
     input: &ClientInput,
+    purpose: SubmitPurpose<'_>,
     panel: Option<&SyncPanelRegistration>,
     now_ms: u64,
     held: &mut HeldPanelInputs,
     now: Instant,
-) -> Result<TypedMessage, Untyped> {
-    let (bytes, text) = pasted_text(input).ok_or_else(|| Untyped::refused(NOT_ONE_PASTE))?;
+    count_override: u64,
+) -> PanelInputEvaluation {
+    match start(input, purpose, panel, now_ms, held, now, Some(count_override)) {
+        Ok(message) => PanelInputEvaluation {
+            outcome: InputOutcome::Delivered,
+            detail: None,
+            delayed_submit: Some(DelayedEnter::for_message(input, message, now)),
+        },
+        Err(Untyped { outcome, detail }) => PanelInputEvaluation {
+            outcome,
+            detail,
+            delayed_submit: None,
+        },
+    }
+}
+
+enum ResolvedPaste<'a> {
+    Borrowed(&'a [u8], &'a str),
+    Owned(Vec<u8>, String),
+}
+
+impl ResolvedPaste<'_> {
+    fn as_parts(&self) -> (&[u8], &str) {
+        match self {
+            Self::Borrowed(bytes, text) => (bytes, text),
+            Self::Owned(bytes, text) => (bytes.as_slice(), text.as_str()),
+        }
+    }
+}
+
+fn resolve_paste<'a>(
+    input: &'a ClientInput,
+    purpose: SubmitPurpose<'a>,
+    panel: Option<&'a SyncPanelRegistration>,
+) -> Result<
+    (
+        &'a SyncPanelRegistration,
+        &'a SyncTerminalHandle,
+        UnfoldedPaste,
+        ResolvedPaste<'a>,
+    ),
+    Untyped,
+> {
+    let raw_paste = match purpose {
+        SubmitPurpose::Message => Some(pasted_text(input).ok_or_else(|| Untyped::refused(NOT_ONE_PASTE))?),
+        SubmitPurpose::QuestionReply { text, .. } if text.trim().is_empty() || text.contains('\x1b') => {
+            return Err(Untyped::refused(NOT_ONE_PASTE));
+        }
+        SubmitPurpose::QuestionReply { .. } => None,
+    };
     let (panel, terminal) = panel
         .and_then(|panel| Some((panel, panel.terminal.as_ref()?)))
         .ok_or_else(|| Untyped::bare(InputOutcome::TargetMissing))?;
     let unfolded = agent_kind_from_sync_panel(panel.summary.kind)
         .and_then(unfolded_paste)
         .ok_or_else(Untyped::unsupported)?;
+    let paste = match (raw_paste, purpose) {
+        (Some((bytes, text)), _) => ResolvedPaste::Borrowed(bytes, text),
+        (None, SubmitPurpose::QuestionReply { text, .. }) => {
+            let (bytes, text) = plain_question::build_reply_paste(text, unfolded.characters, unfolded.line_breaks)
+                .ok_or_else(|| Untyped::refused(NOT_ONE_PASTE))?;
+            ResolvedPaste::Owned(bytes, text)
+        }
+        (None, SubmitPurpose::Message) => return Err(Untyped::refused(NOT_ONE_PASTE)),
+    };
+    Ok((panel, terminal, unfolded, paste))
+}
+
+fn start(
+    input: &ClientInput,
+    purpose: SubmitPurpose<'_>,
+    panel: Option<&SyncPanelRegistration>,
+    now_ms: u64,
+    held: &mut HeldPanelInputs,
+    now: Instant,
+    count_override: Option<u64>,
+) -> Result<TypedMessage, Untyped> {
+    let (panel, terminal, unfolded, paste) = resolve_paste(input, purpose, panel)?;
+    let (bytes, text) = paste.as_parts();
     let life = time_left(input, now_ms)
         .checked_sub(EXPIRY_MARGIN)
         .filter(|life| *life >= SHORTEST_WAIT)
@@ -178,8 +270,19 @@ fn start(
     }
 
     // The count comes before the screen, so an input that the screen does not show yet stops the text.
-    let count = terminal.input_count();
-    let (kind, state, field) = message_guard::live_screen(panel, terminal).ok_or_else(Untyped::unsupported)?;
+    let count = count_override.unwrap_or_else(|| terminal.input_count());
+    let (kind, screen) = message_guard::live_agent(panel, terminal).ok_or_else(Untyped::unsupported)?;
+    let prompt = panel.current_prompt();
+    if let SubmitPurpose::QuestionReply { question_id, .. } = purpose
+        && !plain_question::screen_matches_question(&screen, prompt, question_id)
+    {
+        return Err(Untyped {
+            outcome: InputOutcome::PromptStale,
+            detail: Some(plain_question::QUESTION_STALE.to_owned()),
+        });
+    }
+    let state = screen.state;
+    let field = screen.field;
     let guarded_field = if held.messages.field_can_be_old(&input.target_panel_id, now) {
         &AgentInputField::Unavailable
     } else {
@@ -189,16 +292,16 @@ fn start(
     if !takes_message(kind, state) {
         return Err(refusal.unwrap_or_else(|| Untyped::unavailable(NO_PROOF_SCREEN)));
     }
-    let prompt = panel.current_prompt();
     if prompt.is_some_and(|prompt| prompt.label != SYNC_PROMPT_LABEL_INPUT) {
         return Err(Untyped::unavailable(PROMPT_ACTIVE));
     }
     if field == AgentInputField::Unavailable {
         return Err(Untyped::unavailable(NO_PROOF_SCREEN));
     }
+    let is_reply = matches!(purpose, SubmitPurpose::QuestionReply { .. });
     let key = (input.target_panel_id.clone(), input.device_id.clone());
     // The command that clears the context goes only into an empty field, so the checks below refuse it.
-    if shows(&field, text) && clear_command_for_agent(kind) != Some(text) {
+    if shows(&field, text) && (is_reply || clear_command_for_agent(kind) != Some(text)) {
         if held.messages.field_can_be_old(&key.0, now) {
             return Err(Untyped::refused(LAST_MESSAGE_SHOWN));
         }
@@ -209,7 +312,7 @@ fn start(
             detail: Some(ALREADY_TYPED.to_owned()),
         });
     }
-    let shown = expected_form(kind, text, unfolded, terminal.screen_size())
+    let shown = expected_form(kind, text, unfolded, terminal.screen_size(), is_reply)
         .filter(|_| !text.contains('\n') || terminal.takes_bracketed_paste())
         .ok_or_else(|| Untyped::unavailable(NO_PROOF_TEXT))?;
     if let Some(refusal) = refusal {
@@ -472,13 +575,14 @@ fn expected_form(
     text: &str,
     unfolded: UnfoldedPaste,
     (rows, columns): (usize, usize),
+    is_reply: bool,
 ) -> Option<Shown> {
     if placeholder::one_paste_each(kind, text).is_some() {
         // The limits are those of one paste, so each path must keep them, and their sum has none.
-        let is_picture = |path| expected_form(kind, path, unfolded, (rows, columns)) == Some(Shown::Pictures);
+        let is_picture = |path| expected_form(kind, path, unfolded, (rows, columns), is_reply) == Some(Shown::Pictures);
         return text.split(' ').all(is_picture).then_some(Shown::Pictures);
     }
-    if clear_command_for_agent(kind) == Some(text) {
+    if !is_reply && clear_command_for_agent(kind) == Some(text) {
         return Some(Shown::ClearCommand);
     }
     let message = text.trim();
@@ -488,7 +592,12 @@ fn expected_form(
     } else {
         message
     };
-    if has_own_meaning(message) || (names_a_picture(words) && !has_only_pictures) {
+    let own_meaning = if is_reply {
+        starts_command_or_continuation(message)
+    } else {
+        has_own_meaning(message)
+    };
+    if own_meaning || (names_a_picture(words) && !has_only_pictures) {
         return None;
     }
     if text.chars().count() > unfolded.characters || text.matches('\n').count() > unfolded.line_breaks {
@@ -505,14 +614,21 @@ fn expected_form(
     })
 }
 
+/// The agent reads a command, a mode, or a line continuation instead of plain text.
+fn starts_command_or_continuation(text: &str) -> bool {
+    text == "?" || text.starts_with(['/', '!', '#', '&']) || text.ends_with('\\')
+}
+
+/// The last word starts a completion list in the agent that can capture Enter.
+pub(super) fn last_word_opens_list(text: &str) -> bool {
+    let last_word = text.split_whitespace().next_back().unwrap_or_default();
+    last_word.starts_with(['@', '/', '$', '#'])
+}
+
 /// The agent reads more than plain text in it: a command, a mode, the end of a line, or an open list of names or skills
 /// that takes the Enter.
 fn has_own_meaning(text: &str) -> bool {
-    let last_word = text.split_whitespace().next_back().unwrap_or_default();
-    text == "?"
-        || text.starts_with(['/', '!', '#', '&'])
-        || text.ends_with('\\')
-        || last_word.starts_with(['@', '/', '$', '#'])
+    starts_command_or_continuation(text) || last_word_opens_list(text)
 }
 
 /// The agent can turn the path of a picture into the picture, and then its field does not show the path.
@@ -565,7 +681,7 @@ mod tests {
     const SIZE: (usize, usize) = (60, 200);
 
     fn form_in(kind: AgentKind, text: &str, size: (usize, usize)) -> Option<Shown> {
-        unfolded_paste(kind).and_then(|unfolded| expected_form(kind, text, unfolded, size))
+        unfolded_paste(kind).and_then(|unfolded| expected_form(kind, text, unfolded, size, false))
     }
 
     fn is_provable_in(kind: AgentKind, text: &str, size: (usize, usize)) -> bool {

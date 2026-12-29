@@ -12,7 +12,10 @@
 
 use crate::model::{Block, BlockBody, BlockId, ConversationDocument, InlineStyle, Node};
 use crate::reader::claude::history::CONVERSATION_CLEARED_LABEL;
-use crate::why::{extract_person_message_text, sanitize_and_bound};
+use crate::why::{
+    WHY_QUESTION_MAX_BYTES, WHY_QUESTION_MAX_CHARS, extract_person_message_text, sanitize_and_bound,
+    trailing_agent_question,
+};
 
 mod kept;
 
@@ -38,7 +41,8 @@ pub const LANE_SUMMARY_MAX_TEXT_BYTES: usize = LANE_SLUG_MAX_CHARS
     + LANE_TITLE_MAX_CHARS * 4
     + LANE_MAX_STEPS * (LANE_STEP_TEXT_MAX_CHARS * 4 + LANE_NOTE_MAX_CHARS * 4)
     + LANE_NEXT_MAX_CHARS * 4
-    + LANE_WAITS_MAX_CHARS * 4;
+    + LANE_WAITS_MAX_CHARS * 4
+    + WHY_QUESTION_MAX_BYTES;
 
 /// High-level state reported on a lane line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,6 +152,8 @@ pub struct LaneSummary {
     pub steps: Vec<LaneStep>,
     pub next: Option<String>,
     pub waits: Option<String>,
+    /// Plain-text question when the newest lane is fresh and [`LaneState::NeedsYou`].
+    pub question: Option<String>,
     /// Stable [`BlockId`] of the agent block carrying the newest lane line.
     pub block: BlockId,
     /// True when no non-command person message follows [`Self::block`].
@@ -205,6 +211,7 @@ impl LaneSummary {
             + steps_bytes
             + self.next.as_deref().map_or(0, str::len)
             + self.waits.as_deref().map_or(0, str::len)
+            + self.question.as_deref().map_or(0, str::len)
     }
 }
 
@@ -299,6 +306,7 @@ pub(crate) fn derive_lane_after(
 ) -> Option<LaneSummary> {
     let mut collected: Vec<LaneLine> = Vec::new();
     let mut newest_block: Option<BlockId> = None;
+    let mut newest_nodes_before_row: Option<&[Node]> = None;
     let mut saw_person_after_newest = false;
     let mut has_plan = false;
     let mut has_title = false;
@@ -324,7 +332,7 @@ pub(crate) fn derive_lane_after(
                     saw_person_after_newest = true;
                 }
             }
-            BlockBody::Agent(_) => {
+            BlockBody::Agent(nodes) => {
                 let Some(line) = lane_line_in_block(block) else {
                     continue;
                 };
@@ -334,6 +342,7 @@ pub(crate) fn derive_lane_after(
                     }
                 } else {
                     newest_block = Some(block.id);
+                    newest_nodes_before_row = nodes.len().checked_sub(1).map(|last| &nodes[..last]);
                 }
                 if has_plan {
                     if line.title.is_some() {
@@ -374,12 +383,34 @@ pub(crate) fn derive_lane_after(
     }
 
     let block = newest_block?;
-    fold_lane_lines(collected, fallback_title, block, !saw_person_after_newest)
+    fold_lane_lines(
+        collected,
+        fallback_title,
+        newest_nodes_before_row,
+        block,
+        !saw_person_after_newest,
+    )
+}
+
+fn lane_question(
+    state: LaneState,
+    fresh: bool,
+    nodes_before_row: Option<&[Node]>,
+    waits: Option<&str>,
+) -> Option<String> {
+    if state != LaneState::NeedsYou || !fresh {
+        return None;
+    }
+    if let Some(question) = nodes_before_row.and_then(trailing_agent_question) {
+        return Some(question);
+    }
+    waits.and_then(|text| sanitize_optional(text, WHY_QUESTION_MAX_CHARS))
 }
 
 fn fold_lane_lines(
     mut collected_newest_first: Vec<LaneLine>,
     fallback_title: Option<String>,
+    newest_nodes_before_row: Option<&[Node]>,
     block: BlockId,
     fresh: bool,
 ) -> Option<LaneSummary> {
@@ -388,6 +419,7 @@ fn fold_lane_lines(
     let state = newest.state;
     let next = newest.next.clone();
     let waits = newest.waits.clone();
+    let question = lane_question(state, fresh, newest_nodes_before_row, waits.as_deref());
 
     let mut title: Option<String> = fallback_title;
     let mut steps: Vec<LaneStep> = Vec::new();
@@ -433,6 +465,7 @@ fn fold_lane_lines(
         steps,
         next,
         waits,
+        question,
         block,
         fresh,
     })
@@ -652,5 +685,7 @@ fn parse_lane_row_paragraph(node: &Node) -> Option<LaneLine> {
 
 #[cfg(test)]
 mod completion_and_position_tests;
+#[cfg(test)]
+mod question_tests;
 #[cfg(test)]
 mod tests;

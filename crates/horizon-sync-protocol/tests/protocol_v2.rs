@@ -770,6 +770,7 @@ fn panel_summary_agent_why_roundtrips_sanitized_and_old_peer_ignores_field_39() 
             waits: "the review".into(),
             stale: true,
         }),
+        question: None,
     };
     let panel = PanelSummary {
         node_id: "n1".into(),

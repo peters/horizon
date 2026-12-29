@@ -781,3 +781,77 @@ fn sync_hub_sends_a_digit_with_the_question_that_it_names() {
     assert_eq!(forwarded.payload, sent.payload);
     assert_eq!(forwarded.question_answer, sent.question_answer);
 }
+
+#[test]
+fn hub_relays_plain_question_and_reply_and_enforces_role_and_capability() {
+    use horizon_sync_protocol::QuestionReply;
+
+    let (_tmp, hub, node_tok, away_tok) = start_hub_with_home_and_away();
+    let view_tok = hub
+        .with_store(|s| s.issue_device("dev-view", "Viewer", DeviceRole::ViewAndApprove, "", unix_now_ms()))
+        .expect("viewer")
+        .bearer_token
+        .to_string();
+    let make_reply = |device_id: &str, seq: u64| {
+        EnvelopePayload::ClientInput(ClientInput {
+            device_id: device_id.into(),
+            input_seq: seq,
+            target_node_id: "node-home".into(),
+            target_panel_id: "panel-1".into(),
+            created_at_ms: unix_now_ms(),
+            ttl_ms: 15_000,
+            payload: Some(ClientInputPayload::QuestionReply(QuestionReply {
+                question_id: "0123456789abcdef".into(),
+                text: "Yes, merge #218".into(),
+            })),
+            ..ClientInput::default()
+        })
+    };
+
+    // Older home without CAPABILITY_INPUT_SUBMIT_V1 gets no input; away gets SubmitUnsupported.
+    let mut ws_home_old = connect_ws(hub.local_addr(), &node_tok);
+    send_hello(&mut ws_home_old, "dev-home", "node-home", DeviceRole::Full);
+    let mut ws_away = connect_ws(hub.local_addr(), &away_tok);
+    send_hello(&mut ws_away, "dev-away", "", DeviceRole::Full);
+    send_payload(&mut ws_away, make_reply("dev-away", 1));
+    let unsupported = recv_matching(&mut ws_away, |p| match p {
+        EnvelopePayload::InputStatus(s) if s.input_seq == 1 => Some(s),
+        _ => None,
+    });
+    assert_eq!(unsupported.outcome(), InputOutcome::SubmitUnsupported);
+    send_text(&mut ws_away, 2, false);
+    assert_eq!(recv_forwarded_input(&mut ws_home_old).input_seq, 2);
+    drop(ws_home_old);
+
+    // Capable home receives the Full device reply; ViewAndApprove gets RoleDenied and home sees nothing.
+    let mut ws_home = connect_ws(hub.local_addr(), &node_tok);
+    send_hello_with_caps(
+        &mut ws_home,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        vec![CAPABILITY_BOARD_ACTIONS_V1.into(), CAPABILITY_INPUT_SUBMIT_V1.into()],
+    );
+    let mut ws_view = connect_ws(hub.local_addr(), &view_tok);
+    send_hello(&mut ws_view, "dev-view", "", DeviceRole::ViewAndApprove);
+    send_payload(&mut ws_view, make_reply("dev-view", 1));
+    let denied = recv_matching(&mut ws_view, |p| match p {
+        EnvelopePayload::InputStatus(s) if s.input_seq == 1 => Some(s),
+        _ => None,
+    });
+    assert_eq!(denied.outcome(), InputOutcome::RoleDenied);
+
+    send_payload(&mut ws_away, make_reply("dev-away", 3));
+    let forwarded = recv_matching(&mut ws_home, |p| match p {
+        EnvelopePayload::ClientInput(ci) if ci.input_seq != 2 => Some(ci),
+        _ => None,
+    });
+    assert_eq!((forwarded.device_id.as_str(), forwarded.input_seq), ("dev-away", 3));
+    assert_eq!(
+        forwarded.payload,
+        Some(ClientInputPayload::QuestionReply(QuestionReply {
+            question_id: "0123456789abcdef".into(),
+            text: "Yes, merge #218".into(),
+        }))
+    );
+}

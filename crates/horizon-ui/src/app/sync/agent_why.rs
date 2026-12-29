@@ -11,9 +11,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::WhySummary;
-use horizon_core::agent_work::sync_why::{AgentWhy, agent_why_from_summary};
+use horizon_core::Panel;
+use horizon_core::agent_work::sync_why::{AgentQuestion, AgentWhy, agent_why_from_summary, plain_question_is_live};
 use horizon_core::{BackgroundWork, PeriodicGate};
 
+use super::catalog::PanelAttentionInfo;
 use crate::app::HorizonApp;
 
 /// The time between two document requests for one panel. The why and the plan change only when the person writes or
@@ -38,7 +40,8 @@ pub(super) struct AgentWhyCache {
 struct AgentWhyEntry {
     source: Option<Arc<WhySummary>>,
     why: Option<AgentWhy>,
-    fingerprint: u64,
+    fingerprint_with_question: u64,
+    fingerprint_without_question: u64,
     request_gate: PeriodicGate,
 }
 
@@ -49,8 +52,14 @@ impl AgentWhyCache {
     }
 
     /// A hash of the value to publish for the panel, `0` when it has none.
-    pub(super) fn fingerprint(&self, local_id: &str) -> u64 {
-        self.entries.get(local_id).map_or(0, |entry| entry.fingerprint)
+    pub(super) fn fingerprint(&self, local_id: &str, include_question: bool) -> u64 {
+        self.entries.get(local_id).map_or(0, |entry| {
+            if include_question {
+                entry.fingerprint_with_question
+            } else {
+                entry.fingerprint_without_question
+            }
+        })
     }
 
     fn request_due(&self, local_id: &str, now: Instant, every: Duration) -> bool {
@@ -99,12 +108,17 @@ impl AgentWhyEntry {
             return;
         }
         self.why = summary.as_deref().and_then(agent_why_from_summary);
-        self.fingerprint = self.why.as_ref().map_or(0, agent_why_fingerprint);
+        self.fingerprint_with_question = self.why.as_ref().map_or(0, |why| agent_why_fingerprint(why, true));
+        self.fingerprint_without_question = self
+            .why
+            .as_ref()
+            .filter(|why| !why.newest_ask.is_empty() || why.lane.is_some())
+            .map_or(0, |why| agent_why_fingerprint(why, false));
         self.source = summary;
     }
 }
 
-fn agent_why_fingerprint(why: &AgentWhy) -> u64 {
+fn agent_why_fingerprint(why: &AgentWhy, include_question: bool) -> u64 {
     let mut h = DefaultHasher::new();
     (&why.first_ask, &why.newest_ask, why.ask_count).hash(&mut h);
     if let Some(lane) = &why.lane {
@@ -113,10 +127,39 @@ fn agent_why_fingerprint(why: &AgentWhy) -> u64 {
             (&step.text, step.mark, &step.note).hash(&mut h);
         }
     }
+    if include_question && let Some(question) = &why.question {
+        (true, &question.id, &question.text).hash(&mut h);
+    } else {
+        false.hash(&mut h);
+    }
     h.finish() | 1
 }
 
+/// Whether `panel` may publish or alert on a plain-text question right now:
+/// the program runs, the agent is idle, and no prompt is active in the summary.
+pub(super) fn panel_allows_plain_question(panel: &Panel, info: &PanelAttentionInfo) -> bool {
+    let running = !panel.child_exited() && panel.terminal().is_some();
+    plain_question_is_live(info.att, info.has_active_prompt(panel), running)
+}
+
 impl HorizonApp {
+    /// The plain-text question that `panel` currently waits with, or `None` while the agent works,
+    /// while a prompt is active, or when the program is not running.
+    pub(in crate::app) fn published_plain_question(&self, panel: &Panel) -> Option<&AgentQuestion> {
+        let info = self.catalog_attention(panel);
+        panel_allows_plain_question(panel, &info)
+            .then(|| self.sync.published.agent_why.get(&panel.local_id)?.question.as_ref())
+            .flatten()
+    }
+
+    /// The `AgentWhy` to publish for `panel`, keeping `question` only while [`Self::published_plain_question`] allows it.
+    pub(super) fn published_agent_why(&self, panel: &Panel) -> Option<AgentWhy> {
+        let mut why = self.sync.published.agent_why.get(&panel.local_id)?.clone();
+        if self.published_plain_question(panel).is_none() {
+            why.question = None;
+        }
+        (!why.newest_ask.is_empty() || why.lane.is_some() || why.question.is_some()).then_some(why)
+    }
     /// At most once in [`AGENT_WHY_PASS_INTERVAL`]: applies finished conversation documents of the agent panels,
     /// updates the cache of wire values, and asks for at most one new document. The panel with the oldest request goes
     /// first, so panels with much output do not keep the others waiting.
@@ -181,22 +224,142 @@ mod tests {
     #[test]
     fn a_new_summary_changes_the_value_and_the_same_summary_keeps_it() {
         let mut cache = AgentWhyCache::default();
-        assert_eq!(cache.fingerprint("p"), 0);
+        assert_eq!(cache.fingerprint("p", true), 0);
         let first = summary("Fix the build");
         cache.observe("p", Some(Arc::clone(&first)));
-        let fingerprint = cache.fingerprint("p");
+        let fingerprint = cache.fingerprint("p", true);
         assert_ne!(fingerprint, 0);
+        assert_eq!(cache.fingerprint("p", false), fingerprint);
         assert_eq!(cache.get("p").map(|why| why.newest_ask.as_str()), Some("Fix the build"));
 
         cache.observe("p", Some(first));
-        assert_eq!(cache.fingerprint("p"), fingerprint);
+        assert_eq!(cache.fingerprint("p", true), fingerprint);
         cache.observe("p", Some(summary("Fix the build")));
-        assert_eq!(cache.fingerprint("p"), fingerprint, "equal text keeps the fingerprint");
+        assert_eq!(
+            cache.fingerprint("p", true),
+            fingerprint,
+            "equal text keeps the fingerprint"
+        );
         cache.observe("p", Some(summary("Ship it")));
-        assert_ne!(cache.fingerprint("p"), fingerprint);
+        assert_ne!(cache.fingerprint("p", true), fingerprint);
         cache.observe("p", None);
         assert_eq!(cache.get("p"), None);
-        assert_eq!(cache.fingerprint("p"), 0);
+        assert_eq!(cache.fingerprint("p", true), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn catalog_publishes_plain_question_only_while_idle_without_prompt_and_running() {
+        use horizon_conversation::{LaneState, LaneSummary};
+        use horizon_core::agent_work::sync_why::plain_question_id;
+        use horizon_core::agent_work::{HookEvent, TurnLedger};
+        use horizon_core::{PanelKind, PanelOptions};
+
+        let (_tmp, mut app) = crate::app::test_support::test_app();
+        let ws = app.board.create_workspace("Work");
+        let pid = app
+            .board
+            .create_panel(
+                PanelOptions {
+                    name: Some("Agent".into()),
+                    kind: PanelKind::Claude,
+                    command: Some("/bin/sh".into()),
+                    args: vec!["-c".into(), "read -r _".into()],
+                    ..PanelOptions::default()
+                },
+                ws,
+            )
+            .expect("create panel");
+        let local_id = app.board.panel(pid).expect("panel").local_id.clone();
+
+        let t0 = Instant::now();
+        app.refresh_agent_why_for_sync(t0);
+        let question_text = "Should I merge #218?";
+        let expected_id = plain_question_id("harbor", question_text);
+        app.sync.published.agent_why.observe(
+            &local_id,
+            Some(Arc::new(WhySummary {
+                asks: vec![WhyAsk {
+                    block: BlockId(1),
+                    text: "Check example/board".into(),
+                    answers: None,
+                }],
+                asked: None,
+                lane: Some(LaneSummary {
+                    slug: "harbor".into(),
+                    state: LaneState::NeedsYou,
+                    title: Some("Harbor fix".into()),
+                    steps: Vec::new(),
+                    next: None,
+                    waits: Some("your yes".into()),
+                    question: Some(question_text.into()),
+                    block: BlockId(2),
+                    fresh: true,
+                }),
+            })),
+        );
+
+        let cat_q = |cat: horizon_core::sync::SyncNodeCatalog| {
+            cat.panels[0]
+                .summary
+                .agent_why
+                .as_ref()
+                .and_then(|why| why.question.as_ref())
+                .map(|q| (q.id.clone(), q.text.clone()))
+        };
+        let mut ledger = TurnLedger::default();
+        let mut observe = |app: &mut HorizonApp, name: &str, turn: &str, tool: Option<&str>, at_ms: i64| {
+            let event = HookEvent {
+                session_id: "sess-1".into(),
+                prompt_id: Some(turn.into()),
+                hook_event_name: name.into(),
+                tool_use_id: tool.map(Into::into),
+                ..HookEvent::default()
+            };
+            ledger.apply(&event, at_ms);
+            app.attention
+                .board_mut_for_test()
+                .observe_ledger(&local_id, &ledger, at_ms);
+        };
+
+        // Idle & running publishes the question; unchanged state keeps the catalog hash.
+        let idle = app.next_sync_catalog_at(t0 + Duration::from_millis(1)).expect("idle");
+        assert_eq!(cat_q(idle), Some((expected_id.clone(), question_text.into())));
+        assert!(app.published_plain_question(&app.board.panels[0]).is_some());
+        assert!(app.next_sync_catalog_at(t0 + Duration::from_millis(2)).is_none());
+
+        // Working drops the question and changes the hash.
+        observe(&mut app, "UserPromptSubmit", "turn-1", None, 1_000);
+        let working = app
+            .next_sync_catalog_at(t0 + Duration::from_millis(3))
+            .expect("working");
+        assert_eq!(cat_q(working), None);
+        assert!(app.published_plain_question(&app.board.panels[0]).is_none());
+
+        // Turn end (Done) restores the question and changes the hash.
+        observe(&mut app, "Stop", "turn-1", None, 1_100);
+        let done = app.next_sync_catalog_at(t0 + Duration::from_millis(4)).expect("done");
+        assert_eq!(cat_q(done), Some((expected_id.clone(), question_text.into())));
+
+        // Active prompt drops the question and changes the hash.
+        observe(&mut app, "UserPromptSubmit", "turn-2", None, 1_200);
+        observe(&mut app, "PermissionRequest", "turn-2", Some("tool-1"), 1_300);
+        let prompt = app.next_sync_catalog_at(t0 + Duration::from_millis(5)).expect("prompt");
+        assert!(prompt.panels[0].active_prompt.is_some() && cat_q(prompt).is_none());
+
+        // Returning to idle restores it; ending the program drops it and changes the hash.
+        observe(&mut app, "Stop", "turn-2", None, 1_400);
+        assert!(cat_q(app.next_sync_catalog_at(t0 + Duration::from_millis(6)).expect("back")).is_some());
+        app.board.panels[0].write_input(b"\n");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !app.board.panels[0].child_exited() {
+            assert!(Instant::now() < deadline, "child exits after newline");
+            let _ = app.board.process_output();
+            std::thread::yield_now();
+        }
+        let exited = app.next_sync_catalog_at(t0 + Duration::from_millis(7)).expect("exited");
+        assert_eq!(cat_q(exited), None);
+        assert!(app.published_plain_question(&app.board.panels[0]).is_none());
     }
 
     /// An app with one agent panel that runs `body` as a shell script.

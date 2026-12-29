@@ -889,8 +889,15 @@ fn required_node_capability(inp: &ClientInput) -> Option<NodeRequirement> {
                 UNSUPPORTED_WAITING_QUESTIONS_DETAIL,
             ));
         }
-        // An older home does not know the mark. It would type the text and report it as delivered without the Enter.
+        // An older home does not know the mark or the question reply payload.
         Some(ClientInputPayload::RawBytes(_)) if inp.submit => {
+            return Some(NodeRequirement {
+                capability: CAPABILITY_INPUT_SUBMIT_V1,
+                outcome: InputOutcome::SubmitUnsupported,
+                detail: UNSUPPORTED_INPUT_SUBMIT_DETAIL,
+            });
+        }
+        Some(ClientInputPayload::QuestionReply(_)) => {
             return Some(NodeRequirement {
                 capability: CAPABILITY_INPUT_SUBMIT_V1,
                 outcome: InputOutcome::SubmitUnsupported,

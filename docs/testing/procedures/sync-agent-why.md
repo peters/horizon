@@ -12,15 +12,18 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that a home sends the asks of the person and the newest
-lane plan of an agent panel in `PanelSummary` field `39` (`agent_why`), that
-each hop sanitizes the value, and that an older peer ignores it (`SYNC-169`).
-It also proves that an away desktop shows the value in a long turn
-(`CONV-314`).
+This procedure proves that a home sends the asks of the person, the newest
+lane plan, and any plain-text question of an agent panel in `PanelSummary`
+field `39` (`agent_why`), that each hop sanitizes the value, and that an older
+peer ignores it (`SYNC-169`, `SYNC-238`). It also proves that a **Full access**
+away device answers a plain-text question only while the same question waits on
+the live screen (`SYNC-239`), and that an away desktop shows the value in a
+long turn (`CONV-314`).
 
 ## 2. Applicability
 
-- Candidate: a Horizon build that has `SYNC-169` and `CONV-314`.
+- Candidate: a Horizon build that has `SYNC-169`, `SYNC-238`, `SYNC-239`, and
+  `CONV-314`.
 - Platforms: Linux and macOS.
 - This procedure does not test: how a Device Sync client other than the desktop
   shows the value.
@@ -174,9 +177,50 @@ person.
 
    Result: the strip does not show `Draw a map` or `Compare the tide tables`.
 
+### 6.4 WHY-03: Plain-text agent question and reply (`SYNC-238`, `SYNC-239`)
+
+1. Run the lane question extraction tests in `horizon-conversation`.
+
+   ```sh
+   cargo nextest run -p horizon-conversation -- lane::question_tests
+   ```
+
+   Result: all tests pass. A fresh `NeedsYou` lane takes the question sentence
+   directly above its lane row, else `waits`, else none. Stale lanes, other
+   states, and non-adjacent quoted code questions give no question. A kept lane
+   above the document uses `waits`.
+
+2. Run the wire and hub relay tests for `AgentQuestion` and `QuestionReply`.
+
+   ```sh
+   cargo nextest run -p horizon-sync-protocol -p horizon-hub -E 'test(agent_why) + test(agent_question) + test(question_reply)'
+   ```
+
+   Result: all tests pass. Old bytes decode in new code and new bytes decode in
+   old code. An older peer decodes `QuestionReply` as an empty payload and types
+   nothing. A **View & approve** device gets `RoleDenied`. A home without
+   `input-submit-v1` gets no input and the hub returns `SubmitUnsupported`.
+
+3. Run the ID, catalog, and live-screen reply tests in `horizon-core` and
+   `horizon-ui`.
+
+   ```sh
+   cargo nextest run -p horizon-core -p horizon-ui -E 'test(sync_why) + test(plain_question) + test(text_and_prompt_answers)'
+   ```
+
+   Result: all tests pass. The ID ignores white space and changes with another
+   word or slug. The catalog publishes `question` only while the agent is idle
+   with no active prompt and a live program, and changes its hash on each state
+   change. On Claude Code and Codex fixtures, a matching question receives the
+   reply and Enter, a trailing `#218` word receives one extra space before
+   Enter, stale or busy screens return `PromptStale` with zero bytes, non-empty
+   fields return `Refused`, command replies return `SubmitUnavailable`,
+   unreadable agents return `SubmitUnsupported`, and a changed input count types
+   nothing.
+
 ## 7. Pass criteria
 
-- All tests of `WHY-01` pass.
+- All tests of `WHY-01` and `WHY-03` pass.
 - In `CV-314`, the strip stays in the long turn and the question card does not
   move.
 - In `WHY-02`, the client receives each value in 15 seconds or less, and the

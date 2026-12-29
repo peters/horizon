@@ -437,6 +437,13 @@ See [DESK-08](../../testing/procedures/native-desktop.md).
   `InputOutcome::SubmitUnsupported` with detail
   `"home does not take a message and its Enter in one input"`, so the device knows that
   nothing was typed. It then sends each text and its Enter as two inputs.
+- **A plain-text question reply uses the same gate (`SYNC-238`, `SYNC-239`).**
+  The hub relays `AgentWhy.question` (field `5`) after protocol sanitization. A
+  `ClientInput` with `QuestionReply` (field `16`) requires `DeviceRole::Full`
+  (`RoleDenied` for **View & approve**) and `CAPABILITY_INPUT_SUBMIT_V1` on the
+  node session. For a node without that capability, the hub forwards nothing
+  and records `InputOutcome::SubmitUnsupported` with the same detail. An older
+  hub skips tag `16`, decodes an empty payload, and refuses the frame.
 - **The question of a digit has no gate.** The hub stores and forwards
   `ClientInput.question_answer` with its input and does not examine it (`SYNC-190`). An
   older home drops the name and reads an ordinary digit, as from an older device. The role

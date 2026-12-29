@@ -38,8 +38,8 @@ pub(super) const BRIEF_REPUBLISH_INTERVAL: Duration = Duration::from_secs(2);
 pub(super) const PROMPT_DETAIL_REPUBLISH_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Default)]
-struct PanelAttentionInfo {
-    att: horizon_core::Attention,
+pub(super) struct PanelAttentionInfo {
+    pub(super) att: horizon_core::Attention,
     since_ms: i64,
     cause: Option<BlockedCause>,
     screen: Option<TitlePermission>,
@@ -49,6 +49,13 @@ struct PanelAttentionInfo {
 }
 
 impl PanelAttentionInfo {
+    pub(super) fn has_active_prompt(&self, panel: &Panel) -> bool {
+        !panel.child_exited()
+            && self.att == horizon_core::Attention::NeedsYou
+            && panel.terminal().is_some()
+            && (self.prompt_number.is_some() || self.screen.is_some())
+    }
+
     fn hash_for_publish(&self, h: &mut DefaultHasher) {
         (self.att, self.since_ms, self.cause).hash(h);
         (self.prompt_number, self.menu, self.background_tasks).hash(h);
@@ -68,7 +75,7 @@ impl HorizonApp {
         )
     }
 
-    fn catalog_attention(&self, panel: &Panel) -> PanelAttentionInfo {
+    pub(super) fn catalog_attention(&self, panel: &Panel) -> PanelAttentionInfo {
         let (att, since_ms) = self.panel_attention_and_since(panel);
         let source = self.attention.board();
         let title_wait = source.waits_on_title(&panel.local_id);
@@ -449,7 +456,12 @@ impl HorizonApp {
                 owner.map(|(_, local_id)| local_id).hash(&mut h);
                 let (_, published_brief) = self.brief_for_publish(&p.local_id, &info, now);
                 published_brief.hash(&mut h);
-                self.sync.published.agent_why.fingerprint(&p.local_id).hash(&mut h);
+                let show_question = super::agent_why::panel_allows_plain_question(p, &info);
+                self.sync
+                    .published
+                    .agent_why
+                    .fingerprint(&p.local_id, show_question)
+                    .hash(&mut h);
                 self.sync.model_waits.hash_published(p.id, &mut h);
                 self.catalog_prompt_detail(p, &info, now).hash(&mut h);
                 panel_slots.push((p.id, p_sort, owner.map(|(oid, _)| oid)));
@@ -635,6 +647,7 @@ impl HorizonApp {
                 let prev_prompt_detail = self.sync.published.prompt_details.get(&local_id);
                 let prompt_detail = self.catalog_prompt_detail(&self.board.panels[idx], &att_info, now);
                 let agent_update_wait = self.local_agent_update_wait(&self.board.panels[idx]);
+                let agent_why = self.published_agent_why(&self.board.panels[idx]);
                 let p = &mut self.board.panels[idx];
                 record_throttled_publish(
                     &local_id,
@@ -663,7 +676,7 @@ impl HorizonApp {
                     reg.summary.agent_effort = in_use.effort;
                 }
                 set_summary_context(&mut reg.summary, context);
-                reg.summary.agent_why = self.sync.published.agent_why.get(&local_id).cloned();
+                reg.summary.agent_why = agent_why;
                 reg.summary.agent_model_wait = self.sync.model_waits.published(pid);
                 panels.push(reg);
             }
