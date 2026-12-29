@@ -24,8 +24,8 @@ use mcp_skills::{MACHINES_SKILL_FILES, SYNC_SKILL_FILES};
 use user_skills::{
     HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MACHINES_SKILL, HORIZON_MOBILE_SKILL,
     HORIZON_SYNC_SKILL, RETIRED_APP_TESTING_SKILL, RETIRED_CLOUD_SKILL, RETIRED_NOTIFY_SKILL, RETIRED_OFFLOAD_SKILL,
-    RETIRED_SPEECH_SKILL, SkillRootLease, bind_guarded_cleanup_skill_root, bind_prepared_skill_root, bind_skill_roots,
-    release_skill_roots, remove_horizon_skill_dir,
+    RETIRED_SPEECH_SKILL, RETIRED_STORIES_SKILL, SkillRootLease, bind_guarded_cleanup_skill_root,
+    bind_prepared_skill_root, bind_skill_roots, release_skill_roots, remove_horizon_skill_dir,
 };
 
 struct EmbeddedFile {
@@ -617,6 +617,12 @@ fn install_agent_plugins_for(
     {
         tracing::warn!(%error, "failed to bind retired speech skill cleanup");
     }
+    let retired_stories_dirs = retired_guarded_skill_cleanup_dirs(RETIRED_STORIES_SKILL, homes);
+    if let Err(error) =
+        lease.bind_guarded_cleanup_skills(&retired_stories_dirs, mcp_skills::validate_retired_stories_skill)
+    {
+        tracing::warn!(%error, "failed to bind retired stories skill cleanup");
+    }
     if let Some(root) = provider_home(homes.grok, homes.user, ".grok") {
         match grok_mcp::bind_browser_skill(&root, manifest::host_instance().as_ref(), browser_host) {
             Ok(roots) => {
@@ -798,6 +804,7 @@ fn install_agent_plugins_impl(
     remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_APP_TESTING_SKILL));
     remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_CLOUD_SKILL));
     remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_SPEECH_SKILL));
+    remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_STORIES_SKILL));
     updated_files += sync_plugin_files(&horizon_home.codex_browser_skill_dir(), BROWSER_SKILL_FILES)?;
     for (skill, files) in EXTRA_SKILLS {
         updated_files += sync_plugin_files(&horizon_home.codex_integrations_dir().join(skill), files)?;

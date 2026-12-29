@@ -109,6 +109,10 @@ const RETIRED_SPEECH_SKILL_DIGESTS: &[(&str, &str)] = &[
         "b54a9e13e385b7565614f49836b72cea5db24d1a56b9ff5581de3a6406903529",
     ),
 ];
+const RETIRED_STORIES_SKILL_DIGESTS: &[(&str, &str)] = &[(
+    "SKILL.md",
+    "e82da0e0f168212746dbb6fc881a8161c4b05bedec06a395eaefe7a6b7176347",
+)];
 
 struct OwnershipRecord {
     version: u32,
@@ -183,6 +187,12 @@ pub(super) fn validate_retired_cloud_skill(dir: &Path) -> io::Result<()> {
 /// installed content before startup/shutdown cleanup removes it.
 pub(super) fn validate_retired_speech_skill(dir: &Path) -> io::Result<()> {
     validate_retired_skill(dir, RETIRED_SPEECH_SKILL_DIGESTS)
+}
+
+/// Confirm a retired `horizon-stories` skill directory still matches Horizon's
+/// installed content before startup/shutdown cleanup removes it.
+pub(super) fn validate_retired_stories_skill(dir: &Path) -> io::Result<()> {
+    validate_retired_skill(dir, RETIRED_STORIES_SKILL_DIGESTS)
 }
 
 /// Confirm a retired skill directory still matches Horizon's installed content
