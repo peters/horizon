@@ -22,6 +22,8 @@ watched browser panels on the home (`SYNC-128`). It also proves that the
 toolbar shows each control in words or with a painted mark.
 [VIEW-11](#view-11) checks the return of a browser panel to an agent
 on a local board and a mirrored board (`SYNC-160`).
+[VIEW-12](#612-view-12--kind-of-the-focused-field) checks the kind of the focused
+field that the home sends to an away device (`SYNC-237`).
 
 ## 2. Applicability
 
@@ -577,9 +579,38 @@ agent panel. The page needs no account or private data.
     replacement on mouse release, a failed send and a retry. The catalog
     changes without a new page frame. Older peers can omit the control.
 
+### 6.12 VIEW-12 — Kind of the focused field
+
+This task needs Chromium or Chrome, Firefox and `geckodriver`. Use the
+`browserctl` source at the revision that `Cargo.toml` names.
+
+1. In the `browserctl` checkout, run:
+
+   ```sh
+   cargo test -p browserctl-core --test field_focus_live -- --ignored --test-threads=1
+   ```
+
+   Result: The two tests pass. For each engine, the session reports the
+   kind of a text field, a password field, a password field in a shadow root,
+   a password field in a frame of the same origin, a frame of another origin,
+   and a custom element with a closed shadow root. A checkbox and a new page report no field. A password field that
+   the page changes to a text field reports a text field.
+
+2. In the Horizon checkout, run
+   `cargo nextest run -p horizon-sync-protocol -p horizon-core -- field_focus select_all_from_the_wire`.
+
+   Result: The home sends each change of the kind one time. An unknown kind
+   becomes `EMBEDDED`. Ctrl+A and Cmd+A select all.
+
+3. Examine `BrowserFieldFocus` and `BrowserFrame` in
+   `crates/horizon-sync-protocol/proto/horizon_sync_v2.proto`.
+
+   Result: No field of the messages contains the text, the name or the label of a field.
+
 ## 7. Pass criteria
 
 - VIEW-01 through VIEW-10 give the results above.
+- For a change of the focused field, run VIEW-12.
 - For a handoff change, run VIEW-11 for both engines. Keep evidence of the
   first wait and the stopped waiter. Include the candidate SHA-256.
 - `cargo test -p horizon-core --lib -- mirror_quality mirror_page_size sync_mirror`

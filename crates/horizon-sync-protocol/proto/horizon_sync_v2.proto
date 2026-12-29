@@ -680,6 +680,17 @@ message BrowserScrollOverlay {
   float content_height = 8;
 }
 
+// Kind of the editable field that has the keyboard focus on the page. It never
+// carries the text of the field.
+enum BrowserFieldFocus {
+  // No editable field has the focus, or the home cannot tell.
+  BROWSER_FIELD_FOCUS_UNSPECIFIED = 0;
+  BROWSER_FIELD_FOCUS_TEXT = 1;
+  BROWSER_FIELD_FOCUS_PASSWORD = 2;
+  // The focus is in a frame of another origin, so the kind is unknown.
+  BROWSER_FIELD_FOCUS_EMBEDDED = 3;
+}
+
 // Latest-slot or video-group encoded browser frame (in-memory only, never persisted to SQLite).
 message BrowserFrame {
   string node_id = 1;
@@ -697,6 +708,8 @@ message BrowserFrame {
   uint64 stream_id = 11;
   // Optional root-page scroll geometry when the page is scrollable.
   BrowserScrollOverlay scroll_overlay = 12;
+  // Lets an away device hide a password in its own entry field.
+  BrowserFieldFocus field_focus = 13;
 }
 
 // Subscriber-to-hub 1-in-flight pacing acknowledgement for `BrowserFrame`.

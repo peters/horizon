@@ -638,6 +638,7 @@ mod tests {
             key_frame,
             stream_id,
             scroll_overlay: None,
+            field_focus: 0,
         }
     }
 
@@ -660,6 +661,7 @@ mod tests {
             key_frame: false,
             stream_id: 0,
             scroll_overlay: None,
+            field_focus: 0,
         }
     }
 
@@ -1362,6 +1364,7 @@ mod tests {
             key_frame: false,
             stream_id: 0,
             scroll_overlay: None,
+            field_focus: 0,
         }
     }
 

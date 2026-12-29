@@ -161,6 +161,7 @@ fn browser_frame_jpeg_webp_dirty_rect_and_ack_roundtrip() {
         key_frame: false,
         stream_id: 0,
         scroll_overlay: None,
+        field_focus: 0,
     };
     assert!(roundtrip(EnvelopePayload::BrowserFrame(jpeg.clone())).is_ok());
 
@@ -195,6 +196,7 @@ fn browser_frame_bounds_magic_and_dirty_rect_are_enforced() {
         key_frame: false,
         stream_id: 0,
         scroll_overlay: None,
+        field_focus: 0,
     };
 
     // Oversized frame (> 512 KiB)
@@ -737,6 +739,7 @@ fn browser_h264_frame_validation_and_watch_roundtrip() {
         key_frame: true,
         stream_id: 7,
         scroll_overlay: None,
+        field_focus: 0,
     };
     let EnvelopePayload::BrowserFrame(clean_kf) =
         roundtrip(EnvelopePayload::BrowserFrame(valid_4byte.clone())).expect("4-byte start code")
@@ -827,6 +830,7 @@ fn browser_jpeg_and_webp_reject_h264_metadata() {
         key_frame: false,
         stream_id: 0,
         scroll_overlay: None,
+        field_focus: 0,
     };
     let webp_base = BrowserFrame {
         format: BrowserFrameFormat::Webp as i32,
@@ -928,6 +932,7 @@ fn browser_frame_scroll_overlay_roundtrip_and_validation() {
         key_frame: true,
         stream_id: 1,
         scroll_overlay: Some(overlay),
+        field_focus: 0,
     };
     let EnvelopePayload::BrowserFrame(decoded) =
         roundtrip(EnvelopePayload::BrowserFrame(frame.clone())).expect("valid scroll overlay")
