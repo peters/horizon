@@ -107,6 +107,9 @@ if one is missing or is a symbolic link. On macOS, each program
 must contain code for the native architecture. Put the executable path
 before `-verify_arch`. The option takes a list of architectures. Some
 versions of `lipo` read a path after that option as another architecture.
+
+Compile the capture companion first on macOS. An incompatible SDK must
+stop the build before the longer Rust build starts.
 A macOS x64 build without a cache can take more than 30 minutes before
 the archive check. Allow 45 minutes for this platform in the check and
 release jobs. Keep the 30-minute limit for the other platforms.
@@ -185,7 +188,11 @@ In this mode, fit one display in 1920 × 1080 pixels. Keep the aspect
 ratio and use even dimensions. Map input from the transmitted image
 to the original display. Prefer a low latency hardware encoder.
 On Linux, try the installed GStreamer H.264 encoders. On macOS, use
-VideoToolbox. Request 4 Mbit/s and no reordered frames. This value
+VideoToolbox. Select the payload on the serial frame queue. Try H.264
+first. Convert the pixels to RGBA only if the encoder is off or returns
+no data. Use explicit branches so a fallback autoclosure does not capture
+a pixel buffer that does not conform to `Sendable`.
+Request 4 Mbit/s and no reordered frames. This value
 does not limit the rate of the connection.
 
 On Linux, set the frame rate in the encoder input caps. Start a new
@@ -492,6 +499,8 @@ and `python3 -B scripts/test_desktop_release.py -v`. The archive must
 contain only the executables for its platform. Homebrew must install
 the same files. In `test_mac_archive_from_relative_release_directory`,
 the relative path from the build job must give the three macOS programs.
+In `test_macos_companion_build_failure_stops_before_cargo`, a failed
+companion build must not start Cargo.
 Run `python3 -B scripts/test_detect_ci_build_inputs.py -v`. Only the
 macOS x64 archive job has the longer time limit in both workflows.
 In `test_bundle_upgrade_and_incomplete_build`, a complete
@@ -518,6 +527,8 @@ An old pointer position must not cause a click or stop the session.
 
 
 Run the [macOS adapter tests](../../crates/horizon-desktop-host/platform/macos/VERIFY.md).
+The synthetic video test checks the H.264 dimensions, byte count and
+payload. The raw frame test compares the header and every pixel byte.
 Shift with A and Option with @ must each produce one character.
 The test must restore the modifiers without a second press of a held arrow key.
 

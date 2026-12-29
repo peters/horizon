@@ -92,6 +92,11 @@ class DesktopReleaseTests(unittest.TestCase):
         with tarfile.open(self.root / "desktop.tar.gz") as archive:
             self.assertEqual(archive.getnames(), MAC)
 
+    def test_macos_companion_build_failure_stops_before_cargo(self):
+        (self.host / "platform/macos/build.sh").write_text("exit 1\n")
+        self.invoke("Darwin", BUILD, "--locked", success=False)
+        self.assertFalse((self.root / "cargo.args").exists())
+
     def test_no_partial_or_linked_packages(self):
         self.assertFalse(self.package("unknown", success=False).exists())
         helper = self.bins / MAC[-1]

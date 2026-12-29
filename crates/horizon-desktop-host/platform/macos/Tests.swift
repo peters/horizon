@@ -218,7 +218,11 @@ private func video() {
             precondition(CVPixelBufferLockBaseAddress(image, []) == kCVReturnSuccess)
             memset(CVPixelBufferGetBaseAddress(image)!, fill, CVPixelBufferGetBytesPerRow(image) * small.height)
             CVPixelBufferUnlockBaseAddress(image, [])
-            guard let packet = encoder.encode(image) else { fatalError("synthetic VideoToolbox encode failed") }
+            guard let frame = FramePacket(image, size: small, codec: encoder) else {
+                fatalError("synthetic VideoToolbox encode failed")
+            }
+            let packet = frame.bytes
+            precondition(frame.header == "H264 640 360 \(packet.count)\n")
             precondition(packet.count <= VideoEncoder.maxBytes && packet.starts(with: [0, 0, 0, 1]))
             if fill == 10 {
                 var kinds = [UInt8]()

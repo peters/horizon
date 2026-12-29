@@ -41,8 +41,8 @@ copy_desktop_programs() {
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   cd "$desktop_root"
-  cargo build --release --target-dir target "${desktop_packages[@]}" "$@"
   if [[ "$desktop_has_host" == true && "$desktop_system" == Darwin ]]; then
     bash crates/horizon-desktop-host/platform/macos/build.sh target/release
   fi
+  cargo build --release --target-dir target "${desktop_packages[@]}" "$@"
 fi
