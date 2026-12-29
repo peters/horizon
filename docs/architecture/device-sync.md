@@ -2772,14 +2772,17 @@ form of the same value in the catalog.
 - `question` (field `5`, `AgentQuestion`, `SYNC-238`) carries the plain-text
   question when the newest lane is fresh and in `NeedsYou`. It uses the
   question sentence directly above the lane row in the same block, else the
-  `waits` text, else none. A lane from `KeptLanes` uses `waits`. The ID is 16
-  lowercase hex characters from SHA-256 over the slug, one zero byte, and the
-  question without white space (`plain_question_id`), so the same words keep
-  the same ID across restarts and terminal widths.
+  `waits` text, else none. A lane that only `KeptLanes` has gives no question:
+  the home checks a reply against the rows that the terminal still has. The ID
+  is 16 lowercase hex characters from SHA-256 over the slug, one zero byte, and
+  the question without white space (`plain_question_id`), so the same words
+  keep the same ID across restarts and terminal widths.
 - One shared rule (`published_plain_question` and `plain_question_is_live`)
   controls when the home publishes `question`. The home keeps `question` only
-  while the program runs, the agent is idle (`Idle` or `Done`), and no prompt
-  is active in the summary. Because the cached document can be up to 10 seconds
+  while the program runs, the turn of the agent ended (`Idle`, `Done` or
+  `Background`), and no prompt is active in the summary. `Background` counts
+  because an agent often asks while its own tasks still run, and it takes a
+  message in that state. Because the cached document can be up to 10 seconds
   old, the rule reads the live catalog state, not the document. A question that
   appears or clears changes the catalog hash at once. `summary_from_agent_why`
   ignores `question`, so the away desktop strip does not change.
@@ -5155,8 +5158,9 @@ and [WHY-01, WHY-02, and WHY-03](../testing/procedures/sync-agent-why.md).
   `KeptLanes`. Old marks, `next`, and `waits` stay clear.
   `horizon_conversation::lane::question_tests`,
   `plain_question_id_ignores_whitespace_and_changes_with_word_or_slug`, and
-  `catalog_publishes_plain_question_only_while_idle_without_prompt_and_running`
-  prove question extraction, stable IDs, and live catalog gating.
+  `catalog_publishes_plain_question_only_after_the_turn_without_prompt_and_running`
+  prove question extraction, stable IDs, and live catalog gating, also with a
+  task in the background.
 - Failure and boundary cases: the `sanitize_agent_why` tests drop a lane with
   an invalid slug or an unknown state, map an unknown mark to no mark, cut long
   text, and remove notes and then the last steps above `4096` bytes while
@@ -5491,6 +5495,8 @@ and the scenario for one input in
   `sync_plain_question_reply_types_text_and_enter_when_question_matches` and
   `sync_plain_question_reply_trailing_list_word_adds_space_and_arrives` cover
   the normal case and a trailing `#218` word on Claude Code and Codex.
+  `sync_plain_question_reply_types_text_while_background_work_runs` covers the
+  two rows that Claude Code shows after a turn whose own tasks still run.
   `sync_plain_question_reply_returns_stale_when_screen_moved_on`,
   `sync_plain_question_reply_refuses_non_empty_input_field`,
   `sync_plain_question_reply_rejects_commands_and_unsupported_agents`,

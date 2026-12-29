@@ -187,8 +187,8 @@ person.
 
    Result: all tests pass. A fresh `NeedsYou` lane takes the question sentence
    directly above its lane row, else `waits`, else none. Stale lanes, other
-   states, and non-adjacent quoted code questions give no question. A kept lane
-   above the document uses `waits`.
+   states, non-adjacent quoted code questions, and lanes whose line is above
+   the document give no question.
 
 2. Run the wire and hub relay tests for `AgentQuestion` and `QuestionReply`.
 
@@ -209,10 +209,11 @@ person.
    ```
 
    Result: all tests pass. The ID ignores white space and changes with another
-   word or slug. The catalog publishes `question` only while the agent is idle
-   with no active prompt and a live program, and changes its hash on each state
-   change. On Claude Code and Codex fixtures, a matching question receives the
-   reply and Enter, a trailing `#218` word receives one extra space before
+   word or slug. The catalog publishes `question` only after the turn of the
+   agent, with no active prompt and a live program, and changes its hash on each
+   state change. A task in the background does not hide the question. On Claude
+   Code and Codex fixtures, a matching question receives the reply and Enter,
+   also with background work, a trailing `#218` word receives one extra space before
    Enter, stale or busy screens return `PromptStale` with zero bytes, non-empty
    fields return `Refused`, command replies return `SubmitUnavailable`,
    unreadable agents return `SubmitUnsupported`, and a changed input count types

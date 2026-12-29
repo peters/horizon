@@ -208,8 +208,8 @@ fn list_table_long_cut_quoted_code_and_kept_lane() {
     };
     let _ = memory.summarize(None, &first, tail1, false);
     let summary = memory.summarize(Some(&first), &second, tail2, false);
-    assert_eq!(
-        summary.lane.and_then(|l| l.question).as_deref(),
-        Some("your yes to push")
-    );
+    let kept = summary.lane.expect("kept lane");
+    assert_eq!((kept.state, kept.fresh), (LaneState::NeedsYou, true));
+    assert_eq!(kept.waits.as_deref(), Some("your yes to push"));
+    assert_eq!(kept.question, None, "the rows of the question are above the document");
 }

@@ -156,7 +156,12 @@ pub(super) fn type_submitted(
     held: &mut HeldPanelInputs,
     now: Instant,
 ) -> PanelInputEvaluation {
-    match start(input, purpose, panel, now_ms, held, now, None) {
+    let started = start(input, purpose, panel, now_ms, held, now, None);
+    evaluation(input, started, now)
+}
+
+fn evaluation(input: &ClientInput, started: Result<TypedMessage, Untyped>, now: Instant) -> PanelInputEvaluation {
+    match started {
         Ok(message) => PanelInputEvaluation {
             outcome: InputOutcome::Delivered,
             detail: None,
@@ -180,18 +185,8 @@ pub(super) fn type_submitted_at_count(
     now: Instant,
     count_override: u64,
 ) -> PanelInputEvaluation {
-    match start(input, purpose, panel, now_ms, held, now, Some(count_override)) {
-        Ok(message) => PanelInputEvaluation {
-            outcome: InputOutcome::Delivered,
-            detail: None,
-            delayed_submit: Some(DelayedEnter::for_message(input, message, now)),
-        },
-        Err(Untyped { outcome, detail }) => PanelInputEvaluation {
-            outcome,
-            detail,
-            delayed_submit: None,
-        },
-    }
+    let started = start(input, purpose, panel, now_ms, held, now, Some(count_override));
+    evaluation(input, started, now)
 }
 
 enum ResolvedPaste<'a> {

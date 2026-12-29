@@ -152,7 +152,8 @@ pub struct LaneSummary {
     pub steps: Vec<LaneStep>,
     pub next: Option<String>,
     pub waits: Option<String>,
-    /// Plain-text question when the newest lane is fresh and [`LaneState::NeedsYou`].
+    /// Plain-text question when the newest lane is fresh and [`LaneState::NeedsYou`]. A lane whose line is above the
+    /// document has none.
     pub question: Option<String>,
     /// Stable [`BlockId`] of the agent block carrying the newest lane line.
     pub block: BlockId,
@@ -392,6 +393,8 @@ pub(crate) fn derive_lane_after(
     )
 }
 
+/// The question of a lane line of the document. `nodes_before_row` is `None` for a line that only [`KeptLanes`] has: an
+/// answer is checked against the rows of the terminal, so a question that they do not have cannot get one.
 fn lane_question(
     state: LaneState,
     fresh: bool,
@@ -401,10 +404,7 @@ fn lane_question(
     if state != LaneState::NeedsYou || !fresh {
         return None;
     }
-    if let Some(question) = nodes_before_row.and_then(trailing_agent_question) {
-        return Some(question);
-    }
-    waits.and_then(|text| sanitize_optional(text, WHY_QUESTION_MAX_CHARS))
+    trailing_agent_question(nodes_before_row?).or_else(|| sanitize_optional(waits?, WHY_QUESTION_MAX_CHARS))
 }
 
 fn fold_lane_lines(

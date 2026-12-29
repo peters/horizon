@@ -105,6 +105,24 @@ fn sync_plain_question_reply_types_text_and_enter_when_question_matches() {
 }
 
 #[test]
+fn sync_plain_question_reply_types_text_while_background_work_runs() {
+    let id = plain_question_id(SLUG, QUESTION);
+    // The rows of Claude Code after a turn whose own tasks still run.
+    for row in [
+        "\x1b[38;5;246m✻\x1b[39m \x1b[38;5;246mWaiting for \x1b[1m1\x1b[0m\x1b[38;5;246m background agent to finish\x1b[39m",
+        "\x1b[38;5;246m✻\x1b[39m \x1b[38;5;246mCooked for 2s · done 6:10 AM · 1 shell still running\x1b[39m",
+    ] {
+        let text = format!("{}\n\n{row}", body(QUESTION));
+        let mut home = Home::new(PanelKind::Claude, &screen(PanelKind::Claude, &text, ""));
+        assert_eq!(home.submit(&question_reply(&id, "Yes")), None, "{row}");
+        assert_eq!(home.writes(), paste("Yes"), "{row}");
+        home.show(&screen(PanelKind::Claude, &text, "Yes"));
+        assert_eq!(home.pass(SETTLE_TIME), [delivered()], "{row}");
+        assert_eq!(home.writes(), paste_and_enter("Yes"), "{row}");
+    }
+}
+
+#[test]
 fn sync_plain_question_reply_trailing_list_word_adds_space_and_arrives() {
     let id = plain_question_id(SLUG, QUESTION);
     let text = body(QUESTION);

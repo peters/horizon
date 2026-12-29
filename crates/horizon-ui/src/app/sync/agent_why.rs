@@ -135,8 +135,7 @@ fn agent_why_fingerprint(why: &AgentWhy, include_question: bool) -> u64 {
     h.finish() | 1
 }
 
-/// Whether `panel` may publish or alert on a plain-text question right now:
-/// the program runs, the agent is idle, and no prompt is active in the summary.
+/// Whether `panel` may publish or alert on a plain-text question right now, by [`plain_question_is_live`].
 pub(super) fn panel_allows_plain_question(panel: &Panel, info: &PanelAttentionInfo) -> bool {
     let running = !panel.child_exited() && panel.terminal().is_some();
     plain_question_is_live(info.att, info.has_active_prompt(panel), running)
@@ -160,6 +159,7 @@ impl HorizonApp {
         }
         (!why.newest_ask.is_empty() || why.lane.is_some() || why.question.is_some()).then_some(why)
     }
+
     /// At most once in [`AGENT_WHY_PASS_INTERVAL`]: applies finished conversation documents of the agent panels,
     /// updates the cache of wire values, and asks for at most one new document. The panel with the oldest request goes
     /// first, so panels with much output do not keep the others waiting.
@@ -249,7 +249,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn catalog_publishes_plain_question_only_while_idle_without_prompt_and_running() {
+    fn catalog_publishes_plain_question_only_after_the_turn_without_prompt_and_running() {
         use horizon_conversation::{LaneState, LaneSummary};
         use horizon_core::agent_work::sync_why::plain_question_id;
         use horizon_core::agent_work::{HookEvent, TurnLedger};
@@ -309,11 +309,13 @@ mod tests {
         };
         let mut ledger = TurnLedger::default();
         let mut observe = |app: &mut HorizonApp, name: &str, turn: &str, tool: Option<&str>, at_ms: i64| {
+            let background_tasks = (name == "Stop").then_some(u32::from(turn == "turn-1"));
             let event = HookEvent {
                 session_id: "sess-1".into(),
                 prompt_id: Some(turn.into()),
                 hook_event_name: name.into(),
                 tool_use_id: tool.map(Into::into),
+                background_tasks,
                 ..HookEvent::default()
             };
             ledger.apply(&event, at_ms);
@@ -336,10 +338,11 @@ mod tests {
         assert_eq!(cat_q(working), None);
         assert!(app.published_plain_question(&app.board.panels[0]).is_none());
 
-        // Turn end (Done) restores the question and changes the hash.
+        // The turn end restores the question and changes the hash, also while a task runs in the background.
         observe(&mut app, "Stop", "turn-1", None, 1_100);
-        let done = app.next_sync_catalog_at(t0 + Duration::from_millis(4)).expect("done");
-        assert_eq!(cat_q(done), Some((expected_id.clone(), question_text.into())));
+        assert_eq!(app.attention.board().background_tasks(&local_id), 1);
+        let ended = app.next_sync_catalog_at(t0 + Duration::from_millis(4)).expect("ended");
+        assert_eq!(cat_q(ended), Some((expected_id.clone(), question_text.into())));
 
         // Active prompt drops the question and changes the hash.
         observe(&mut app, "UserPromptSubmit", "turn-2", None, 1_200);
@@ -347,7 +350,7 @@ mod tests {
         let prompt = app.next_sync_catalog_at(t0 + Duration::from_millis(5)).expect("prompt");
         assert!(prompt.panels[0].active_prompt.is_some() && cat_q(prompt).is_none());
 
-        // Returning to idle restores it; ending the program drops it and changes the hash.
+        // An end without background work (Done) restores it; the end of the program drops it and changes the hash.
         observe(&mut app, "Stop", "turn-2", None, 1_400);
         assert!(cat_q(app.next_sync_catalog_at(t0 + Duration::from_millis(6)).expect("back")).is_some());
         app.board.panels[0].write_input(b"\n");

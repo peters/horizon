@@ -978,11 +978,12 @@ home`) only when `features.conversation_view` is enabled.
   the agent reads the Enter is the remaining gap. The two inputs of an older
   device have the same gap.
 - **Plain-text agent questions and replies (`SYNC-238`, `SYNC-239`).** The home
-  publishes `AgentWhy.question` only while the program runs, the agent is idle,
-  and no prompt is active in the catalog (`published_plain_question`). A
-  `ClientInputPayload::QuestionReply` is untrusted text from a **Full access**
-  device and waits in `HeldPanelInputs` during model switches like other
-  terminal input. `panel_input/plain_question.rs` checks on one copy of the
+  publishes `AgentWhy.question` only while the program runs, the turn of the
+  agent ended, and no prompt is active in the catalog
+  (`published_plain_question`). A `ClientInputPayload::QuestionReply` is
+  untrusted text from a **Full access** device and waits in `HeldPanelInputs`
+  during model switches like other terminal input.
+  `panel_input/plain_question.rs` checks on one copy of the
   live screen and under the same terminal input count that the agent waits for
   input (`WaitingForInput`), no non-input prompt is active, and the live
   document yields the same SHA-256 `question_id`. Otherwise it returns

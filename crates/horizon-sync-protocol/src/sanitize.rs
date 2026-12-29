@@ -726,7 +726,7 @@ fn sanitize_question_reply(mut reply: QuestionReply) -> VResult<QuestionReply> {
         VErr::InvalidPayload("question_reply.question_id"),
     )?;
     check_len(reply.text.len(), MAX_PROMPT_REPLY_BYTES, "question_reply.text")?;
-    let keep = |ch: &char| matches!(ch, '\n' | '\t') || (!ch.is_control() && *ch != '\x1b');
+    let keep = |ch: &char| matches!(ch, '\n' | '\t') || !ch.is_control();
     let clean: String = reply.text.chars().filter(keep).collect();
     ensure(!clean.trim().is_empty(), VErr::InvalidPayload("question_reply.text"))?;
     reply.text = clean;

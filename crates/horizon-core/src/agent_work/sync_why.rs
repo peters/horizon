@@ -7,6 +7,8 @@ use horizon_sync_protocol::sanitize_agent_why;
 pub use horizon_sync_protocol::{AgentLane, AgentLaneMark, AgentLaneState, AgentLaneStep, AgentQuestion, AgentWhy};
 use sha2::{Digest, Sha256};
 
+use crate::Attention;
+
 /// Stable 16-character lowercase hex identifier for a plain-text agent question:
 /// SHA-256 over the lane slug, one zero byte, and the question text without any white space.
 #[must_use]
@@ -26,10 +28,12 @@ pub fn plain_question_id(slug: &str, question: &str) -> String {
 }
 
 /// Whether a home panel may publish or alert on a plain-text question right now:
-/// the program runs, the agent is idle, and no prompt is active in the summary.
+/// the program runs, the turn of the agent ended, and no prompt is active in the summary.
+///
+/// An agent often asks while its own tasks still run in the background, and it takes a message in that state too.
 #[must_use]
-pub const fn plain_question_is_live(attention: crate::Attention, has_active_prompt: bool, running: bool) -> bool {
-    running && !has_active_prompt && matches!(attention, crate::Attention::Idle | crate::Attention::Done)
+pub const fn plain_question_is_live(attention: Attention, has_active_prompt: bool, running: bool) -> bool {
+    running && !has_active_prompt && matches!(attention, Attention::Idle | Attention::Done | Attention::Background)
 }
 
 /// Returns the wire form of `summary`, sanitized and bounded, or `None` when it has no request and no lane.
