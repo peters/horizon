@@ -54,9 +54,10 @@ use crate::{
     MAX_ID_BYTES, MAX_LABEL_CHARS, MAX_PATH_BYTES, MAX_PROMPT_REPLY_BYTES, MAX_RAW_INPUT_BYTES,
     MAX_RESTART_REASON_CHARS, MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS, MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES,
     MAX_SYNC_NODES, MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOKEN_BYTES,
-    MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MIN_SYNC_TOKEN_BYTES,
-    PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, PromptAction, PromptDecision,
-    ScreenSnapshot, SyncEnvelope, WorkspaceLayoutPreset, WorkspaceSummary, effective_client_input_ttl_ms,
+    MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MAX_WELCOME_CAPABILITIES,
+    MIN_SYNC_TOKEN_BYTES, PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, PromptAction,
+    PromptDecision, ScreenSnapshot, SyncEnvelope, WorkspaceLayoutPreset, WorkspaceSummary,
+    effective_client_input_ttl_ms,
 };
 use horizon_conversation::DocumentLimits;
 
