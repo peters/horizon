@@ -8,6 +8,11 @@ const MAX_FLIGHT: usize = 4;
 const STALL: Duration = Duration::from_secs(4);
 const SLOW: Duration = Duration::from_millis(180);
 const FAST: Duration = Duration::from_millis(90);
+/// Delay above the best reply of the route that shows a queue, and that shows none.
+const QUEUED: Duration = Duration::from_millis(140);
+const CLEAR: Duration = Duration::from_millis(60);
+/// A route that is slow from its first picture must not become the normal delay.
+const LONGEST_ROUTE: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub(super) struct Flow {
@@ -16,6 +21,7 @@ pub(super) struct Flow {
     sent: u64,
     outstanding: VecDeque<(u64, Instant)>,
     last_adjusted: Option<Instant>,
+    best: Option<Duration>,
     playable: bool,
     paused_after: u64,
 }
@@ -62,16 +68,20 @@ impl Flow {
             return Ok(None);
         }
         self.playable = true;
+        let latency = now.saturating_duration_since(sent);
+        let best = self.best.unwrap_or(LONGEST_ROUTE).min(latency);
+        self.best = Some(best);
         if self
             .last_adjusted
             .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_millis(500))
         {
             return Ok(None);
         }
-        let latency = now.saturating_duration_since(sent);
-        let next = if latency >= SLOW {
+        // A long route is not a slow one. Compare with its own best reply, or a
+        // distant viewer can never return to the requested rate.
+        let next = if latency >= SLOW.max(best + QUEUED) {
             (self.active * 2 / 3).max(self.requested.min(5))
-        } else if latency < FAST {
+        } else if latency < FAST.max(best + CLEAR) {
             (self.active + 3).min(self.requested)
         } else {
             self.active
@@ -101,6 +111,51 @@ mod tests {
         let next = flow.sent(t);
         flow.acknowledge(next, t, false).unwrap();
         assert!(flow.may_control());
+    }
+
+    /// Constant motion over one route. Each picture has the size that the encoder
+    /// gives it at 4 Mbit/s and 30 pictures per second, at every active rate.
+    fn rate_after(route: Duration, kbits: impl Fn(u64) -> u64, seconds: u64) -> u32 {
+        const PICTURE_KBITS: u64 = 4000 / 30;
+        let start = Instant::now();
+        let mut flow = Flow::default();
+        flow.request(30, start);
+        let (mut active, mut link, mut next) = (30, Duration::ZERO, Duration::ZERO);
+        let mut replies = VecDeque::new();
+        for ms in 0..seconds * 1000 {
+            let now = Duration::from_millis(ms);
+            while let Some(&(id, at)) = replies.front()
+                && at <= now
+            {
+                replies.pop_front();
+                active = flow.acknowledge(id, start + now, false).unwrap().unwrap_or(active);
+            }
+            if now >= next && flow.may_send() {
+                let id = flow.sent(start + now);
+                link = link.max(now) + Duration::from_millis(PICTURE_KBITS * 1000 / kbits(ms / 1000));
+                replies.push_back((id, link + route));
+                next = now + Duration::from_secs(1) / active;
+            }
+        }
+        active
+    }
+
+    #[test]
+    fn rate_returns_to_the_request_after_a_short_dip_of_the_route() {
+        for route in [20, 60, 120, 250].map(Duration::from_millis) {
+            for kbits in [6000, 15000, 40000] {
+                let dip = |second| if (5..7).contains(&second) { 500 } else { kbits };
+                assert!(rate_after(route, dip, 7) < 15, "no dip: {route:?} {kbits}");
+                assert_eq!(rate_after(route, dip, 20), 30, "{route:?} {kbits}");
+            }
+        }
+    }
+
+    #[test]
+    fn rate_stays_low_on_a_route_that_cannot_carry_the_request() {
+        for route in [20, 60, 120].map(Duration::from_millis) {
+            assert!((5..15).contains(&rate_after(route, |_| 1000, 20)), "{route:?}");
+        }
     }
 
     #[test]
