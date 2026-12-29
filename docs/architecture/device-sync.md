@@ -2548,13 +2548,17 @@ most `4` concurrent opens, `15 s` open timeout). Later chunks (at most
 `8` transfers run at a time across all subscribers (`30 s` idle timeout,
 `30 min` total limit), and cancel, unsubscribe, panel close, epoch rotation, or session reset closes open handles.
 
-The refuse list names the state folders of Horizon, and the own upload
-folder of a panel is below `.cache/horizon`. The resolver marks a file
-that it opened through the own upload folder of the requesting panel,
-matched by the identity of the opened folder (`OpenedAsset::own_upload`).
-The transfer does not apply the refuse list to that file only. This gives
+The refuse list names the state folders of Horizon, and the private folders
+of a panel are below `.cache/horizon`. The resolver marks a file that it
+opened through one of these folders for the requesting panel
+(`OpenedAsset::own_private_file`): its own upload folder, matched by the
+identity of the opened folder, or its folder with
+[copies of sent pictures](sent-picture-copies.md). A copy is only for a sent
+path that has no file. The transfer does not apply the refuse list to these
+files only. This gives
 no new access: a **Full access** away device can already read the same
-file through the panel file path (`PanelFileRequest`). The upload of
+upload through the panel file path (`PanelFileRequest`), and the agent sent
+the picture of the copy to the person. The upload of
 another panel and each other file below `.cache/horizon` stay `Refused`.
 
 The home gives each chunk a size that agrees with the link (`SYNC-191`).

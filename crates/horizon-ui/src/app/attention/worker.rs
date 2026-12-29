@@ -13,6 +13,7 @@ use horizon_core::agent_work::{
     SessionLinkedPullRequests, TurnLedger, WatchedAgentPanel, WatchedPanelGitTarget, WorkStore,
     poll_watched_agent_panels, user_home_for_horizon_root,
 };
+use horizon_core::conversation_assets::SentPictureKeeper;
 
 use super::{AttentionRead, INTERVAL, RestartSyncResult};
 
@@ -191,6 +192,7 @@ struct WorkerCache {
     briefs: HashMap<String, AgentBrief>,
     prompt_details: HashMap<String, PromptDetail>,
     sent_pictures: HashMap<String, Arc<SentPictures>>,
+    picture_keeper: Option<SentPictureKeeper>,
 }
 
 /// Reads the mark of each panel that this worker has not read yet. A mark that
@@ -290,6 +292,11 @@ fn poll_watched(
             watched.wake.request_repaint();
         }
     }
+    // After the reply, so a copy never holds back the state of an agent.
+    cache
+        .picture_keeper
+        .get_or_insert_with(|| SentPictureKeeper::for_home(user_home))
+        .pass(&resolved.agent_pictures);
     true
 }
 

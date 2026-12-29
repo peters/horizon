@@ -8,6 +8,7 @@ mod receiver;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use self::files::refused_canonical_path_group;
 #[cfg(test)]
 pub(crate) use self::publisher::sent_file_fixture;
 pub use self::publisher::{

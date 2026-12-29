@@ -64,6 +64,7 @@ pub use self::browser::{
 };
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
 pub use self::client_info::{PanelFileClientLookup, format_client_version, horizon_client_version};
+pub(crate) use self::conversation::refused_canonical_path_group;
 pub use self::conversation::{
     CONVERSATION_MIN_UPDATE_INTERVAL, DeltaApplyOutcome, MAX_CONVERSATION_REVISION_HISTORY,
     MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL, MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER, RemoteConversationSnapshot,

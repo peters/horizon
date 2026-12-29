@@ -11,6 +11,7 @@ use crate::panel::current_unix_millis;
 use crate::runtime_state::{AgentSessionCatalog, LiveClaudePanelProbe};
 use crate::{Board, PanelId, PanelKind};
 
+use super::agent_pictures::AgentSentPicture;
 use super::brief::AgentBrief;
 use super::pr_links::SessionLinkedPullRequests;
 use super::prompt_detail::PromptDetail;
@@ -67,6 +68,8 @@ pub struct ResolvedSessionFacts {
     pub briefs: HashMap<String, AgentBrief>,
     pub prompt_details: HashMap<String, PromptDetail>,
     pub sent_pictures: HashMap<String, Arc<SentPictures>>,
+    /// The pictures that the agent sent to the person, for [`crate::conversation_assets::SentPictureKeeper`].
+    pub agent_pictures: HashMap<String, Arc<Vec<AgentSentPicture>>>,
 }
 
 /// Worker-side cache of transcript and session-store Git metadata keyed by file
@@ -164,6 +167,7 @@ impl SessionFactsCache {
                     brief,
                     prompt_detail,
                     sent_pictures,
+                    ..ScannedSessionFacts::default()
                 }
             }
             _ => ScannedSessionFacts::default(),
@@ -251,6 +255,7 @@ impl SessionFactsCache {
             briefs: HashMap::with_capacity(targets.len()),
             prompt_details: HashMap::with_capacity(targets.len()),
             sent_pictures: HashMap::new(),
+            agent_pictures: HashMap::new(),
         };
         for target in targets {
             let sid = observed_target_session_id(target, &reconciled);
@@ -293,6 +298,11 @@ impl SessionFactsCache {
             }
             if let Some(sent) = scanned.sent_pictures {
                 resolved.sent_pictures.insert(target.local_id.clone(), sent);
+            }
+            if !scanned.agent_pictures.is_empty() {
+                resolved
+                    .agent_pictures
+                    .insert(target.local_id.clone(), scanned.agent_pictures);
             }
         }
         resolved
@@ -352,6 +362,9 @@ impl SessionFactsCache {
                 scanned.prompt_detail = from_store.prompt_detail;
             }
             scanned.sent_pictures = scanned.sent_pictures.or(from_store.sent_pictures);
+            if scanned.agent_pictures.is_empty() {
+                scanned.agent_pictures = from_store.agent_pictures;
+            }
         }
         scanned
     }

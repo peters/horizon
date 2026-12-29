@@ -2,6 +2,7 @@ use std::io::Cursor;
 
 use image::{ImageFormat, Rgba, RgbaImage};
 
+mod kept;
 mod panel_sources;
 mod places;
 mod property;

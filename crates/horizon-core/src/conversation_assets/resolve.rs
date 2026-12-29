@@ -22,6 +22,7 @@ use super::dir_identity::{
     PrivateUploadTrees, map_walk_errno, open_confined_root_unix, open_dir_following_symlinks_refusing_private_trees,
     open_verified_dir_unix,
 };
+use super::kept::open_kept_picture;
 use super::places::try_open_place_picture;
 use super::upload::{UploadResolution, try_open_upload_asset};
 use super::{AssetResolveError, ConversationAssetRoots, OpenedAsset, ResolvedAsset};
@@ -119,7 +120,7 @@ pub(super) fn resolve_asset_with_extra_private_dir(
     open_resolved_asset_inner(asset, roots, home_dir, &private_trees, None).map(|opened| opened.resolved)
 }
 
-fn open_resolved_asset_with_home(
+pub(super) fn open_resolved_asset_with_home(
     asset: &AssetRef,
     roots: &ConversationAssetRoots,
     home_dir: Option<&Path>,
@@ -205,9 +206,8 @@ fn open_resolved_asset_inner(
     }
 
     // 4. `agent_sent_files` single-file sources (confined to the sent file's opened parent).
-    if is_lexically_agent_sent_file(&candidate.path, roots, home_dir)
-        && let (Some(parent), Some(name)) = (candidate.path.parent(), candidate.path.file_name())
-    {
+    let is_agent_sent = is_lexically_agent_sent_file(&candidate.path, roots, home_dir);
+    if is_agent_sent && let (Some(parent), Some(name)) = (candidate.path.parent(), candidate.path.file_name()) {
         match open_agent_sent_file(
             parent,
             name,
@@ -229,7 +229,17 @@ fn open_resolved_asset_inner(
         }
     }
 
-    Err(best_err.unwrap_or(AssetResolveError::OutsideAllowedRoots))
+    // 6. The kept copy of a picture that the agent sent, only when the original has no file.
+    let err = best_err.unwrap_or(AssetResolveError::OutsideAllowedRoots);
+    if err == AssetResolveError::Missing
+        && is_agent_sent
+        && !trailing_sep
+        && let Some(scope) = roots.panel_upload.as_ref()
+        && let Some(copy) = open_kept_picture(&candidate.path, scope, roots.max_bytes)
+    {
+        return Ok(copy);
+    }
+    Err(err)
 }
 
 fn try_open_cwd_asset(
@@ -699,7 +709,7 @@ fn open_verified_file_unix(
             byte_len,
         },
         file: File::from(file_fd),
-        own_upload: false,
+        own_private_file: false,
     })
 }
 
@@ -798,7 +808,7 @@ pub(super) fn walk_confined_in_dir(
                             byte_len,
                         },
                         file,
-                        own_upload: false,
+                        own_private_file: false,
                     });
                 } else {
                     return Err(AssetResolveError::NotRegularFile);

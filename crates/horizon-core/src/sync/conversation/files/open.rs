@@ -111,9 +111,10 @@ fn validate_opened_file(
     params: &OpenFileParams,
     policy: &ConversationFilePolicy,
 ) -> Result<u64, OpenReject> {
-    // The own upload folder of the panel is below `.cache/horizon`. The
-    // resolver matched it by folder identity, as the panel-file path does.
-    if !opened.own_upload
+    // The private folders of the panel are below `.cache/horizon`. The resolver
+    // opened them itself: the uploads by folder identity, and the copies of
+    // sent pictures by the panel ID.
+    if !opened.own_private_file
         && let Some(group) = refused_canonical_path_group(&opened.resolved.canonical_path, policy.home_dir.as_deref())
     {
         return Err(OpenReject::Refused(group));

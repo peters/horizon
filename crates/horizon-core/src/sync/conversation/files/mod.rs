@@ -24,9 +24,10 @@ use horizon_sync_protocol::{
 #[cfg(unix)]
 use rustix::process::getuid;
 
-use self::open::{OpenFileParams, open_and_read_first_chunk, read_exact_bounded};
+pub(crate) use self::open::refused_canonical_path_group;
 #[cfg(test)]
-pub(crate) use self::open::{refused_canonical_path_group, uid_matches};
+pub(crate) use self::open::uid_matches;
+use self::open::{OpenFileParams, open_and_read_first_chunk, read_exact_bounded};
 use self::part_size::{PartSize, is_late, large_message_subscribers};
 use crate::conversation_assets::ConversationAssetRoots;
 use crate::panel::conversation::RepaintHook;

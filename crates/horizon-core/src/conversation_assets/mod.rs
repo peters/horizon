@@ -11,6 +11,7 @@
 //!   conversation, or `places` for a picture in a place that the panel file
 //!   preview of this panel serves) without following symlinks out of the allowed source or
 //!   touching any path outside it.
+//! - Serves the private copy of a picture that the agent sent when the original has no file (`kept`).
 //! - Opens the final regular file through the same confined walk and verifies
 //!   handle metadata before reading, refusing directories, FIFOs, sockets, and
 //!   devices without blocking.
@@ -18,6 +19,7 @@
 //!   during header probe and decode.
 
 mod dir_identity;
+mod kept;
 mod places;
 mod resolve;
 mod upload;
@@ -36,6 +38,7 @@ use thiserror::Error;
 use crate::picture::{MAX_PICTURE_FILE_BYTES, PreviewPicture};
 use crate::sync::PanelFilePolicy;
 
+pub use kept::SentPictureKeeper;
 pub use places::PanelPlaceScope;
 pub use resolve::{MAX_SYMLINK_HOPS, open_resolved_asset, resolve_asset, resolve_asset_for_open};
 pub use upload::PanelUploadScope;
@@ -398,10 +401,11 @@ pub struct ResolvedAsset {
 pub struct OpenedAsset {
     pub resolved: ResolvedAsset,
     pub file: File,
-    /// The file is an upload of the requesting panel, matched by the
-    /// identity of that panel's own upload folder. That folder is below a
-    /// refused folder of Horizon, so the refuse list must not apply to it.
-    pub own_upload: bool,
+    /// The file is in a private folder that Horizon keeps for the requesting
+    /// panel: an upload of that panel, or the copy of a picture that its agent
+    /// sent. These folders are below a refused folder of Horizon, so the
+    /// refuse list must not apply to the file.
+    pub own_private_file: bool,
 }
 
 /// User-facing failure classification for a conversation image embed.

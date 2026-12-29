@@ -444,6 +444,45 @@ Use a disposable Linux computer or a network namespace for the away device.
 
    Result: The message shows its text. It shows its own picture or no picture.
 
+### 6.12 CONVO-PIC-12: Sent picture that moved
+
+1. On the home, open a Claude Code panel in `/home/demo/tide-pool`. Do not open
+   the panel on the away device. Have the agent make a synthetic PNG picture in
+   `/home/demo/reef-wt/task/before/` and send it with its send tool.
+
+   Result: The terminal shows a line that starts with `[image]` and the path.
+   The cache folder of the test user has one file in
+   `horizon/sent-pictures/panel-<digest>/`. Its mode is `0600`.
+
+2. Move `/home/demo/reef-wt/task/before` to `/home/demo/archive`. Then open the
+   panel on the away device.
+
+   Result: The picture shows in Conversation view on the home and on the away
+   device.
+
+3. On the away device, open the original of the picture.
+
+   Result: The original picture opens.
+
+4. Have the agent send a second picture. Replace that file with a different
+   picture.
+
+   Result: Conversation view shows the different picture, not the copy.
+
+5. Restart the home. Open the panel on the away device again.
+
+   Result: The picture of step 1 shows.
+
+6. Have the agent send a picture from `~/.config/gh/` of the test user. Then
+   delete that picture.
+
+   Result: The `sent-pictures` folder has no new file. The away device does not
+   show the picture.
+
+The tests in `conversation_assets/tests/kept.rs` and
+`sync_conversation_file_serves_the_kept_copy_of_a_moved_picture` examine the
+same cases.
+
 ## 7. Pass criteria
 
 - `CONVO-PIC-01` through `CONVO-PIC-04` pass with zero warnings.
@@ -459,6 +498,8 @@ Use a disposable Linux computer or a network namespace for the away device.
 - `CONVO-PIC-10` shows a large picture on a slow link after one request.
 - `CONVO-PIC-11` shows the picture of a message that shows only `[Image #1]`, and
   shows no wrong picture.
+- `CONVO-PIC-12` shows a sent picture after its file moved, and keeps no copy
+  from a refused place.
 
 ## 8. Cleanup
 
