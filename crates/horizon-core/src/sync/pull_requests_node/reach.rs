@@ -159,10 +159,12 @@ pub(super) struct FinishedRow {
 }
 
 impl FinishedRow {
-    fn merged_commit(&self) -> Option<&Commit> {
+    /// The merge commit when the change is on the default branch. A home and a test build come from that branch, so they
+    /// do not tell when a change on another branch can be tried.
+    fn change_on_default_branch(&self) -> Option<&Commit> {
         self.merge_commit
             .as_ref()
-            .filter(|_| self.row.state() == PullRequestState::Merged)
+            .filter(|_| self.is_on_default_branch && self.row.state() == PullRequestState::Merged)
     }
 }
 
@@ -213,7 +215,7 @@ pub(super) fn apply_reach(
             if is_own(entry) {
                 let reach = home_commits
                     .as_ref()
-                    .zip(entry.merged_commit())
+                    .zip(entry.change_on_default_branch())
                     .map_or(PullRequestReach::Unspecified, |(home, commit)| home.reach(commit));
                 (reach, String::new())
             } else {

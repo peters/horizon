@@ -80,7 +80,7 @@ impl<'a> TestBuilds<'a> {
     pub(super) fn from_rows(rows: impl Iterator<Item = &'a FinishedRow>) -> Self {
         let mut repositories: Vec<RepositoryBuilds<'a>> = Vec::new();
         for row in rows {
-            let Some((commit, committed_at)) = change_on_default_branch(row) else {
+            let Some((commit, committed_at)) = dated_change(row) else {
                 continue;
             };
             let name = row.row.repository.as_str();
@@ -136,7 +136,7 @@ impl<'a> TestBuilds<'a> {
             .repositories
             .iter()
             .find(|known| known.repository.matches(&row.row.repository));
-        let Some((known, (commit, committed_at))) = known.zip(change_on_default_branch(row)) else {
+        let Some((known, (commit, committed_at))) = known.zip(dated_change(row)) else {
             return (PullRequestReach::Unspecified, String::new());
         };
         if let Some(build) = known.first_with(commit, committed_at) {
@@ -190,9 +190,8 @@ impl<'a> RepositoryBuilds<'a> {
     }
 }
 
-/// A test build comes from the default branch, so it does not tell about a change that merged into another branch.
-fn change_on_default_branch(row: &FinishedRow) -> Option<(&Commit, OffsetDateTime)> {
-    let commit = row.merged_commit().filter(|_| row.is_on_default_branch)?;
+fn dated_change(row: &FinishedRow) -> Option<(&Commit, OffsetDateTime)> {
+    let commit = row.change_on_default_branch()?;
     Some((commit, commit.committed_at()?))
 }
 

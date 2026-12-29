@@ -186,8 +186,21 @@ fn sync_pull_requests_node_reach_ignores_a_merge_into_another_branch() {
             (2, R::WaitsForTestBuild, String::new()),
         ]
     );
-    let (rows, _, asked) = read(answer(&[], &[other], &Value::Null), None);
-    assert_eq!((rows, asked), (vec![(1, R::Unspecified, String::new())], None));
+    let (without_own, _, asked) = read(answer(&[], &[other], &Value::Null), None);
+    assert_eq!((without_own, asked), (vec![(1, R::Unspecified, String::new())], None));
+
+    let mut other_of_this_home = merged("example/board", 3, "ccc", "11:00:00", None);
+    other_of_this_home["baseRefName"] = json!("release");
+    let later = merged("example/board", 4, "ddd", "11:30:00", None);
+    for build in [
+        home(&[("b00", "08:00:00")]),
+        home(&[("ccc", "11:00:00"), ("b00", "08:00:00")]),
+    ] {
+        assert_eq!(
+            rows(&[other_of_this_home.clone(), later.clone()], &build),
+            [(3, R::Unspecified, String::new()), (4, R::WaitsForHome, String::new())]
+        );
+    }
 }
 
 #[test]

@@ -2933,7 +2933,9 @@ search:
   on delivered a build. Else it gets `UNSPECIFIED`, because the home does not
   know. A second call that fails does not change the list.
 - A row that merged into another branch than the default branch stays
-  `UNSPECIFIED`, and its status does not count for other rows.
+  `UNSPECIFIED`, and its status does not count for other rows. This is also
+  the rule for Horizon's own repository, because a home updates from the
+  default branch.
 - For Horizon's own repository (from `CARGO_PKG_REPOSITORY`, without ASCII
   case), the home looks for the merge commit in that history. It sends
   `ON_HOME` when the history has the merge commit. It sends `WAITS_FOR_HOME`
