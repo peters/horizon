@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Package a Horizon release asset from an already-built binary.
+Package a Horizon release asset from the built desktop executables.
 
 Usage:
   package-release-asset.sh --binary <path> --kind <tar|file> --output <path>
@@ -55,10 +55,15 @@ mkdir -p "$(dirname "$output_path")"
 
 case "$asset_kind" in
   tar)
-    chmod +x "$binary_path"
-    tar czf "$output_path" \
-      -C "$(dirname "$binary_path")" \
-      "$(basename "$binary_path")"
+    if [[ "$(basename "$binary_path")" != horizon ]]; then
+      printf 'The desktop archive requires the horizon binary.\n' >&2
+      exit 1
+    fi
+    source "$(dirname -- "${BASH_SOURCE[0]}")/desktop-release.sh"
+    stage="$(mktemp -d)"
+    trap 'rm -rf "$stage"' EXIT
+    copy_desktop_programs "$(dirname "$binary_path")" "$stage"
+    COPYFILE_DISABLE=1 tar czf "$output_path" -C "$stage" "${desktop_programs[@]}"
     ;;
   file)
     cp "$binary_path" "$output_path"

@@ -92,6 +92,23 @@ identity. A restored workspace cannot grant access. A lock, loss of SSH or a
 local stop must end the session and remove its frames. A VNC viewer
 remains a separate choice.
 
+### Desktop packages
+
+Install the native worker beside Horizon. A desktop installation needs
+a matching helper without a second download. Each platform archive contains
+`horizon` and `horizon-desktop-host`. Both macOS archives also contain
+`horizon-desktop-macos`. The archive checksum covers the full set.
+Homebrew installs that set in one version directory. A local macOS app
+puts the same set in `Contents/MacOS`. The main executable still sets
+the minimum macOS version. The native adapter needs macOS 15.2 or later.
+
+Use only the named regular executables from the build. Stop packaging
+if one is missing or is a symbolic link. On macOS, each program
+must contain code for the native architecture. A recovery build of a tag
+before the host crate keeps the original single executable. An update
+replaces the full set. The package supplies no service, credentials,
+desktop permissions or SSH setup. A user must authorize access separately.
+
 ### Attended display worker
 
 Use a worker for one authenticated session. It cannot add a node or
@@ -449,6 +466,14 @@ In `a_split_frame_keeps_its_prefix_and_does_not_consume_the_next_record`,
 a change in the last byte must keep the correct prefix. A truncated
 record must fail. In `identical_picture_after_each_pause_restores_control`,
 a fresh frame must restore input after each type of pause.
+
+Run [PACKAGE](../testing/procedures/release-without-surge.md#54-package--desktop-executables)
+and `python3 -B scripts/test_desktop_release.py -v`. The archive must
+contain only the executables for its platform. Homebrew must install
+the same files. In `test_bundle_upgrade_and_incomplete_build`, a complete
+build replaces all three programs. A missing adapter leaves the previous
+installation intact. In `test_mac_rejects_mixed_architectures`,
+a program for a different processor stops both packaging paths.
 
 Run the [attended desktop procedure](../testing/procedures/attended-desktop.md).
 A positive rate must give a bounded JPEG after local selection.

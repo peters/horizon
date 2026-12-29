@@ -13,13 +13,15 @@ owner: peters
 ## 1. Purpose
 
 This procedure tests Horizon after removal of the Surge updater and installers.
-It tests the release guard, toolbar, startup and saved state.
+It tests the release guard, desktop packages, toolbar, startup and saved state.
 
 ## 2. Applicability
 
 - Candidate: The current pull request head.
 - Platforms: Linux and macOS.
 - This procedure does not publish a release or change an existing installation.
+- For a package check only, use RELEASE and PACKAGE. Skip the desktop setup
+  and all UI steps. No desktop session or display permission is necessary.
 
 ## 3. Equipment and preconditions
 
@@ -59,6 +61,7 @@ It tests the release guard, toolbar, startup and saved state.
 
    ```sh
    python3 -B scripts/test_release_github.py -v
+   python3 -B scripts/test_desktop_release.py -v
    python3 -B scripts/test_detect_ci_build_inputs.py -v
    ```
 
@@ -112,15 +115,75 @@ It tests the release guard, toolbar, startup and saved state.
 
    Result: The candidate preserves their contents. Horizon does not remove old installer data.
 
+### 5.4 PACKAGE — Desktop executables
+
+1. On each native platform, use a clean, task-owned checkout with the
+   [build prerequisites](../../agents/build.md#prerequisites).
+   On macOS, use the macOS 15.2 SDK or later.
+
+2. Build the executables and the archive from the repository root.
+
+   ```sh
+   bash scripts/desktop-release.sh --locked
+   bash scripts/package-release-asset.sh --kind tar --binary target/release/horizon --output target/desktop.tar.gz
+   tar -tvzf target/desktop.tar.gz
+   ```
+
+   Result: Linux x64 has only `horizon` and `horizon-desktop-host`.
+   Both macOS architectures also have `horizon-desktop-macos`.
+   All entries are regular executable files with mode 0755, without a directory prefix.
+
+3. Compare each extracted program with its source file.
+
+   ```sh
+   mkdir target/desktop-extracted
+   tar -xzf target/desktop.tar.gz -C target/desktop-extracted
+   for program in target/desktop-extracted/*; do
+     cmp "$program" "target/release/${program##*/}" || exit 1
+     file "$program"
+   done
+   ```
+
+   Result: Each comparison succeeds. The platform and architecture match the native runner.
+
+4. On macOS, assemble the local app without installation.
+
+   ```sh
+   bash packaging/macos/make_app_bundle.sh
+   diff -r target/desktop-extracted target/Horizon.app/Contents/MacOS
+   ```
+
+   Result: Both directories have the same three files.
+   No helper starts. The system shows no request for permissions.
+
+5. Examine the synthetic package tests from RELEASE.
+
+   Result: The Homebrew formula uses the archive checksums and the same platform files.
+   A tag before the host crate keeps one program.
+   A symbolic link or a missing helper stops packaging.
+   On macOS, a file without code for the native processor stops both package builds.
+   A simulated app upgrade replaces all three programs.
+   An incomplete build leaves the previous installation intact.
+
 ## 6. Pass criteria
 
 - The release guard tests pass, including the missing-executable case.
+- Each platform archive contains only its required programs.
+- For a package check only, record the results here and skip the remaining UI criteria.
 - No active Surge dependency, packaging step or updater remains.
 - Startup, toolbar actions, resize and saved workspace state work.
 - The external VNC viewer shows advancing frames during the UI run.
 - The recording shows the tested flow on the frozen candidate executable.
 
 ## 7. Cleanup
+
+For PACKAGE, keep the hashes of the test archives with the results.
+
+> **CAUTION:** Remove only the task-owned build output.
+> Keep existing installations and user data.
+
+Remove the test archives, extracted files and local app from the test checkout.
+For a UI run, continue with these steps.
 
 1. Close the candidate window normally.
 

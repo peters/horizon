@@ -135,6 +135,8 @@ Or download the file for your computer from the [latest release](https://github.
 | Mac with Apple silicon | [`horizon-osx-arm64.tar.gz`](https://github.com/peters/horizon/releases/latest/download/horizon-osx-arm64.tar.gz) |
 | Mac with Intel | [`horizon-osx-x64.tar.gz`](https://github.com/peters/horizon/releases/latest/download/horizon-osx-x64.tar.gz) |
 
+Packages built from current source include `horizon-desktop-host` beside `horizon`, plus `horizon-desktop-macos` on Mac. Keep these files together when you update. Installing them grants no screen access. Older releases such as v0.2.7 have only `horizon`.
+
 The Linux file needs glibc 2.39 or later, for example Ubuntu 24.04. The Mac files are not signed, so macOS can block the first start. [First steps](docs/first-steps.md#install-a-release-binary-on-linux-or-macos) shows how to check the download, and what to do if macOS blocks it.
 
 ## Your first five minutes

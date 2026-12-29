@@ -77,7 +77,7 @@ fi
 
 while IFS= read -r path; do
   case "$path" in
-    .github/workflows/release-artifacts.yml|scripts/select-release-artifact-platforms.py|scripts/package-release-asset.sh|scripts/install-ci-video-build-tools.sh)
+    .github/workflows/release-artifacts.yml|scripts/select-release-artifact-platforms.py|scripts/package-release-asset.sh|scripts/desktop-release.sh|crates/horizon-desktop-host/platform/macos/build.sh|scripts/install-ci-video-build-tools.sh)
       macos_release_inputs=true
       release_inputs=true
       ;;

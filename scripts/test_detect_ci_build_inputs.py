@@ -105,6 +105,8 @@ class DetectionTests(unittest.TestCase):
         for path in [".github/workflows/release-artifacts.yml",
                      "scripts/select-release-artifact-platforms.py",
                      "scripts/install-ci-video-build-tools.sh",
+                     "scripts/desktop-release.sh",
+                     "crates/horizon-desktop-host/platform/macos/build.sh",
                      "scripts/package-release-asset.sh"]:
             with self.subTest(path=path):
                 self.setUp()

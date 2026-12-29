@@ -40,7 +40,7 @@ Release builds use the default features. All release routes install v0.2.7.
 ## Install a release binary on Linux or macOS
 
 1. Open the [latest release](https://github.com/peters/horizon/releases/latest).
-2. Download the raw binary for your platform:
+2. Download the archive for your platform.
 
    | Platform | File |
    |---|---|
@@ -69,42 +69,34 @@ Release builds use the default features. All release routes install v0.2.7.
    Result: The command shows `OK` for the file that you downloaded.
 
 6. If the command does not show `OK`, delete the file.
-7. Extract the file. Replace `<file>` with its name, for example
-   `horizon-osx-arm64.tar.gz`:
+7. Extract the archive into a new, empty directory.
+   Replace `<file>` with its full path.
 
    ```bash
    tar -xzf <file>
    ```
 
-8. Make the binary executable:
+8. Keep the executables together.
 
-   ```bash
-   chmod +x horizon
-   ```
+   Result: Older archives such as v0.2.7 have only `horizon`.
+   Archives from the current source also have `horizon-desktop-host`.
+   On macOS they also have `horizon-desktop-macos`.
+   Installation does not start a service or give access to a screen.
 
-9. Start Horizon:
+9. Start Horizon.
 
    ```bash
    ./horizon
    ```
 
-   Result: Horizon opens an empty board.
+   Result: On a new installation, Horizon opens an empty board.
 
-10. If macOS blocks the start, remove the quarantine attribute:
+10. If macOS blocks an executable, stop and follow the security policy for your Mac.
+    A checksum alone cannot authenticate the publisher.
 
-    ```bash
-    xattr -d com.apple.quarantine horizon
-    ```
-
-11. If you did step 10, start Horizon again:
-
-    ```bash
-    ./horizon
-    ```
-
-    Result: Horizon opens an empty board.
-
-A raw binary does not update itself. Download a new release to update it.
+The native worker needs an unlocked desktop, separate approval and system support.
+For GNOME Wayland, see the [adapter requirements](../crates/horizon-desktop-host/platform/linux/VERIFY.md).
+The macOS adapter needs macOS 15.2 or later.
 
 ## Install with a package manager
 
@@ -114,12 +106,15 @@ On macOS or Linux x64, install Horizon with Homebrew:
 brew install peters/horizon/horizon
 ```
 
-Use the same package manager to update Horizon. Horizon has no in-app update prompt.
+To update the package, close Horizon and run `brew upgrade horizon`.
+Horizon has no in-app update prompt.
 
 ## Update an older installation
 
 Horizon has no in-app updater. Use your package manager to update a package installation.
-For a release binary, close Horizon and replace the executable with the new release binary.
+For an archive, close Horizon and extract the complete new version into a new directory.
+Use the [release installation steps](#install-a-release-binary-on-linux-or-macos).
+Do not combine a helper from one version with another version of Horizon.
 
 Older Surge installations do not get new update packages.
 Close the old application and install a release binary in a separate directory, or use a package manager.

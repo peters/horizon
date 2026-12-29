@@ -90,6 +90,11 @@ worker in `~/.local/lib/horizon/horizon-desktop-host` on the target.
 On macOS put `horizon-desktop-macos` beside it. Do not copy software
 or start sharing without permission.
 
+Desktop packages from current source include the local worker beside
+`horizon`. Keep the executables together on upgrade. This package
+does not configure the SSH target path, grant screen access or start
+a managed service. Older releases can lack the worker.
+
 Use `inspect` to check the connection, `reveal` to show the panel and
 `close` to end it. A headless host cannot report a local draw.
 Loss of the SSH connection or a lock ends sharing. A new share

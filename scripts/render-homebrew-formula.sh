@@ -55,6 +55,14 @@ if [ -z "$version" ] || [ -z "$macos_arm64_sha" ] || [ -z "$macos_x64_sha" ] || 
   exit 1
 fi
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/desktop-release.sh"
+programs='    ["horizon"]'
+if [[ "$desktop_has_host" == true ]]; then
+  programs='    names = %w[horizon horizon-desktop-host]
+    names << "horizon-desktop-macos" if OS.mac?
+    names'
+fi
+
 cat <<EOF
 class Horizon < Formula
   desc "GPU-accelerated terminal board on an infinite canvas"
@@ -82,13 +90,18 @@ class Horizon < Formula
     end
   end
 
+  def desktop_programs
+$programs
+  end
+
   def install
-    bin.install "horizon"
+    bin.install(*desktop_programs)
   end
 
   test do
-    assert_path_exists bin/"horizon"
-    assert_predicate bin/"horizon", :executable?
+    desktop_programs.each do |name|
+      assert_predicate bin/name, :executable?
+    end
   end
 end
 EOF

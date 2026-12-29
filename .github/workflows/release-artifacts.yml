@@ -102,13 +102,12 @@ jobs:
           else
             echo "rust-cache: MISS - cold build (lock bump or eviction)" >> "$GITHUB_STEP_SUMMARY"
           fi
-      # The packaged asset is the horizon binary. The other workspace bins are
-      # outside its dependency graph, and each one repeated a thin-LTO link.
       - name: Install video assembler
         if: ${{ !env.LOCALCI }}
         shell: bash
         run: bash scripts/install-ci-video-build-tools.sh
-      - run: cargo build --locked --release -p horizon-ui
+      - name: Build desktop executables
+        run: bash scripts/desktop-release.sh --locked
       - name: Package release asset
         shell: bash
         run: |
