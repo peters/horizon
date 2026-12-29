@@ -1165,6 +1165,37 @@ sampled CSS viewport (`page_scroll_state` viewport, falling back to
 within `[0, span - 1]` so HiDPI or zoomed frames never push WebDriver
 `input.performActions` outside viewport bounds.
 
+#### Kind of the focused field on a browser page
+
+An away device can collect text in its own entry field before it sends the
+text to the page. The entry field cannot know that the page shows a password
+field, so it shows the password in clear text. `BrowserFrame.field_focus`
+(field `13`, `BrowserFieldFocus`, `SYNC-237`) tells the away device the kind of
+the editable field that has the keyboard focus:
+
+- `TEXT` and `PASSWORD` are the kinds of a field that the home can read, also
+  in a shadow root or in a frame of the same origin.
+- `EMBEDDED` tells that the focus is in a frame of another origin or in a
+  custom element with a closed shadow root. The home cannot read the kind
+  there, and sign-in pages often use such a frame.
+- `UNSPECIFIED` tells that no editable field has the focus.
+
+An away device hides the text for `PASSWORD` and `EMBEDDED`. The person must be
+able to show the text again. The home sends only the kind. It never sends the
+text, the name or the label of the field. A change of the kind triggers a frame
+over identical pixels, the same as a change of `scroll_overlay`. An older away
+device ignores field `13`, and an older home sends no value. Receive
+sanitization changes an unknown value to `EMBEDDED`, so a new kind hides the
+text until the device knows it. The field is an aid for display and not a
+security boundary: a page can draw its own field that is not a password field.
+The desktop has no such entry field, because it sends each key directly to the
+mirrored page. It does not use field `13`.
+
+The away device also does not know the platform of the home. The home thus
+accepts Ctrl+A and Cmd+A as **Select all** and gives Chromium the editing
+command, which Chromium on macOS needs. A result of this rule is that Ctrl+A
+from an away device does not move to the start of the line on a macOS home.
+
 #### Picture format status
 
 Both sides observe which picture format each watched browser panel uses and why
@@ -5961,6 +5992,18 @@ For the away device, run `cargo nextest run -p horizon-core --lib -E 'test(conve
   after one message of a document.
 - A panel that leaves the screen or gets no document:
   `sync_a_panel_without_a_document_forgets_its_run_numbers`.
+
+### Kind of the focused field on a browser page
+
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-core -- field_focus select_all_from_the_wire`.
+
+- Normal case: `browser_exporter_sends_the_field_focus_when_it_changes_over_identical_pixels`
+  sends each kind one time and sends no frame while the kind stays the same.
+- Boundary case: `browser_frame_field_focus_keeps_known_kinds_and_hides_unknown_kinds`
+  changes an unknown kind to `EMBEDDED`.
+- Keys: `select_all_from_the_wire_names_the_edit_command` accepts Ctrl+A and
+  Cmd+A, and refuses the other combinations.
+- Real browsers: do [VIEW-12](../testing/procedures/sync-mirror-browser-view.md#612-view-12--kind-of-the-focused-field).
 
 ### Browser scroll overlay and CSS viewport input mapping
 

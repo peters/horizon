@@ -70,6 +70,7 @@ struct PanelExportState {
     last_frame_seq: u64,
     last_content_hash: u64,
     last_scroll_overlay: Option<BrowserScrollOverlay>,
+    last_field_focus: i32,
     next_rev: u64,
     last_slot: Option<Instant>,
     last_key_frame_epoch: u64,
@@ -420,13 +421,14 @@ impl BrowserFrameExporter {
             .get(..expected_rgb)
             .filter(|_| frame_data.width > 0 && frame_data.height > 0)?;
         let scroll_overlay = browser.page_scroll_state().and_then(scroll_overlay_from_page_scroll);
-        let scroll_changed = state.last_scroll_overlay != scroll_overlay;
-        if !force_key && !scroll_changed && state.last_frame_seq == frame_data.seq && state.last_frame_seq != 0 {
+        let field_focus = browser.field_focus() as i32;
+        let page_state_changed = state.last_scroll_overlay != scroll_overlay || state.last_field_focus != field_focus;
+        if !force_key && !page_state_changed && state.last_frame_seq == frame_data.seq && state.last_frame_seq != 0 {
             return None;
         }
         let hash = frame_content_hash(frame_data.width, frame_data.height, rgb);
         state.last_frame_seq = frame_data.seq;
-        if !force_key && !scroll_changed && state.last_content_hash == hash && hash != 0 {
+        if !force_key && !page_state_changed && state.last_content_hash == hash && hash != 0 {
             return None;
         }
         let job = BrowserEncodeJob {
@@ -442,6 +444,7 @@ impl BrowserFrameExporter {
         let state = self.panels.get_mut(panel_id)?;
         state.last_content_hash = hash;
         state.last_scroll_overlay = scroll_overlay;
+        state.last_field_focus = field_focus;
         state.last_slot = Some(slot);
         state.next_rev = state.next_rev.saturating_add(1);
         Some(BrowserFrame {
@@ -457,6 +460,7 @@ impl BrowserFrameExporter {
             key_frame: encoded.key_frame,
             stream_id: encoded.stream_id,
             scroll_overlay,
+            field_focus,
         })
     }
 
@@ -1624,5 +1628,62 @@ mod tests {
         let third = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(160), &mut budget);
         assert_eq!(third.len(), 1);
         assert!(third[0].scroll_overlay.is_none());
+    }
+
+    #[test]
+    fn browser_exporter_sends_the_field_focus_when_it_changes_over_identical_pixels() {
+        use browserctl_core::FieldFocus;
+        use horizon_sync_protocol::BrowserFieldFocus;
+
+        let slot = Arc::new(FrameSlot::new());
+        let focus = Arc::new(std::sync::Mutex::new(FieldFocus::None));
+        let reader = Arc::clone(&focus);
+        let handle = SyncBrowserHandle::new(Arc::clone(&slot), Arc::new(|| true), Arc::new(|_| true))
+            .with_field_focus_override(Arc::new(move || {
+                *reader.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            }));
+        let reg = SyncPanelRegistration::new_browser("br-1", "ws-1", "Browser", BrowserPanelMeta::default(), handle);
+        let mut exporter = BrowserFrameExporter::default();
+        let mut budget = EncodeBudgetController::default();
+        exporter.apply_demand(
+            BrowserWatchDemand {
+                node_id: "node-a".into(),
+                panel_id: "br-1".into(),
+                active_watchers: 1,
+                max_width: 390,
+                max_height: 700,
+                max_fps: 20,
+                quality: 75,
+                format: BrowserFrameFormat::Jpeg as i32,
+                key_frame_epoch: 0,
+            },
+            &mut budget,
+        );
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [255, 255, 255]));
+        let mut now = Instant::now();
+        let mut sent = Vec::new();
+        for kind in [
+            FieldFocus::None,
+            FieldFocus::Text,
+            FieldFocus::Text,
+            FieldFocus::Password,
+            FieldFocus::Embedded,
+            FieldFocus::None,
+        ] {
+            *focus.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = kind;
+            let frames = exporter.export_due_frames("node-a", &[&reg], now, &mut budget);
+            sent.extend(frames.iter().map(horizon_sync_protocol::BrowserFrame::field_focus));
+            now += Duration::from_millis(80);
+        }
+        assert_eq!(
+            sent,
+            [
+                BrowserFieldFocus::Unspecified,
+                BrowserFieldFocus::Text,
+                BrowserFieldFocus::Password,
+                BrowserFieldFocus::Embedded,
+                BrowserFieldFocus::Unspecified,
+            ]
+        );
     }
 }

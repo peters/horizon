@@ -2,10 +2,10 @@ use std::collections::HashSet;
 
 use crate::sanitize::ensure;
 use crate::{
-    BrowserAction, BrowserActionKind, BrowserDirtyRect, BrowserEngine, BrowserFrame, BrowserFrameAck,
-    BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent, BrowserScrollOverlay,
-    BrowserViewportControl, BrowserViewportResize, BrowserWatch, BrowserWatchDemand, BrowserWatchTarget,
-    BrowserWheelEvent, MAX_BROWSER_AVAILABLE_ENGINES, MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES,
+    BrowserAction, BrowserActionKind, BrowserDirtyRect, BrowserEngine, BrowserFieldFocus, BrowserFrame,
+    BrowserFrameAck, BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent,
+    BrowserScrollOverlay, BrowserViewportControl, BrowserViewportResize, BrowserWatch, BrowserWatchDemand,
+    BrowserWatchTarget, BrowserWheelEvent, MAX_BROWSER_AVAILABLE_ENGINES, MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES,
     MAX_BROWSER_INSERT_TEXT_BYTES, MAX_BROWSER_KEY_LEN, MAX_BROWSER_PROFILE_LEN, MAX_BROWSER_QUALITY,
     MAX_BROWSER_SSH_TARGET_LEN, MAX_BROWSER_URL_LEN, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH,
     MAX_BROWSER_WATCH_TARGETS, MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY,
@@ -240,7 +240,7 @@ pub(crate) fn sanitize_browser_watch_demand(mut demand: BrowserWatchDemand) -> V
     Ok(demand)
 }
 
-pub(crate) fn sanitize_browser_frame(frame: BrowserFrame) -> VResult<BrowserFrame> {
+pub(crate) fn sanitize_browser_frame(mut frame: BrowserFrame) -> VResult<BrowserFrame> {
     validate_sync_id(&frame.node_id, "browser_frame.node_id")?;
     validate_sync_id(&frame.panel_id, "browser_frame.panel_id")?;
     ensure(
@@ -283,6 +283,8 @@ pub(crate) fn sanitize_browser_frame(frame: BrowserFrame) -> VResult<BrowserFram
     if let Some(overlay) = &frame.scroll_overlay {
         validate_scroll_overlay(overlay)?;
     }
+    // A kind that a newer home adds is unknown here, so a reader must hide the text.
+    frame.field_focus = BrowserFieldFocus::try_from(frame.field_focus).unwrap_or(BrowserFieldFocus::Embedded) as i32;
     Ok(frame)
 }
 
@@ -453,6 +455,24 @@ mod tests {
             key_frame,
             stream_id,
             scroll_overlay: None,
+            field_focus: 0,
+        }
+    }
+
+    #[test]
+    fn browser_frame_field_focus_keeps_known_kinds_and_hides_unknown_kinds() {
+        for (sent, expected) in [
+            (0, BrowserFieldFocus::Unspecified),
+            (1, BrowserFieldFocus::Text),
+            (2, BrowserFieldFocus::Password),
+            (3, BrowserFieldFocus::Embedded),
+            (4, BrowserFieldFocus::Embedded),
+            (-1, BrowserFieldFocus::Embedded),
+        ] {
+            let mut frame = h264_frame(1, true, vec![0, 0, 0, 1, 0x67]);
+            frame.field_focus = sent;
+            let frame = sanitize_browser_frame(frame).expect("valid frame");
+            assert_eq!(frame.field_focus(), expected, "sent {sent}");
         }
     }
 
@@ -507,6 +527,7 @@ mod tests {
                         key_frame,
                         stream_id,
                         scroll_overlay: None,
+                        field_focus: 0,
                     }
                 },
             )

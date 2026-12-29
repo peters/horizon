@@ -180,7 +180,10 @@ input.
   `content_height` must lie in `(0.0, MAX_COORDINATE_MAGNITUDE]`. Cross-field
   consistency (such as `scroll <= content - client`) is not guaranteed on the
   wire; consumers clamp defensively before rendering. Older peers ignore field
-  `12`.
+  `12`. `field_focus` (field `13`, `BrowserFieldFocus`) is a hint for display
+  and gives no permission. It holds only the kind of the focused field, never
+  its text. Sanitization changes an unknown value to `EMBEDDED`, so a consumer
+  hides the text that the person types.
   `BrowserAction::NavigateUrl` allows only `http://` and `https://` URLs with a
   non-empty authority and no whitespace or control characters (refusing
   `file://`, `javascript:`, `chrome://`, `about:`, and `data:`). Pointer and

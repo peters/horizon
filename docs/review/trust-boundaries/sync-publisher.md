@@ -116,6 +116,9 @@ input.
   `key_frame_epoch` (also on an unchanged page), on a format switch from JPEG,
   and at least every `90` frames, a new `stream_id` on restart or size change,
   and bounded retries so no access unit exceeds `MAX_BROWSER_FRAME_BYTES`.
+  `BrowserFrame.field_focus` tells the watchers the kind of the focused field
+  (text, password or a part of the page that the home cannot read). The publisher has no access to
+  the text of the field: `FrameSlot::field_focus` holds only the kind.
   `BROWSER_VIDEO_ADVERTISED` is `true` by default (a compile-time kill switch),
   so a home with `sync.device_mirror.video_codec == auto` fetches the verified
   runtime library on the first watched browser panel and advertises

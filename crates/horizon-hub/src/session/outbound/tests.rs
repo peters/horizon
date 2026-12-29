@@ -628,6 +628,7 @@ fn browser_jpeg_frame(panel: &str, rev: u64) -> BrowserFrame {
         key_frame: false,
         stream_id: 0,
         scroll_overlay: None,
+        field_focus: 0,
     }
 }
 

@@ -6,14 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use browserctl_core::{
-    BrowserButton, BrowserCommand, BrowserEventWaker, BrowserInput, BrowserKey, BrowserModifiers, FrameSlot,
-    PageScrollState,
+    BrowserButton, BrowserCommand, BrowserEditCommand, BrowserEventWaker, BrowserInput, BrowserKey, BrowserModifiers,
+    FieldFocus, FrameSlot, PageScrollState,
 };
 use horizon_sync_protocol::{
-    BrowserAction, BrowserActionKind, BrowserFrame, BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent,
-    BrowserPanelMeta, BrowserPointerEvent, BrowserScrollOverlay, BrowserViewportResize, BrowserWheelEvent, DeviceRole,
-    MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MAX_COORDINATE_MAGNITUDE, MIN_BROWSER_VIEWPORT_HEIGHT,
-    MIN_BROWSER_VIEWPORT_WIDTH, validate_browser_navigation_url,
+    BrowserAction, BrowserActionKind, BrowserFieldFocus, BrowserFrame, BrowserFrameFormat, BrowserHostRef,
+    BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent, BrowserScrollOverlay, BrowserViewportResize,
+    BrowserWheelEvent, DeviceRole, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MAX_COORDINATE_MAGNITUDE,
+    MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, validate_browser_navigation_url,
 };
 use image::{ImageFormat, ImageReader};
 
@@ -34,6 +34,8 @@ pub type SyncBrowserActionSink = Arc<dyn Fn(BrowserAction) -> bool + Send + Sync
 pub type SyncBrowserLiveFn = Arc<dyn Fn() -> bool + Send + Sync>;
 #[cfg(test)]
 pub(crate) type SyncBrowserScrollFn = Arc<dyn Fn() -> Option<PageScrollState> + Send + Sync>;
+#[cfg(test)]
+pub(crate) type SyncBrowserFieldFocusFn = Arc<dyn Fn() -> FieldFocus + Send + Sync>;
 
 /// Publisher-side handle exposing a local browser panel's `FrameSlot`, liveness,
 /// and interactive action sink to `horizon-sync-pub` off the UI thread.
@@ -44,6 +46,8 @@ pub struct SyncBrowserHandle {
     action_sink: SyncBrowserActionSink,
     #[cfg(test)]
     scroll_override: Option<SyncBrowserScrollFn>,
+    #[cfg(test)]
+    field_focus_override: Option<SyncBrowserFieldFocusFn>,
 }
 
 impl SyncBrowserHandle {
@@ -64,6 +68,8 @@ impl SyncBrowserHandle {
             action_sink,
             #[cfg(test)]
             scroll_override: None,
+            #[cfg(test)]
+            field_focus_override: None,
         }
     }
 
@@ -79,6 +85,23 @@ impl SyncBrowserHandle {
             return reader();
         }
         self.frame_slot().page_scroll_state()
+    }
+
+    /// Wire kind of the focused field, so an away device can hide a password.
+    #[must_use]
+    pub fn field_focus(&self) -> BrowserFieldFocus {
+        #[cfg(test)]
+        if let Some(reader) = &self.field_focus_override {
+            return field_focus_to_wire(reader());
+        }
+        field_focus_to_wire(self.frame_slot().field_focus())
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_field_focus_override(mut self, reader: SyncBrowserFieldFocusFn) -> Self {
+        self.field_focus_override = Some(reader);
+        self
     }
 
     #[cfg(test)]
@@ -596,6 +619,23 @@ fn pointer_to_commands(p: &BrowserPointerEvent, vw: f64, vh: f64) -> Vec<Browser
     }
 }
 
+const fn field_focus_to_wire(focus: FieldFocus) -> BrowserFieldFocus {
+    match focus {
+        FieldFocus::None => BrowserFieldFocus::Unspecified,
+        FieldFocus::Text => BrowserFieldFocus::Text,
+        FieldFocus::Password => BrowserFieldFocus::Password,
+        FieldFocus::Embedded => BrowserFieldFocus::Embedded,
+    }
+}
+
+/// The away device does not know the platform of the home, so Ctrl+A and Cmd+A
+/// both select all. Chromium on macOS needs the named command for that.
+fn wire_edit_command(key: BrowserKey, modifiers: BrowserModifiers) -> Option<BrowserEditCommand> {
+    let primary = modifiers.ctrl != modifiers.meta;
+    (primary && !modifiers.alt && !modifiers.shift && matches!(key, BrowserKey::Char('a' | 'A')))
+        .then_some(BrowserEditCommand::SelectAll)
+}
+
 fn key_to_commands(k: &BrowserKeyEvent) -> Vec<BrowserCommand> {
     let Some(key) = wire_to_browser_key(&k.key) else {
         return Vec::new();
@@ -623,7 +663,7 @@ fn key_to_commands(k: &BrowserKeyEvent) -> Vec<BrowserCommand> {
             text,
             modifiers,
             repeat: false,
-            edit_command: None,
+            edit_command: wire_edit_command(key, modifiers),
         })]
     } else {
         vec![BrowserCommand::Input(BrowserInput::KeyUp {
@@ -771,8 +811,42 @@ mod tests {
             key_frame: true,
             stream_id: 1,
             scroll_overlay: None,
+            field_focus: 0,
         };
         assert!(super::decode_browser_frame_rgb(&frame, None).is_none());
+    }
+
+    #[test]
+    fn select_all_from_the_wire_names_the_edit_command() {
+        let edit_command = |key: &str, modifiers| {
+            let commands = super::key_to_commands(&horizon_sync_protocol::BrowserKeyEvent {
+                key: key.into(),
+                modifiers,
+                down: true,
+                text: String::new(),
+            });
+            let [
+                browserctl_core::BrowserCommand::Input(browserctl_core::BrowserInput::KeyDown {
+                    text,
+                    edit_command,
+                    ..
+                }),
+            ] = commands.as_slice()
+            else {
+                panic!("expected one key down");
+            };
+            assert_eq!(*text, None);
+            *edit_command
+        };
+        let (shift, ctrl, alt, meta) = (1, 2, 4, 8);
+        let select_all = Some(browserctl_core::BrowserEditCommand::SelectAll);
+        assert_eq!(edit_command("a", ctrl), select_all);
+        assert_eq!(edit_command("a", meta), select_all);
+        for modifiers in [ctrl | shift, ctrl | alt, ctrl | meta] {
+            assert_eq!(edit_command("a", modifiers), None);
+        }
+        assert_eq!(edit_command("b", ctrl), None);
+        assert_eq!(edit_command("Backspace", 0), None);
     }
 
     #[test]
