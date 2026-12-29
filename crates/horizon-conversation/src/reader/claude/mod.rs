@@ -2,7 +2,7 @@
 
 pub(super) mod activity_row;
 pub(super) mod agent_report;
-mod answered_plan;
+mod answered_form;
 mod blank_marker;
 mod call_rows;
 mod collapsed_row;
@@ -204,7 +204,7 @@ pub(crate) fn read_with_stability_with_min_width(
     );
     // A later edit to either field can invalidate the entire comparison.
     stability.invalidates_prefix |= redraw_start.is_some();
-    for start in [redraw_start, prepass.answered_plans.open_start].into_iter().flatten() {
+    for start in [redraw_start, prepass.answered_forms.open_start].into_iter().flatten() {
         stability.clamp_stable_before(window_base.saturating_add(start as u64));
     }
     (body_out.doc, stability)

@@ -1,0 +1,118 @@
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;2;168;168;168mv2.1.358[39m
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;168;168;168mHaiku[39m [38;2;168;168;168m5.5[39m [38;2;168;168;168m·[39m [38;2;168;168;168mClaude[39m [38;2;168;168;168mUltra[39m
+[38;2;215;119;87m ▝▝[39m   [38;2;215;119;87m▝▝[39m   [38;2;168;168;168m~/work[39m
+
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mDo not use tools. Write three paragraphs of about 90 words each about the tides in a harbor, and then a list of 12 [39m   [0m
+[48;2;50;50;50m  [38;2;255;255;255mshort facts.[39m                                                                                                          [0m
+[48;2;50;50;50m[49m
+[38;2;255;255;255m●[39m Tides in a harbor rise and fall in a rhythm set by the moon and sun. Most coastal harbors see two high tides and two
+  low tides roughly every 24 hours and 50 minutes, because the moon's pull shifts about 50 minutes later each day. The
+  height of each tide varies over a two-week cycle. Spring tides, which bring the largest ranges, occur near new and
+  full moons, when the sun and moon pull in the same direction. Neap tides, with smaller ranges, come around the quarter
+  moons, when their forces partly cancel.
+
+  For harbor users, the tide determines what is possible. Boats with deep keels may only enter or leave at high water,
+  and a shallow channel that is navigable at noon may be mud at dawn. Harbormasters and mariners use tide tables and
+  charts that give predicted heights and times, adjusted for local conditions. Those predictions depend on the
+  astronomical forces, but they are also shaped by the shape of the seabed, the width of the harbor mouth, and the
+  weather. A strong onshore wind or a low-pressure system can push water in or hold it back, so the actual level can
+  differ from the forecast.
+
+  Tides also shape the harbor's physical character. Each cycle moves large volumes of water through narrow entrances,
+  which keeps channels scoured and sometimes causes strong currents that engineers must plan around. Intertidal mudflats
+  and salt marshes form where sediment settles during slack water and is exposed at low tide. Many harbor walls,
+  pontoons, and moorings are built to float or to adjust with the water level, so that boats are never stranded or
+  overstressed as the sea rises and falls.
+
+  1. Most places have two high and two low tides each lunar day.
+  2. A lunar day is about 24 hours and 50 minutes long.
+  3. The Moon's gravity is the main driver of tides, though the Sun contributes about half as much.
+  4. Spring tides occur near new and full moons.
+  5. Neap tides occur near the first and third quarter moons.
+  6. The Bay of Fundy in Canada has some of the largest tidal ranges in the world.
+  7. Tidal currents can be strongest in narrow harbor entrances.
+  8. Tidal flats are often rich in invertebrates and feed many shorebirds.
+  9. Low atmospheric pressure can raise sea level slightly, a effect known as the inverted barometer effect.
+  10. Strong onshore winds can push extra water into a harbor.
+  11. Floating pontoons rise and fall with the tide, so moored boats stay at a safe height.
+  12. Tide tables give predicted times and heights, but weather can change the actual levels.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCogitated for 5s · done 2:52 PM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mUse the Write tool one time to create notes.md with 45 lines, "Visit pool 1" to "Visit pool 45". Do not use other [39m    [0m
+[48;2;50;50;50m  [38;2;255;255;255mtools. Then reply only with: Done.[39m                                                                                    [0m
+[48;2;50;50;50m[49m
+[38;2;168;168;168m●[39m [1mWrite[0m(notes.md)
+
+[38;2;177;185;249m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;177;185;249m[39m [1m[38;2;177;185;249mCreate file[0m
+ [38;2;168;168;168mnotes.md[39m
+
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[0m
+[38;2;80;80;80m[39m [2m  1 [0mVisit pool 1
+ [2m  2 [0mVisit pool 2
+ [2m [0m [2m3[0m Visit pool 3
+ [2m [0m [2m4[0m Visit pool 4
+ [2m [0m [2m5[0m Visit pool 5
+ [2m [0m [2m6[0m Visit pool 6
+ [2m [0m [2m7[0m Visit pool 7
+ [2m [0m [2m8[0m Visit pool 8
+ [2m [0m [2m9[0m Visit pool 9
+ [2m 10[0m Visit pool 10
+ [2m 11[0m Visit pool 11
+ [2m 12[0m Visit pool 12
+ [2m 13[0m Visit pool 13
+ [2m 14[0m Visit pool 14
+ [2m 15[0m Visit pool 15
+ [2m 16[0m Visit pool 16
+ [2m 17[0m Visit pool 17
+ [2m 18[0m Visit pool 18
+ [2m 19[0m Visit pool 19
+ [2m 20[0m Visit pool 20
+ [2m 21[0m Visit pool 21
+ [2m 22[0m Visit pool 22
+ [2m 23[0m Visit pool 23
+ [2m 24[0m Visit pool 24
+  overstressed as the sea rises and falls.
+
+  1. Most places have two high and two low tides each lunar day.
+  2. A lunar day is about 24 hours and 50 minutes long.
+  3. The Moon's gravity is the main driver of tides, though the Sun contributes about half as much.
+  4. Spring tides occur near new and full moons.
+  5. Neap tides occur near the first and third quarter moons.
+  6. The Bay of Fundy in Canada has some of the largest tidal ranges in the world.
+  7. Tidal currents can be strongest in narrow harbor entrances.
+  8. Tidal flats are often rich in invertebrates and feed many shorebirds.
+  9. Low atmospheric pressure can raise sea level slightly, a effect known as the inverted barometer effect.
+  10. Strong onshore winds can push extra water into a harbor.
+  11. Floating pontoons rise and fall with the tide, so moored boats stay at a safe height.
+  12. Tide tables give predicted times and heights, but weather can change the actual levels.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCogitated[39m [38;2;168;168;168mfor[39m [38;2;168;168;168m5s[39m [38;2;168;168;168m·[39m [38;2;168;168;168mdone[39m [38;2;168;168;168m2:52[39m [38;2;168;168;168mPM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mUse the Write tool one time to create notes.md with 45 lines, "Visit pool 1" to "Visit pool 45". Do not use other [39m    [0m
+[48;2;50;50;50m  [38;2;255;255;255mtools. Then reply only with: Done.[39m                                                                                    [0m
+[48;2;50;50;50m[0m
+[48;2;50;50;50m[38;2;78;186;101m[49m●[39m [1mWrite[0m(notes.md)
+[38;2;168;168;168m  ⎿  [39mWrote [1m45[0m lines to [1mnotes.md[0m
+     [2m  1 [0mVisit pool 1
+     [2m  2 [0mVisit pool 2
+     [2m  3 [0mVisit pool 3
+     [2m  4 [0mVisit pool 4
+     [2m  5 [0mVisit pool 5
+     [2m  6 [0mVisit pool 6
+     [2m  7 [0mVisit pool 7
+     [2m [0m [2m8[0m Visit pool 8
+     [2m [0m [2m9[0m Visit pool 9
+     [2m 10[0m Visit pool 10
+     [38;2;168;168;168m…[39m [38;2;168;168;168m+35[39m [38;2;168;168;168mlines[39m [38;2;168;168;168m(ctrl+o[39m [38;2;168;168;168mto[39m [38;2;168;168;168mexpand)[39m
+
+[38;2;255;255;255m●[39m Done.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mWorked for 3s · done 2:53 PM[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;136;136;136m[39m❯ [2mShow me notes.md[0m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;136;136;136m[39m  [38;2;168;168;168m⏸ manual mode on · ? for shortcuts · ← 1 agent[39m

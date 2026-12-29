@@ -1,0 +1,129 @@
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;2;168;168;168mv2.1.358[39m
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;168;168;168mHaiku[39m [38;2;168;168;168m5.5[39m [38;2;168;168;168m·[39m [38;2;168;168;168mClaude[39m [38;2;168;168;168mUltra[39m
+[38;2;215;119;87m ▝▝[39m   [38;2;215;119;87m▝▝[39m   [38;2;168;168;168m~/work[39m
+
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mDo not use tools. Write three paragraphs of about 90 words each about the tides in a harbor, and then a list of 12 [39m   [0m
+[48;2;50;50;50m  [38;2;255;255;255mshort facts.[39m                                                                                                          [0m
+[48;2;50;50;50m[49m
+[38;2;255;255;255m●[39m Tides shape the daily life of a harbor, rising and falling as the Moon and Sun pull on the oceans. At high water a
+  harbor may hold deep, calm water that lets large vessels reach their berths. At low water the same basin can drain to
+  mud, mudflats, or a shallow channel, and boats that are not built for the ground may rest on their keels. Harbor users
+  learn the times of high and low water from published tide tables, because the timing governs when ships can enter,
+  leave, load, or unload. Pilots and harbor masters plan around these windows, and fishing crews often schedule their
+  departures to catch the most useful tide.
+
+  Engineers design harbors to work with the tide rather than against it. Floating pontoons rise and fall with the water,
+  so gangways and mooring lines stay at a comfortable angle. Quays and piers are built to a fixed height, while fenders
+  and bollards absorb the movement of hulls as they shift. Some harbors use tidal gates or locks to hold water in a
+  basin at low tide, and dredging keeps the approach channel deep enough for traffic. Breakwaters soften waves, but they
+  also alter how currents sweep sediment, so harbor planners must watch how sand and silt build up or scour away over
+  the years.
+
+  The height of a tide is not constant. Spring tides, which occur near the new and full Moon, produce the largest
+  ranges, while neap tides, which occur near the quarter Moons, produce the smallest. Weather can add or subtract from
+  the predicted level: strong onshore winds and low atmospheric pressure can push water higher, and offshore winds can
+  hold it lower. Harbor staff therefore watch both the forecast and the actual water level. A sailor who understands
+  these variations can plan a safer passage, anchor with enough scope, and avoid being caught in a harbor that has
+  emptied faster than expected.
+
+  [1mTwelve short facts about harbor tides[0m
+
+  1. Most coasts experience two high tides and two low tides roughly every 24 hours and 50 minutes.
+  2. The Moon's gravity is the main driver of tides, and the Sun's gravity adds or subtracts from its effect.
+  3. Spring tides occur about every two weeks, near new and full Moons.
+  4. Neap tides occur near the first and last quarter Moons, when the Sun and Moon pull at right angles.
+  5. The tidal range is the vertical difference between high and low water.
+  6. Some harbors have a tidal range of several metres, while others on enclosed seas barely change.
+  7. Tide tables are published in advance, which lets mariners plan entries and departures.
+  8. Floating pontoons let boats rise and fall with the water without changing their mooring lines.
+  9. Tidal streams, the horizontal flow of water, can be as important to navigation as the height of the tide.
+  10. Dredging keeps channels deep, but sediment may return, so maintenance is ongoing.
+  11. Atmospheric pressure and wind can raise or lower sea level by a noticeable amount above or below the predicted
+      tide.
+  12. Some harbors use locks or gates to hold water in basins during low tide.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mSautéed for 6s · done 2:57 PM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mUse the Write tool one time to create the file ./notes.md in the current working folder with 30 lines. Every third [39m   [0m
+[48;2;50;50;50m  [38;2;255;255;255mline is empty, and each other line is one sentence of about 200 characters about a harbor. Do not use other tools. [39m   [0m
+[48;2;50;50;50m  [38;2;255;255;255mThen reply only with: Done.[39m                                                                                           [0m
+[48;2;50;50;50m[49m
+[38;2;168;168;168m●[39m [1mWrite[0m(notes.md)
+
+[38;2;177;185;249m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;177;185;249m[39m [1m[38;2;177;185;249mCreate file[0m
+ [38;2;168;168;168mnotes.md[39m
+
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[0m
+[38;2;80;80;80m[39m [2m  1 [0mThe harbor master watches the morning fog roll across the breakwater while fishing boats slowly untie their lines
+ [2m    [0mand head out toward the open water beyond the outer lights.
+ [2m [0m [2m2[0m Dockworkers stack crates of salted cod beside the warehouses, and their shouts carry over the water to the ferry t
+ [2m [0m   erminal where passengers wait with bags on the cold stone pier.
+ [2m [0m [2m3[0m
+ [2m [0m [2m4[0m A small lighthouse at the end of the granite jetty flashes a white beam every six seconds, guiding returning sailo
+ [2m [0m   rs past the submerged rocks that have wrecked many careless vessels.
+ [2m [0m [2m5[0m Rows of painted wooden hulls rest on cradles in the boatyard, where shipwrights sand the planks, replace rotten fr
+ [2m [0m   ames, and apply fresh tar before the spring launch of the season.
+ [2m [0m [2m6[0m
+ [2m [0m [2m7[0m Gulls circle above the fish market, dropping onto scraps left on the wet cobblestones, while a cart driver calls o
+ [2m [0m   ut prices for mackerel, herring, and fresh oysters from the bay.
+ [2m [0m [2m8[0m Pilot boats wait at the mouth of the channel with their engines idling, ready to guide the large cargo ships throu
+ [2m [0m   gh the narrow passage marked by red and green buoys bobbing in the swell.
+ [2m [0m [2m9[0m
+ [2m 10[0m Children chase each other along the seawall as their parents unload baskets of bread and cheese from a small blue
+ [2m [0m   van parked beside the old customs house every Saturday morning.
+ [2m 11[0m Fuel barges tie up at the eastern berth every Tuesday, and the attendants check hoses, gauges, and safety valves c
+ [2m [0m   arefully before any diesel is pumped into the holding tanks.
+ [2m 12[0m
+ [2m 13[0m At night the marina glows with the reflected lights of moored yachts, whose halyards tap softly against aluminum m
+ [2m [0m   asts in the steady breeze coming in from the southwest.
+ [2m 14[0m The harbor office keeps a logbook recording each arrival and departure, including the vessel name, its home port,
+ [2m [0m   the cargo declared, and the exact time it cleared the breakwater.
+ [2m 15[0m
+ [2m 16[0m Seals sometimes haul out on the wooden floats near the fuel dock, and the staff have learned to leave them undistu
+ [2m [0m   rbed, because startled animals sometimes slide into the water and tangle in mooring lines.
+ [2m 17[0m Dredging barges work through the early hours to keep the inner basin deep enough for the largest ferries, and thei
+ [2m [0m   r steady hum can be heard from the harbor cafe on the hill.
+  1. Most coasts experience two high tides and two low tides roughly every 24 hours and 50 minutes.
+  2. The Moon's gravity is the main driver of tides, and the Sun's gravity adds or subtracts from its effect.
+  3. Spring tides occur about every two weeks, near new and full Moons.
+  4. Neap tides occur near the first and last quarter Moons, when the Sun and Moon pull at right angles.
+  5. The tidal range is the vertical difference between high and low water.
+  6. Some harbors have a tidal range of several metres, while others on enclosed seas barely change.
+  7. Tide tables are published in advance, which lets mariners plan entries and departures.
+  8. Floating pontoons let boats rise and fall with the water without changing their mooring lines.
+  9. Tidal streams, the horizontal flow of water, can be as important to navigation as the height of the tide.
+  10. Dredging keeps channels deep, but sediment may return, so maintenance is ongoing.
+  11. Atmospheric pressure and wind can raise or lower sea level by a noticeable amount above or below the predicted
+      tide.
+  12. Some harbors use locks or gates to hold water in basins during low tide.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mSautéed[39m [38;2;168;168;168mfor[39m [38;2;168;168;168m6s[39m [38;2;168;168;168m·[39m [38;2;168;168;168mdone[39m [38;2;168;168;168m2:57[39m [38;2;168;168;168mPM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mUse the Write tool one time to create the file ./notes.md in the current working folder with 30 lines. Every third [39m   [0m
+[48;2;50;50;50m  [38;2;255;255;255mline is empty, and each other line is one sentence of about 200 characters about a harbor. Do not use other tools. [39m   [0m
+[48;2;50;50;50m  [38;2;255;255;255mThen reply only with: Done.[39m                                                                                           [0m
+[48;2;50;50;50m[0m
+[48;2;50;50;50m[38;2;78;186;101m[49m●[39m [1mWrite[0m(notes.md)
+[38;2;168;168;168m  ⎿  [39mWrote [1m30[0m lines to [1mnotes.md[0m
+     [2m  1 [0mThe harbor master watches the morning fog roll across the breakwater while fishing boats slowly untie th
+     [2m    [0meir lines and head out toward the open water beyond the outer lights.
+     [2m  2 [0mDockworkers stack crates of salted cod beside the warehouses, and their shouts carry over the water to t
+     [2m    [0mhe ferry terminal where passengers wait with bags on the cold stone pier.
+     [2m  3 [0m
+     [2m  4 [0mA small lighthouse at the end of the granite jetty flashes a white beam every six seconds, guiding retur
+     [2m    [0mning sailors past the submerged rocks that have wrecked many careless vessels.
+     [2m [0m [2m5[0m Rows of painted wooden hulls rest on cradles in the boatyard, where shipwrights sand the planks, replace
+     [2m [0m    rotten frames, and apply fresh tar before the spring launch of the season.
+     [2m [0m [2m6[0m
+     [38;2;168;168;168m…[39m [38;2;168;168;168m+24[39m [38;2;168;168;168mlines[39m [38;2;168;168;168m(ctrl+o[39m [38;2;168;168;168mto[39m [38;2;168;168;168mexpand)[39m
+
+[38;2;255;255;255m●[39m Done.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCrunched for 20s · done 2:57 PM[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;136;136;136m[39m❯ [2mread the notes file back[0m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;136;136;136m[39m  [38;2;168;168;168m⏸ manual mode on · ? for shortcuts · ← 1 agent[39m

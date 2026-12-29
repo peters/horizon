@@ -1,0 +1,208 @@
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;2;168;168;168mv2.1.358[39m
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;168;168;168mHaiku[39m [38;2;168;168;168m5.5[39m [38;2;168;168;168m·[39m [38;2;168;168;168mClaude[39m [38;2;168;168;168mUltra[39m
+[38;2;215;119;87m ▝▝[39m   [38;2;215;119;87m▝▝[39m   [38;2;168;168;168m~/work[39m
+
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mDo not use tools. Write three paragraphs of about 90 words each about the tides in a harbor, and then a list of 12 [39m   [0m
+[48;2;50;50;50m  [38;2;255;255;255mshort facts.[39m                                                                                                          [0m
+[48;2;50;50;50m[49m
+[38;2;255;255;255m●[39m Tides in a harbor rise and fall in a rhythm set by the moon and sun. The moon's gravity pulls on the ocean, bulging
+  water toward and away from the Earth, so most coastal places see two high tides and two low tides each day. The sun
+  adds its own pull, which strengthens tides at new and full moons, producing spring tides, while weaker neap tides
+  occur at the quarter moons. Because the moon moves across the sky each day, high tide arrives about fifty minutes
+  later than the day before. Harbor pilots plan ship movements around these cycles, since vessels need enough water
+  beneath their keels.
+
+  The shape of a harbor changes how the tide behaves inside it. Narrow inlets, funnel-shaped bays, and shallow flats can
+  amplify the rise and fall, while open coasts often see smaller changes. Wind and air pressure also shift water
+  levels. Strong onshore winds push water into a harbor, and low pressure lets the sea rise slightly, so storm surges
+  can make the actual water level differ sharply from the printed tables. Moored boats rise and fall on their lines, and
+  docks use floating pontoons or adjustable ramps to follow the change. At low tide, mudflats are exposed and
+  shorebirds feed on them, while the tidal flow helps flush sediment and pollutants out of the harbor.
+
+  Tide tables predict water levels using long records of measured data and harmonic analysis, which breaks the motion
+  into many overlapping cycles. Mariners combine these predictions with chart depths, which are measured from a chart
+  datum usually set near the lowest tide. Some harbors have deep channels that admit ships at most stages of the tide,
+  while others open only for a few hours around high water. Fishing communities have long timed their departures and
+  landings to the tide, and many old harbor walls and slipways were built with it in mind. Today, tide gauges and
+  satellite measurements help engineers plan dredging, flood defenses, and marinas as sea levels and tidal patterns
+  continue to change.
+
+  Twelve short facts about tides:
+
+  1. Most coasts have two high tides and two low tides per day, though some have one or mixed patterns.
+  2. The moon is the main cause of tides. The sun's pull is roughly half as strong.
+  3. Spring tides happen near new and full moons, when the sun and moon align.
+  4. Neap tides happen near the first and third quarter moons, when the sun and moon pull at right angles.
+  5. High tide comes about 50 minutes later each day on average.
+  6. The Bay of Fundy in Canada has some of the largest tidal ranges on Earth, over 15 meters in places.
+  7. Tidal range is the difference in height between high water and the following low water.
+  8. Chart datum is usually set near the lowest astronomical tide, so charted depths are conservative.
+  9. Some rivers, such as the Severn in England, have tidal bores, which are waves that travel upstream against the
+     flow.
+  10. Slack water is the brief pause in tidal current between the flood and the ebb.
+  11. Falling air pressure raises sea level by about 1 centimeter per hectopascal, a effect called the inverse barometer
+      response.
+  12. Tidal friction is slowly lengthening Earth's day, by roughly 2 milliseconds per century.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mWorked for 15s · done 2:53 PM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mRead harbor.txt. Then use the Edit tool one time to replace the lines "Boat 10 is at pier 10." to "Boat 40 is at pier[39m [0m
+[48;2;50;50;50m  [38;2;255;255;255m40." with the same lines where "is" is "stays". Then reply only with: Done.[39m                                           [0m
+[48;2;50;50;50m[0m
+[48;2;50;50;50m[49m  [38;2;168;168;168mRead [1m1[0m[38;2;168;168;168m file (ctrl+o to expand)[39m
+
+[38;2;168;168;168m●[39m [1mUpdate[0m(harbor.txt)
+
+[38;2;177;185;249m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;177;185;249m[39m [1m[38;2;177;185;249mEdit file[0m
+ [38;2;168;168;168mharbor.txt[39m
+
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[0m
+[38;2;80;80;80m[2m[39m  7 [0m Boat 7 is at pier 7.
+[2m  8 [0m Boat 8 is at pier 8.
+[2m  9 [0m Boat 9 is at pier 9.
+[38;2;225;115;115m[48;2;61;1;0m 10 -[38;2;248;248;242mBoat 10 [48;2;92;2;0mis[48;2;61;1;0m at pier 10.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 11 -[38;2;248;248;242mBoat 11 [48;2;92;2;0mis[48;2;61;1;0m at pier 11.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 12 -[38;2;248;248;242mBoat 12 [48;2;92;2;0mis[48;2;61;1;0m at pier 12.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 13 -[38;2;248;248;242mBoat 13 [48;2;92;2;0mis[48;2;61;1;0m at pier 13.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 14 -[38;2;248;248;242mBoat 14 [48;2;92;2;0mis[48;2;61;1;0m at pier 14.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 15 -[38;2;248;248;242mBoat 15 [48;2;92;2;0mis[48;2;61;1;0m at pier 15.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 16 -[38;2;248;248;242mBoat 16 [48;2;92;2;0mis[48;2;61;1;0m at pier 16.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 17 -[38;2;248;248;242mBoat 17 [48;2;92;2;0mis[48;2;61;1;0m at pier 17.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 18 -[38;2;248;248;242mBoat 18 [48;2;92;2;0mis[48;2;61;1;0m at pier 18.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 19 -[38;2;248;248;242mBoat 19 [48;2;92;2;0mis[48;2;61;1;0m at pier 19.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 20 -[38;2;248;248;242mBoat 20 [48;2;92;2;0mis[48;2;61;1;0m at pier 20.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 21 -[38;2;248;248;242mBoat 21 [48;2;92;2;0mis[48;2;61;1;0m at pier 21.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 22 -[38;2;248;248;242mBoat 22 [48;2;92;2;0mis[48;2;61;1;0m at pier 22.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 23 -[38;2;248;248;242mBoat 23 [48;2;92;2;0mis[48;2;61;1;0m at pier 23.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 24 -[38;2;248;248;242mBoat 24 [48;2;92;2;0mis[48;2;61;1;0m at pier 24.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 25 -[38;2;248;248;242mBoat 25 [48;2;92;2;0mis[48;2;61;1;0m at pier 25.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 26 -[38;2;248;248;242mBoat 26 [48;2;92;2;0mis[48;2;61;1;0m at pier 26.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 27 -[38;2;248;248;242mBoat 27 [48;2;92;2;0mis[48;2;61;1;0m at pier 27.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 28 -[38;2;248;248;242mBoat 28 [48;2;92;2;0mis[48;2;61;1;0m at pier 28.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 29 -[38;2;248;248;242mBoat 29 [48;2;92;2;0mis[48;2;61;1;0m at pier 29.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 30 -[38;2;248;248;242mBoat 30 [48;2;92;2;0mis[48;2;61;1;0m at pier 30.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 31 -[38;2;248;248;242mBoat 31 [48;2;92;2;0mis[48;2;61;1;0m at pier 31.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 32 -[38;2;248;248;242mBoat 32 [48;2;92;2;0mis[48;2;61;1;0m at pier 32.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 33 -[38;2;248;248;242mBoat 33 [48;2;92;2;0mis[48;2;61;1;0m at pier 33.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 34 -[38;2;248;248;242mBoat 34 [48;2;92;2;0mis[48;2;61;1;0m at pier 34.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 35 -[38;2;248;248;242mBoat 35 [48;2;92;2;0mis[48;2;61;1;0m at pier 35.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 36 -[38;2;248;248;242mBoat 36 [48;2;92;2;0mis[48;2;61;1;0m at pier 36.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 37 -[38;2;248;248;242mBoat 37 [48;2;92;2;0mis[48;2;61;1;0m at pier 37.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 38 -[38;2;248;248;242mBoat 38 [48;2;92;2;0mis[48;2;61;1;0m at pier 38.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 39 -[38;2;248;248;242mBoat 39 [48;2;92;2;0mis[48;2;61;1;0m at pier 39.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;225;115;115m 40 -[38;2;248;248;242mBoat 40 [48;2;92;2;0mis[48;2;61;1;0m at pier 40.                                                                                             [0m
+[38;2;248;248;242;48;2;61;1;0m[38;2;120;225;120m[48;2;2;40;0m 10 +[38;2;248;248;242mBoat 10 [48;2;4;71;0mstays[48;2;2;40;0m at pier 10.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[38;2;120;225;120m 11 +[38;2;248;248;242mBoat 11 [48;2;4;71;0mstays[48;2;2;40;0m at pier 11.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[38;2;120;225;120m 12 +[38;2;248;248;242mBoat 12 [48;2;4;71;0mstays[48;2;2;40;0m at pier 12.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[38;2;120;225;120m 13 +[38;2;248;248;242mBoat 13 [48;2;4;71;0mstays[48;2;2;40;0m at pier 13.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[38;2;120;225;120m 14 +[38;2;248;248;242mBoat 14 [48;2;4;71;0mstays[48;2;2;40;0m at pier 14.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[38;2;120;225;120m 15 +[38;2;248;248;242mBoat 15 [48;2;4;71;0mstays[48;2;2;40;0m at pier 15.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[38;2;120;225;120m 16 +[38;2;248;248;242mBoat 16 [48;2;4;71;0mstays[48;2;2;40;0m at pier 16.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[38;2;120;225;120m 17 +[38;2;248;248;242mBoat 17 [48;2;4;71;0mstays[48;2;2;40;0m at pier 17.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[38;2;120;225;120m 18 +[38;2;248;248;242mBoat 18 [48;2;4;71;0mstays[48;2;2;40;0m at pier 18.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[38;2;120;225;120m 19 +[38;2;248;248;242mBoat 19 [48;2;4;71;0mstays[48;2;2;40;0m at pier 19.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[38;2;120;225;120m 20 +[38;2;248;248;242mBoat 20 [48;2;4;71;0mstays[48;2;2;40;0m at pier 20.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[38;2;120;225;120m 21 +[38;2;248;248;242mBoat 21 [48;2;4;71;0mstays[48;2;2;40;0m at pier 21.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[38;2;120;225;120m 22 +[38;2;248;248;242mBoat 22 [48;2;4;71;0mstays[48;2;2;40;0m at pier 22.                                                                                          [0m
+[38;2;248;248;242;48;2;2;40;0m[39m[49m  2. The moon is the main cause of tides. The sun's pull is roughly half as strong.
+  3. Spring tides happen near new and full moons, when the sun and moon align.
+  4. Neap tides happen near the first and third quarter moons, when the sun and moon pull at right angles.
+  5. High tide comes about 50 minutes later each day on average.
+  6. The Bay of Fundy in Canada has some of the largest tidal ranges on Earth, over 15 meters in places.
+  7. Tidal range is the difference in height between high water and the following low water.
+  8. Chart datum is usually set near the lowest astronomical tide, so charted depths are conservative.
+  9. Some rivers, such as the Severn in England, have tidal bores, which are waves that travel upstream against the
+     flow.
+  10. Slack water is the brief pause in tidal current between the flood and the ebb.
+  11. Falling air pressure raises sea level by about 1 centimeter per hectopascal, a effect called the inverse barometer
+      response.
+  12. Tidal friction is slowly lengthening Earth's day, by roughly 2 milliseconds per century.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mWorked[39m [38;2;168;168;168mfor[39m [38;2;168;168;168m15s[39m [38;2;168;168;168m·[39m [38;2;168;168;168mdone[39m [38;2;168;168;168m2:53[39m [38;2;168;168;168mPM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mRead harbor.txt. Then use the Edit tool one time to replace the lines "Boat 10 is at pier 10." to "Boat 40 is at pier[39m [0m
+[48;2;50;50;50m  [38;2;255;255;255m40." with the same lines where "is" is "stays". Then reply only with: Done.[39m                                           [0m
+[48;2;50;50;50m[0m
+[48;2;50;50;50m[49m  [38;2;168;168;168mRead[39m [1m[38;2;168;168;168m1[0m[38;2;168;168;168m file[39m [38;2;168;168;168m(ctrl+o[39m [38;2;168;168;168mto[39m [38;2;168;168;168mexpand)[39m
+
+[38;2;78;186;101m●[39m [1mUpdate[0m(harbor.txt)
+[38;2;168;168;168m  ⎿  [39mAdded [1m31[0m lines, removed [1m31[0m lines
+     [2m  7 [0m Boat 7 is at pier 7.
+     [2m  8 [0m Boat 8 is at pier 8.
+     [2m  9 [0m Boat 9 is at pier 9.
+     [38;2;225;115;115m[48;2;61;1;0m 10 -[38;2;248;248;242mBoat 10 [48;2;92;2;0mis[48;2;61;1;0m at pier 10.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 11 -[38;2;248;248;242mBoat 11 [48;2;92;2;0mis[48;2;61;1;0m at pier 11.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 12 -[38;2;248;248;242mBoat 12 [48;2;92;2;0mis[48;2;61;1;0m at pier 12.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 13 -[38;2;248;248;242mBoat 13 [48;2;92;2;0mis[48;2;61;1;0m at pier 13.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 14 -[38;2;248;248;242mBoat 14 [48;2;92;2;0mis[48;2;61;1;0m at pier 14.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 15 -[38;2;248;248;242mBoat 15 [48;2;92;2;0mis[48;2;61;1;0m at pier 15.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 16 -[38;2;248;248;242mBoat 16 [48;2;92;2;0mis[48;2;61;1;0m at pier 16.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 17 -[38;2;248;248;242mBoat 17 [48;2;92;2;0mis[48;2;61;1;0m at pier 17.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 18 -[38;2;248;248;242mBoat 18 [48;2;92;2;0mis[48;2;61;1;0m at pier 18.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 19 -[38;2;248;248;242mBoat 19 [48;2;92;2;0mis[48;2;61;1;0m at pier 19.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 20 -[38;2;248;248;242mBoat 20 [48;2;92;2;0mis[48;2;61;1;0m at pier 20.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 21 -[38;2;248;248;242mBoat 21 [48;2;92;2;0mis[48;2;61;1;0m at pier 21.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 22 -[38;2;248;248;242mBoat 22 [48;2;92;2;0mis[48;2;61;1;0m at pier 22.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 23 -[38;2;248;248;242mBoat 23 [48;2;92;2;0mis[48;2;61;1;0m at pier 23.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 24 -[38;2;248;248;242mBoat 24 [48;2;92;2;0mis[48;2;61;1;0m at pier 24.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 25 -[38;2;248;248;242mBoat 25 [48;2;92;2;0mis[48;2;61;1;0m at pier 25.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 26 -[38;2;248;248;242mBoat 26 [48;2;92;2;0mis[48;2;61;1;0m at pier 26.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 27 -[38;2;248;248;242mBoat 27 [48;2;92;2;0mis[48;2;61;1;0m at pier 27.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 28 -[38;2;248;248;242mBoat 28 [48;2;92;2;0mis[48;2;61;1;0m at pier 28.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 29 -[38;2;248;248;242mBoat 29 [48;2;92;2;0mis[48;2;61;1;0m at pier 29.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 30 -[38;2;248;248;242mBoat 30 [48;2;92;2;0mis[48;2;61;1;0m at pier 30.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 31 -[38;2;248;248;242mBoat 31 [48;2;92;2;0mis[48;2;61;1;0m at pier 31.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 32 -[38;2;248;248;242mBoat 32 [48;2;92;2;0mis[48;2;61;1;0m at pier 32.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 33 -[38;2;248;248;242mBoat 33 [48;2;92;2;0mis[48;2;61;1;0m at pier 33.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 34 -[38;2;248;248;242mBoat 34 [48;2;92;2;0mis[48;2;61;1;0m at pier 34.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 35 -[38;2;248;248;242mBoat 35 [48;2;92;2;0mis[48;2;61;1;0m at pier 35.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 36 -[38;2;248;248;242mBoat 36 [48;2;92;2;0mis[48;2;61;1;0m at pier 36.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 37 -[38;2;248;248;242mBoat 37 [48;2;92;2;0mis[48;2;61;1;0m at pier 37.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 38 -[38;2;248;248;242mBoat 38 [48;2;92;2;0mis[48;2;61;1;0m at pier 38.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 39 -[38;2;248;248;242mBoat 39 [48;2;92;2;0mis[48;2;61;1;0m at pier 39.                                                                                 [39m[49m
+     [38;2;225;115;115m[48;2;61;1;0m 40 -[38;2;248;248;242mBoat 40 [48;2;92;2;0mis[48;2;61;1;0m at pier 40.                                                                                 [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 10 +[38;2;248;248;242mBoat 10 [48;2;4;71;0mstays[48;2;2;40;0m at pier 10.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 11 +[38;2;248;248;242mBoat 11 [48;2;4;71;0mstays[48;2;2;40;0m at pier 11.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 12 +[38;2;248;248;242mBoat 12 [48;2;4;71;0mstays[48;2;2;40;0m at pier 12.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 13 +[38;2;248;248;242mBoat 13 [48;2;4;71;0mstays[48;2;2;40;0m at pier 13.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 14 +[38;2;248;248;242mBoat 14 [48;2;4;71;0mstays[48;2;2;40;0m at pier 14.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 15 +[38;2;248;248;242mBoat 15 [48;2;4;71;0mstays[48;2;2;40;0m at pier 15.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 16 +[38;2;248;248;242mBoat 16 [48;2;4;71;0mstays[48;2;2;40;0m at pier 16.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 17 +[38;2;248;248;242mBoat 17 [48;2;4;71;0mstays[48;2;2;40;0m at pier 17.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 18 +[38;2;248;248;242mBoat 18 [48;2;4;71;0mstays[48;2;2;40;0m at pier 18.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 19 +[38;2;248;248;242mBoat 19 [48;2;4;71;0mstays[48;2;2;40;0m at pier 19.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 20 +[38;2;248;248;242mBoat 20 [48;2;4;71;0mstays[48;2;2;40;0m at pier 20.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 21 +[38;2;248;248;242mBoat 21 [48;2;4;71;0mstays[48;2;2;40;0m at pier 21.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 22 +[38;2;248;248;242mBoat 22 [48;2;4;71;0mstays[48;2;2;40;0m at pier 22.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 23 +[38;2;248;248;242mBoat 23 [48;2;4;71;0mstays[48;2;2;40;0m at pier 23.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 24 +[38;2;248;248;242mBoat 24 [48;2;4;71;0mstays[48;2;2;40;0m at pier 24.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 25 +[38;2;248;248;242mBoat 25 [48;2;4;71;0mstays[48;2;2;40;0m at pier 25.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 26 +[38;2;248;248;242mBoat 26 [48;2;4;71;0mstays[48;2;2;40;0m at pier 26.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 27 +[38;2;248;248;242mBoat 27 [48;2;4;71;0mstays[48;2;2;40;0m at pier 27.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 28 +[38;2;248;248;242mBoat 28 [48;2;4;71;0mstays[48;2;2;40;0m at pier 28.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 29 +[38;2;248;248;242mBoat 29 [48;2;4;71;0mstays[48;2;2;40;0m at pier 29.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 30 +[38;2;248;248;242mBoat 30 [48;2;4;71;0mstays[48;2;2;40;0m at pier 30.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 31 +[38;2;248;248;242mBoat 31 [48;2;4;71;0mstays[48;2;2;40;0m at pier 31.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 32 +[38;2;248;248;242mBoat 32 [48;2;4;71;0mstays[48;2;2;40;0m at pier 32.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 33 +[38;2;248;248;242mBoat 33 [48;2;4;71;0mstays[48;2;2;40;0m at pier 33.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 34 +[38;2;248;248;242mBoat 34 [48;2;4;71;0mstays[48;2;2;40;0m at pier 34.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 35 +[38;2;248;248;242mBoat 35 [48;2;4;71;0mstays[48;2;2;40;0m at pier 35.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 36 +[38;2;248;248;242mBoat 36 [48;2;4;71;0mstays[48;2;2;40;0m at pier 36.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 37 +[38;2;248;248;242mBoat 37 [48;2;4;71;0mstays[48;2;2;40;0m at pier 37.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 38 +[38;2;248;248;242mBoat 38 [48;2;4;71;0mstays[48;2;2;40;0m at pier 38.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 39 +[38;2;248;248;242mBoat 39 [48;2;4;71;0mstays[48;2;2;40;0m at pier 39.                                                                              [39m[49m
+     [38;2;120;225;120m[48;2;2;40;0m 40 +[38;2;248;248;242mBoat 40 [48;2;4;71;0mstays[48;2;2;40;0m at pier 40.                                                                              [39m[49m
+     [2m 41[0m  Boat 41 is at pier 41.
+     [2m 42[0m  Boat 42 is at pier 42.
+     [2m 43[0m  Boat 43 is at pier 43.
+
+[38;2;255;255;255m●[39m Done.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCooked for 6s · done 2:53 PM[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;136;136;136m[39m❯ [2mShow me harbor.txt to confirm[0m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;136;136;136m[39m  [38;2;168;168;168m⏸[39m [38;2;168;168;168mmanual[39m [38;2;168;168;168mmode[39m [38;2;168;168;168mon[39m [38;2;168;168;168m·[39m [38;2;168;168;168m? for shortcuts · ← 1 agent[39m

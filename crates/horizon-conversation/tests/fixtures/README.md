@@ -150,6 +150,20 @@ terminal. A local test server sent synthetic plans. See `CONV-183`.
   table and menu.
 - `rejected-short` has a plan that fits in the panel, so no row stays.
 
+## Claude Code 2.1.358 answered command and file forms
+
+The `claude-2-1-358-remnant-*.txt` files are the history of Claude Code 2.1.358
+after the answer to a form that is longer than the panel, at 120 columns and 30
+rows, with the SGR colors of `tmux capture-pane -e`. Each row has its full style.
+The requests are synthetic, and the folder is `~/work`. See `CONV-342`.
+
+- `command` is a refused command. `command-heading` and `command-three-rows` are
+  shorter commands: only the heading, or the heading and three rows, stay.
+- `command-of-agent` is a refused command of a background agent. The form stands
+  in the middle of a reply.
+- `create`, `create-wrapped` and `edit` are approved changes of files.
+  `create-wrapped` has long lines and empty lines.
+
 ## Agy 1.6.2 forms
 
 The `agy-1-6-2-*.txt` files are forms of Agy 1.6.2 with the SGR colors of
