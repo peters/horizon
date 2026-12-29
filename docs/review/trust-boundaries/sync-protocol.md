@@ -211,7 +211,8 @@ input.
   `ClientInput.direct_terminal_input` (field `12`) is a plain flag. Sanitizing
   keeps it only on `RawBytes` and clears it on every other payload. It gives
   no authority; the home uses it only to skip the composer message guard for
-  Terminal-view input (`SYNC-167`, `SYNC-172`). An older peer ignores or drops it.
+  Terminal-view input (`SYNC-167`, `SYNC-172`). The flag is for one input: an Enter
+  without it behind a paste with it is checked. An older peer ignores or drops it.
   `ClientInput.submit` (field `14`) asks the home to write the Enter after the
   text (`SYNC-183`). Sanitizing keeps it only on `RawBytes` and clears it on every
   other payload. An input with `submit` loses `direct_terminal_input`, because a

@@ -458,3 +458,26 @@ All tests must pass. Then do this check with a home, an away desktop with
        Enter.
        Result: the agent receives the message `1` one time.
     Do a, b and d with Codex and with Agy too.
+16. This step sends a paste with `direct_terminal_input` and then an Enter without
+    it, as two inputs. An away desktop marks both inputs, so it does not do this. Use
+    a test client that can set the time between the two inputs.
+    CAUTION: Use a test folder without private data. Before this rule, the Enter
+    approved the command of the agent.
+    a. Ask Codex to run `touch late-enter-test` in a mode that asks for permission.
+       Send the paste `Fig` before the permission prompt opens. Send the Enter after
+       the prompt opened, less than 60 seconds after the paste.
+       Result: the prompt stays open and the file does not exist. The outcome of the
+       Enter is `Refused`, and its reason tells you to choose a permission option.
+    b. Do step a again, but send the Enter with the mark.
+       Result: the agent takes the option under the cursor. This is a key in the
+       terminal.
+    c. Ask the agent for a question with three options. Send the paste before the
+       question opens and the Enter after it opened.
+       Result: the question stays open. The outcome of the Enter is `Refused`.
+    d. Put the cursor of an open question on its own-answer row. With Agy, open the
+       text field of that row. Send the paste `Fig` and then the Enter 4 seconds later.
+       Result: the agent receives the answer `Fig`.
+    e. Wait until the agent is idle and its input field is empty. Send the paste and
+       then the Enter 4 seconds later.
+       Result: the agent receives the message one time.
+    Do a and c to e with Claude Code and with Agy too.

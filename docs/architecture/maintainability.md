@@ -386,7 +386,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `sync/publisher.rs` owns hub-watermark scrollback export, `store_id`
   rollover resets, and deduplicated `ClientInput` / `PromptAction` routing on the
   `horizon-sync-pub` thread. In `sync/publisher/panel_input/`, `message_guard.rs` owns the
-  check of a message against the live screen, `text_submit.rs` owns a message that comes with
+  check of a message against the live screen, `message_guard/marked_text.rs` owns the check of the
+  Enter behind marked text, `panel_action.rs` gives browser and device actions to their panel,
+  `text_submit.rs` owns a message that comes with
   its Enter in one input, `placeholder.rs` compares the placeholder of a long paste or of a
   picture with its text, and `delayed_enter.rs` owns the one bounded list of the texts that
   wait for their Enter, and `home_hold.rs` owns the hold that the home itself starts before it

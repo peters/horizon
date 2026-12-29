@@ -925,10 +925,14 @@ home`) only when `features.conversation_view` is enabled.
   check, because it can be a key. An Enter directly after it does not answer a
   question, a permission prompt or a menu. The home refuses it one time, and the
   person can press Enter again. The Enter that submits the ticks of the same open
-  question passes. The home reads the terminal at each of the two writes. A program
+  question passes. The home reads the terminal at each of the two writes. A paste
+  with the mark of `SYNC-167` goes to the terminal without a check, but the mark is
+  for one input. An Enter without the mark that is the next input of the device
+  within 60 seconds does not answer a permission prompt, or a question that opened
+  after the paste. The home refuses it one time (`message_guard/marked_text.rs`). A program
   that forges the screen can only cause a refusal or let the Enter pass to itself. The
   state holds
-  at most 256 open messages. It gives no protection against a device with
+  at most 256 open messages and 256 marked pastes. It gives no protection against a device with
   **Full access** that sends single keys or marks its input as Terminal-view
   input: such a device can operate the terminal.
 - **A message and its Enter in one input (`SYNC-183`).** `ClientInput.submit`
@@ -1005,12 +1009,13 @@ home`) only when `features.conversation_view` is enabled.
   returning `InputOutcome::Refused` with zero PTY bytes. Direct terminal input
   (option digits, bare Enter not paired with a paste, Escape, arrow keys, and
   typed characters in the terminal mirror) and hook-based `PromptAction`
-  decisions retain their existing keys. One key is different: the home refuses
-  one time an Enter that comes directly after one character without a name
-  (`SYNC-172`). `RawBytes` with
+  decisions retain their existing keys. Two keys are different: the home refuses
+  one time an Enter that comes directly after one character without a name, and an
+  unmarked Enter behind a marked paste (`SYNC-172`). `RawBytes` with
   `ClientInput.direct_terminal_input` (`SYNC-167`) came from typing or a
   paste in the Terminal view of a Full mirror: the home writes it as direct
-  terminal input and does not pair a later Enter with it. The mark gives no
+  terminal input. An unmarked Enter behind a marked paste must not answer a prompt
+  that opened after it (`SYNC-172`). The mark gives no
   role or prompt authority. The protocol clears it on other payloads.
   Unmarked input, from the composer, the phone or an older peer, keeps the
   byte classification. A screen decision without a hook

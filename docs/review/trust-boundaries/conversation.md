@@ -1604,12 +1604,13 @@ until validated.
   open, the home accepts text only for the own-answer row (`SYNC-172`). Direct terminal input
   (option keys, bare Enter not paired with a paste, Escape, arrow keys, and
   typed characters in the terminal mirror) and hook-based `PromptAction`
-  decisions retain their existing keys. One key is different: the home refuses
-  one time an Enter that comes directly after one character without a name
-  (`SYNC-172`). `RawBytes` with
+  decisions retain their existing keys. Two keys are different: the home refuses
+  one time an Enter that comes directly after one character without a name, and an
+  unmarked Enter behind a marked paste (`SYNC-172`). `RawBytes` with
   `ClientInput.direct_terminal_input` (`SYNC-167`) came from typing or a
   paste in the Terminal view of a Full mirror: the home writes it as direct
-  terminal input and does not pair a later Enter with it. The mark gives no
+  terminal input. An unmarked Enter behind a marked paste must not answer a prompt
+  that opened after it (`SYNC-172`). The mark gives no
   role or prompt authority. The protocol clears it on other payloads.
   Unmarked input, from the composer, the phone or an older peer, keeps the
   byte classification. A screen decision without a hook
