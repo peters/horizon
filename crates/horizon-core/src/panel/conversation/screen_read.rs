@@ -9,6 +9,7 @@ use super::extract::ExtractedTerminalLines;
 use super::free_field::shows_free_field;
 use super::live_menu::menu_is_above_screen;
 use super::source::ConversationSource;
+use super::waiting_dialog::dialog_waits_below_view;
 use crate::terminal::Terminal;
 
 /// The start of the read that made a document. Newer output can follow a read, but the read stays true for this moment.
@@ -21,6 +22,8 @@ pub struct ScreenRead {
     pub shows_free_field: bool,
     /// The document has an open menu, but its end is only in the scrollback. The live screen does not show it.
     pub menu_is_above_screen: bool,
+    /// The program says that a dialog waits below the view on the screen.
+    pub dialog_waits_below_view: bool,
 }
 
 impl ScreenRead {
@@ -31,6 +34,7 @@ impl ScreenRead {
             answer_at_millis: terminal.answer_at_millis(),
             shows_free_field: false,
             menu_is_above_screen: false,
+            dialog_waits_below_view: false,
         }
     }
 
@@ -44,6 +48,7 @@ impl ScreenRead {
         Self {
             menu_is_above_screen: menu_is_above_screen(document, &screen.lines, screen.screen_start()),
             shows_free_field: shows_free_field(kind, &screen.lines, screen.screen_start(), field),
+            dialog_waits_below_view: dialog_waits_below_view(kind, &screen.lines, screen.screen_start()),
             ..self
         }
     }

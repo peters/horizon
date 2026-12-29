@@ -14,6 +14,7 @@ use horizon_conversation::{AgentKind, ConversationDocument, PermissionPrompt, Pe
 use super::command_menu::CommandMenu;
 use super::free_field::shows_free_field;
 use super::live_menu::{menu_is_above_screen, state_on_live_screen};
+use super::waiting_dialog::dialog_waits_below_view;
 use super::{AgentProcessLife, ConversationScrollTracker, PanelAgentState, active_permission, derive_agent_state};
 use crate::{PanelKind, SyncTerminalHandle};
 
@@ -22,6 +23,8 @@ pub const PERMISSION_PROMPT_CLOSED: &str = "the permission prompt is no longer o
 /// Another view can cover an open prompt, and a small panel can cut it. The home then does not say that it closed.
 pub const PERMISSION_PROMPT_OUT_OF_VIEW: &str =
     "the terminal does not show the permission prompt now; choose in the terminal";
+/// A view that covers the prompt takes no text, so the reply would be lost.
+pub const PROMPT_OUT_OF_VIEW: &str = "the terminal does not show the prompt now; answer in the terminal";
 /// The message field has the keyboard, so a digit goes into the text of the person.
 pub const PERMISSION_BELOW_DRAFT: &str =
     "the message field holds text. Send or clear the text in the message field first";
@@ -59,6 +62,8 @@ pub(crate) struct LiveAgentScreen {
     pub(crate) field: AgentInputField,
     /// The agent waits for a message, with no open menu.
     pub(super) field_is_free: bool,
+    /// The program says that a dialog waits below the view on the screen.
+    dialog_waits_below_view: bool,
     pub(crate) command_menu: CommandMenu,
     /// The message field below the open prompt has the keyboard.
     draft_has_keys: bool,
@@ -72,17 +77,19 @@ impl LiveAgentScreen {
     pub(super) fn of_program(kind: AgentKind, terminal: &SyncTerminalHandle, life: AgentProcessLife) -> Self {
         let snapshot = terminal.extract_conversation_snapshot(&mut ConversationScrollTracker::default());
         let is_alternate_screen = snapshot.is_alternate_screen();
-        let (document, field, field_is_free, command_menu, is_above) = if is_alternate_screen {
-            (None, AgentInputField::Unavailable, false, CommandMenu::default(), false)
+        let (document, field, field_is_free, dialog_waits, command_menu, is_above) = if is_alternate_screen {
+            let field = AgentInputField::Unavailable;
+            (None, field, false, false, CommandMenu::default(), false)
         } else {
             let extracted = snapshot.into_terminal_lines_with_hrows();
             let screen_start = extracted.line_start_hrows.partition_point(Option::is_some);
             let field = extract_agent_controls(kind, &extracted.lines, screen_start).input_field;
             let is_free = shows_free_field(kind, &extracted.lines, screen_start, &field);
+            let dialog_waits = dialog_waits_below_view(kind, &extracted.lines, screen_start);
             let command_menu = CommandMenu::read(kind, &extracted.lines, screen_start);
             let document = horizon_conversation::document::build(kind, &extracted.lines, None);
             let is_above = menu_is_above_screen(&document, &extracted.lines, screen_start);
-            (Some(document), field, is_free, command_menu, is_above)
+            (Some(document), field, is_free, dialog_waits, command_menu, is_above)
         };
         let state = state_on_live_screen(
             derive_agent_state(document.as_ref(), life, is_alternate_screen),
@@ -97,6 +104,7 @@ impl LiveAgentScreen {
             state,
             field,
             field_is_free,
+            dialog_waits_below_view: dialog_waits,
             command_menu,
             draft_has_keys,
         }
@@ -117,6 +125,11 @@ impl LiveAgentScreen {
             return Err(PERMISSION_BELOW_DRAFT);
         }
         permission_key(shown, decision)
+    }
+
+    /// Why a text reply to an open prompt must not go to the agent now.
+    pub(crate) fn reply_refusal(&self) -> Option<&'static str> {
+        self.dialog_waits_below_view.then_some(PROMPT_OUT_OF_VIEW)
     }
 
     /// Why no key goes to a prompt that the screen does not show. A screen without it is no proof that it closed.
@@ -173,6 +186,13 @@ pub fn live_permission_key(
     decision: PermissionDecision,
 ) -> Result<Vec<u8>, &'static str> {
     LiveAgentScreen::read(kind, terminal).permission_key(menu, decision)
+}
+
+/// Reads the live terminal of an agent. Gives the reason for the person when a text reply to its open prompt must
+/// not go out now.
+#[must_use]
+pub fn live_reply_refusal(kind: AgentKind, terminal: &SyncTerminalHandle) -> Option<&'static str> {
+    LiveAgentScreen::read(kind, terminal).reply_refusal()
 }
 
 fn permission_key(prompt: &PermissionPrompt, decision: PermissionDecision) -> Result<Vec<u8>, &'static str> {

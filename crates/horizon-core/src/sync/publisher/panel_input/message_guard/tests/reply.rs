@@ -2,8 +2,10 @@
 use std::path::{Path, PathBuf};
 
 use super::enter_list::from_device;
+use super::permission::CLAUDE_TRANSCRIPT_VIEW;
 use super::submit::{CODEX_COMMAND, LONG_AFTER, SETTLE_TIME, delivered, ended, field, recorded};
 use super::*;
+use crate::panel::conversation::permission_decision::PROMPT_OUT_OF_VIEW;
 
 const REPLY_LEFT_AFTER_A_KEY: &str =
     "somebody typed in this terminal before the Enter; the reply can still stand in the input field";
@@ -131,6 +133,18 @@ fn sync_reply_with_a_number_goes_to_no_other_form() {
         let refused = ended(InputOutcome::Refused, CHOOSE);
         assert_eq!(home.submit(&reply("1")), Some(refused), "{screen}");
         assert_eq!(home.writes(), b"", "{screen}");
+    }
+}
+
+/// A view over the question takes no text, so the reply would be lost.
+#[test]
+fn sync_reply_does_not_go_to_a_view_that_covers_the_question() {
+    for text in ["1", "use Fig"] {
+        let mut home = Home::asks(PanelKind::Claude, CLAUDE_TRANSCRIPT_VIEW);
+        let refused = ended(InputOutcome::Refused, PROMPT_OUT_OF_VIEW);
+        assert_eq!(home.submit(&reply(text)), Some(refused), "{text}");
+        assert!(home.pass(LONG_AFTER).is_empty(), "{text}");
+        assert_eq!(home.writes(), b"", "{text}");
     }
 }
 

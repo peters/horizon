@@ -8,7 +8,7 @@ use super::{LIMIT, Rig};
 const READY: &str = "✳ Ready";
 const MENU: &str = include_str!("screens/menu.txt");
 const TRANSCRIPT_VIEW: &str = include_str!("screens/transcript-view.txt");
-const REFUSED: &str = include_str!("screens/refused.txt");
+pub(super) const REFUSED: &str = include_str!("screens/refused.txt");
 const SMALLEST_MENU: &str = include_str!("screens/smallest-menu.txt");
 const DRAFT_FIELD: &str = "  Send or clear your message to answer · ctrl+s to stash\n\n────────────────────\n\
     ❯\u{a0}half a sentence\n────────────────────\n  ⏸ manual mode on\n";
@@ -23,7 +23,7 @@ impl Rig {
     }
 
     /// The program paints `screen` in a panel of `rows` and `columns`.
-    fn show_in(&mut self, (rows, columns): (u16, u16), screen: &str) {
+    pub(super) fn show_in(&mut self, (rows, columns): (u16, u16), screen: &str) {
         self.panel().resize_immediately(rows, columns, 8, 16);
         self.show(READY, &screen.trim_end().replace('\n', "\r\n"));
     }
@@ -37,7 +37,7 @@ impl Rig {
     }
 
     /// How long until the panel shows `attention`, with a frame each 50 ms.
-    fn until(&mut self, attention: Attention) -> Duration {
+    pub(super) fn until(&mut self, attention: Attention) -> Duration {
         let step = Duration::from_millis(50);
         let mut elapsed = Duration::ZERO;
         while self.attention() != attention {
@@ -48,7 +48,7 @@ impl Rig {
         elapsed
     }
 
-    fn frames(&mut self, seconds: u32) {
+    pub(super) fn frames(&mut self, seconds: u32) {
         for _ in 0..seconds * 10 {
             self.frame_and_reads(Duration::from_millis(100));
         }
@@ -56,7 +56,7 @@ impl Rig {
 
     /// One frame after `wait`, the end of the reads that it started, and the frame that they ask for. The clock of the
     /// test does not count the time of a read.
-    fn frame_and_reads(&mut self, wait: Duration) {
+    pub(super) fn frame_and_reads(&mut self, wait: Duration) {
         self.frame(wait);
         let ledger = self.app.attention.worker.as_ref().expect("worker");
         assert!(ledger.wait_until_idle(LIMIT));
@@ -66,7 +66,7 @@ impl Rig {
         }
     }
 
-    fn number(&self) -> u64 {
+    pub(super) fn number(&self) -> u64 {
         self.app.attention.board().prompt_number(&self.local)
     }
 }

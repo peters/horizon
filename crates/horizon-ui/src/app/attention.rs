@@ -668,8 +668,8 @@ impl HorizonApp {
             {
                 continue;
             }
-            if waits_for_permission {
-                // A title that spins changes no document, and only a frame directly after the read finds it settled.
+            if self.attention.states.waits_for_answer(&panel.local_id) {
+                // A title that spins and the last row of a view change no document. Only this frame uses the read.
                 panel.conversation().repaint_when_read();
             }
             let _ = panel.conversation_mut().poll();

@@ -881,8 +881,13 @@ impl HorizonApp {
                 }
             }
             PromptDispatchTarget::Local(active_prompt) => {
-                let bytes = match self.local_permission_key(panel_id, &active_prompt, &action) {
+                let refused_reply = || self.local_reply_refusal(panel_id, &action).map(Err);
+                let key = self.local_permission_key(panel_id, &active_prompt, &action);
+                let bytes = match key.or_else(refused_reply) {
                     Some(Err(reason)) => {
+                        if !action.reply_text.is_empty() {
+                            *self.sync.prompt_reply_draft_mut(panel_id) = action.reply_text;
+                        }
                         self.sync
                             .set_notice(format!("No key was sent: {reason}."), Instant::now());
                         ctx.request_repaint();

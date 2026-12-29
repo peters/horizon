@@ -9,10 +9,12 @@ use horizon_core::agent_work::{HookInput, WorkStore};
 use horizon_core::{
     Attention, CONVERSATION_MIN_BUILD_INTERVAL, Panel, PanelContent, PanelId, PanelKind, Terminal, current_unix_millis,
 };
+use serde_json::{Value, json};
 
 use crate::app::HorizonApp;
 use crate::app::test_support::{isolate_startup_background_workers_keeping_attention, test_app};
 
+mod covered_question_tests;
 mod covered_tests;
 
 const LIMIT: Duration = Duration::from_secs(20);
@@ -94,12 +96,25 @@ impl Rig {
     }
 
     fn hook(&self, at: i64, name: &str, tool: Option<&str>) {
-        let input: HookInput = serde_json::from_value(serde_json::json!({
-            "session_id": "s1", "prompt_id": "p1", "hook_event_name": name, "tool_use_id": tool,
-            "tool_name": "Bash", "tool_input": {"command": "make tide"}, "cwd": self.directory.path(),
+        let input = json!({"command": "make tide"});
+        self.event(
+            at,
+            name,
+            json!({"tool_name": "Bash", "tool_use_id": tool, "tool_input": input}),
+        );
+    }
+
+    /// A hook event with `fields` of its own.
+    fn event(&self, at: i64, name: &str, fields: Value) {
+        let mut event = json!({
+            "session_id": "s1", "prompt_id": "p1", "hook_event_name": name, "cwd": self.directory.path(),
             "transcript_path": self.directory.path().join("transcript.jsonl"),
-        }))
-        .expect("hook");
+        });
+        let Value::Object(fields) = fields else {
+            panic!("the fields of a hook event are an object");
+        };
+        event.as_object_mut().expect("object").extend(fields);
+        let input: HookInput = serde_json::from_value(event).expect("hook");
         WorkStore::new(self.app.session_store.home().root())
             .apply_hook(&self.local, PanelKind::Claude, "owner", &input, at)
             .expect("hook");

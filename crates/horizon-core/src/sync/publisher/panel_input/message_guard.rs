@@ -422,7 +422,11 @@ pub(super) fn reply(
     if action.decision != PromptDecision::ReplyText as i32 {
         return None;
     }
-    let (kind, state, field) = live_screen(panel?, terminal?)?;
+    let (kind, screen) = live_agent(panel?, terminal?)?;
+    if let Some(refusal) = screen.reply_refusal() {
+        return Some(Err(refusal.to_owned()));
+    }
+    let LiveAgentScreen { state, field, .. } = screen;
     if let PanelAgentState::QuestionOpen(question) = state
         && question != QuestionCardForm::Queued
     {

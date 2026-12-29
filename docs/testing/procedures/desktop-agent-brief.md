@@ -125,6 +125,14 @@ reply field for questions) on waiting agent panels.
    Result: Horizon sends the reply text once through the shared prompt-action
    path and does not leak a duplicate raw `Enter` into the terminal.
 
+3. Let a local Claude Code agent ask a question, and press `Ctrl+O` in the
+   terminal. The full transcript covers the question. Type a reply in the prompt
+   bar and press `Enter`.
+
+   Result: Horizon writes no text. The notice `No key was sent: the terminal does
+   not show the prompt now; answer in the terminal.` shows. The text stays in the
+   reply field, and the prompt bar stays.
+
 ### 5.5 BRIEF-05 — Resize a panel with a Goal line and a prompt bar
 
 1. Drag the bottom-right resize grip on a local agent panel that shows a

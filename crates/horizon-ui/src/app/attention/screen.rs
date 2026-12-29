@@ -82,6 +82,7 @@ pub(super) fn reconcile_panel_screen(
             answer_at_millis: read.answer_at_millis,
             shows_free_field: read.shows_free_field,
             menu_is_above_screen: read.menu_is_above_screen,
+            dialog_waits_below_view: read.dialog_waits_below_view,
         }
     });
     let changed = read.is_some_and(|read| {
