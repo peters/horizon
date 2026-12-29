@@ -43,8 +43,6 @@ mod push_target;
 mod repo_clone;
 mod sanitize;
 mod state;
-mod stories;
-mod story_films;
 
 use std::fmt;
 
@@ -82,8 +80,7 @@ pub use self::pb::{
     board_action::Action as BoardActionKind, browser_action::Action as BrowserActionKind,
     client_input::Payload as ClientInputPayload, device_action::Action as DeviceActionKind,
     github_reference_reply::Found as GithubReferenceFound, github_reference_request::Target as GithubReferenceTarget,
-    home_settings_request::Action as HomeSettingsAction, story_action_request::Action as StoryActionKind,
-    sync_envelope::Payload as EnvelopePayload, *,
+    home_settings_request::Action as HomeSettingsAction, sync_envelope::Payload as EnvelopePayload, *,
 };
 pub use self::prompt_detail::*;
 pub use self::pull_requests::*;
@@ -91,8 +88,6 @@ pub use self::push_target::*;
 pub use self::repo_clone::*;
 pub use self::sanitize::*;
 pub use self::state::*;
-pub use self::stories::*;
-pub use self::story_films::*;
 
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const PROTOCOL_VERSION_V2: u32 = PROTOCOL_VERSION;
@@ -150,12 +145,6 @@ pub const CAPABILITY_PULL_REQUESTS_V1: &str = "pull-requests-v1";
 pub const CAPABILITY_PULL_REQUEST_PICTURES_V1: &str = "pull-request-pictures-v1";
 /// A home node tells what one pull request, issue, commit or workflow run on GitHub is, for a Full access away device.
 pub const CAPABILITY_GITHUB_REFERENCES_V1: &str = "github-references-v1";
-/// A home node sends its stories list to a Full access away device, and a peer that names it accepts up to [`MAX_WELCOME_CAPABILITIES`] names in `Welcome`.
-pub const CAPABILITY_STORIES_V1: &str = "stories-v1";
-/// A home node serves bounded MP4 and animated GIF films of finished story pieces in 256 KiB chunks by random key.
-pub const CAPABILITY_STORY_FILMS_V1: &str = "story-films-v1";
-/// A home node executes `StoryActionRequest` actions (`start`, `settings`, `make_from_panel`, `hand_over`) for a Full access away device.
-pub const CAPABILITY_STORY_ACTIONS_V1: &str = "story-actions-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
 pub const SILENCE_TIMEOUT_MS: u64 = 25_000;
 pub const HELLO_TIMEOUT_MS: u64 = 5_000;
@@ -170,9 +159,10 @@ pub const MAX_FRAME_BYTES: usize = 1_048_576;
 pub const MAX_HELLO_BYTES: usize = 4_096;
 /// The length of `Hello.client_instance`. The hub takes another length as "not set".
 pub const CLIENT_INSTANCE_BYTES: usize = 16;
-/// Maximum number of capabilities allowed in a `Hello` handshake (kept at 32 for older peers).
+/// The most capability names in a `Hello`, and in a `Welcome` for a peer without [`CAPABILITY_PAIRED_DEVICES_V1`].
 pub const MAX_CAPABILITIES: usize = 32;
-/// Maximum number of capabilities accepted in a `Welcome` handshake for peers that declare [`CAPABILITY_STORIES_V1`].
+/// The most capability names in a `Welcome` for a peer that names [`CAPABILITY_PAIRED_DEVICES_V1`].
+/// Each build with that name accepts this many. An older build rejects a longer list and cannot connect.
 pub const MAX_WELCOME_CAPABILITIES: usize = 64;
 pub const MAX_ID_BYTES: usize = 128;
 pub const MAX_LABEL_CHARS: usize = 128;

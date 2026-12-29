@@ -245,65 +245,8 @@ mod gh_process {
     #[test]
     fn sync_pull_requests_node_picture_errors_do_not_contain_the_signed_address() {
         // Nothing listens on this port.
-        let error = download_bounded(
-            "http://127.0.0.1:1/1.png?jwt=secret",
-            &["http://127.0.0.1:1/"],
-            DOWNLOAD_TIMEOUT,
-            MAX_DOWNLOAD_BYTES,
-        )
-        .expect_err("no server");
-        assert_eq!(error, DescriptionDownloadError::Download);
+        let error = download("http://127.0.0.1:1/1.png?jwt=secret").expect_err("no server");
+        assert_eq!(error, PictureFailure::Download);
         assert!(!format!("{error} {error:?}").contains("jwt"));
-    }
-
-    #[test]
-    fn sync_pull_requests_node_picture_answers_for_story_pr_outside_list_and_refuses_others() {
-        let body = png(32, 24, |_, _| [10, 20, 30, 255]);
-        let mut fx = Fixture::new(http("200 OK", "", &body));
-        let now = Instant::now();
-
-        // Empty list: unrelated PR is refused.
-        assert_eq!(
-            fx.pictures
-                .answer_with_story_fallback("example/board".into(), 99, None, Some(&fx.gh), now),
-            Err(PullRequestPictureStatus::Failed)
-        );
-        assert!(fx.calls().is_empty());
-
-        // PR owned by a story with has_picture = No returns None without calling gh.
-        let story_no = StoryPrSnapshotMeta {
-            updated_ms: 5_000,
-            has_picture: MediaPresence::No,
-            has_film: MediaPresence::No,
-        };
-        assert_eq!(
-            fx.pictures
-                .answer_with_story_fallback("example/board".into(), 99, Some(story_no), Some(&fx.gh), now),
-            Err(PullRequestPictureStatus::None)
-        );
-        assert!(fx.calls().is_empty());
-
-        // PR owned by a story with has_picture = Yes fetches with one gh call even when not listed.
-        let story_yes = StoryPrSnapshotMeta {
-            updated_ms: 5_000,
-            has_picture: MediaPresence::Yes,
-            has_film: MediaPresence::No,
-        };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let jpeg = loop {
-            fx.pictures.poll(now);
-            match fx
-                .pictures
-                .answer_with_story_fallback("example/board".into(), 99, Some(story_yes), Some(&fx.gh), now)
-            {
-                Err(PullRequestPictureStatus::Loading) => {
-                    assert!(Instant::now() < deadline, "timed out waiting for story PR picture");
-                    std::thread::yield_now();
-                }
-                other => break other.expect("story PR jpeg"),
-            }
-        };
-        assert!(jpeg.starts_with(&[0xFF, 0xD8, 0xFF]));
-        assert_eq!(fx.calls().len(), 1);
     }
 }

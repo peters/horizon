@@ -7,13 +7,11 @@ mod badges;
 mod context;
 pub(super) mod details;
 pub(super) mod head;
-mod helpers;
 pub(super) mod mirror;
 mod status;
 pub(super) mod text_size;
 mod title_slots;
 mod titlebar;
-mod tokens;
 pub(super) mod tool;
 pub(super) mod view_toggle;
 mod warning;
@@ -32,7 +30,6 @@ pub(super) use head::{
 };
 #[cfg(test)]
 pub(super) use head::{ROW1_HEIGHT, ROW2_HEIGHT};
-pub(super) use helpers::{HelpersReadout, helpers_readouts};
 pub(super) use mirror::{
     LINKED_MAX_TEXT_WIDTH, MirrorHeadInput, MirrorHeadLayout, MirrorItemSlot, ORIGIN_MAX_TEXT_WIDTH,
     UPLOAD_MAX_TEXT_WIDTH,
@@ -40,7 +37,6 @@ pub(super) use mirror::{
 pub(super) use text_size::{OpenTextSizeMenu, TextSizeLabelWidthCache, TextSizeToolInput, show_text_size_tool};
 use title_slots::layout_title_slots;
 pub(super) use titlebar::{TITLE_FONT_SIZE, panel_title_content_rect, show_inline_rename_editor};
-pub(super) use tokens::session_tokens_details_pair;
 pub(super) use warning::{agent_context_details, agent_warning};
 // The Cast tool is the only user outside this module, and it exists on Linux only.
 #[cfg(target_os = "linux")]

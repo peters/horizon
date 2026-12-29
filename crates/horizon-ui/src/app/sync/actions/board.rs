@@ -57,7 +57,7 @@ impl super::super::SyncController {
 }
 
 impl HorizonApp {
-    pub(in crate::app) fn resolve_create_panel_options(
+    pub(super) fn resolve_create_panel_options(
         &mut self,
         a: &SyncCreatePanelAction,
     ) -> Result<PanelOptions, (SyncInputOutcome, String)> {
@@ -142,15 +142,6 @@ impl HorizonApp {
             return Err((SyncInputOutcome::TargetMissing, "workspace not found".into()));
         };
         let options = self.resolve_create_panel_options(a)?;
-        self.open_requested_panel_with_options(ctx, ws_id, options)
-    }
-
-    pub(in crate::app) fn open_requested_panel_with_options(
-        &mut self,
-        ctx: &Context,
-        ws_id: WorkspaceId,
-        options: PanelOptions,
-    ) -> Result<PanelId, (SyncInputOutcome, String)> {
         let browser = options.kind == PanelKind::Browser;
         let panel_id = self.create_panel_with_options(options, ws_id).map_err(|error| {
             if browser {

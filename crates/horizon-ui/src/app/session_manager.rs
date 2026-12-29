@@ -420,7 +420,6 @@ impl HorizonApp {
         self.panel_restarts.clear();
         self.browser_create_host.io.replace_board();
         self.attention.reset_board();
-        self.stories.reset_board();
         self.board = Board::new();
         self.arranged_panel_drag = None;
     }

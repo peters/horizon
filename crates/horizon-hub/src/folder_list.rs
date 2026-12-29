@@ -43,11 +43,6 @@ impl Default for FolderListRelayState {
 }
 
 impl FolderListRelayState {
-    pub(crate) fn relay_session(&self, relay_request_id: u64) -> Option<(u64, String)> {
-        let relay = self.by_relay_id.get(&relay_request_id)?;
-        Some((relay.client_conn_id, relay.client_device_id.clone()))
-    }
-
     pub(crate) fn permits_queued(&self, payload: Option<&EnvelopePayload>) -> bool {
         match payload {
             Some(EnvelopePayload::FolderListRequest(req)) => self

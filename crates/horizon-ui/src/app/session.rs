@@ -245,7 +245,6 @@ impl HorizonApp {
             self.panel_starts.clear();
             self.panel_restarts.clear();
             self.attention.reset_board();
-            self.stories.reset_board();
             self.board = Board::new();
             self.board.attach_output_wake(&self.output_wake);
         } else {
@@ -501,7 +500,6 @@ impl HorizonApp {
         self.panel_restarts.clear();
         self.browser_create_host.io.replace_board();
         self.attention.reset_board();
-        self.stories.reset_board();
         // Restore browser panels with the *current* browser config: a
         // persisted state predating the `browser` field carries none, and
         // `--config <path>` users' settings must always win.

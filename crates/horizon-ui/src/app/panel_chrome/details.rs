@@ -129,12 +129,8 @@ pub(in crate::app) struct DetailsCollectInput<'a> {
     pub scrollback_limit: usize,
     /// The context size and prompt cache state of an agent panel, already formatted.
     pub context: Option<&'a str>,
-    /// The cumulative session tokens of a local agent panel.
-    pub tokens: Option<DetailsPair>,
     /// What is known about the compactions of an agent, with the notes that explain a warning.
     pub agent_context: Vec<DetailsPair>,
-    /// The helpers (subagents) of an agent session, when any have been observed.
-    pub helpers: Option<DetailsPair>,
 }
 
 /// Single label/value pair displayed in the Details drawer.
@@ -149,8 +145,6 @@ pub(in crate::app) struct DetailsPair {
     pub warns: bool,
     /// Whether the pair is a sentence on its own row below the pairs: a heading and a text that wraps.
     pub note: bool,
-    /// Whether the pair spans the full drawer width with wrapping value lines and a normal label.
-    pub multiline: bool,
 }
 
 impl DetailsPair {
@@ -165,7 +159,6 @@ impl DetailsPair {
             tooltip: None,
             warns: false,
             note: false,
-            multiline: false,
         }
     }
 }
@@ -237,21 +230,8 @@ pub(in crate::app) fn collect_panel_details(input: &DetailsCollectInput<'_>) -> 
         });
     }
 
-    if let Some(tokens) = &input.tokens {
-        pairs.push(tokens.clone());
-    }
-
     let (notes, agent_pairs): (Vec<_>, Vec<_>) = input.agent_context.iter().cloned().partition(|pair| pair.note);
     pairs.extend(agent_pairs);
-
-    let mut multiline_helpers = None;
-    if let Some(helpers) = &input.helpers {
-        if helpers.multiline {
-            multiline_helpers = Some(helpers.clone());
-        } else {
-            pairs.push(helpers.clone());
-        }
-    }
 
     if input.scrollback_limit > 0 {
         pairs.push(DetailsPair::plain(
@@ -262,10 +242,6 @@ pub(in crate::app) fn collect_panel_details(input: &DetailsCollectInput<'_>) -> 
                 format_compact_count(input.scrollback_limit)
             ),
         ));
-    }
-
-    if let Some(helpers) = multiline_helpers {
-        pairs.push(helpers);
     }
 
     pairs.extend(notes);
@@ -294,56 +270,6 @@ pub(in crate::app) struct DetailsDrawerOutcome {
     pub copied_session_id: bool,
 }
 
-struct DrawerTypography {
-    label_font: FontId,
-    value_font: FontId,
-    mono_font: FontId,
-    label_color: Color32,
-    value_color: Color32,
-    warn_color: Color32,
-}
-
-fn layout_details_pair(
-    painter: &Painter,
-    pair: &DetailsPair,
-    content_width: f32,
-    style: &DrawerTypography,
-) -> (Arc<Galley>, Arc<Galley>) {
-    let mut label_job = single_line_job(content_width);
-    let effective_label_color = if pair.label == "Copied" {
-        theme::ACCENT()
-    } else {
-        style.label_color
-    };
-    let label_format = if pair.note {
-        typeface::format(&style.value_font, style.warn_color, Weight::Semibold)
-    } else {
-        typeface::format(&style.label_font, effective_label_color, Weight::Regular)
-    };
-    label_job.append(pair.label, 0.0, label_format);
-    let label_galley = painter.layout_job(label_job);
-
-    let mut value_job = if pair.note || pair.multiline {
-        egui::text::LayoutJob {
-            wrap: egui::text::TextWrapping::wrap_at_width(content_width),
-            ..Default::default()
-        }
-    } else {
-        single_line_job(content_width)
-    };
-    let value_format = if pair.note {
-        typeface::format(&style.value_font, theme::FG_SOFT(), Weight::Regular)
-    } else if pair.warns {
-        typeface::format(&style.value_font, style.warn_color, Weight::Medium)
-    } else if pair.monospace {
-        egui::TextFormat::simple(style.mono_font.clone(), style.value_color)
-    } else {
-        typeface::format(&style.value_font, style.value_color, Weight::Medium)
-    };
-    value_job.append(&pair.value, 0.0, value_format);
-    (label_galley, painter.layout_job(value_job))
-}
-
 /// Lays out the Details drawer strip directly under `head` inside `panel_rect`.
 /// Must only be called when the drawer is open.
 #[must_use]
@@ -361,14 +287,12 @@ pub(in crate::app) fn prepare_details_drawer(
     let content_width = (content_right - content_left).max(1.0);
     let drawer_top = head.head_rect.max.y;
 
-    let style = DrawerTypography {
-        label_font: FontId::proportional(LABEL_FONT_SIZE * boost),
-        value_font: FontId::proportional(VALUE_FONT_SIZE * boost),
-        mono_font: FontId::monospace(VALUE_FONT_SIZE * boost),
-        label_color: drawer_label_color(),
-        value_color: drawer_value_color(),
-        warn_color: warning_color(drawer_fill()),
-    };
+    let label_font = FontId::proportional(LABEL_FONT_SIZE * boost);
+    let value_font = FontId::proportional(VALUE_FONT_SIZE * boost);
+    let mono_font = FontId::monospace(VALUE_FONT_SIZE * boost);
+    let label_color = drawer_label_color();
+    let value_color = drawer_value_color();
+    let warn_color = warning_color(drawer_fill());
     let pad_y = DRAWER_PAD_Y * boost;
     let pair_gap_x = PAIR_GAP_X * boost;
     let line_gap_y = LINE_GAP_Y * boost;
@@ -380,16 +304,45 @@ pub(in crate::app) fn prepare_details_drawer(
     let mut placed = Vec::with_capacity(pairs.len());
 
     for pair in pairs {
-        let (label_galley, value_galley) = layout_details_pair(painter, &pair, content_width, &style);
+        let mut label_job = single_line_job(content_width);
+        let effective_label_color = if pair.label == "Copied" {
+            theme::ACCENT()
+        } else {
+            label_color
+        };
+        let label_format = if pair.note {
+            typeface::format(&value_font, warn_color, Weight::Semibold)
+        } else {
+            typeface::format(&label_font, effective_label_color, Weight::Regular)
+        };
+        label_job.append(pair.label, 0.0, label_format);
+        let label_galley = painter.layout_job(label_job);
+
+        let mut value_job = if pair.note {
+            egui::text::LayoutJob {
+                wrap: egui::text::TextWrapping::wrap_at_width(content_width),
+                ..Default::default()
+            }
+        } else {
+            single_line_job(content_width)
+        };
+        let value_format = if pair.note {
+            typeface::format(&value_font, theme::FG_SOFT(), Weight::Regular)
+        } else if pair.warns {
+            typeface::format(&value_font, warn_color, Weight::Medium)
+        } else if pair.monospace {
+            egui::TextFormat::simple(mono_font.clone(), value_color)
+        } else {
+            typeface::format(&value_font, value_color, Weight::Medium)
+        };
+        value_job.append(&pair.value, 0.0, value_format);
+        let value_galley = painter.layout_job(value_job);
+
         let pair_w = label_galley.size().x.max(value_galley.size().x).min(content_width);
         let pair_h = label_galley.size().y + label_value_gap_y + value_galley.size().y;
 
-        // A note or multiline section starts its own row, and nothing stands after it on that row.
-        let pair_w = if pair.note || pair.multiline {
-            content_width
-        } else {
-            pair_w
-        };
+        // A note starts its own row, and nothing stands after it on that row.
+        let pair_w = if pair.note { content_width } else { pair_w };
         if x > 0.0 && x + pair_w > content_width {
             y += row_height + line_gap_y;
             x = 0.0;
@@ -588,9 +541,7 @@ mod tests {
             history_size: 0,
             scrollback_limit: 24_000,
             context: Some("231k tokens, prompt cache ended 12 min ago"),
-            tokens: None,
             agent_context: Vec::new(),
-            helpers: None,
         });
         let agent_kv: Vec<(&str, &str)> = agent.iter().map(|p| (p.label, p.value.as_str())).collect();
         assert_eq!(
@@ -634,9 +585,7 @@ mod tests {
             history_size: 420,
             scrollback_limit: 24_000,
             context: None,
-            tokens: None,
             agent_context: Vec::new(),
-            helpers: None,
         });
         let shell_kv: Vec<(&str, &str)> = shell.iter().map(|p| (p.label, p.value.as_str())).collect();
         assert_eq!(
@@ -664,9 +613,7 @@ mod tests {
             history_size: 1200,
             scrollback_limit: 24_000,
             context: None,
-            tokens: None,
             agent_context: Vec::new(),
-            helpers: None,
         });
         let ssh_kv: Vec<(&str, &str)> = ssh.iter().map(|p| (p.label, p.value.as_str())).collect();
         assert_eq!(
@@ -693,9 +640,7 @@ mod tests {
             history_size: 0,
             scrollback_limit: 0,
             context: None,
-            tokens: None,
             agent_context: Vec::new(),
-            helpers: None,
         });
         let mb_kv: Vec<(&str, &str)> = mirror_browser.iter().map(|p| (p.label, p.value.as_str())).collect();
         assert_eq!(
@@ -724,9 +669,7 @@ mod tests {
             history_size: 0,
             scrollback_limit: 24_000,
             context: Some("142k tokens"),
-            tokens: Some(DetailsPair::plain("Tokens", "41.2M (1.9M new)".to_owned())),
             agent_context: vec![note, DetailsPair::plain("Compacts", "every 10 requests".to_owned())],
-            helpers: None,
         });
         let labels: Vec<&str> = pairs.iter().map(|pair| pair.label).collect();
         assert_eq!(
@@ -736,7 +679,6 @@ mod tests {
                 "Kind",
                 "Machine",
                 "Context",
-                "Tokens",
                 "Compacts",
                 "Terminal history",
                 "This session compacts often"

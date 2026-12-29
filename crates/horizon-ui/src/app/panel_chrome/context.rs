@@ -111,22 +111,19 @@ pub(super) fn context_color(cold: bool) -> Color32 {
     warning_color(theme::PANEL_BG_ALT())
 }
 
-/// `850`, `231k`, `1.2M` or `1.2B`: three digits or fewer, because the readout shows a size and not a count to compare.
+/// `850`, `231k` or `1.2M`: three digits or fewer, because the readout shows a size and not a count to compare.
 pub(super) fn format_context_tokens(tokens: u64) -> String {
     if tokens < 1_000 {
         tokens.to_string()
     } else if tokens < 999_500 {
-        format!("{}k", tokens.saturating_add(500) / 1_000)
-    } else if tokens < 999_500_000 {
-        let tenths = tokens.saturating_add(50_000) / 100_000;
-        format!("{}.{}M", tenths / 10, tenths % 10)
+        format!("{}k", (tokens + 500) / 1_000)
     } else {
-        let tenths = tokens.saturating_add(50_000_000) / 100_000_000;
-        format!("{}.{}B", tenths / 10, tenths % 10)
+        let tenths = (tokens + 50_000) / 100_000;
+        format!("{}.{}M", tenths / 10, tenths % 10)
     }
 }
 
-pub(super) fn format_span(millis: u64) -> String {
+fn format_span(millis: u64) -> String {
     let minutes = millis / 60_000;
     if minutes < 1 {
         "less than 1 min".to_owned()

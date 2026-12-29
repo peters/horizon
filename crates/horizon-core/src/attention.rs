@@ -284,7 +284,6 @@ struct Panel {
     hooked: bool,
     state: TurnState,
     ended_at_millis: Option<i64>,
-    session_ended_at_millis: Option<i64>,
     background_tasks: u32,
     blocked_cause: Option<BlockedCause>,
     blocked_kind: Option<BlockedKind>,
@@ -321,7 +320,6 @@ impl Panel {
             hooked: false,
             state: TurnState::Unknown,
             ended_at_millis: None,
-            session_ended_at_millis: None,
             background_tasks: 0,
             blocked_cause: None,
             blocked_kind: None,
@@ -602,7 +600,6 @@ impl AttentionBoard {
                 held.clear_terminal_observations();
             }
             held.session_id.clone_from(&ledger.session_id);
-            held.session_ended_at_millis = ledger.ended_at_millis;
             held.generation = ledger.generation;
             held.observed_at_millis = ledger.updated_at_millis;
             held.hooked = hooked;
@@ -915,19 +912,6 @@ impl AttentionBoard {
     #[must_use]
     pub fn from_ledger(&self, panel: &str) -> bool {
         self.panels.get(panel).is_some_and(|held| held.hooked)
-    }
-
-    /// Non-empty session ID last observed from the turn ledger of `panel`.
-    #[must_use]
-    pub fn session_id(&self, panel: &str) -> Option<&str> {
-        let id = self.panels.get(panel)?.session_id.as_str();
-        (!id.is_empty()).then_some(id)
-    }
-
-    /// Timestamp of `SessionEnd` from the turn ledger of `panel`, if any.
-    #[must_use]
-    pub fn session_ended_at_millis(&self, panel: &str) -> Option<i64> {
-        self.panels.get(panel).and_then(|h| h.session_ended_at_millis)
     }
 
     /// Why `panel` waits in [`Attention::NeedsYou`]. A hook ledger names its

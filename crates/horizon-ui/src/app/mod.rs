@@ -76,7 +76,6 @@ pub(crate) mod shortcuts;
 mod sidebar;
 mod ssh_upload;
 mod startup_session;
-mod stories;
 mod sync;
 mod sync_sim_requests;
 #[cfg(test)]
@@ -350,7 +349,6 @@ pub struct HorizonApp {
     remote_hosts_last_refresh: Option<Instant>,
     machine_forwards: machine_forwards::MachinePortForwardsController,
     machine_watch: machine_watch::MachineWatchController,
-    stories: stories::StoriesController,
     sync: sync::SyncController,
     device_mirror_status: device_mirror_status::DeviceMirrorSnapshot,
     reconnects: reconnect::ReconnectWaits,

@@ -183,7 +183,7 @@ impl HorizonApp {
         }
     }
 
-    pub(in crate::app) fn resolve_local_home_workspace(&self, local_id: &str) -> Option<WorkspaceId> {
+    pub(super) fn resolve_local_home_workspace(&self, local_id: &str) -> Option<WorkspaceId> {
         let ws_id = self.board.workspace_id_by_local_id(local_id)?;
         (!self.sync.is_mirror_workspace(ws_id)).then_some(ws_id)
     }

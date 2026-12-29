@@ -46,7 +46,7 @@ pub(super) const DRAW_TIME: Duration = Duration::from_secs(1);
 /// An agent reads a picture before it shows it, so this takes longer.
 const PICTURE_LOAD_TIME: Duration = Duration::from_secs(10);
 /// A field that does not show a paste after this time shows something else.
-pub(super) const FIELD_SHOW_TIME: Duration = Duration::from_secs(5);
+const FIELD_SHOW_TIME: Duration = Duration::from_secs(5);
 /// Time for the result on its way. An Enter at the very end of the life of an input would submit a message that its
 /// sender already reads as expired.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(2);
@@ -401,27 +401,8 @@ fn shows(field: &AgentInputField, text: &str) -> bool {
     field.text().is_some_and(|shown| field_text_matches_sent(text, shown))
 }
 
-/// Whether `kind` has a readable input field for `SYNC-183` proof checks.
-pub(super) const fn has_readable_field(kind: AgentKind) -> bool {
-    unfolded_paste(kind).is_some()
-}
-
-/// Whether `text` can be proven in the input field of `kind` at `screen_size` (`SYNC-183`).
-pub(super) fn can_prove_note(kind: AgentKind, text: &str, screen_size: (usize, usize)) -> bool {
-    unfolded_paste(kind).is_some_and(|unfolded| expected_form(kind, text, unfolded, screen_size).is_some())
-}
-
-/// Whether `field` proves `text` (exact text or its `SYNC-183` placeholder when `was_empty`).
-pub(super) fn field_shows_pasted(kind: AgentKind, field: &AgentInputField, text: &str, was_empty: bool) -> bool {
-    shows(field, text)
-        || (was_empty
-            && field
-                .text()
-                .is_some_and(|shown| placeholder::stands_for(kind, shown, text)))
-}
-
 /// The screen shows every input that anybody sent before `now`.
-pub(super) fn is_drawn(terminal: &SyncTerminalHandle, now: Instant, draw_time: Duration) -> bool {
+fn is_drawn(terminal: &SyncTerminalHandle, now: Instant, draw_time: Duration) -> bool {
     now.saturating_duration_since(terminal.last_input_at()) >= draw_time
 }
 

@@ -7,13 +7,13 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_PAIRED_DEVICES_V1 as CAP, CAPABILITY_STORIES_V1, DeviceRole, EnvelopePayload, MAX_CAPABILITIES,
-    MAX_PAIRED_DEVICES, MAX_WELCOME_CAPABILITIES, PairedDevice, PairedDevicesOutcome as Outcome, PairedDevicesReply,
-    PairedDevicesRequest,
+    CAPABILITY_PAIRED_DEVICES_V1 as CAP, DeviceRole, EnvelopePayload, MAX_PAIRED_DEVICES, PairedDevice,
+    PairedDevicesOutcome as Outcome, PairedDevicesReply, PairedDevicesRequest,
 };
 
 use crate::server::{HubState, SharedHub, revoke_device_locked};
 use crate::session::SessionSlot;
+use crate::session::client_info::welcome_limit;
 use crate::{HubDeviceStatus, MAX_REGISTERED_DEVICES, Result, is_internal_home_publisher};
 
 /// Each request reads the device table under the hub lock, so a session gets a few in each window.
@@ -76,13 +76,7 @@ fn allowed(slot: &SessionSlot) -> bool {
 }
 
 pub(crate) fn negotiate(slot: &mut SessionSlot, caps: &mut Vec<String>) {
-    // A peer without `stories-v1` rejects a longer `Welcome` and cannot connect.
-    let limit = if slot.capabilities.contains(CAPABILITY_STORIES_V1) {
-        MAX_WELCOME_CAPABILITIES
-    } else {
-        MAX_CAPABILITIES
-    };
-    if allowed(slot) && caps.len() < limit {
+    if allowed(slot) && caps.len() < welcome_limit(&slot.capabilities) {
         caps.push(CAP.into());
     } else {
         slot.capabilities.remove(CAP);

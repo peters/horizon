@@ -80,8 +80,6 @@ pub const DEFAULT_REPO_SEARCH_TIMEOUT_MS: u64 = 10_000;
 pub const DEFAULT_REPO_CLONE_PROBE_TIMEOUT_MS: u64 = 5_000;
 pub const DEFAULT_REPO_CLONE_RATE_WINDOW_MS: u64 = 10_000;
 pub const DEFAULT_REPO_CLONE_MAX_REQUESTS_PER_WINDOW: usize = 30;
-pub const DEFAULT_STORY_FILM_RATE_WINDOW_MS: u64 = 60_000;
-pub const DEFAULT_STORY_FILM_MAX_REQUESTS_PER_WINDOW: usize = 240;
 pub const MAX_REPO_CLONES_PER_DEVICE: usize = 1;
 pub const MAX_REPO_CLONES_PER_NODE: usize = 2;
 
@@ -137,8 +135,6 @@ pub struct HubConfig {
     pub repo_clone_probe_timeout: Duration,
     pub repo_clone_rate_window: Duration,
     pub repo_clone_max_requests_per_window: usize,
-    pub story_film_rate_window: Duration,
-    pub story_film_max_requests_per_window: usize,
     /// Only the embedded home supplies this bounded channel and its own node ID.
     pub home_settings: Option<(String, std::sync::mpsc::SyncSender<HomeSettingsCall>)>,
     /// Only the embedded home supplies this bounded channel for `push-target-v1`.
@@ -171,8 +167,6 @@ impl HubConfig {
             repo_clone_probe_timeout: Duration::from_millis(DEFAULT_REPO_CLONE_PROBE_TIMEOUT_MS),
             repo_clone_rate_window: Duration::from_millis(DEFAULT_REPO_CLONE_RATE_WINDOW_MS),
             repo_clone_max_requests_per_window: DEFAULT_REPO_CLONE_MAX_REQUESTS_PER_WINDOW,
-            story_film_rate_window: Duration::from_millis(DEFAULT_STORY_FILM_RATE_WINDOW_MS),
-            story_film_max_requests_per_window: DEFAULT_STORY_FILM_MAX_REQUESTS_PER_WINDOW,
             home_settings: None,
             push_target: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -227,8 +221,6 @@ impl HubConfig {
             || self.repo_clone_probe_timeout.is_zero()
             || self.repo_clone_rate_window.is_zero()
             || self.repo_clone_max_requests_per_window == 0
-            || self.story_film_rate_window.is_zero()
-            || self.story_film_max_requests_per_window == 0
         {
             return Err(HubError::Config("hub intervals must be non-zero".into()));
         }

@@ -501,8 +501,7 @@ pub(crate) fn compute_wrap_info_with_min_width(
         if !wrapped {
             let trimmed = trim_spaces(&plain_slice[i]);
             let col0_after = strip_col0_conversation_marker(&plain_slice[i], allow_col0_prose);
-            let row_text = col0_after.map_or(trimmed, trim_spaces);
-            in_lane_line = row_text.starts_with("[lane ") || row_text.starts_with("[show ");
+            in_lane_line = col0_after.map_or(trimmed, trim_spaces).starts_with("[lane ");
             if col0_after.is_some() {
                 in_result = false;
             } else if trimmed.starts_with("⎿  ") || trimmed.starts_with("⎿ \u{00A0}") || trimmed.starts_with("└ ")
@@ -545,7 +544,7 @@ fn unwrapped_row_flow(
     min_soft_wrap_threshold: &mut Option<usize>,
 ) -> RowFlow {
     let (plain, idx) = (check.plain_slice, check.idx);
-    // Joined text would become part of the lane or show line, so there the widest row is sufficient proof.
+    // Joined text would become part of the lane line, so there the widest row is sufficient proof.
     let below_lane_line = in_lane_line && !trim_spaces(&plain[idx]).starts_with('|');
     if (is_even_band || below_lane_line) && starts_below_a_short_row(plain, idx, check.wrap_cols) {
         return RowFlow::Authored;

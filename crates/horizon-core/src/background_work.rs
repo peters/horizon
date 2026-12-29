@@ -42,7 +42,6 @@ pub enum WorkSource {
     ComposerAttachments = 18,
     Paste = 19,
     SessionDeletion = 20,
-    Stories = 21,
 }
 
 impl WorkSource {
@@ -69,7 +68,6 @@ impl WorkSource {
         Self::ComposerAttachments,
         Self::Paste,
         Self::SessionDeletion,
-        Self::Stories,
     ];
 
     /// Total number of [`WorkSource`] variants.
@@ -100,7 +98,6 @@ impl WorkSource {
             Self::ComposerAttachments => "ComposerAttachments",
             Self::Paste => "Paste",
             Self::SessionDeletion => "SessionDeletion",
-            Self::Stories => "Stories",
         }
     }
 

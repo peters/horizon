@@ -1,13 +1,12 @@
 ---
-applyTo: "assets/plugins/pi/**,crates/horizon-core/src/agent_work/**,crates/horizon-core/src/stories/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/panel/spawn/restart.rs,crates/horizon-core/src/panel/work_resume.rs,crates/horizon-ui/src/app/panel_restarts.rs,crates/horizon-ui/src/app/agent_updates.rs,crates/horizon-ui/src/app/stories.rs,crates/horizon-ui/src/app/stories/**,crates/horizon-ui/src/app/work_resume.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/codex_hooks.rs,crates/horizon-ui/src/plugin_install/hook_lease.rs,crates/horizon-ui/src/plugin_install/codex_hooks/**,crates/horizon-ui/src/plugin_install/codex_trust.rs,crates/horizon-ui/src/plugin_install/json_member.rs,crates/horizon-ui/src/plugin_install/config_file.rs,crates/horizon-ui/src/app/restart_drain.rs,crates/horizon-ui/src/app/restart_wake.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs,crates/horizon-ui/src/agent_work_hook/**,crates/horizon-ui/src/plugin_install/agy_hooks.rs"
+applyTo: "assets/plugins/pi/**,crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/panel/spawn/restart.rs,crates/horizon-core/src/panel/work_resume.rs,crates/horizon-ui/src/app/panel_restarts.rs,crates/horizon-ui/src/app/agent_updates.rs,crates/horizon-ui/src/app/work_resume.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/codex_hooks.rs,crates/horizon-ui/src/plugin_install/hook_lease.rs,crates/horizon-ui/src/plugin_install/codex_hooks/**,crates/horizon-ui/src/plugin_install/codex_trust.rs,crates/horizon-ui/src/plugin_install/json_member.rs,crates/horizon-ui/src/plugin_install/config_file.rs,crates/horizon-ui/src/app/restart_drain.rs,crates/horizon-ui/src/app/restart_wake.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs,crates/horizon-ui/src/agent_work_hook/**,crates/horizon-ui/src/plugin_install/agy_hooks.rs"
 ---
 
 # Trust boundary of the agent work ledger and of the attention state
 
 Horizon gives an agent panel a way to report its turn state and its brief on
-Linux and on macOS. It does not block the UI thread. The work ledger and the
-attention marks store metadata only and no prompt text. On a Device Sync home,
-`<horizon home>/stories.sqlite` stores words that the person sent to an agent:
+Linux and on macOS. It writes no prompt text to disk and does not block the UI
+thread:
 
 - A **Claude** panel receives the work-hook plugin directory with
   `--plugin-dir` (`crates/horizon-core/src/agent_work/lifecycle.rs`). Each hook
@@ -459,35 +458,10 @@ untrusted input.
   line to `MAX_JSONL_LINE_BYTES` (`65_536` bytes), advances across oversized
   multi-poll lines until the next newline, and carries forward the byte offset
   and seen facts across file growths (resetting if the file identity changes or
-  the file shrinks). In the same scan, `SessionPullRequests`
-  (`crates/horizon-core/src/agent_work/session_pull_requests.rs`) keeps linked
-  and opened pull requests with validated GitHub `owner/name` repository names
-  in memory only. The list holds at most `MAX_SESSION_PULL_REQUESTS` (`64`)
-  entries, tracks at most `MAX_OPEN_PR_CREATE_CALLS` (`16`) open calls, and
-  reads at most `MAX_OPENED_PRS_PER_RESULT` (`4`) URLs from one result. All
-  transcript, hook, and Codex store inputs for these entries are untrusted
-  text. Owners use 1 to 39 `[A-Za-z0-9-]` bytes, and repository names use 1 to
-  100 `[A-Za-z0-9._-]` bytes other than `.` or `..`. URLs accept only
-  `https://github.com/<owner>/<name>/pull/<n>` with no credentials, port, or
-  other host. Sidechain records and records with `recordType` do not count, and
-  `WorkStore` still writes no repository name to disk. In the same bounded
-  scan, `SessionTokenTracker`
-  (`crates/horizon-core/src/agent_work/session_tokens.rs`) sums main-session
-  token counts in memory only for local `Claude` and `Codex` panels with
-  saturating arithmetic. For Claude Code, it counts only non-sidechain
-  `assistant` records whose `sessionId` matches the file stem, deduplicates
-  multi-line requests by keeping the newest `requestId` or `message.id`
-  separate, and sets `tokens_complete` to `false` until the scan reaches the
-  end of the file. For Codex, it adds `payload.info.last_token_usage` of a
-  `token_count` event when `payload.info.total_token_usage` changes, and it
-  ignores events in the first second after the first `session_meta` record,
-  because they are copies from a parent session. The first total in a file
-  counts only after an own answer, reasoning record or tool call
-  (`codex_counts.rs`). Antigravity, Pi, and other agent kinds return `None`
-  ("not known"). Nothing writes token totals to disk. Horizon draws branch
-  names and `PR #<number>` labels in egui only and never passes them to a shell
-  or child command. When a folder switches to another branch, Horizon hides a
-  pull request that was recorded on the old branch.
+  the file shrinks). Horizon draws branch names and
+  `PR #<number>` labels in egui only and never passes them to a shell or child
+  command. When a folder switches to another branch, Horizon hides a pull
+  request that was recorded on the old branch.
 - **Observation is separate from work continuation.** Every Unix `Claude`,
   `Codex` or `Agy` launch, and a Unix `Pi` launch with Horizon's own command, is observed
   (`WorkLaunch::is_observed`), while automatic handoff preparation,
@@ -660,80 +634,6 @@ untrusted input.
   damaged, too large or of another version costs only the mark: the panel shows
   its record, and old turns count as seen. A mark for another session has no
   effect (see [the ADR](../../architecture/agent-marks.md)).
-- **`stories.sqlite` holds words that the person sent to an agent.** On
-  a Device Sync home (desktop home or `horizon home`), `StoryRecorder`
-  (`crates/horizon-core/src/stories/worker.rs`) writes
-  `<horizon home>/stories.sqlite` from one worker thread registered in
-  `BackgroundWork` (`WorkSource::Stories`). An away device never starts this
-  worker and never creates `stories.sqlite`.
-  - **Contents:** story ID (32 random hex characters), title, first and newest
-    words of the person, truncation flags, lane slug, folder path, lane state,
-    `next`, `waits`, JSON plan steps and marks, timestamps, linked session rows
-    (`agent`, `session_id`, `panel`, timestamps, session token counters and
-    completeness flag), joined pull request metadata (`repository`, `number`,
-    `source`, `step_key`, `title`, `branch`, `state`, timestamps), step start
-    token snapshots (`story_steps`) and finished pieces (`story_pieces` with
-    random IDs, titles, completion times and token deltas).
-  - **Access and mode:** the file uses mode `0600` in the private Horizon home
-    folder (`0700`), and refuses symlinks or non-regular paths. Only the OS user
-    of the home can read it. No story text, pull request title, branch name or
-    repository name enters logs, errors or crash reports; logs carry IDs and
-    counts only.
-  - **Bounds:** story title 120 characters, pull request and piece title 200
-    characters, head branch 96 characters, `words` and `newest_words` 2,000
-    characters each (cut on a character boundary with a cut flag), 10 plan
-    steps of 120 characters, `next` and `waits` 400 characters, at most 64 pull
-    requests and 64 finished pieces per story (oldest finished leave first), at
-    most 256 cached panel work snapshots in worker memory, and at most 2,000
-    stories (evicts oldest finished without a live session first, then oldest
-    without a live session; never evicts a story with a live session).
-  - **Schema safety:** a file with `user_version > 2` is never opened for
-    writing, never deleted and disables writes after one log warning. Migrating
-    from schema 1 to schema 2 writes a one-time mode `0600` backup
-    `stories.sqlite.v1` through SQLite `VACUUM INTO` and runs in one
-    transaction; any failure leaves the file at schema 1 and disables writes. A
-    damaged file moves one time to `stories.sqlite.damaged-<unix seconds>`.
-  - **How to delete:** stop Horizon or `horizon home`, then remove
-    `<horizon home>/stories.sqlite` and any `-wal`, `-shm`, `.v1` or
-    `.damaged-*` files beside it (see [the ADR](../../architecture/stories.md)).
-- **Session helper scans stay bounded, read-only, same-user, and in memory.**
-  For open local `Claude` panels only, `HelpersCache`
-  (`crates/horizon-core/src/agent_work/helpers/`) reads
-  `<project>/<session>/subagents/` (and nested folders such as
-  `workflows/<run>/`) on `AttentionWorker`, never on the UI thread. It lists a
-  session folder at most every 10 seconds, walks at most 3 folder levels and
-  2,000 directory entries, rejects symbolic links on folders and files, and opens
-  only regular files of the same OS user with `O_NOFOLLOW | O_NONBLOCK` and an
-  `fstat` re-check. Each `agent-<id>.meta.json` read is capped at 64 KiB. Each
-  `agent-<id>.jsonl` file scans incrementally from its last byte offset with
-  the 64 KiB line limit and a shared 16 MiB per-session per-pass budget, skips
-  re-opening unchanged files (by file identity, size, and mtime), resets when a
-  file shrinks or changes identity, and deduplicates repeated request usage by
-  `requestId` or `message.id`. For open local `Codex` panels, `CodexHelpersCache`
-  checks the regular same-user `state_5.sqlite` and `-wal` stat stamps before
-  opening SQLite read-only, returns `None` ("not known") when
-  `thread_spawn_edges` is absent, and caps recursive descendant queries to
-  depth 3 and 2,000 rows. To subtract an inherited parent token base from
-  `threads.tokens_used`, `codex_base.rs` reads each helper rollout file on
-  `AttentionWorker`. It accepts only an absolute `rollout_path` under
-  `<home>/.codex/sessions` or `<home>/.codex/archived_sessions` with no `..`
-  and no symlinked folders. It opens only regular files of the same OS user
-  with `open_regular_owned` (`O_NOFOLLOW | O_NONBLOCK` and an `fstat`
-  re-check), and writes no database path to a log. Rollout base scans share
-  one 16 MiB per-session per-pass budget with the 64 KiB line limit, and scan
-  `Running` and `Unknown` helpers before the newest `Ended` helpers. Each scan
-  stops at the first `token_count` event of an own request, by the same rules
-  as the main session. Horizon caches each known base in memory by helper ID
-  so those files never open again. Unknown bases keep the byte offset and read
-  again only when the file size or time changed or the previous pass stopped
-  at the budget.
-  Untrusted helper names (`name`, `description`,
-  `agentType`, `agent_nickname`, `agent_role`) are sanitized to one line with
-  control and Unicode direction characters removed and capped at 80 characters,
-  model IDs are checked with `is_valid_agent_model_id`, and no other helper
-  text is kept. Output rows cap at 64 (active rows first, then 20 newest ended
-  rows). Nothing writes to disk, and closed panels drop their cached helper
-  state (see [the ADR](../../architecture/session-helpers.md)).
 
 ## Does not guarantee
 
@@ -773,15 +673,6 @@ untrusted input.
   the request before it. The end of the cache lifetime comes from the time
   that Claude Code wrote and the lifetime that it asked for: Horizon does not
   ask the provider, and a clock that changed gives a wrong state.
-- **Session helper state and session tokens are estimates from agent files.**
-  Main transcripts, helper transcripts, metadata files, and Codex state rows
-  are agent-written and untrusted. A same-user process that modifies them can
-  change displayed helper names, running counts, or token totals; helper and
-  token data never trigger actions, shell commands, or restart decisions. When
-  a transcript line exceeds 64 KiB, token counts on that line are not read;
-  helper turn state and the start time of a Codex session fall back to the
-  4 KiB line prefix. Unsupported agent kinds (such as Antigravity and Pi) and Codex stores
-  without `thread_spawn_edges` report not known rather than zero.
 - **Manual shells do not register hooks.** When a user starts an agent binary
   inside a `Shell` panel, Horizon uses neither `WorkLaunch` nor
   `title_reports_state`.
@@ -798,16 +689,11 @@ untrusted input.
   check stops a confused program, not a hostile process of the same OS user;
   (3) a refused nested event still truncates the launch health marker to `0`
   bytes and vetoes automatic continuation.
-- **No secret redaction in agent briefs, prompt details or stories.**
-  Transcript text is untrusted agent output and user prompts that can hold
-  secrets the person typed. Horizon bounds and sanitizes brief fields and
-  prompt detail fields for display and bounds story fields on disk in
-  `stories.sqlite`, but it does not redact secrets in user prompts, assistant
-  text, command lines, or question text.
-- **Same-user access and exit bound on `stories.sqlite`.** Another process of
-  the same OS user can read or alter `<horizon home>/stories.sqlite`. Normal
-  exit waits at most 2 seconds for queued story events to write; events still
-  in the channel after that limit, or on an abrupt crash, are not saved.
+- **No secret redaction in agent briefs or prompt details.** Transcript text is
+  untrusted agent output and user prompts that can hold secrets the person
+  typed. Horizon bounds and sanitizes brief fields and prompt detail fields for
+  display, but it does not redact secrets in user prompts, assistant text,
+  command lines, or question text.
 - **Repository contents are outside `prompt_harmless`.** A build or test tool
   still reads its own configuration files and code from the repository, such as
   `.rsp`, `conftest.py`, `pytest.ini`, or `Cargo.toml`. The `prompt_harmless`

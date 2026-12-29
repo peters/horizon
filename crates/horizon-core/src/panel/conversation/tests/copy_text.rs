@@ -254,18 +254,3 @@ fn lane_rows_copy_as_the_view_shows_them() {
     assert_eq!(copied_text(&doc, EVERYTHING, true, |_| false), expected);
     assert_eq!(copied_text(&doc, EVERYTHING, false, |_| false), raw);
 }
-
-#[test]
-fn show_rows_copy_as_the_view_shows_them() {
-    let nodes = vec![
-        paragraph("Done with the login screen."),
-        paragraph("[show demo] Login walkthrough | film: demo.mp4 | says: Ready."),
-        paragraph("[lane demo] working | 1 done"),
-    ];
-    let expected = "Done with the login screen.\n\nShows Login walkthrough film\nWorking demo";
-    let raw = "Done with the login screen.\n\n[show demo] Login walkthrough | film: demo.mp4 | says: Ready.\n\n[lane demo] working | 1 done";
-    let doc = document(vec![BlockBody::Agent(nodes)]);
-
-    assert_eq!(copied_text(&doc, EVERYTHING, true, |_| false), expected);
-    assert_eq!(copied_text(&doc, EVERYTHING, false, |_| false), raw);
-}

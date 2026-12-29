@@ -159,7 +159,7 @@ pub struct HubHandle {
     tick_wake: Arc<(Mutex<()>, Condvar)>,
     active_sockets: Arc<ActiveSockets>,
     worker_joins: Mutex<Vec<JoinHandle<()>>>,
-    pub(crate) shared: Arc<SharedHub>,
+    shared: Arc<SharedHub>,
 }
 
 impl HubHandle {

@@ -8,8 +8,8 @@
 
 use egui::text::LayoutJob;
 use egui::{Color32, FontId, Ui};
-use horizon_conversation::lane::is_lane_row_candidate;
-use horizon_conversation::{Inline, LaneLine, LaneState, Node, QuietRow, ShowLine, quiet_row_at};
+use horizon_conversation::lane::lane_row_at;
+use horizon_conversation::{Inline, LaneLine, LaneState, Node};
 
 use crate::theme::{self, ResolvedTheme};
 use crate::typeface::{self, Weight};
@@ -108,46 +108,9 @@ pub(super) fn build_lane_row_job(line: &LaneLine, wrap_width: f32, metrics: &Con
     job
 }
 
-/// Build the single [`LayoutJob`] for a parsed [`ShowLine`] inside `wrap_width`.
-///
-/// The concatenated job text equals [`ShowLine::row_text`] byte for byte:
-/// `"Shows"`, one space, the title, one space, and the kind word.
-#[must_use]
-pub(super) fn build_show_row_job(line: &ShowLine, wrap_width: f32, metrics: &ConversationMetrics) -> LayoutJob {
-    let body = metrics.body_size;
-    let word_font = FontId::proportional(STATE_AND_DETAIL_SIZE_EM * body);
-    let kind_font = FontId::monospace(SLUG_SIZE_EM * body);
-    let word_col = theme::FG_SOFT();
-    let title_col = theme::FG();
-    let kind_col = muted_text(metrics.theme);
-
-    let mut word_fmt = typeface::format(&word_font, word_col, Weight::Medium);
-    word_fmt.line_height = Some(metrics.body_line_height);
-
-    let mut sep_fmt = typeface::format(&word_font, title_col, Weight::Regular);
-    sep_fmt.line_height = Some(metrics.body_line_height);
-    sep_fmt.extra_letter_spacing = PART_GAP_EM * body;
-
-    let mut title_fmt = typeface::format(&word_font, title_col, Weight::Regular);
-    title_fmt.line_height = Some(metrics.body_line_height);
-
-    let mut kind_fmt = typeface::format(&kind_font, kind_col, Weight::Regular);
-    kind_fmt.line_height = Some(metrics.body_line_height);
-
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = wrap_width.max(1.0);
-    job.wrap.overflow_character = None;
-    job.append("Shows", 0.0, word_fmt);
-    job.append(" ", 0.0, sep_fmt.clone());
-    job.append(&line.title, 0.0, title_fmt);
-    job.append(" ", 0.0, sep_fmt);
-    job.append(line.kind.word(), 0.0, kind_fmt);
-    job
-}
-
-/// Render a candidate quiet status row (`[lane ...]` or `[show ...]`) at
-/// `nodes[idx]`, parsing only on a layout cache miss and falling back to
-/// regular paragraph layout when the candidate does not parse.
+/// Render a candidate trailing lane-row paragraph at `nodes[idx]`, parsing
+/// only on a layout cache miss and falling back to regular paragraph layout
+/// when the candidate does not parse as a lane row.
 pub(super) fn render_lane_row_candidate(
     ui: &mut Ui,
     nodes: &[Node],
@@ -161,14 +124,9 @@ pub(super) fn render_lane_row_candidate(
     let cached = ctx.pool.next_or_layout_keyed(
         ui,
         || {
-            let content_hash = if is_lane_row_candidate(nodes, idx) {
-                hash_lane_candidate_tail(nodes, idx)
-            } else {
-                hash_inline_slice(TAG_LANE_ROW, inlines)
-            };
             LayoutInputs::from_params(LayoutKeyParams {
                 tag: TAG_LANE_ROW,
-                content_hash,
+                content_hash: hash_lane_candidate_tail(nodes, idx),
                 wrap_width,
                 font: &body_font,
                 line_height: ctx.metrics.body_line_height,
@@ -184,10 +142,10 @@ pub(super) fn render_lane_row_candidate(
         },
         || {
             record_lane_row_parse();
-            match quiet_row_at(nodes, idx) {
-                Some(QuietRow::Lane(line)) => (build_lane_row_job(&line, wrap_width, ctx.metrics), Vec::new()),
-                Some(QuietRow::Show(line)) => (build_show_row_job(&line, wrap_width, ctx.metrics), Vec::new()),
-                None => build_inlines_job(
+            if let Some(line) = lane_row_at(nodes, idx) {
+                (build_lane_row_job(&line, wrap_width, ctx.metrics), Vec::new())
+            } else {
+                build_inlines_job(
                     inlines,
                     &body_font,
                     theme::FG(),
@@ -195,7 +153,7 @@ pub(super) fn render_lane_row_candidate(
                     ctx.metrics.body_line_height,
                     wrap_width,
                     ctx.metrics,
-                ),
+                )
             }
         },
     );
