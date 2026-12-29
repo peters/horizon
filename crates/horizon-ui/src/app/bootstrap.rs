@@ -52,6 +52,7 @@ impl HorizonApp {
         startup: StartupDecision,
         observed_keyboard_inputs: input::ObservedKeyboardInputs,
     ) -> Self {
+        let resume_desktop = !cfg!(test) && matches!(startup, StartupDecision::Open { .. });
         let mut app = Self::new_with_egui_context(
             &cc.egui_ctx,
             config,
@@ -67,6 +68,9 @@ impl HorizonApp {
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
         }
         app.notifications.use_desktop_sink();
+        if resume_desktop {
+            app.remote_desktop.resume(&cc.egui_ctx);
+        }
         app
     }
 
@@ -230,7 +234,7 @@ impl HorizonApp {
             machine_watch: super::machine_watch::MachineWatchController::default(), stories, sync,
             device_mirror_status: super::device_mirror_status::DeviceMirrorSnapshot::default(), reconnects: super::reconnect::ReconnectWaits::default(), panel_restarts: super::panel_restarts::PanelRestarts::default(), panel_starts: super::panel_starts::PanelStarts::default(),
             last_panel_output_at: Some(Instant::now()), browser_create_host: BrowserCreateHostState::default(),
-            settings: None, settings_io, pending_reload_request: None,
+            settings: None, settings_io, remote_desktop: super::settings::RemoteDesktop::default(), pending_reload_request: None,
             remote_browser_credentials: spawn_remote_browser_credentials(config),
             named_secrets,
             session_manager: None,

@@ -360,6 +360,7 @@ pub struct HorizonApp {
     last_panel_output_at: Option<Instant>,
     browser_create_host: BrowserCreateHostState,
     settings: Option<SettingsEditor>,
+    remote_desktop: settings::RemoteDesktop,
     /// Saves and reloads of the settings, which never run on the UI thread.
     settings_io: SettingsIo,
     /// A reload is in flight, so the window does not ask for another one.
@@ -486,6 +487,7 @@ impl HorizonApp {
         self.browser_create_host.io.wake_with(ctx);
         self.apply_browser_host_io();
         self.apply_settings_io();
+        self.remote_desktop.poll(ctx);
 
         if self.shutdown_progress.is_some() {
             self.render_shutdown_overlay(ui);
@@ -595,6 +597,8 @@ impl eframe::App for HorizonApp {
             state.begin_frame();
         }
         self.update_ui(ui);
+        self.remote_desktop
+            .show_status(ui.ctx(), self.settings.as_ref().and_then(|editor| editor.panel_rect));
         self.render_saved_session_deletion_notice(ui.ctx());
         self.render_sync_notice(ui.ctx());
         self.render_home_file_preview(ui.ctx());

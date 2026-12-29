@@ -9,7 +9,7 @@ mod remote;
 mod replies;
 mod search;
 
-fn ephemeral() -> StartupDecision {
+pub(super) fn ephemeral() -> StartupDecision {
     StartupDecision::Ephemeral {
         runtime_state: Box::new(RuntimeState::default()),
     }
@@ -161,14 +161,14 @@ fn painted_texts(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
     texts
 }
 
-fn find_text(output: &egui::FullOutput, wanted: &str) -> Option<egui::Rect> {
+pub(super) fn find_text(output: &egui::FullOutput, wanted: &str) -> Option<egui::Rect> {
     painted_texts(output)
         .into_iter()
         .find(|(text, _)| text == wanted)
         .map(|(_, rect)| rect)
 }
 
-fn window_frame(
+pub(super) fn window_frame(
     ctx: &egui::Context,
     app: &mut crate::app::HorizonApp,
     viewport: [f32; 2],
@@ -196,7 +196,7 @@ fn press_key(ctx: &egui::Context, app: &mut crate::app::HorizonApp, viewport: [f
     }
 }
 
-fn click_at(pos: egui::Pos2) -> Vec<egui::Event> {
+pub(super) fn click_at(pos: egui::Pos2) -> Vec<egui::Event> {
     vec![
         egui::Event::PointerMoved(pos),
         egui::Event::PointerButton {

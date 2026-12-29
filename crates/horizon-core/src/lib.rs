@@ -34,6 +34,7 @@ mod panel;
 pub mod panel_holder;
 mod panel_shutdown;
 pub mod pasted_paths;
+pub mod personal_desktop;
 pub mod picture;
 pub mod place;
 mod process;

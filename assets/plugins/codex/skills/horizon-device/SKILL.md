@@ -15,6 +15,30 @@ on a compatible compositor such as Sway. Use only a task-owned isolated
 desktop. See `docs/testing/procedures/desktop-capture.md`. This example
 prints counts and dimensions. It creates no `device_panel` viewer.
 
+### Personal Remote Desktop
+
+On GNOME Wayland or macOS, a person can open **Settings** → **Remote Desktop**
+on this computer. This needs the local desktop helper and a private Tailscale
+connection. It works without a home or SSH. No MCP operation can turn it on
+or approve a device.
+
+> **CAUTION:** PAIR ONLY A TRUSTED DEVICE. It can see all windows on
+> the shared screen and reconnect while Horizon runs and the computer is unlocked.
+
+Use **Turn on** for view access. Choose **Allow control** first only if
+the owner requests input. Select the screen on GNOME. On macOS, check
+the main display. Use **Create QR code**. On the viewer, select
+**My computers** and then **Add computer**.
+Keep the code private. Compare the numbers on both screens. If they match,
+select **Allow**. Otherwise, select **Cancel**.
+
+If the session chooser appears at startup, select a session first.
+The window checks for saved access only after a session opens.
+**Stop sharing** ends one session. **Remove** revokes one device.
+**Turn off** removes all pairings and saved permission. To change the mode,
+turn off access and pair again. See
+`docs/testing/procedures/remote-desktop-settings.md` in the source checkout.
+
 ### Shared desktop on Linux
 
 Only the local operator can select an output with

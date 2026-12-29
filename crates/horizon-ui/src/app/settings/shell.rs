@@ -10,8 +10,8 @@ use super::{
 };
 use crate::theme;
 
-#[derive(Clone, Copy)]
 pub(super) struct PanelState<'a> {
+    pub(super) desktop: &'a mut super::RemoteDesktop,
     pub(super) config_path: &'a str,
     pub(super) toggle_shortcut: &'a str,
     pub(super) is_valid: bool,
@@ -21,7 +21,7 @@ pub(super) struct PanelState<'a> {
 
 pub(super) fn render_settings_panel(
     ui: &mut egui::Ui,
-    panel_state: PanelState<'_>,
+    panel_state: &mut PanelState<'_>,
     editor: &mut SettingsEditor,
     credentials: &mut CredentialWorkbench,
     allocations: &mut horizon_core::browser::remote_recovery::RemoteAllocations,
@@ -130,7 +130,7 @@ pub(super) fn switch_tab(editor: &mut SettingsEditor, old_tab: SettingsTab, new_
 
 fn render_content_pane(
     ui: &mut egui::Ui,
-    panel_state: PanelState<'_>,
+    panel_state: &mut PanelState<'_>,
     editor: &mut SettingsEditor,
     credentials: &mut CredentialWorkbench,
     allocations: &mut horizon_core::browser::remote_recovery::RemoteAllocations,
@@ -208,6 +208,7 @@ fn render_content_pane(
                         action = SettingsAction::ResetDefaults;
                     }
                 }
+                SettingsTab::RemoteDesktop => panel_state.desktop.render(ui),
                 SettingsTab::RemoteDevices => {
                     #[cfg(target_os = "linux")]
                     editor.remote_devices.render(ui);
@@ -277,6 +278,7 @@ fn render_gui_tab(
         SettingsTab::Secrets => secrets::render(ui, config, named_secrets, secret_inputs),
         SettingsTab::Advanced
         | SettingsTab::Developer
+        | SettingsTab::RemoteDesktop
         | SettingsTab::RemoteDevices
         | SettingsTab::HomeAgents
         | SettingsTab::HomeSecrets
