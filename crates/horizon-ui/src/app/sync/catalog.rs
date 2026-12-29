@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
-use horizon_core::agent_work::{AgentBrief, AgentContextUse, BlockedCause, PromptDetail};
+use horizon_core::agent_work::{AgentBrief, AgentContextUse, BlockedCause, PromptDetail, published_agent_brief};
 
 use horizon_core::browser::manifest::live_host;
 use horizon_core::conversation_assets::PanelConversationAssetSource;
@@ -46,12 +46,13 @@ struct PanelAttentionInfo {
     screen: Option<TitlePermission>,
     prompt_number: u64,
     menu: Option<u64>,
+    background_tasks: u32,
 }
 
 impl PanelAttentionInfo {
     fn hash_for_publish(&self, h: &mut DefaultHasher) {
         (self.att, self.since_ms, self.cause, self.title_wait).hash(h);
-        (self.prompt_number, self.menu).hash(h);
+        (self.prompt_number, self.menu, self.background_tasks).hash(h);
         self.screen.as_ref().map(TitlePermission::id).hash(h);
     }
 }
@@ -76,6 +77,15 @@ impl HorizonApp {
         let source = self.attention.board();
         let title_wait = source.waits_on_title(&panel.local_id);
         let screen = self.published_title_permission(panel).cloned();
+        let background_tasks = if !panel.child_exited()
+            && panel.kind.is_agent()
+            && !self.sync.is_mirror_panel(panel.id)
+            && att == horizon_core::Attention::Background
+        {
+            source.background_tasks(&panel.local_id)
+        } else {
+            0
+        };
         PanelAttentionInfo {
             att,
             since_ms,
@@ -84,6 +94,7 @@ impl HorizonApp {
             screen,
             prompt_number: source.prompt_number(&panel.local_id),
             menu: source.open_menu(&panel.local_id),
+            background_tasks,
         }
     }
 }
@@ -107,13 +118,20 @@ struct PlannedWorkspace {
 
 fn effective_brief_for_publish(
     current: Option<&AgentBrief>,
+    attention: horizon_core::Attention,
     last: Option<&(AgentBrief, Instant)>,
     now: Instant,
 ) -> Option<AgentBrief> {
     let current = current.filter(|brief| !brief.is_empty());
+    let release_background_now = attention == horizon_core::Attention::Background
+        && current.is_none_or(|brief| brief.now.is_empty())
+        && last.is_some_and(|(prev, _)| !prev.now.is_empty());
     match (current, last) {
         (Some(cur), Some((prev, published_at))) => {
-            if prev == cur || now.saturating_duration_since(*published_at) >= BRIEF_REPUBLISH_INTERVAL {
+            if prev == cur
+                || release_background_now
+                || now.saturating_duration_since(*published_at) >= BRIEF_REPUBLISH_INTERVAL
+            {
                 Some(cur.clone())
             } else {
                 Some(prev.clone())
@@ -121,7 +139,10 @@ fn effective_brief_for_publish(
         }
         (Some(cur), None) => Some(cur.clone()),
         (None, Some((prev, published_at))) => {
-            if !prev.is_empty() && now.saturating_duration_since(*published_at) < BRIEF_REPUBLISH_INTERVAL {
+            if !release_background_now
+                && !prev.is_empty()
+                && now.saturating_duration_since(*published_at) < BRIEF_REPUBLISH_INTERVAL
+            {
                 Some(prev.clone())
             } else {
                 None
@@ -273,6 +294,24 @@ fn hash_browser_panel_meta(panel: &Panel, available_browser_engines: &[i32], h: 
 }
 
 impl HorizonApp {
+    /// The session brief (for throttle tracking) and published brief (with
+    /// background job count fallback) for panel `local_id`.
+    fn brief_for_publish(
+        &self,
+        local_id: &str,
+        info: &PanelAttentionInfo,
+        now: Instant,
+    ) -> (Option<AgentBrief>, Option<AgentBrief>) {
+        let brief = effective_brief_for_publish(
+            self.attention.brief(local_id),
+            info.att,
+            self.sync.published.briefs.get(local_id),
+            now,
+        );
+        let published = published_agent_brief(brief.as_ref(), info.att, info.background_tasks);
+        (brief, published)
+    }
+
     /// The context use of the panel `local_id` that the next catalog carries, after the hold of a working agent.
     fn context_for_publish(
         &self,
@@ -410,12 +449,8 @@ impl HorizonApp {
                 self.hash_device_panel_meta(p, &mut h);
                 let owner = self.resolve_sync_owner_panel(p, &panel_by_id, &live_ws_ids);
                 owner.map(|(_, local_id)| local_id).hash(&mut h);
-                let brief = effective_brief_for_publish(
-                    self.attention.brief(&p.local_id),
-                    self.sync.published.briefs.get(&p.local_id),
-                    now,
-                );
-                brief.hash(&mut h);
+                let (_, published_brief) = self.brief_for_publish(&p.local_id, &info, now);
+                published_brief.hash(&mut h);
                 self.sync.published.agent_why.fingerprint(&p.local_id).hash(&mut h);
                 self.sync.model_waits.hash_published(p.id, &mut h);
                 self.catalog_prompt_detail(p, &info, now).hash(&mut h);
@@ -597,7 +632,7 @@ impl HorizonApp {
                 let context = self.context_for_publish(&local_id, att_info.att, now);
                 record_throttled_publish(&local_id, context.as_ref(), prev_context, now, &mut next_contexts);
                 let prev_brief = self.sync.published.briefs.get(&local_id);
-                let brief = effective_brief_for_publish(self.attention.brief(&local_id), prev_brief, now);
+                let (brief, published_brief) = self.brief_for_publish(&local_id, &att_info, now);
                 record_throttled_publish(&local_id, brief.as_ref(), prev_brief, now, &mut next_published_briefs);
                 let prev_prompt_detail = self.sync.published.prompt_details.get(&local_id);
                 let prompt_detail = self.catalog_prompt_detail(&self.board.panels[idx], &att_info, now);
@@ -619,7 +654,7 @@ impl HorizonApp {
                         local_node_id: &local_node_id,
                         owner,
                         device_ui,
-                        brief: brief.as_ref(),
+                        brief: published_brief.as_ref(),
                         prompt_detail: prompt_detail.as_ref(),
                         available_browser_engines,
                         agent_update_wait,
@@ -731,6 +766,7 @@ fn build_sync_panel_registration(
         screen,
         prompt_number,
         menu,
+        background_tasks: _,
     }: PanelAttentionInfo,
     inputs: SyncPanelMetaInputs<'_>,
 ) -> SyncPanelRegistration {

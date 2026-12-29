@@ -278,9 +278,11 @@ pub fn lane_line_in_block(block: &Block) -> Option<LaneLine> {
 ///
 /// Walks blocks newest to oldest, stopping at a `"Conversation cleared"`
 /// divider, the start of the document, [`LANE_MAX_SCAN_BLOCKS`], or the first
-/// collected line of the newest slug that carries a `plan:` field. Every lane
-/// line read (for both the fold and [`LaneSummary::fresh`]) goes through
-/// [`lane_line_in_block`].
+/// collected line of the newest slug that carries a `plan:` field. When no
+/// collected line has a title, the same walk continues within those limits for
+/// the title only, taking the first title of the same slug without changing
+/// steps, marks, `next`, `waits`, or `fresh`. Every lane line read (for both
+/// the fold and [`LaneSummary::fresh`]) goes through [`lane_line_in_block`].
 #[must_use]
 pub fn derive_lane_summary(doc: &ConversationDocument) -> Option<LaneSummary> {
     derive_lane_after(doc, &KeptLanes::default(), 0, None)
@@ -298,12 +300,22 @@ pub(crate) fn derive_lane_after(
     let mut collected: Vec<LaneLine> = Vec::new();
     let mut newest_block: Option<BlockId> = None;
     let mut saw_person_after_newest = false;
+    let mut has_plan = false;
+    let mut has_title = false;
+    let mut fallback_title: Option<String> = None;
+    let mut stopped_at_clear = false;
+    let mut hit_scan_limit = false;
 
     let of_session = doc.blocks.iter().rev().take_while(|block| block.id.0 >= session_start);
-    for block in of_session.take(LANE_MAX_SCAN_BLOCKS) {
+    for (scanned, block) in of_session.enumerate() {
+        if scanned >= LANE_MAX_SCAN_BLOCKS {
+            hit_scan_limit = true;
+            break;
+        }
         match &block.body {
             BlockBody::Divider(label) => {
                 if label == CONVERSATION_CLEARED_LABEL {
+                    stopped_at_clear = true;
                     break;
                 }
             }
@@ -323,9 +335,18 @@ pub(crate) fn derive_lane_after(
                 } else {
                     newest_block = Some(block.id);
                 }
-                let has_plan = line.plan.is_some();
-                collected.push(line);
                 if has_plan {
+                    if line.title.is_some() {
+                        fallback_title = line.title;
+                        has_title = true;
+                        break;
+                    }
+                    continue;
+                }
+                has_title |= line.title.is_some();
+                has_plan = line.plan.is_some();
+                collected.push(line);
+                if has_plan && has_title {
                     break;
                 }
             }
@@ -333,31 +354,42 @@ pub(crate) fn derive_lane_after(
         }
     }
 
-    let above = match (collected.first(), collected.last()) {
-        (Some(newest), Some(oldest)) if oldest.plan.is_none() => kept.newest(Some(&newest.slug), session_start),
-        (None, _) => kept.newest(None, session_start),
-        _ => None,
-    };
-    if let Some((kept_block, line)) = above {
-        if newest_block.is_none() {
+    if !stopped_at_clear {
+        if let Some(newest) = collected.first() {
+            if !has_plan {
+                if let Some((_, line)) = kept.newest(Some(&newest.slug), session_start) {
+                    collected.push(line.clone());
+                }
+            } else if !has_title
+                && !hit_scan_limit
+                && let Some((_, line)) = kept.newest(Some(&newest.slug), session_start)
+            {
+                fallback_title.clone_from(&line.title);
+            }
+        } else if let Some((kept_block, line)) = kept.newest(None, session_start) {
             newest_block = Some(*kept_block);
             saw_person_after_newest |= newest_ask_above.is_some_and(|ask| ask.0 > kept_block.0);
+            collected.push(line.clone());
         }
-        collected.push(line.clone());
     }
 
     let block = newest_block?;
-    fold_lane_lines(collected, block, !saw_person_after_newest)
+    fold_lane_lines(collected, fallback_title, block, !saw_person_after_newest)
 }
 
-fn fold_lane_lines(mut collected_newest_first: Vec<LaneLine>, block: BlockId, fresh: bool) -> Option<LaneSummary> {
+fn fold_lane_lines(
+    mut collected_newest_first: Vec<LaneLine>,
+    fallback_title: Option<String>,
+    block: BlockId,
+    fresh: bool,
+) -> Option<LaneSummary> {
     let newest = collected_newest_first.first()?;
     let slug = newest.slug.clone();
     let state = newest.state;
     let next = newest.next.clone();
     let waits = newest.waits.clone();
 
-    let mut title: Option<String> = None;
+    let mut title: Option<String> = fallback_title;
     let mut steps: Vec<LaneStep> = Vec::new();
 
     for line in collected_newest_first.drain(..).rev() {

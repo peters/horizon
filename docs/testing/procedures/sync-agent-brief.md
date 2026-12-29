@@ -73,6 +73,52 @@ transcripts of the person.
    `Result` secondary text, and its hover tooltip shows the synced `Goal`,
    `Now`, and `Result` lines.
 
+### 6.2 BRIEF-02: Background job count in published `brief_now`
+
+1. Run the pure helper tests in `horizon-core`.
+
+   ```sh
+   cargo nextest run -p horizon-core -- background_brief
+   ```
+
+   Result: all tests pass. `0` jobs, non-`Background` attention states, and a
+   non-empty `brief_now` leave the brief unchanged. `1` job gives
+   `1 background job` and `3` jobs gives `3 background jobs`.
+
+2. Run the attention board and publisher signature tests in `horizon-core`.
+
+   ```sh
+   cargo nextest run -p horizon-core -E 'test(background_tasks_keep_panel_in_background_attention) + test(summaries_preserve_sort_order_and_layout_and_detect_mutations)'
+   ```
+
+   Result: all tests pass. `AttentionBoard::observe_ledger` reports a change
+   when the background job count drops from `3` to `2`. `SyncPublisher` changes
+   its republish signature when `brief_now` changes from `3 background jobs` to
+   `2 background jobs`.
+
+3. Run the catalog publication tests in `horizon-ui`.
+
+   ```sh
+   cargo nextest run -p horizon-ui -- app::sync::tests::brief
+   ```
+
+   Result: all tests pass. The home catalog publishes `1 background job`,
+   `3 background jobs`, and `2 background jobs` on the count change. When a
+   panel enters `Background` within 2 seconds of a recent `now`, the catalog
+   publishes `2 background jobs` in the same pass. The session brief and the
+   home desktop stay unchanged. A non-empty `brief_now` stays, and the text
+   clears at once when attention leaves `Background`.
+
+4. Run the notification and push prompt check in `horizon-ui`.
+
+   ```sh
+   cargo nextest run -p horizon-ui -- background_job_count_change_gives_no_desktop_notification_or_push_prompt
+   ```
+
+   Result: the test passes. A changed background job count through
+   `apply_attention_values` sends no desktop notification and queues no push
+   prompt.
+
 ## 7. Cleanup
 
 1. Close the synthetic panel and stop the isolated home and away instances.

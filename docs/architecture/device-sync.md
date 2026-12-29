@@ -1561,6 +1561,22 @@ available briefs to paired devices, throttles brief-only catalog republishes to
 at most once every 2 seconds per panel, and does not redact secrets that the
 person typed into a prompt. Older peers ignore fields `29` to `31` (`SYNC-78`).
 
+When a home publishes an agent panel with attention `Background`, an empty
+`brief_now`, and at least `1` background job in `AttentionBoard`, the helper
+`published_agent_brief` sets `brief_now` to `1 background job` or
+`<N> background jobs` on the published `PanelSummary` only. It does not change
+the session brief in memory, disk state, or the home desktop. An existing
+`brief_now`, a zero count, or another attention state leaves `brief_now`
+unchanged. In `Background`, when the current session brief has an empty `now`,
+the 2-second brief throttle does not hold a previous `now`, so the count
+publishes in the same pass. Both the catalog fingerprint and the published
+panel summary call the same helper. Because the count stays outside the session
+brief cache and inside both the catalog fingerprint and the `SyncPublisher`
+republish signature, a count change (for example `3` to `2`) or a leave from
+`Background` publishes the updated panel at once on both windowed and
+windowless (`horizon home`) homes, with no desktop notification or push prompt.
+No wire field changes (`BRIEF-02`).
+
 ### 14. Machine start time and agent activity
 
 A home publishes two Unix epoch millisecond timestamps on each `MachineSummary`
@@ -2700,7 +2716,10 @@ form of the same value in the catalog.
   asks, at most `9`.
 - `lane` is the newest lane plan that the agent wrote (`[lane <slug>] <state>`).
   It has the slug, the state, the title, the plan steps with their marks and
-  notes, and the `next` and `waits` text. `stale` is true when the person wrote
+  notes, and the `next` and `waits` text. When a new `plan:` line has no
+  `title:`, the summary keeps the earlier title of the same slug inside the
+  same session limits. Old marks, `next`, and `waits` stay clear
+  (`CONV-71`, `CONV-291`). `stale` is true when the person wrote
   after the newest lane line. An away device then shows only the step marks,
   the same as the why strip.
 
@@ -5012,7 +5031,8 @@ Run `cargo nextest run -p horizon-core -p horizon-ui -- off_screen back_on_scree
 
 ### Why and plan of an agent panel (`SYNC-169`)
 
-Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- agent_why`
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- agent_why`,
+`cargo nextest run -p horizon-conversation -- lane`,
 and [WHY-01 and WHY-02](../testing/procedures/sync-agent-why.md).
 
 - Normal case:
@@ -5020,12 +5040,43 @@ and [WHY-01 and WHY-02](../testing/procedures/sync-agent-why.md).
   synthetic agent with one ask and one lane line. The catalog carries the ask,
   the lane state and the step marks, and a second plan with no change makes no
   catalog. `hub_relays_panel_summary_agent_why` shows that the hub relays the
-  value unchanged.
+  value unchanged. `horizon_conversation::lane::tests::title` and
+  `horizon_conversation::lane::kept::tests` show that a new `plan:` line without
+  a `title:` keeps the earlier title of the same slug in both the document and
+  `KeptLanes`. Old marks, `next`, and `waits` stay clear.
 - Failure and boundary cases: the `sanitize_agent_why` tests drop a lane with
   an invalid slug or an unknown state, map an unknown mark to no mark, cut long
   text, and remove notes and then the last steps above `4096` bytes.
   `panel_summary_agent_why_roundtrips_sanitized_and_old_peer_ignores_field_39`
-  shows that an older peer decodes the summary without the field.
+  shows that an older peer decodes the summary without the field. The title
+  tests cover `Conversation cleared`, `session_start`, `LANE_MAX_SCAN_BLOCKS`,
+  and the single-pass stop when a title is already known.
+
+### Background job count in published `brief_now` (`SYNC-78`)
+
+Run `cargo nextest run -p horizon-core -- background_brief`,
+`cargo nextest run -p horizon-core -- background_tasks_keep_panel_in_background_attention`,
+`cargo nextest run -p horizon-core -- summaries_preserve_sort_order_and_layout_and_detect_mutations`,
+`cargo nextest run -p horizon-ui -- app::sync::tests::brief`,
+`cargo nextest run -p horizon-ui -- background_job_count_change_gives_no_desktop_notification_or_push_prompt`,
+and [BRIEF-02](../testing/procedures/sync-agent-brief.md).
+
+- Normal case: `background_with_zero_one_and_three_jobs`,
+  `home_catalog_publishes_background_job_count_in_brief_now_and_republishes_on_change`,
+  and `entering_background_within_brief_throttle_publishes_job_count_in_same_pass`
+  show that `Background` with an empty `brief_now` publishes `1 background job`,
+  `2 background jobs`, and `3 background jobs` in the same pass even inside the
+  2-second brief throttle. The desktop brief stays unchanged. The home
+  republishes at once when the count drops from `3` to `2` or when attention
+  leaves `Background`.
+- Failure and boundary cases: `non_background_attention_leaves_brief_unchanged`
+  and `existing_brief_now_stays_unchanged` show that `0` jobs, other attention
+  states, and a non-empty `brief_now` stay unchanged.
+  `summaries_preserve_sort_order_and_layout_and_detect_mutations` shows that a
+  `brief_now` count change alters the `SyncPublisher` republish signature.
+  `background_job_count_change_gives_no_desktop_notification_or_push_prompt`
+  shows that a changed count through `apply_attention_values` sends no desktop
+  notification and queues no push prompt.
 
 ### Open waiting questions from an away device (`SYNC-170`)
 

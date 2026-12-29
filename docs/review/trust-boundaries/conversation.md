@@ -1984,9 +1984,11 @@ terminal output.
   the last `LANE_ROW_MAX_TRAILING_PARAGRAPHS` (8) nodes of a block and reject
   each earlier node in constant time, so one block costs at most 36 paragraph
   parses for each layout miss or find pass, whatever the length of its trailing
-  run of lane lines. `derive_lane_summary` scans at most
-  `LANE_MAX_SCAN_BLOCKS` (4,096 blocks) and stops at `Conversation cleared` or
-  the newest `plan:` line for the active slug. Every stored field has a fixed
+  run of lane lines. `derive_lane_summary` scans at most `LANE_MAX_SCAN_BLOCKS`
+  (4,096 blocks). It stops at `Conversation cleared`, or at the newest `plan:`
+  line of the active slug when a title is known. If no collected line has a
+  title, the same walk continues inside those limits for the title only. It
+  stops at the first title of that slug. Every stored field has a fixed
   cap (slug 48 ASCII characters, title 120, at most 10 steps of 120, at most 10
   marks per line with 200-character notes, `next` and `waits` 240), and
   `LANE_SUMMARY_MAX_TEXT_BYTES` is included in `WHY_SUMMARY_MAX_TEXT_BYTES`.

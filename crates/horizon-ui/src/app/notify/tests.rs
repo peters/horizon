@@ -433,3 +433,47 @@ fn a_change_of_a_panel_that_left_the_board_tells_nothing() {
         .poll(app.board.workspaces.len() > 1, Instant::now() + GROUP, &ctx);
     assert!(recorder.lines().is_empty());
 }
+
+#[test]
+fn background_job_count_change_gives_no_desktop_notification_or_push_prompt() {
+    let (_temp, ctx, mut app, recorder) = app_with(NotificationSetting::NeedsYouAndDone);
+    let workspace = app.board.create_workspace("Lane");
+    let panel = agent_panel(&mut app, workspace, "Check tide offsets");
+    let local = local_id(&app, panel);
+    focus(&ctx, &mut app, false);
+
+    let now = horizon_core::current_unix_millis();
+    assert!(app.apply_attention_values(
+        vec![(panel, local.clone(), Some(ledger(TurnState::Working, now - 30)))],
+        &ctx,
+    ));
+
+    let mut three_jobs = ledger(TurnState::Finished, now - 20);
+    three_jobs.background_tasks = 3;
+    assert!(app.apply_attention_values(vec![(panel, local.clone(), Some(three_jobs))], &ctx));
+    assert_eq!(app.panel_attention(&local), Attention::Background);
+    assert_eq!(app.attention.board().background_tasks(&local), 3);
+    assert!(!app.notifications.waiting());
+    assert!(app.collect_push_alert_prompts().is_empty());
+
+    let version_before = app.attention.version();
+    let mut two_jobs = ledger(TurnState::Finished, now - 10);
+    two_jobs.background_tasks = 2;
+    assert!(
+        app.apply_attention_values(vec![(panel, local.clone(), Some(two_jobs.clone()))], &ctx),
+        "changing background job count from 3 to 2 reports a change through apply_attention_values"
+    );
+    assert_ne!(app.attention.version(), version_before);
+    assert_eq!(app.panel_attention(&local), Attention::Background);
+    assert_eq!(app.attention.board().background_tasks(&local), 2);
+    assert!(!app.notifications.waiting());
+    app.notifications
+        .poll(app.board.workspaces.len() > 1, Instant::now() + GROUP, &ctx);
+    assert!(recorder.lines().is_empty());
+    assert!(app.collect_push_alert_prompts().is_empty());
+
+    assert!(
+        !app.apply_attention_values(vec![(panel, local, Some(two_jobs))], &ctx),
+        "unchanged background job count reports no change"
+    );
+}
