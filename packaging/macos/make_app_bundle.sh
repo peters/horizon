@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 LOCAL_APP_BUNDLE="$ROOT_DIR/target/Horizon.app"
 BINARY="$ROOT_DIR/target/release/horizon"
+source "$ROOT_DIR/scripts/desktop-release.sh"
 
 usage() {
   cat <<EOF
@@ -45,10 +46,13 @@ resolve_path() {
 
 read_binary_minimum_macos_version() {
   otool -l "$BINARY" | awk '
-    $1 == "minos" { print $2; exit }
-    saw_version_min && $1 == "version" { print $2; exit }
+    # Drain otool even after the first match. An early exit can break
+    # the pipe on large binaries and fail the bundle under pipefail.
+    !minimum && $1 == "minos" { minimum = $2 }
+    !minimum && saw_version_min && $1 == "version" { minimum = $2 }
     $1 == "cmd" && $2 == "LC_VERSION_MIN_MACOSX" { saw_version_min = 1; next }
     $1 == "cmd" { saw_version_min = 0 }
+    END { print minimum }
   '
 }
 
@@ -67,9 +71,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ ! -x "$BINARY" ]]; then
-  printf 'Error: binary not found at %s\n' "$BINARY" >&2
-  printf 'Run `cargo build --release` first.\n' >&2
+if [[ "$desktop_has_host" != true || "$desktop_system" != Darwin ]]; then
+  printf 'Error: the desktop bundle requires a macOS desktop build.\n' >&2
+  exit 1
+fi
+
+# Stage every required file before replacing a previous bundle.
+ICON_TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$ICON_TMP_DIR"' EXIT
+if ! copy_desktop_programs "$(dirname "$BINARY")" "$ICON_TMP_DIR"; then
+  printf 'Run `bash scripts/desktop-release.sh --locked` first.\n' >&2
   exit 1
 fi
 
@@ -80,9 +91,7 @@ if [[ -z "$MINIMUM_MACOS_VERSION" ]]; then
 fi
 
 # Convert the shipped 512px app icon directly into an .icns file.
-ICON_TMP_DIR="$(mktemp -d)"
 ICNS="$ICON_TMP_DIR/Horizon.icns"
-trap 'rm -rf "$ICON_TMP_DIR"' EXIT
 sips -s format icns "$ROOT_DIR/assets/icons/icon-512.png" --out "$ICNS" >/dev/null
 
 # Assemble the .app bundle locally under target/
@@ -90,7 +99,9 @@ rm -rf "$LOCAL_APP_BUNDLE"
 install -d "$LOCAL_APP_BUNDLE/Contents/MacOS"
 install -d "$LOCAL_APP_BUNDLE/Contents/Resources"
 
-install -m 0755 "$BINARY" "$LOCAL_APP_BUNDLE/Contents/MacOS/horizon"
+for name in "${desktop_programs[@]}"; do
+  mv "$ICON_TMP_DIR/$name" "$LOCAL_APP_BUNDLE/Contents/MacOS/$name"
+done
 install -m 0644 "$ICNS" "$LOCAL_APP_BUNDLE/Contents/Resources/Horizon.icns"
 
 # Build version fields conditionally

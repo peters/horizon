@@ -182,6 +182,20 @@ For a stable release, omit `--prerelease` and keep `--draft`. The workflow publi
 
 To recover an interrupted tag without creating the GitHub Release by hand, run **GitHub Actions → Release → Run workflow** and pass that tag. The workflow creates the draft if needed.
 
+## Desktop package contents
+
+The release and CI use `scripts/desktop-release.sh`. On Linux, build
+`horizon` and `horizon-desktop-host` together. On each Mac architecture,
+also build `horizon-desktop-macos` with the native Swift compiler.
+The [package decision](architecture/native-desktop.md#desktop-packages)
+defines the exact set. The workflow checksums each complete archive.
+A tag before the host crate retains its single executable on recovery.
+
+Homebrew installs the complete set from that archive in one `bin` directory.
+The formula uses the same SHA-256 values as the release. Never add a
+separate helper download or an install action that starts a service.
+An installation does not grant screen access.
+
 ## Stable Packaging Requirements
 
 Stable-release packaging assumes:
@@ -214,11 +228,13 @@ A self-hosted Linux home can install the build of one `main` commit without a se
 1. Find the CI run of the commit: `gh run list --repo peters/horizon --branch main --workflow CI --commit <sha>`.
 2. Make sure that the run concluded with `success`.
 3. Download the artifact: `gh run download <run-id> --repo peters/horizon --name horizon-linux-x64.tar.gz --dir <empty-folder>`.
-4. Extract the tarball, and replace the executable of the home.
+4. Extract the archive in an empty directory.
+5. For a desktop installation, keep the executables together.
+   A headless home needs only `horizon`.
 
 A push that changes only documentation does not run the job, so that commit has no artifact. Use the newest earlier commit that has one. A workflow artifact is not a release: it has no checksum file and no tag. Use a release for users.
 
 ## Release validation
 
 Use the [release assets test procedure](testing/procedures/release-without-surge.md) before a release.
-Horizon has no in-app updater. Users update through their package manager or replace the release executable.
+Horizon has no in-app updater. Users update through their package manager or replace the complete set of executables.

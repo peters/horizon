@@ -14,9 +14,13 @@ Pre-built binaries are attached to GitHub releases. Prefer the latest **non-prer
 
 | Platform | Asset | Contents |
 |----------|-------|----------|
-| Linux x64 | `horizon-linux-x64.tar.gz` | Single `horizon` binary — extract and make executable |
-| macOS arm64 | `horizon-osx-arm64.tar.gz` | Single `horizon` binary — extract and make executable |
-| macOS x64 | `horizon-osx-x64.tar.gz` | Single `horizon` binary — extract and make executable |
+| Linux x64 | `horizon-linux-x64.tar.gz` | `horizon`, `horizon-desktop-host` |
+| macOS arm64 | `horizon-osx-arm64.tar.gz` | `horizon`, `horizon-desktop-host`, `horizon-desktop-macos` |
+| macOS x64 | `horizon-osx-x64.tar.gz` | `horizon`, `horizon-desktop-host`, `horizon-desktop-macos` |
+
+The table describes archives from the current source. Older releases, including v0.2.7, contain only `horizon`.
+[Check the archive](../first-steps.md#install-a-release-binary-on-linux-or-macos) before use.
+Keep the executables together in a new directory for each version.
 
 No Rust toolchain or system headers are needed for this path. Many functions work on Linux only; read [the platform support](../platform-support.md) before you promise a function to a user. [First steps](../first-steps.md) is the user guide for the first start.
 
@@ -42,6 +46,20 @@ git lfs install
 git lfs pull
 cargo run --release
 ```
+
+### Build the desktop package contents
+
+Run this command from the repository root for the native platform.
+On macOS, use a Swift toolchain with the macOS 15.2 SDK or later.
+
+```bash
+bash scripts/desktop-release.sh --locked
+```
+
+The command puts the executables in `target/release`.
+On macOS, run `bash packaging/macos/make_app_bundle.sh` to create
+`target/Horizon.app` from that set. A build of the UI alone does
+not supply the native worker.
 
 ### Verify
 
