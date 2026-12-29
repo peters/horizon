@@ -1,0 +1,94 @@
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;2;168;168;168mv2.1.358[39m
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;168;168;168mHaiku[39m [38;2;168;168;168m5.5[39m [38;2;168;168;168m·[39m [38;2;168;168;168mClaude[39m [38;2;168;168;168mUltra[39m
+[38;2;215;119;87m ▝▝[39m   [38;2;215;119;87m▝▝[39m   [38;2;168;168;168m~/work[39m
+
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mDo not use tools. Write three paragraphs of about 90 words each about the tides in a harbor, and then a list of 12 [39m   [0m
+[48;2;50;50;50m  [38;2;255;255;255mshort facts.[39m                                                                                                          [0m
+[48;2;50;50;50m[49m
+[38;2;255;255;255m●[39m Tides in a harbor rise and fall in a rhythm set by the moon and sun, and most coastal harbors experience two high
+  tides and two low tides roughly every 24 hours and 50 minutes. Because the moon moves across the sky about an hour
+  later each day, each tide arrives later than the one before. Harbor masters and sailors plan around this cycle, since
+  the depth of the water over a shallow bar or sandbank can determine whether a vessel can enter or leave. Many harbors
+  publish tide tables that list the expected times and heights of high and low water, and experienced skippers check
+  them before every passage.
+
+  The height of a tide depends on more than the pull of the moon and sun. Wind, air pressure, and the shape of the
+  coastline all shape how much water arrives in a given bay. A strong onshore wind can push water into a harbor and
+  raise the level above the predicted height, while high pressure can lower it. Spring tides, which occur near the new
+  and full moons, produce the largest ranges between high and low water, whereas neap tides, which occur near the
+  quarter moons, produce the smallest. Harbor walls, quays, and pontoons are designed to handle this range, with some
+  floating docks rising and falling freely on the water.
+
+  Tides also shape daily life and the working character of a harbor. Fishing boats may leave on the first hours of the
+  flood, and ferries may keep to a timetable that depends on the state of the water at the slipway. Mooring lines are
+  set with enough slack to allow for the change in level, and boats that sit on the mud at low water are often left to
+  dry out safely. Ports that dredge their channels must account for the tides when scheduling work. In this way the rise
+  and fall of the sea sets the pace of the harbor, and people who live beside it learn to read the water as closely as
+  the clock.
+
+  1. Most harbors experience two high tides and two low tides each lunar day.
+  2. A lunar day lasts about 24 hours and 50 minutes.
+  3. The moon's gravity is the main cause of tides on Earth.
+  4. The sun also affects tides, though its pull is less than half that of the moon.
+  5. Spring tides occur near the new and full moons.
+  6. Neap tides occur near the first and third quarter moons.
+  7. Onshore winds can raise water levels in a harbor above predicted heights.
+  8. Low atmospheric pressure can cause the sea level to rise slightly.
+  9. Tide tables list the predicted times and heights of high and low water.
+  10. Floating pontoons rise and fall with the tide to keep boats accessible.
+  11. Some boats are deliberately left to dry out on the mud at low water.
+  12. Harbor channels are often dredged to keep them deep enough at low tide.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCrunched for 5s · done 2:54 PM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mUse the Bash tool one time with one heredoc command (cat > tides.py <<EOF) that writes 19 lines, print("Visit pool [39m   [0m
+[48;2;50;50;50m  [38;2;255;255;255m1") to print("Visit pool 19"), and then run python3 tides.py in the same command. Do not use other tools. If it is [39m   [0m
+[48;2;50;50;50m  [38;2;255;255;255mrefused, reply only with: Stopped.[39m                                                                                    [0m
+[48;2;50;50;50m[49m
+[38;2;168;168;168m●[39m [1mBash[0m(cat > tides.py <<EOF
+      print("Visit pool 1")…)
+[38;2;168;168;168m  ⎿  Waiting…[39m
+
+[38;2;177;185;249m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;177;185;249m[39m [1m[38;2;177;185;249mBash command[0m
+ [38;2;168;168;168mWrite tides.py with 19 print lines and run it[39m
+
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[0m
+[38;2;80;80;80m[39m [2m│[0m cat > tides.py <<EOF
+ [2m│[0m print("Visit pool 1")
+ [2m│[0m print("Visit pool 2")
+  2. A lunar day lasts about 24 hours and 50 minutes.
+  3. The moon's gravity is the main cause of tides on Earth.
+  4. The sun also affects tides, though its pull is less than half that of the moon.
+  5. Spring tides occur near the new and full moons.
+  6. Neap tides occur near the first and third quarter moons.
+  7. Onshore winds can raise water levels in a harbor above predicted heights.
+  8. Low atmospheric pressure can cause the sea level to rise slightly.
+  9. Tide tables list the predicted times and heights of high and low water.
+  10. Floating pontoons rise and fall with the tide to keep boats accessible.
+  11. Some boats are deliberately left to dry out on the mud at low water.
+  12. Harbor channels are often dredged to keep them deep enough at low tide.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCrunched[39m [38;2;168;168;168mfor[39m [38;2;168;168;168m5s[39m [38;2;168;168;168m·[39m [38;2;168;168;168mdone[39m [38;2;168;168;168m2:54[39m [38;2;168;168;168mPM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mUse the Bash tool one time with one heredoc command (cat > tides.py <<EOF) that writes 19 lines, print("Visit pool [39m   [0m
+[48;2;50;50;50m  [38;2;255;255;255m1") to print("Visit pool 19"), and then run python3 tides.py in the same command. Do not use other tools. If it is [39m   [0m
+[48;2;50;50;50m  [38;2;255;255;255mrefused, reply only with: Stopped.[39m                                                                                    [0m
+[48;2;50;50;50m[0m
+[48;2;50;50;50m[38;2;78;186;101m[49m●[39m [1mBash[0m(cat > tides.py <<EOF
+      print("Visit pool 1")…)
+[38;2;168;168;168m [39m [38;2;168;168;168m⎿[39m [38;2;168;168;168m [39mVisit pool 1
+     Visit pool 2
+     Visit pool 3
+     [38;2;168;168;168m… +16 lines[39m [38;2;168;168;168m(ctrl+o[39m [38;2;168;168;168mto expand)[39m
+
+[38;2;255;255;255m●[39m I ran one Bash command that wrote [38;2;177;185;249mtides.py[39m with 19 print lines, then ran it with [38;2;177;185;249mpython3[39m. The output shows "Visit pool
+  1" through "Visit pool 19", in order.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mBaked for 3s · done 2:54 PM[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;136;136;136m[39m❯ [2mrun it again[0m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;136;136;136m[39m  [38;2;168;168;168m⏸ manual mode on · ? for shortcuts · ← 1 agent[39m

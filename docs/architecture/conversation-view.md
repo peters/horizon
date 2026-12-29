@@ -3590,7 +3590,7 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   The consequence: while Claude Code only thinks, Conversation shows the live
   status row and no other row. Terminal shows the time of the thinking.
 - **The rest of an answered plan form is not conversation text
-  (`reader/claude/answered_plan.rs`, `CONV-183`).** Claude Code erases an
+  (`reader/claude/answered_form.rs`, `CONV-183`).** Claude Code erases an
   answered plan form only on the screen. When the plan is longer than the
   panel, its first rows are already in the scrollback and stay there. The row
   of the answer follows them directly. The reader joined these rows to the
@@ -3604,6 +3604,32 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   row, because an answer can still come. The limits: a page or a scrollback
   that starts below the heading of the form gives no proof, so these rows stay
   text. The heading is the English text of Claude Code 2.1.357.
+- **The rest of an answered command or file form is not conversation text
+  (`reader/claude/answered_form.rs`, `CONV-342`).** A form for a command, a new
+  file or an edit also leaves its first rows in the scrollback when it is longer
+  than the panel. This occurs also when Claude Code refuses the command without
+  the person. The form of an agent or a workflow can stand below a reply that is
+  not related to it, so the reader showed the command as text of that reply.
+  - **The proof is the drawing, not the words.** The reader needs a solid rule in
+    the first column, a bold heading in the color of the rule directly below it,
+    and a dashed rule in the first column at most 12 rows below. Each row of the
+    command or the file has a marked cell in the second column: a dim cell, or
+    the red or green background of a changed line. The first row without this
+    cell ends the form. A reply has no such cell, and the band of a message of
+    the person is gray.
+  - **Text that occurs two times shows one time.** Below the rest of the form,
+    Claude Code draws the end of the conversation again. When the rows directly
+    above the form are equal to the rows directly below it, the reader removes
+    the copy above. The copy below has the result of the call. The search has a
+    limit of 300 rows, which is more than the rows of a screen.
+  - **A form without an answer stays.** The reader removes a form only when a row
+    of the conversation follows it. Until then, and until 300 rows follow the
+    form, `stable_before_line` stays above the rows that can occur again.
+  - **Limits.** Text without cell styles gives no proof. A page or a scrollback
+    that starts below the heading gives no proof. The arguments of an MCP tool
+    have no marked cell. When the form is only a few rows longer than the panel,
+    the dashed rule is not in the scrollback. In the last two cases rows of the
+    form stay text.
 - **The path of the plan file is not conversation text
   (`reader/claude/plan_file_line.rs`, `CONV-193`).** In plan mode, Claude Code
   draws a rule and the row `Planning: <path>` above the tabs of a question form.
@@ -6743,6 +6769,23 @@ directly below the message. The boundary cases are
 `a_reply_that_quotes_the_form_stays_complete`.
 `a_later_answer_gives_the_same_document_as_a_full_read` compares the
 incremental read and the paged read after each row.
+
+For `CONV-342`, run
+`cargo nextest run -p horizon-conversation --test claude_answered_form`. The
+tests read recorded histories of Claude Code 2.1.358 after a refused command, an
+approved command, a command of an agent, a new file and an edit.
+`the_rest_of_an_answered_form_is_not_part_of_the_conversation`,
+`the_call_shows_one_time_with_its_answer` and
+`text_that_stands_above_and_below_the_form_shows_one_time` are the normal cases.
+The boundary cases are `a_form_without_an_answer_stays`,
+`a_reply_that_quotes_the_form_stays_complete`,
+`text_below_the_form_stays_when_it_looks_like_a_row_of_the_form` and
+`a_message_of_the_person_directly_below_the_form_stays`.
+`a_later_answer_gives_the_same_document_as_a_full_read` and
+`a_long_conversation_below_the_form_reads_the_same` compare the incremental read
+and the paged read with a full read.
+`an_answered_form_in_the_scrollback_is_not_conversation_text` in `horizon-core`
+gives the recordings to a real terminal of 120 columns and 30 rows.
 
 For `CONV-193`, run
 `cargo nextest run -p horizon-conversation --test claude_plan_file_line`. The

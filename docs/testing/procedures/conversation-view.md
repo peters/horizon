@@ -4817,6 +4817,22 @@ board for the run before and the run after.
      Result: your message has only your text, and the plan has a tool row with
      the name `Approved Claude's plan`.
 
+- **CV-342** Check the conversation after the answer to a long command (`CONV-342`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_answered_form`.
+     Result: all tests pass.
+  2. In an isolated test panel of 120 columns and 30 rows, start Claude Code in
+     manual mode in an empty folder. Ask for three paragraphs about a harbor.
+     Result: the reply is in Conversation.
+  3. Ask for one Bash command that writes a file of 45 lines with a heredoc.
+     Result: the permission card is open and shows the full command.
+  4. Select **No**. Look at Conversation.
+     Result: no row of the command is text. The reply of step 2 and your message
+     show one time. The Bash call shows one time and is interrupted.
+  5. Ask for an agent in the background that runs such a command, and for four
+     paragraphs of text at the same time. Select **No** for the command.
+     Result: the four paragraphs are complete, show one time and have no row of
+     the command between them.
+
 - **CV-236** Check the indentation in a sent message (`CONV-236`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test message_indentation --test hidden_prompt_lines --test markdown`.
      Result: all tests pass.
