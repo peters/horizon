@@ -9,7 +9,7 @@ use std::process::Command;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rustix::fs::{Mode, OFlags, open};
 
-use super::Failure;
+use super::{Failure, Profile, unattended::Helper};
 use crate::HorizonHome;
 
 const TARGETS: &str = "managed-desktops";
@@ -64,20 +64,24 @@ struct Destination<'a> {
     host: &'a str,
     user: &'a str,
     port: u16,
+    profile: Profile,
 }
 
 impl<'a> Destination<'a> {
     fn parse(text: &'a str, control: bool) -> Option<Self> {
         let mut lines = text.strip_suffix('\n')?.split('\n');
-        if lines.next()? != "horizon-managed-v1" {
-            return None;
-        }
+        let profile = match lines.next()? {
+            "horizon-managed-v1" => Profile::Managed,
+            "horizon-unattended-v1" => Profile::Unattended,
+            _ => return None,
+        };
         let host = lines.next()?.strip_prefix("host ")?;
         let port = lines.next()?.strip_prefix("port ")?;
         let user = lines.next()?.strip_prefix("user ")?;
         let allowed = match lines.next()? {
-            "access view" => !control,
-            "access control" => true,
+            "access view" => !control && profile == Profile::Managed,
+            // The account that signs in over SSH owns the desktop, so a view limit would be false.
+            "access control" => control || profile == Profile::Managed,
             _ => false,
         };
         if !allowed
@@ -97,6 +101,7 @@ impl<'a> Destination<'a> {
             host,
             user,
             port: port.parse().ok()?,
+            profile,
         })
     }
 }
@@ -171,11 +176,24 @@ fn single_pin(text: &str, alias: &str) -> bool {
         .is_ok_and(|bytes| bytes.len() == 51 && bytes.starts_with(b"\0\0\0\x0bssh-ed25519\0\0\0\x20"))
 }
 
-pub(super) fn ssh_command(id: &ManagedTargetId, control: bool) -> Result<Command, Failure> {
-    command_for(&HorizonHome::resolve(), id, control).map_err(|_| Failure::ManagedTarget)
+pub(super) fn ssh_command(
+    id: &ManagedTargetId,
+    control: bool,
+    stopped: impl Fn() -> bool,
+) -> Result<(Command, Profile), Failure> {
+    let home = HorizonHome::resolve();
+    let route = || command_for(&home, id, control).map_err(|_| Failure::ManagedTarget);
+    let (mut command, profile) = route()?;
+    if profile == Profile::Unattended {
+        let helper = Helper::beside_horizon()?;
+        helper.install(route()?.0, stopped)?;
+        command.arg(helper.start());
+    }
+    Ok((command, profile))
 }
 
-fn command_for(home: &HorizonHome, id: &ManagedTargetId, control: bool) -> io::Result<Command> {
+/// An unattended route has no remote command yet, because that depends on the helper.
+fn command_for(home: &HorizonHome, id: &ManagedTargetId, control: bool) -> io::Result<(Command, Profile)> {
     let dir = private_directory(home, id)?;
     let text = read_text(&dir.join("target"))?;
     let destination = Destination::parse(&text, control).ok_or(io::ErrorKind::InvalidData)?;
@@ -184,7 +202,13 @@ fn command_for(home: &HorizonHome, id: &ManagedTargetId, control: bool) -> io::R
         return Err(io::ErrorKind::InvalidData.into());
     }
     // Leave private key material to OpenSSH. Reject its implicit public key and certificate sidecars.
-    drop(private_file(&dir.join("identity"), MAX_KEY)?);
+    let unattended = destination.profile == Profile::Unattended;
+    let identity = match private_file(&dir.join("identity"), MAX_KEY) {
+        Ok(_) => "IdentityFile=./identity",
+        // The private network can authenticate this Home itself, without a key.
+        Err(error) if unattended && error.kind() == io::ErrorKind::NotFound => "IdentityFile=none",
+        Err(error) => return Err(error),
+    };
     for sidecar in ["identity.pub", "identity-cert.pub"] {
         if !matches!(dir.join(sidecar).symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound) {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -206,7 +230,7 @@ fn command_for(home: &HorizonHome, id: &ManagedTargetId, control: bool) -> io::R
         "EscapeChar=none",
         "IdentityAgent=none",
         "IdentitiesOnly=yes",
-        "IdentityFile=./identity",
+        identity,
         "CertificateFile=none",
         "PreferredAuthentications=publickey",
         "PubkeyAcceptedAlgorithms=ssh-ed25519",
@@ -227,13 +251,15 @@ fn command_for(home: &HorizonHome, id: &ManagedTargetId, control: bool) -> io::R
         .arg(destination.port.to_string())
         .arg("-l")
         .arg(destination.user)
-        .arg(destination.host)
-        .arg(if control {
+        .arg(destination.host);
+    if !unattended {
+        command.arg(if control {
             "horizon-desktop managed-v1 control"
         } else {
             "horizon-desktop managed-v1 view"
         });
-    Ok(command)
+    }
+    Ok((command, destination.profile))
 }
 
 #[cfg(test)]
