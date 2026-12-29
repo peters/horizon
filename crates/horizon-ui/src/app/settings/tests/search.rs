@@ -100,6 +100,8 @@ fn search_filter_matches_labels_and_keywords_case_insensitively() {
     );
     assert_eq!(matching("YAML"), vec![SettingsTab::Advanced]);
     assert_eq!(matching("apple tv"), vec![SettingsTab::RemoteDevices]);
+    assert_eq!(matching("remote desktop"), vec![SettingsTab::RemoteDesktop]);
+    assert_eq!(matching("QR code"), vec![SettingsTab::RemoteDesktop]);
     assert_eq!(matching("Paired devices"), vec![SettingsTab::RemoteDevices]);
     assert_eq!(matching("Forget pairing"), vec![SettingsTab::RemoteDevices]);
     assert_eq!(matching("remote browsers"), vec![SettingsTab::RemoteBrowsers]);

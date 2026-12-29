@@ -6,6 +6,8 @@ pub(super) use home::review::TestSidebar;
 mod menu;
 mod presets;
 mod remote_browsers;
+mod remote_desktop;
+pub(super) use remote_desktop::RemoteDesktop;
 #[cfg(target_os = "linux")]
 mod remote_devices;
 mod remote_recovery;
@@ -243,7 +245,10 @@ impl HorizonApp {
             .shortcuts
             .toggle_settings
             .display_label(util::primary_shortcut_label());
-        let panel_state = shell::PanelState {
+        let has_away = self.has_away_sync_connection();
+        let active_sim = self.away_simulated_link();
+        let mut panel_state = shell::PanelState {
+            desktop: &mut self.remote_desktop,
             config_path: &config_path,
             toggle_shortcut: &toggle_shortcut,
             is_valid,
@@ -270,8 +275,6 @@ impl HorizonApp {
                 })
                 .collect();
         }
-        let has_away = self.has_away_sync_connection();
-        let active_sim = self.away_simulated_link();
         if let Some(editor) = self.settings.as_mut() {
             editor.developer.sync_runtime(has_away, active_sim);
         }
@@ -284,12 +287,15 @@ impl HorizonApp {
             );
             let action = shell::render_settings_panel(
                 ui,
-                panel_state,
+                &mut panel_state,
                 editor,
                 &mut self.remote_browser_credentials,
                 &mut self.browser_create_host.remote_allocations,
                 &mut self.named_secrets,
             );
+            if editor.active_tab != SettingsTab::RemoteDesktop {
+                self.remote_desktop.leave();
+            }
             editor.home.submit(self.sync.subscriber(), ui.ctx());
             // A press in the panel or bar is applied after the panel drew it.
             self.apply_settings_action(action);
@@ -389,6 +395,7 @@ impl HorizonApp {
 
     fn close_settings(&mut self) {
         if let Some(mut editor) = self.settings.take() {
+            self.remote_desktop.leave();
             editor.secret_inputs.scrub();
             if let Ok(config) = Config::from_yaml(&editor.original) {
                 self.apply_live_preview(&config);

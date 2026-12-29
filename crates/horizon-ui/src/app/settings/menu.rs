@@ -19,6 +19,7 @@ pub(super) enum SettingsTab {
     Secrets,
     RemoteBrowsers,
     RemoteDevices,
+    RemoteDesktop,
     Developer,
     Advanced,
     HomeAgents,
@@ -96,6 +97,13 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
         keywords: "remote browsers providers provider credential credentials stores os credential store session-only \
                    session only values clear all shared provider usage allocations reconcile portable profile export \
                    import browser network routes add route proxy socks5 bound unbound",
+    },
+    SectionMeta {
+        tab: SettingsTab::RemoteDesktop,
+        group: None,
+        label: "Remote Desktop",
+        lead: "Connect directly to this computer from a phone or tablet. No home is required.",
+        keywords: "remote desktop share screen pair qr code control phone tablet tailscale access stop sharing",
     },
     SectionMeta {
         tab: SettingsTab::RemoteDevices,
@@ -197,6 +205,7 @@ impl SettingsTab {
         Self::Presets,
         Self::Secrets,
         Self::RemoteBrowsers,
+        Self::RemoteDesktop,
         Self::RemoteDevices,
         Self::Developer,
         Self::Advanced,
@@ -609,6 +618,7 @@ fn paint_section_icon(painter: &Painter, rect: Rect, tab: SettingsTab, color: Co
         SettingsTab::RemoteBrowsers
         | SettingsTab::HomeConnections
         | SettingsTab::RemoteDevices
+        | SettingsTab::RemoteDesktop
         | SettingsTab::HomeStreaming
         | SettingsTab::Developer
         | SettingsTab::Advanced => {
@@ -635,7 +645,7 @@ fn paint_remote_or_more_icon(
             painter.line_segment([pt(3.0, 9.0), pt(21.0, 9.0)], stroke);
             painter.circle_filled(pt(7.0, 7.0), 1.0, color);
         }
-        SettingsTab::RemoteDevices | SettingsTab::HomeStreaming => {
+        SettingsTab::RemoteDesktop | SettingsTab::RemoteDevices | SettingsTab::HomeStreaming => {
             painter.rect_stroke(
                 Rect::from_min_max(pt(3.0, 5.0), pt(21.0, 16.0)),
                 CornerRadius::same(2),

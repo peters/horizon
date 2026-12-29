@@ -937,8 +937,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 217;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 360;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 219;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 363;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1849,6 +1849,18 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "impl Form / fn poll",
         2,
         "elapsed time and comparison for a single user-confirmed test account read deadline",
+    ),
+    (
+        "crates/horizon-ui/src/app/settings/remote_desktop/mod.rs",
+        "impl RemoteDesktop / fn poll",
+        1,
+        "cancel one user-created invitation at its fixed expiry, even when Settings is hidden",
+    ),
+    (
+        "crates/horizon-ui/src/app/settings/remote_desktop/view.rs",
+        "impl RemoteDesktop / fn invitation",
+        2,
+        "show time left for that invitation and prevent approval after its single deadline",
     ),
     (
         "crates/horizon-ui/src/app/settings/remote_usage.rs",
