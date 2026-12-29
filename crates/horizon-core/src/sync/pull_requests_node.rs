@@ -20,11 +20,12 @@ use horizon_sync_protocol::{
     pull_request_picture_error_reply, sanitize_pull_request_row,
 };
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use self::pictures::{PullRequestPictures, has_picture};
-use self::reach::{FinishedRow, HomeRepository, MergeCommit, OwnRepo, apply_reach, list_query};
+use self::reach::{BranchHistories, Commit, FinishedRow, GithubRepository, HomeRepository, apply_reach, list_query};
 use self::references::{GithubReferences, Reference};
 use self::summary::summary_of;
 use crate::current_unix_millis;
@@ -46,6 +47,9 @@ const FAILED_COOLDOWN: Duration = Duration::from_secs(15);
 
 /// GitHub computes the check state of up to 150 pull requests, which takes several seconds.
 const GH_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The delivered test builds are an addition to the list, so a slow answer about them does not hold it for long.
+const HISTORY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The full descriptions of 150 pull requests can be larger than the usual limit of a `gh` call.
 const GH_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -197,12 +201,24 @@ pub(crate) fn fetch_list(client: &GhClient, cancel: &AtomicBool) -> Result<PullR
         .clone()
         .with_timeout(GH_TIMEOUT)
         .with_max_output_bytes(GH_MAX_OUTPUT_BYTES);
+    let response = graphql(&client, list_query(), cancel)?;
+    let now_ms = u64::try_from(current_unix_millis()).unwrap_or(0);
+    let client = client.with_timeout(HISTORY_TIMEOUT);
+    Ok(build_list(response, now_ms, |query| {
+        graphql(&client, query, cancel)
+            .inspect_err(|error| tracing::warn!(%error, "could not read the delivered test builds"))
+            .ok()
+    }))
+}
+
+/// Reads the answer also when `gh` exits with a failure, because it does so when GitHub withheld a part of the answer.
+fn graphql<T: DeserializeOwned>(client: &GhClient, query: &str, cancel: &AtomicBool) -> Result<T, GhError> {
     let output = client.run(
-        &["api", "graphql", "--hostname", DEFAULT_GITHUB_HOST, "-f", list_query()],
+        &["api", "graphql", "--hostname", DEFAULT_GITHUB_HOST, "-f", query],
         cancel,
     )?;
     match serde_json::from_slice(&output.stdout) {
-        Ok(response) => Ok(build_list(response, u64::try_from(current_unix_millis()).unwrap_or(0))),
+        Ok(answer) => Ok(answer),
         Err(_) if output.status.success() => Err(GhError::InvalidJson),
         Err(_) => Err(classify_call_failure(&output)),
     }
@@ -271,15 +287,25 @@ struct Node {
     /// The query asks for these two on open pull requests only.
     mergeable: Option<String>,
     merge_state_status: Option<String>,
-    /// The query asks for this on finished pull requests only.
+    /// The query asks for these two on finished pull requests only.
     #[serde(default)]
-    merge_commit: Option<MergeCommit>,
+    base_ref_name: Option<String>,
+    #[serde(default)]
+    merge_commit: Option<Commit>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Repository {
     name_with_owner: String,
+    /// The query asks for this on finished pull requests only.
+    #[serde(default)]
+    default_branch_ref: Option<Branch>,
+}
+
+#[derive(Deserialize)]
+struct Branch {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -287,11 +313,21 @@ struct Rollup {
     state: String,
 }
 
-fn build_list(response: Response, now_ms: u64) -> PullRequestList {
-    build_list_for_repo(response, now_ms, OwnRepo::from_github_url(env!("CARGO_PKG_REPOSITORY")))
+fn build_list(
+    response: Response,
+    now_ms: u64,
+    read_histories: impl FnOnce(&str) -> Option<BranchHistories>,
+) -> PullRequestList {
+    let own_repo = GithubRepository::from_github_url(env!("CARGO_PKG_REPOSITORY"));
+    build_list_for_repo(response, now_ms, own_repo, read_histories)
 }
 
-fn build_list_for_repo(response: Response, now_ms: u64, own_repo: Option<OwnRepo<'_>>) -> PullRequestList {
+fn build_list_for_repo(
+    response: Response,
+    now_ms: u64,
+    own_repo: Option<GithubRepository<'_>>,
+    read_histories: impl FnOnce(&str) -> Option<BranchHistories>,
+) -> PullRequestList {
     let Data { viewer, home } = response.data;
     let Viewer { open, finished } = viewer;
     let oldest_finished = now_ms.saturating_sub(FINISHED_WINDOW_MS);
@@ -305,13 +341,15 @@ fn build_list_for_repo(response: Response, now_ms: u64, own_repo: Option<OwnRepo
     open_rows.truncate(MAX_OPEN_PULL_REQUESTS);
 
     let mut finished_entries = valid_rows(finished.nodes, &mut truncated);
-    apply_reach(&mut finished_entries, own_repo, home.as_ref());
-    let mut finished_rows: Vec<_> = finished_entries.into_iter().map(|entry| entry.row).collect();
     // GitHub sorts by update time, and a pull request is never closed after its last update. The next page can hold
     // a row of the time window only if this page ends inside that window.
-    truncated |=
-        finished.page_info.has_next_page && finished_rows.last().is_none_or(|row| row.updated_ms >= oldest_finished);
-    finished_rows.retain(|row| row.finished_ms >= oldest_finished);
+    truncated |= finished.page_info.has_next_page
+        && finished_entries
+            .last()
+            .is_none_or(|entry| entry.row.updated_ms >= oldest_finished);
+    finished_entries.retain(|entry| entry.row.finished_ms >= oldest_finished);
+    apply_reach(&mut finished_entries, own_repo, home.as_ref(), read_histories);
+    let mut finished_rows: Vec<_> = finished_entries.into_iter().map(|entry| entry.row).collect();
     finished_rows.sort_by_key(|row| Reverse(row.finished_ms));
     finished_rows.truncate(MAX_FINISHED_PULL_REQUESTS);
 
@@ -330,8 +368,14 @@ fn valid_rows(nodes: Vec<Option<Node>>, incomplete: &mut bool) -> Vec<FinishedRo
         .flatten()
         .filter_map(|mut node| {
             let merge_commit = node.merge_commit.take();
+            let base = node.base_ref_name.take();
+            let default_branch = node.repository.default_branch_ref.take().map(|branch| branch.name);
             let row = row_from_node(node)?;
-            Some(FinishedRow { row, merge_commit })
+            Some(FinishedRow {
+                row,
+                merge_commit,
+                is_on_default_branch: base.is_some() && base == default_branch,
+            })
         })
         .collect();
     *incomplete |= rows.len() < count;

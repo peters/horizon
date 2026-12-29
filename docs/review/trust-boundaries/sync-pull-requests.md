@@ -29,8 +29,9 @@ The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`,
   contain instructions for an agent, or can imitate a message from Horizon.
 - The rendered description that GitHub gives, each address in it, and the bytes
   that GitHub sends for a picture.
-- The state and description of a commit status on a merge commit. Other people
-  with status access in a repository can write arbitrary text in it.
+- The state and description of a commit status on a merge commit, or on a
+  different commit of a default branch. Other people with status access in a
+  repository can write arbitrary text in it.
 - Transcript `pr-link` JSONL records of local Claude Code sessions on the home.
 
 ## Guarantees of the protocol
@@ -87,6 +88,10 @@ The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`,
 - A list request selects nothing. The query is built once from constants and
   checked repository and hexadecimal build commit parts, the host is
   `github.com`, and no shell runs. The query only reads.
+- When a repository in the list reports test builds, the home sends a second
+  query to the same host. It has only constants, checked repository names and a
+  time that the home wrote from a parsed date. It reads at most 100 commits of
+  the default branch of at most 10 repositories. The device cannot change it.
 - A picture request selects one row of the last list. For another repository or
   number the home starts nothing and answers `FAILED`. Only the repository and
   the number of that row go to `gh`, as variables of a constant query.
@@ -109,7 +114,8 @@ The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`,
   time, on worker threads, with a time limit of 15 seconds. The home keeps at
   most 64 answers, in memory only.
 - For the list, `gh` runs on a worker thread, with the limits of the shared `gh`
-  runner for its output and a time limit of 30 seconds. One call runs at a time.
+  runner for its output. The time limit is 30 seconds for the list and 10 seconds
+  for the second query. One call runs at a time.
 - One result answers all devices for 60 seconds. A failure answers them for 15
   seconds. Requests in that time do not make GitHub requests.
 - The description of a pull request does not leave the home. The home sends one

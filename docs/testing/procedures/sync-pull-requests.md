@@ -85,7 +85,7 @@ picture host.
    cargo nextest run --locked -p horizon-core -- sync_pull_requests_node
    ```
 
-   Result: All 30 tests pass. They prove the conversion of each state, that a row
+   Result: All 34 tests pass. They prove the conversion of each state, that a row
    is ready or in conflict only when GitHub says so, the
    order, the 14-day limit, the mark for an incomplete list, one `gh` call for
    many requests, the status and the wait after a failure, the join of
@@ -102,12 +102,15 @@ picture host.
    cargo nextest run --locked -p horizon-core -- sync_pull_requests_node_reach sync_pull_requests_node_fetch_list_returns_reach_from_gh
    ```
 
-   Result: All seven tests pass. They prove test build delivery on the merge
-   commit or a newer commit, first-build selection, non-delivered statuses and
-   absent statuses. They also prove repository isolation, same-second commits,
-   the history of a Horizon build (also of a build from another branch), absent
-   commits, non-merged rows, withheld errors, checked query parts and `gh`
-   execution (`SYNC-240`).
+   Result: All 11 tests pass. They prove test build delivery on the merge
+   commit or a newer commit, also on the commit of another person, first-build
+   selection, non-delivered statuses and absent statuses. They prove that a row
+   waits for a test build only when a full answer about the default branch has
+   its merge commit. They also prove repository isolation, same-second commits,
+   a merge into another branch, the history of a Horizon build (also of a build
+   from another branch), absent commits, non-merged rows, withheld errors, the
+   checked parts and limits of the two queries, and `gh` execution
+   (`SYNC-240`).
 
 3. Run the transcript `pr-link`, session wiring and observed-session tests:
 

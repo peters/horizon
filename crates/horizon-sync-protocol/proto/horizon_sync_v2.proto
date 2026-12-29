@@ -1778,7 +1778,7 @@ enum PullRequestReach {
   PULL_REQUEST_REACH_WAITS_FOR_TEST_BUILD = 1;
   // A test build with this change was delivered. `test_build` names the first one.
   PULL_REQUEST_REACH_IN_TEST_BUILD = 2;
-  // A change of Horizon itself that is newer than the version of this home.
+  // A change of Horizon itself that the version of this home does not have.
   PULL_REQUEST_REACH_WAITS_FOR_HOME = 3;
   // This home runs a version with this change.
   PULL_REQUEST_REACH_ON_HOME = 4;

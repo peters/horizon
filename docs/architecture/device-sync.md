@@ -2912,16 +2912,28 @@ search:
   can deliver test builds later, and a Horizon change works on a home only
   after the home updates.
 - In the same GraphQL call, the home asks for `mergeCommit` (`oid`,
-  `committedDate` and the `internal-beta` commit status) on finished rows.
+  `committedDate` and the `internal-beta` commit status), the base branch and
+  the default branch of the repository on finished rows.
   When a checked repository and hex build commit exist, the query also asks
   for the history of this Horizon build: its commit and the ones before it
   (`oid` and `committedDate`), at most 100.
 - A repository with at least one `internal-beta` status on a merged row
   reports test builds. A `SUCCESS` status whose description starts with
   `Delivered` and ends with a valid build number (1 to 32 ASCII characters in
-  `0-9`, `A-Z`, `a-z`, `.` or `-`) counts as delivered. A merged row gets
-  `IN_TEST_BUILD` with the first delivered build on its own merge commit or a
-  newer commit, or `WAITS_FOR_TEST_BUILD` when none covers it.
+  `0-9`, `A-Z`, `a-z`, `.` or `-`) counts as delivered.
+- The list has only the pull requests of one person. A test build is often
+  delivered on the commit of another person, or on a direct push. Thus the home
+  sends a second GraphQL call when a repository in the list reports test
+  builds. This call reads the newest commits of the default branch, with their
+  `internal-beta` status. It reads at most 10 repositories and 100 commits of
+  each, and no commit that is older than the merged rows of that repository.
+- A merged row gets `IN_TEST_BUILD` with the first delivered build on its own
+  merge commit or a newer commit. It gets `WAITS_FOR_TEST_BUILD` only when the
+  second answer is complete and has the merge commit, and no commit from there
+  on delivered a build. Else it gets `UNSPECIFIED`, because the home does not
+  know. A second call that fails does not change the list.
+- A row that merged into another branch than the default branch stays
+  `UNSPECIFIED`, and its status does not count for other rows.
 - For Horizon's own repository (from `CARGO_PKG_REPOSITORY`, without ASCII
   case), the home looks for the merge commit in that history. It sends
   `ON_HOME` when the history has the merge commit. It sends `WAITS_FOR_HOME`
@@ -2952,9 +2964,11 @@ ticks push changed links through `HorizonApp::sync_linked_pull_requests`. A
 repository without the `internal-beta` status shows nothing (`UNSPECIFIED`).
 The first test build with a change is found by commit date. This needs a linear
 default branch, as squash merges give. Two different commits in the same second
-do not claim each other's test build. A change of Horizon that is older than the
-100 commits of the history gets no value. Withheld GraphQL parts (`errors`, null
-`home`) keep the rows.
+do not claim each other's test build. A change that is not in the 100 newest
+commits of its default branch never gets `WAITS_FOR_TEST_BUILD`. A change of
+Horizon that is older than the 100 commits of the history gets no value. When
+GitHub is slow, the second call can hold the list for 10 more seconds. Withheld
+GraphQL parts (`errors`, null `home`) keep the rows.
 Titles, branch names, summaries and status descriptions are untrusted text.
 Read [the trust boundary](../review/trust-boundaries/sync-pull-requests.md).
 
@@ -5236,10 +5250,12 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   `sync_pull_requests_hub_relays_reach_and_cleans_bad_values` proves that the
   hub relays valid reach fields.
   `sync_pull_requests_node_reach_delivered_on_self_newer_and_first_of_two`,
+  `sync_pull_requests_node_reach_reads_a_build_on_the_commit_of_another_person`,
   `sync_pull_requests_node_reach_own_repository_needs_the_merge_commit_in_this_build`
   and `sync_pull_requests_node_fetch_list_returns_reach_from_gh` prove test
-  build delivery matching and the search in the history of the home build,
-  also for a build from another branch.
+  build delivery matching, also for a build on a commit that is not in the
+  list. They also prove the search in the history of the home build, also for a
+  build from another branch.
 - Failure and boundary cases:
   The same test shows `NONE` for a blocked, unstable, unknown or absent GitHub
   value, and for a draft that has no conflict.
@@ -5255,7 +5271,12 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   `sync_pull_requests_node_reach_non_delivered_statuses_wait_and_absent_status_is_unspecified`,
   `sync_pull_requests_node_reach_isolates_repositories_and_same_second_commits`,
   `sync_pull_requests_node_reach_skips_non_merged_missing_commit_and_keeps_rows_on_errors`
+  `sync_pull_requests_node_reach_waits_only_when_the_newest_commits_have_the_change`,
+  `sync_pull_requests_node_reach_ignores_a_merge_into_another_branch`,
+  `sync_pull_requests_node_reach_asks_for_the_default_branches_with_test_builds`
   and `sync_pull_requests_node_reach_query_checks_repo_and_hex_commit` prove
+  the answers that do not permit `WAITS_FOR_TEST_BUILD`, another base branch,
+  the limits of the second query,
   skipped, pending, failed and malformed descriptions, absent statuses,
   repository isolation, same-second commits, missing home or merge commits,
   non-merged rows, withheld errors and checked query parts.
