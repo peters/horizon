@@ -133,6 +133,7 @@ fn sync_github_references_node_finds_a_pull_request_outside_the_list() {
         (PullRequestState::Open, PullRequestMerge::Ready)
     );
     assert!(!row.has_picture, "the home has pictures only for its list");
+    assert!(row.panel_id.is_empty(), "references leave panel_id empty");
 
     let calls = fixture.calls().join("\n");
     assert!(

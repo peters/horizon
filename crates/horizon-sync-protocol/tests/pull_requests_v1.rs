@@ -1,11 +1,12 @@
 use horizon_sync_protocol::{
     CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, EnvelopePayload, MAX_FINISHED_PULL_REQUESTS,
-    MAX_FRAME_BYTES, MAX_OPEN_PULL_REQUESTS, MAX_PULL_REQUEST_BRANCH_CHARS, MAX_PULL_REQUEST_ROWS,
+    MAX_FRAME_BYTES, MAX_ID_BYTES, MAX_OPEN_PULL_REQUESTS, MAX_PULL_REQUEST_BRANCH_CHARS, MAX_PULL_REQUEST_ROWS,
     MAX_PULL_REQUEST_SUMMARY_CHARS, MAX_PULL_REQUEST_TITLE_CHARS, MAX_REPO_NAME_LEN, MAX_REPO_OWNER_LEN,
     PullRequestChecks, PullRequestListReply, PullRequestListRequest, PullRequestListStatus, PullRequestMerge,
     PullRequestReview, PullRequestRow, PullRequestState, SyncEnvelope, WireCodecError, decode_and_sanitize_envelope,
     encode_envelope, has_pull_requests_capability, pull_request_list_error_reply,
 };
+use prost::Message as _;
 
 fn roundtrip(payload: EnvelopePayload) -> Result<EnvelopePayload, WireCodecError> {
     let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) })?;
@@ -39,6 +40,7 @@ fn row(state: PullRequestState) -> PullRequestRow {
             PullRequestState::Draft => PullRequestMerge::Conflict,
             _ => PullRequestMerge::None,
         } as i32,
+        panel_id: "panel-7".into(),
     }
 }
 
@@ -86,10 +88,11 @@ fn sync_pull_requests_v1_wire_bytes_are_fixed() {
             summary: "s".into(),
             has_picture: true,
             merge: 0,
+            panel_id: String::new(),
         }],
         truncated: true,
     };
-    // Field 120, length 39, with one row of 28 bytes. An older home sends no `merge`.
+    // Field 120, length 39, with one row of 28 bytes. An older home sends no `merge` or `panel_id`.
     assert_golden(
         EnvelopePayload::PullRequestListReply(reply.clone()),
         b"\xc2\x07\x27\x0a\x01n\x10\x09\x18\x01\x22\x1c\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x52\x01s\x58\x01\x28\x01",
@@ -97,8 +100,14 @@ fn sync_pull_requests_v1_wire_bytes_are_fixed() {
     // The same reply with `merge` in field 12 of the row: two bytes more.
     reply.rows[0].merge = PullRequestMerge::None as i32;
     assert_golden(
-        EnvelopePayload::PullRequestListReply(reply),
+        EnvelopePayload::PullRequestListReply(reply.clone()),
         b"\xc2\x07\x29\x0a\x01n\x10\x09\x18\x01\x22\x1e\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x52\x01s\x58\x01\x60\x01\x28\x01",
+    );
+    // The same reply with `panel_id` in field 13 of the row: five bytes more.
+    reply.rows[0].panel_id = "p-1".into();
+    assert_golden(
+        EnvelopePayload::PullRequestListReply(reply),
+        b"\xc2\x07\x2e\x0a\x01n\x10\x09\x18\x01\x22\x23\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x52\x01s\x58\x01\x60\x01\x6a\x03p-1\x28\x01",
     );
 }
 
@@ -201,6 +210,59 @@ fn sync_pull_requests_v1_rejects_invalid_envelopes() {
 }
 
 #[test]
+fn sync_pull_requests_v1_panel_id_compat_and_sanitization() {
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct LegacyPullRequestRow {
+        #[prost(string, tag = "1")]
+        repository: String,
+        #[prost(uint64, tag = "2")]
+        number: u64,
+        #[prost(string, tag = "3")]
+        title: String,
+        #[prost(string, tag = "4")]
+        head_branch: String,
+        #[prost(int32, tag = "5")]
+        state: i32,
+        #[prost(int32, tag = "6")]
+        checks: i32,
+        #[prost(int32, tag = "7")]
+        review: i32,
+        #[prost(uint64, tag = "8")]
+        updated_ms: u64,
+        #[prost(uint64, tag = "9")]
+        finished_ms: u64,
+        #[prost(string, tag = "10")]
+        summary: String,
+        #[prost(bool, tag = "11")]
+        has_picture: bool,
+        #[prost(int32, tag = "12")]
+        merge: i32,
+    }
+
+    let current = row(PullRequestState::Open);
+    let legacy = LegacyPullRequestRow::decode(current.encode_to_vec().as_slice()).expect("old peer skips field 13");
+    assert_eq!(legacy.repository, current.repository);
+    assert_eq!(legacy.number, current.number);
+    assert_eq!(legacy.title, current.title);
+    assert_eq!(legacy.merge, current.merge);
+
+    let from_old = PullRequestRow::decode(legacy.encode_to_vec().as_slice()).expect("new peer decodes old bytes");
+    assert!(from_old.panel_id.is_empty());
+    assert_eq!(from_old.repository, current.repository);
+    assert_eq!(from_old.number, current.number);
+
+    let oversized = "p".repeat(MAX_ID_BYTES + 1);
+    for bad in ["bad id", "-dash", "a/b", "p\n1", oversized.as_str()] {
+        let mut dirty = row(PullRequestState::Open);
+        dirty.panel_id = bad.into();
+        let clean = roundtrip_reply(reply(vec![dirty])).expect("bad panel_id keeps the row");
+        assert_eq!(clean.rows.len(), 1);
+        assert!(clean.rows[0].panel_id.is_empty(), "{bad:?}");
+        assert_eq!(clean.rows[0].number, 7);
+    }
+}
+
+#[test]
 fn sync_pull_requests_v1_largest_reply_fits_one_frame() {
     assert_eq!(
         MAX_PULL_REQUEST_ROWS,
@@ -214,6 +276,7 @@ fn sync_pull_requests_v1_largest_reply_fits_one_frame() {
         summary: "🚗".repeat(MAX_PULL_REQUEST_SUMMARY_CHARS),
         updated_ms: u64::MAX,
         finished_ms: u64::MAX,
+        panel_id: "p".repeat(MAX_ID_BYTES),
         ..row(PullRequestState::Merged)
     };
     let full = reply(vec![largest.clone(); MAX_PULL_REQUEST_ROWS]);

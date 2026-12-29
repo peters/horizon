@@ -359,6 +359,25 @@ impl SyncHomeService {
         }
     }
 
+    #[must_use]
+    pub fn try_set_linked_pull_requests(
+        &self,
+        links: Arc<std::collections::HashMap<String, crate::agent_work::SessionLinkedPullRequests>>,
+    ) -> bool {
+        !self.stopped && self.publisher.try_set_linked_pull_requests(links)
+    }
+
+    #[must_use]
+    pub fn linked_pull_requests_snapshot(
+        &self,
+    ) -> Arc<std::collections::HashMap<String, crate::agent_work::SessionLinkedPullRequests>> {
+        if self.stopped {
+            Arc::default()
+        } else {
+            self.publisher.linked_pull_requests_snapshot()
+        }
+    }
+
     pub fn notify_output(&self) {
         if !self.stopped {
             self.publisher.notify_output();

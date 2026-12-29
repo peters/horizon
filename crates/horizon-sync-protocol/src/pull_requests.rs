@@ -114,7 +114,11 @@ pub fn sanitize_pull_request_row(row: &mut PullRequestRow) -> VResult {
         PullRequestMerge::Ready => row.state() == PullRequestState::Open,
         PullRequestMerge::Conflict => !finished,
     };
-    ensure(agrees, VErr::InvalidPayload("pull_request_row.merge"))
+    ensure(agrees, VErr::InvalidPayload("pull_request_row.merge"))?;
+    if !row.panel_id.is_empty() && validate_sync_id(&row.panel_id, "pull_request_row.panel_id").is_err() {
+        row.panel_id.clear();
+    }
+    Ok(())
 }
 
 pub(crate) fn sanitize_pull_request_list_request(req: PullRequestListRequest) -> VResult<PullRequestListRequest> {

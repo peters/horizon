@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/pull_requests.rs,crates/horizon-sync-protocol/src/github_references.rs,crates/horizon-hub/src/repo_clone/pull_requests.rs,crates/horizon-core/src/sync/pull_requests_node.rs,crates/horizon-core/src/sync/pull_requests_node/**"
+applyTo: "crates/horizon-sync-protocol/src/pull_requests.rs,crates/horizon-sync-protocol/src/github_references.rs,crates/horizon-hub/src/repo_clone/pull_requests.rs,crates/horizon-core/src/sync/pull_requests_node.rs,crates/horizon-core/src/sync/pull_requests_node/**,crates/horizon-core/src/agent_work/pr_links.rs"
 ---
 
 # Trust boundary of the pull request list
@@ -11,7 +11,8 @@ description of one of them (`pull-request-pictures-v1`). It can also ask what on
 pull request, issue, commit or workflow run on GitHub is
 (`github-references-v1`). The decisions are in
 [the Device Sync ADR](../../architecture/device-sync.md), sections 24, 25 and 55.
-The contract rows are `SYNC-173` to `SYNC-178`, and `SYNC-211` to `SYNC-213`.
+The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`, and
+`SYNC-236`.
 
 ## Untrusted input
 
@@ -28,6 +29,7 @@ The contract rows are `SYNC-173` to `SYNC-178`, and `SYNC-211` to `SYNC-213`.
   contain instructions for an agent, or can imitate a message from Horizon.
 - The rendered description that GitHub gives, each address in it, and the bytes
   that GitHub sends for a picture.
+- Transcript `pr-link` JSONL records of local Claude Code sessions on the home.
 
 ## Guarantees of the protocol
 
@@ -44,6 +46,8 @@ The contract rows are `SYNC-173` to `SYNC-178`, and `SYNC-211` to `SYNC-213`.
 - An unknown merge state does not make the envelope invalid. The receiver reads
   it as unspecified. `READY` on a row that is not open, or `CONFLICT` on a
   finished row, makes the envelope invalid.
+- `panel_id` (field `13`) is optional. When it is not a valid sync ID, receive
+  sanitization clears it to empty and keeps the row. Older peers skip field `13`.
 - A reply with a status other than `OK` has no rows.
 - A picture reply with the status `OK` has from 3 to 262,144 bytes that start as a
   JPEG file. Each other status has no bytes. The protocol does not decode the
@@ -107,6 +111,10 @@ The contract rows are `SYNC-173` to `SYNC-178`, and `SYNC-211` to `SYNC-213`.
   that is not valid, and sets `truncated`.
 - A failure gives a status only. The error text of `gh` stays in the log of the
   home. The reply contains no token and no account name.
+- Linked pull requests of open Claude panels stay in memory only, capped at 64
+  per panel, and are read off the UI thread during the existing incremental
+  transcript scan. Only Claude panels published in the catalog can appear in
+  `panel_id`, and `GithubReferenceReply` leaves `panel_id` empty.
 
 ## Not guaranteed
 
@@ -135,3 +143,5 @@ The contract rows are `SYNC-173` to `SYNC-178`, and `SYNC-211` to `SYNC-213`.
   than the limits.
 - Privacy from the hub or from other **Full access** devices. The rows can
   include private repositories. Each device with this role can read them.
+- Immediate panel attachment before the first transcript scan finishes, or for
+  more than 64 distinct pull requests in one Claude session.

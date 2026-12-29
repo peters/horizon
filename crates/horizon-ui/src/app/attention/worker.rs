@@ -9,8 +9,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel}
 use horizon_conversation::SentPictures;
 use horizon_core::PanelId;
 use horizon_core::agent_work::{
-    AgentBrief, PanelGitFacts, PanelMark, PromptDetail, ReconciledPanelSession, SessionFactsCache, TurnLedger,
-    WatchedAgentPanel, WatchedPanelGitTarget, WorkStore, poll_watched_agent_panels, user_home_for_horizon_root,
+    AgentBrief, PanelGitFacts, PanelMark, PromptDetail, ReconciledPanelSession, SessionFactsCache,
+    SessionLinkedPullRequests, TurnLedger, WatchedAgentPanel, WatchedPanelGitTarget, WorkStore,
+    poll_watched_agent_panels, user_home_for_horizon_root,
 };
 
 use super::{AttentionRead, INTERVAL, RestartSyncResult};
@@ -49,6 +50,7 @@ pub(super) struct AttentionResult {
     pub sessions: Vec<ReconciledPanelSession>,
     pub foreign_claude_sessions: HashSet<String>,
     pub git_facts: HashMap<String, PanelGitFacts>,
+    pub linked_pull_requests: HashMap<String, SessionLinkedPullRequests>,
     pub briefs: HashMap<String, AgentBrief>,
     pub prompt_details: HashMap<String, PromptDetail>,
     pub sent_pictures: HashMap<String, Arc<SentPictures>>,
@@ -185,6 +187,7 @@ struct WorkerCache {
     foreign_claude_sessions: HashSet<String>,
     session_facts: SessionFactsCache,
     git_facts: HashMap<String, PanelGitFacts>,
+    linked_pull_requests: HashMap<String, SessionLinkedPullRequests>,
     briefs: HashMap<String, AgentBrief>,
     prompt_details: HashMap<String, PromptDetail>,
     sent_pictures: HashMap<String, Arc<SentPictures>>,
@@ -249,6 +252,7 @@ fn poll_watched(
         || session_ids != cache.session_ids
         || poll.foreign_claude_sessions != cache.foreign_claude_sessions
         || resolved.git_facts != cache.git_facts
+        || resolved.linked_pull_requests != cache.linked_pull_requests
         || resolved.briefs != cache.briefs
         || resolved.prompt_details != cache.prompt_details
         || resolved.sent_pictures != cache.sent_pictures;
@@ -259,6 +263,7 @@ fn poll_watched(
     cache.session_ids = session_ids;
     cache.foreign_claude_sessions.clone_from(&poll.foreign_claude_sessions);
     cache.git_facts.clone_from(&resolved.git_facts);
+    cache.linked_pull_requests.clone_from(&resolved.linked_pull_requests);
     cache.briefs.clone_from(&resolved.briefs);
     cache.prompt_details.clone_from(&resolved.prompt_details);
     cache.sent_pictures.clone_from(&resolved.sent_pictures);
@@ -272,6 +277,7 @@ fn poll_watched(
                 sessions: poll.sessions,
                 foreign_claude_sessions: poll.foreign_claude_sessions,
                 git_facts: resolved.git_facts,
+                linked_pull_requests: resolved.linked_pull_requests,
                 briefs: resolved.briefs,
                 prompt_details: resolved.prompt_details,
                 sent_pictures: resolved.sent_pictures,
@@ -316,6 +322,7 @@ fn handle_forget(store: &WorkStore, local_id: &str, cache: &mut WorkerCache, wat
     cache.ledgers.remove(local_id);
     cache.marks_read.remove(local_id);
     cache.git_facts.remove(local_id);
+    cache.linked_pull_requests.remove(local_id);
     cache.session_ids.retain(|(id, _)| id != local_id);
     if let Some(board) = watched {
         board.panels.retain(|panel| panel.local_id != local_id);
@@ -370,6 +377,7 @@ fn run_worker(
                 }
                 if !board.has_targets() {
                     cache.git_facts.clear();
+                    cache.linked_pull_requests.clear();
                 }
                 watched = Some(board);
             }

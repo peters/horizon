@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use egui::Context;
 use horizon_core::push_alerts::{PromptInput, PromptKindLabel};
 use horizon_core::sync::{
-    AgentModelReader, HomeTailnetDiscovery, SyncDeviceRole, SyncHomeService, SyncInputOutcome, TailscaleRecoveryAction,
-    TailscaleRecoveryOutcome,
+    AgentModelReader, HomeTailnetDiscovery, SyncDeviceRole, SyncHomeService, SyncInputOutcome, SyncPublisher,
+    TailscaleRecoveryAction, TailscaleRecoveryOutcome,
 };
 use horizon_core::{BlockedCause, Config, SyncConfig, SyncMode, current_unix_millis};
 
@@ -39,6 +39,12 @@ const POPOVER_TAILSCALE_PROBE_INTERVAL: Duration = Duration::from_millis(2_500);
 const BACKGROUND_TAILSCALE_PROBE_INTERVAL: Duration = Duration::from_secs(6);
 
 impl SyncController {
+    pub(in crate::app::sync) fn install_standalone_publisher(&mut self, publisher: Option<SyncPublisher>) {
+        self.pub_sub.0 = publisher;
+        self.cursors.1 = None;
+        self.home.published_pr_links = None;
+    }
+
     pub(in crate::app::sync) fn install_home_service(
         &mut self,
         service: Arc<Mutex<SyncHomeService>>,
@@ -48,11 +54,13 @@ impl SyncController {
             self.local_agent_models = None;
         }
         self.home_agent_models = model_reader;
+        self.home.published_pr_links = None;
         self.home_service = Some(service);
     }
 
     pub(in crate::app::sync) fn take_home_service(&mut self) -> Option<Arc<Mutex<SyncHomeService>>> {
         self.home_agent_models = None;
+        self.home.published_pr_links = None;
         #[cfg(target_os = "linux")]
         if self.home.desktop.take().is_some() {
             self.home.pending_catalog = None;
@@ -75,6 +83,27 @@ impl SyncController {
     #[must_use]
     pub(in crate::app) fn has_published_agent_why(&self) -> bool {
         self.published.agent_why.has_any()
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn set_test_standalone_publisher(&mut self, publisher: Option<SyncPublisher>) {
+        self.install_standalone_publisher(publisher);
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn take_test_home_service(&mut self) -> Option<Arc<Mutex<SyncHomeService>>> {
+        self.take_home_service()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(in crate::app) fn test_standalone_pr_links_snapshot(
+        &self,
+    ) -> Arc<std::collections::HashMap<String, horizon_core::agent_work::SessionLinkedPullRequests>> {
+        self.pub_sub
+            .0
+            .as_ref()
+            .map_or_else(Arc::default, SyncPublisher::linked_pull_requests_snapshot)
     }
 
     #[cfg(test)]
@@ -609,6 +638,7 @@ impl HorizonApp {
                 self.sync.home.set(FLAG_PENDING_OUTPUT, false);
             }
         }
+        self.sync_linked_pull_requests();
         let interval = [BACKGROUND_REFRESH_INTERVAL, POPOVER_REFRESH_INTERVAL][usize::from(self.sync.flags[3])];
         let due = self.sync.home.snapshot.is_none()
             || self
@@ -632,6 +662,15 @@ impl HorizonApp {
         self.poll_home_tailscale_if_needed(ctx);
     }
 
+    pub(super) fn sync_standalone_publisher(&mut self, had_panel_output: bool) {
+        self.sync_linked_pull_requests();
+        match (self.next_sync_catalog(), &self.sync.pub_sub.0) {
+            (Some(cat), Some(p)) => p.set_catalog(cat),
+            (None, Some(p)) if had_panel_output => p.notify_output(),
+            _ => {}
+        }
+    }
+
     fn poll_home_tailscale_if_needed(&mut self, ctx: &Context) {
         let needs_probe = self.sync.home.snapshot.as_ref().is_some_and(|s| !s.tailnet_reachable)
             && !self.sync.home.tailscale_probe_disabled()
@@ -649,6 +688,32 @@ impl HorizonApp {
             .is_none_or(|last| last.elapsed() >= interval);
         if due {
             self.sync.dispatch_probe_tailscale(ctx);
+        }
+    }
+
+    /// Pushes changed linked pull requests to the active home service or
+    /// standalone publisher across windowed, headless, and undrawn passes.
+    pub(in crate::app) fn sync_linked_pull_requests(&mut self) {
+        let pr_links = self.attention.linked_pull_requests();
+        if self
+            .sync
+            .home
+            .published_pr_links
+            .as_ref()
+            .is_some_and(|prev| Arc::ptr_eq(prev, pr_links))
+        {
+            return;
+        }
+        let pushed = if let Some(home) = self.sync.home_service.as_ref() {
+            home.try_lock()
+                .is_ok_and(|svc| svc.try_set_linked_pull_requests(Arc::clone(pr_links)))
+        } else if let Some(pub_ref) = &self.sync.pub_sub.0 {
+            pub_ref.try_set_linked_pull_requests(Arc::clone(pr_links))
+        } else {
+            false
+        };
+        if pushed {
+            self.sync.home.published_pr_links = Some(Arc::clone(pr_links));
         }
     }
 

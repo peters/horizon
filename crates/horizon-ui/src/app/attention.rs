@@ -14,11 +14,12 @@ mod worker;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::{
-    AgentBrief, PanelGitFacts, PromptDetail, ReconciledPanelSession, TITLE_SETTLE_MILLIS, TurnLedger, TurnState,
-    WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_shows_working_spinner,
+    AgentBrief, PanelGitFacts, PromptDetail, ReconciledPanelSession, SessionLinkedPullRequests, TITLE_SETTLE_MILLIS,
+    TurnLedger, TurnState, WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_shows_working_spinner,
     watched_panel_git_targets,
 };
 use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, current_unix_millis};
@@ -66,6 +67,7 @@ pub(in crate::app) struct AttentionState {
     watched_panels: Vec<WatchedAgentPanel>,
     git_targets: Vec<WatchedPanelGitTarget>,
     git_facts: HashMap<String, PanelGitFacts>,
+    linked_pull_requests: Arc<HashMap<String, SessionLinkedPullRequests>>,
     context_readouts: HashMap<String, ContextReadout>,
     briefs: HashMap<String, AgentBrief>,
     prompt_details: HashMap<String, PromptDetail>,
@@ -105,6 +107,7 @@ impl AttentionState {
         self.watched_panels.clear();
         self.git_targets.clear();
         self.git_facts.clear();
+        self.linked_pull_requests = Arc::default();
         self.context_readouts.clear();
         self.briefs.clear();
         self.prompt_details.clear();
@@ -193,6 +196,19 @@ impl AttentionState {
     /// Cached worker-resolved Git branch and pull request for `panel`.
     pub(in crate::app) fn git_facts(&self, panel: &str) -> Option<&PanelGitFacts> {
         self.git_facts.get(panel)
+    }
+
+    /// Cached worker-resolved linked pull requests per open Claude panel `local_id`.
+    pub(in crate::app) fn linked_pull_requests(&self) -> &Arc<HashMap<String, SessionLinkedPullRequests>> {
+        &self.linked_pull_requests
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn set_linked_pull_requests_for_test(
+        &mut self,
+        links: HashMap<String, SessionLinkedPullRequests>,
+    ) {
+        self.linked_pull_requests = Arc::new(links);
     }
 
     /// The context readout of `panel`, when its transcript gives the context of its last request.
@@ -371,6 +387,7 @@ impl HorizonApp {
         self.notifications.decide(self.board.workspaces.len() > 1, now, ctx);
         self.sync_attention_worker_targets(ctx);
         self.sync_push_alerts(ctx);
+        self.sync_linked_pull_requests();
     }
 
     fn sync_attention_worker_targets(&mut self, ctx: &egui::Context) {
@@ -384,10 +401,12 @@ impl HorizonApp {
         let mut cleared = false;
         if git_targets.is_empty()
             && (!self.attention.git_facts.is_empty()
+                || !self.attention.linked_pull_requests.is_empty()
                 || !self.attention.briefs.is_empty()
                 || !self.attention.prompt_details.is_empty())
         {
             self.attention.git_facts.clear();
+            self.attention.linked_pull_requests = Arc::default();
             self.attention.context_readouts.clear();
             self.attention.briefs.clear();
             self.attention.prompt_details.clear();
@@ -460,6 +479,10 @@ impl HorizonApp {
                 self.attention.context_readouts = context_readouts(&result.git_facts);
                 self.attention.git_facts = result.git_facts;
             }
+            let pr_links_changed = *self.attention.linked_pull_requests != result.linked_pull_requests;
+            if pr_links_changed {
+                self.attention.linked_pull_requests = Arc::new(result.linked_pull_requests);
+            }
             let briefs_changed = self.attention.briefs != result.briefs;
             if briefs_changed {
                 self.attention.briefs = result.briefs;
@@ -475,7 +498,7 @@ impl HorizonApp {
             if facts_changed && !attention_changed {
                 self.attention.count_change();
                 ctx.request_repaint();
-            } else if (briefs_changed || prompt_details_changed) && !attention_changed {
+            } else if (pr_links_changed || briefs_changed || prompt_details_changed) && !attention_changed {
                 ctx.request_repaint();
             }
         }
