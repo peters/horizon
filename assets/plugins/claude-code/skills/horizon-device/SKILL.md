@@ -25,6 +25,16 @@ is always read-only. No MCP operation can start it or select an output.
 Use only an isolated output and trusted devices for a test.
 See `docs/testing/procedures/native-desktop.md` in the source checkout.
 
+### Personal screen permission
+
+Personal access uses a separate local permission on GNOME Wayland and
+macOS. A portal can require a new selection. The Mac needs Screen Recording
+and, for control, Accessibility and permission to send events. A device
+pairing alone cannot grant these permissions. No MCP operation can grant
+them. The person at the screen can stop a share. Never copy a portal token
+or reuse an SSH grant. See
+`docs/testing/procedures/personal-desktop-capture.md` in the source checkout.
+
 ### Open a managed desktop in this conversation
 
 Use this route only at the explicit request of the owner for a specific
