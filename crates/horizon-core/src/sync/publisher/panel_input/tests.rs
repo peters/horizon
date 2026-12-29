@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     BoardAction, BoardActionKind, BrowserAction, ClientInput, ClientInputPayload, ClosePanelAction, PromptAction,
-    SetAgentModelAction,
+    QuestionReply, SetAgentModelAction,
 };
 
 use super::{HeldPanelInputs, Hold, InputTime, MAX_HELD_PER_PANEL, MAX_HOLD};
@@ -74,13 +74,22 @@ fn text_and_prompt_answers_wait_for_the_model_change_and_come_back_in_order() {
     assert!(held(&inputs.try_hold(text("p-1", 2))));
     let answer = input("p-1", 3, ClientInputPayload::PromptAction(PromptAction::default()));
     assert!(held(&inputs.try_hold(answer)));
-    assert!(held(&inputs.try_hold(text("p-1", 4))));
-    let browser = input("p-1", 5, ClientInputPayload::BrowserAction(BrowserAction::default()));
+    let reply = input(
+        "p-1",
+        4,
+        ClientInputPayload::QuestionReply(QuestionReply {
+            question_id: "0123456789abcdef".into(),
+            text: "Yes".into(),
+        }),
+    );
+    assert!(held(&inputs.try_hold(reply)));
+    assert!(held(&inputs.try_hold(text("p-1", 5))));
+    let browser = input("p-1", 6, ClientInputPayload::BrowserAction(BrowserAction::default()));
     assert!(matches!(inputs.try_hold(browser), Hold::Deliver(_)));
 
     let released = inputs.finish(&key);
-    assert_eq!(seqs(&released), [2, 3, 4]);
-    assert!(matches!(inputs.try_hold(text("p-1", 6)), Hold::Deliver(_)));
+    assert_eq!(seqs(&released), [2, 3, 4, 5]);
+    assert!(matches!(inputs.try_hold(text("p-1", 7)), Hold::Deliver(_)));
     assert!(inputs.finish(&key).is_empty());
 }
 

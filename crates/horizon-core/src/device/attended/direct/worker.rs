@@ -7,7 +7,7 @@ use std::time::Instant;
 use horizon_sync_protocol::is_direct_desktop_ipv4;
 use mio::{Events, Interest, Poll, Token, Waker};
 
-use super::{DIRECT_DESKTOP_LEASE, DesktopTarget, Failure, Outcome, Phase, Reply, Session, transport};
+use super::{DIRECT_DESKTOP_LEASE, DesktopTarget, Failure, Outcome, Phase, Profile, Reply, Session, transport};
 
 const MAX_LINE: usize = 128;
 
@@ -18,34 +18,29 @@ fn mode(control: bool) -> &'static str {
 pub(super) fn run(session: &Session, target: &DesktopTarget) {
     let open = || {
         let (local, peer) = UnixStream::pair().map_err(|_| Failure::Launch)?;
-        let child = transport::launch(target, session.control, peer, || session.lock().stopped)?;
-        Ok((local, child))
+        let (child, profile) = transport::launch(target, session.control, peer, || session.lock().stopped)?;
+        Ok((local, child, profile))
     };
     match open() {
-        Ok((stream, mut child)) => {
-            drive(session, matches!(target, DesktopTarget::Managed(_)), &stream);
+        Ok((stream, mut child, profile)) => {
+            drive(session, profile, &stream);
             transport::reap(&mut child);
         }
         Err(error) => session.end(Some(error)),
     }
 }
 
-pub(super) fn drive(session: &Session, managed: bool, stream: &UnixStream) {
-    let result = run_channel(session, managed, stream);
+pub(super) fn drive(session: &Session, profile: Profile, stream: &UnixStream) {
+    let result = run_channel(session, profile, stream);
     session.end(result.err());
     if let Err(error) = stream.shutdown(Shutdown::Both) {
         tracing::debug!(kind=?error.kind(), "Direct desktop channel already closed");
     }
 }
 
-fn run_channel(session: &Session, managed: bool, stream: &UnixStream) -> Result<(), Failure> {
-    let profile = if managed { "managed-direct-v1" } else { "direct-v1" };
-    let expected = format!("READY {profile} {}", mode(session.control));
-    let approval = if managed {
-        Failure::ManagedAccess
-    } else {
-        Failure::Approval
-    };
+fn run_channel(session: &Session, profile: Profile, stream: &UnixStream) -> Result<(), Failure> {
+    let expected = format!("READY {} {}", profile.reply(), mode(session.control));
+    let refusal = profile.refusal();
     let setup = || -> io::Result<_> {
         stream.set_nonblocking(true)?;
         let mut reader = mio::net::UnixStream::from_std(stream.try_clone()?);
@@ -71,7 +66,7 @@ fn run_channel(session: &Session, managed: bool, stream: &UnixStream) -> Result<
         }
         let deadline = service(session, stream, now)?.or((!ready).then_some(limit));
         let count = match reader.read(&mut bytes) {
-            Ok(0) => return Err(if ready { Failure::Closed } else { approval }),
+            Ok(0) => return Err(if ready { Failure::Closed } else { refusal }),
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 let timeout = deadline.map(|at| at.saturating_duration_since(Instant::now()));
@@ -86,7 +81,7 @@ fn run_channel(session: &Session, managed: bool, stream: &UnixStream) -> Result<
                     accept(session, parse(&partial).ok_or(Failure::Protocol)?)?;
                 } else {
                     if partial != expected || i + 1 != count {
-                        return Err(approval);
+                        return Err(refusal);
                     }
                     let mut state = session.lock();
                     if state.stopped {

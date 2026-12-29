@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 
+use crate::agent_why::is_valid_question_id;
 use crate::sanitize::ensure;
 use crate::{
     BROWSER_ACTION_MAX_TTL_MS, ClientInput, ClientInputPayload, DEFAULT_DEVICE_ACTION_TTL_MS, DEFAULT_INPUT_TTL_MS,
@@ -164,6 +165,11 @@ pub fn evaluate_node_input(
         Some(ClientInputPayload::BoardAction(a)) if a.action.is_some() => InputOutcome::Delivered,
         Some(ClientInputPayload::DeviceAction(a)) if a.action.is_some() => InputOutcome::Delivered,
         Some(ClientInputPayload::OpenWaitingQuestions(open)) if open.count != 0 => InputOutcome::Delivered,
+        Some(ClientInputPayload::QuestionReply(reply))
+            if is_valid_question_id(&reply.question_id) && !reply.text.trim().is_empty() =>
+        {
+            InputOutcome::Delivered
+        }
         _ => InputOutcome::Unspecified,
     }
 }

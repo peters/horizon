@@ -99,6 +99,22 @@ A lock, local stop or loss of permission ends access. Never reconnect, change ro
 on a refusal. A new session needs a new explicit request. See
 `docs/testing/procedures/managed-desktop-panel.md` in the source checkout.
 
+### Open the owner's own computer without a person there
+
+The owner can register a computer with an unattended profile. Use the
+same `managed_desktop` operation and the exact alias. Always add
+`"request_control":true`. A view request fails for such a profile.
+
+> **CAUTION:** THIS REQUEST UNLOCKS THE SCREEN OF THE COMPUTER. Make it
+> only when the owner asks for that computer now. A person near its
+> screen can see and use the open desktop.
+
+Horizon installs its own helper over SSH. The computer locks again at
+the end if it was locked at the start. Its user must be signed in to
+GNOME 50 on Wayland. Never make or change a profile without the explicit
+request of the owner. See `docs/testing/procedures/unattended-desktop.md`
+in the source checkout.
+
 ### Personal viewer connections
 
 A local desktop controller can pair one viewer at a time. This mode needs

@@ -71,6 +71,7 @@ documents that are not yet STE.
 | [sync-v2-qualification](procedures/sync-v2-qualification.md) | Sync v2 network impairment qualification (latency, loss, reconnect) | none |
 | [toolbar-menu](procedures/toolbar-menu.md) | The toolbar Menu | none |
 | [vnc-recording](procedures/vnc-recording.md) | Device panel video | none |
+| [unattended-desktop](procedures/unattended-desktop.md) | Open the locked desktop of your own computer and lock it again (`UNATT-01` to `UNATT-05`) | none |
 | [welcome-page](procedures/welcome-page.md) | Empty-board Welcome start page, four action tiles, keyboard focus, and Pick up where you left off rows | none |
 
 ## Reports

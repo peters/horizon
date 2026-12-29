@@ -16,9 +16,19 @@ impl DirectDesktop {
         channel: UnixStream,
         wake: DeviceEventWaker,
     ) -> (Self, JoinHandle<()>) {
+        let profile = if managed { Profile::Managed } else { Profile::Attended };
+        Self::test_profile(profile, control, channel, wake)
+    }
+
+    fn test_profile(
+        profile: Profile,
+        control: bool,
+        channel: UnixStream,
+        wake: DeviceEventWaker,
+    ) -> (Self, JoinHandle<()>) {
         let session = Session::new(control, wake);
         let work = Arc::clone(&session);
-        let join = thread::spawn(move || worker::drive(&work, managed, &channel));
+        let join = thread::spawn(move || worker::drive(&work, profile, &channel));
         (Self(session), join)
     }
 }
@@ -94,6 +104,29 @@ fn sync_direct_desktop_requires_exact_profile_and_permission() {
         assert!(f.desktop.stopped());
         assert!(f.desktop.error().is_some());
         assert!(!f.desktop.progress().control);
+    }
+}
+
+#[test]
+fn sync_unattended_desktop_accepts_only_its_own_control_reply() {
+    for (response, accepted) in [
+        ("READY unattended-direct-v1 control", true),
+        ("READY unattended-direct-v1 view", false),
+        ("READY managed-direct-v1 control", false),
+        ("READY direct-v1 control", false),
+    ] {
+        let (local, mut peer) = UnixStream::pair().unwrap();
+        let (notify, changed) = mpsc::channel();
+        let wake = Arc::new(move || {
+            let _ = notify.send(());
+        });
+        let (desktop, join) = DirectDesktop::test_profile(Profile::Unattended, true, local, wake);
+        peer.write_all(format!("{response}\n").as_bytes()).unwrap();
+        changed.recv_timeout(LIMIT).unwrap();
+        assert_eq!(desktop.progress().control, accepted);
+        assert_eq!(desktop.stopped(), !accepted);
+        drop(desktop);
+        join.join().unwrap();
     }
 }
 

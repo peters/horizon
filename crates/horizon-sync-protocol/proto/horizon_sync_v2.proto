@@ -446,6 +446,14 @@ message AgentLane {
   bool stale = 7;
 }
 
+// A question in plain text that an agent waits with.
+message AgentQuestion {
+  // Names the question. The same words of the same lane give the same id, also after a restart of the home.
+  string id = 1;
+  // The question on one line.
+  string text = 2;
+}
+
 // Why an agent session runs: the requests of the person that the home still sees, and the plan of the agent.
 message AgentWhy {
   // The oldest request of the person that the home still sees in the session. Empty when it is the newest one.
@@ -455,6 +463,8 @@ message AgentWhy {
   // How many requests of the person the home sees, at most 9.
   uint32 ask_count = 3;
   AgentLane lane = 4;
+  // The question that the agent waits with now. Absent while the agent works, while a prompt is open, and from an older home.
+  AgentQuestion question = 5;
 }
 
 // Compact summary of a live tmux session watched on a registered machine.
@@ -1005,6 +1015,7 @@ message ClientInput {
     BoardAction board_action = 10;
     DeviceAction device_action = 11;
     OpenWaitingQuestions open_waiting_questions = 13;
+    QuestionReply question_reply = 16;
   }
   // Set by an away device for raw_bytes that the user typed or pasted in the Terminal view of a mirror. The home
   // writes such bytes as direct terminal input and does not apply the conversation-composer paste guard to them.
@@ -1039,6 +1050,12 @@ message QuestionAnswer {
 // the terminal shows the notice with `count` waiting questions. The request never answers a question.
 message OpenWaitingQuestions {
   uint32 count = 1;
+}
+
+// The answer of the person to the `AgentQuestion` with this id.
+message QuestionReply {
+  string question_id = 1;
+  string text = 2;
 }
 
 // Durable hub watermark acknowledging receipt up to `acked_input_seq` for `device_id`.
