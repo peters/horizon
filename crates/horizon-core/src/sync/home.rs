@@ -104,9 +104,6 @@ pub struct SyncHomeConfig {
     pub device_mirror: DeviceMirrorConfig,
     pub enable_conversation_sync: bool,
     pub client_software: String,
-    pub story_pull_requests: Option<crate::stories::StoryPullRequestSink>,
-    pub story_feed: Option<crate::stories::StoryFeed>,
-    pub story_actions: Option<crate::stories::StoryActionHandle>,
 }
 
 impl SyncHomeConfig {
@@ -138,9 +135,6 @@ impl SyncHomeConfig {
             device_mirror: DeviceMirrorConfig::default(),
             enable_conversation_sync: false,
             client_software: super::CLIENT_SOFTWARE_DESKTOP.to_string(),
-            story_pull_requests: None,
-            story_feed: None,
-            story_actions: None,
         }
     }
 
@@ -173,24 +167,6 @@ impl SyncHomeConfig {
     #[must_use]
     pub fn with_client_software(mut self, software: impl Into<String>) -> Self {
         self.client_software = software.into();
-        self
-    }
-
-    #[must_use]
-    pub fn with_story_pull_requests(mut self, sink: crate::stories::StoryPullRequestSink) -> Self {
-        self.story_pull_requests = Some(sink);
-        self
-    }
-
-    #[must_use]
-    pub fn with_story_feed(mut self, feed: crate::stories::StoryFeed) -> Self {
-        self.story_feed = Some(feed);
-        self
-    }
-
-    #[must_use]
-    pub fn with_story_actions(mut self, actions: crate::stories::StoryActionHandle) -> Self {
-        self.story_actions = Some(actions);
         self
     }
 
@@ -321,18 +297,8 @@ impl SyncHomeService {
         pub_cfg.horizon_root = Some(cfg.horizon_root.clone());
         pub_cfg.enable_conversation_sync = cfg.enable_conversation_sync;
         pub_cfg.client_software = cfg.client_software;
-        pub_cfg.story_pull_requests = cfg.story_pull_requests;
-        pub_cfg.story_feed = cfg.story_feed;
-        pub_cfg.story_actions = cfg.story_actions;
         let hub_lookup = Arc::clone(&hub);
         pub_cfg.panel_file_client_lookup = Some(Arc::new(move |relay_id| hub_lookup.panel_file_relay_client(relay_id)));
-        let hub_fl = Arc::clone(&hub);
-        pub_cfg.folder_list_session_lookup = Some(Arc::new(move |relay_id| hub_fl.folder_list_relay_session(relay_id)));
-        let hub_sa = Arc::clone(&hub);
-        pub_cfg.story_action_session_lookup =
-            Some(Arc::new(move |relay_id| hub_sa.story_action_relay_session(relay_id)));
-        let hub_active = Arc::clone(&hub);
-        pub_cfg.session_active_lookup = Some(Arc::new(move |conn_id| hub_active.session_active(conn_id)));
         let publisher = SyncPublisher::start(pub_cfg)?;
         let network_proxy = NetworkProxy::start_with_half_close_idle_timeout(
             cfg.network_proxy_port,

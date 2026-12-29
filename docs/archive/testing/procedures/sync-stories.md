@@ -10,6 +10,8 @@ owner: peters
 
 # Device Sync story list test procedure
 
+This feature was removed on 29 December 2026. The procedure is a historical document.
+
 ## 1. Purpose
 
 This procedure proves five behaviors of `stories-v1`:
@@ -297,5 +299,5 @@ real tailnet or a real home.
 ## 9. Record of results
 
 If the run must be kept, write a report in `docs/testing/reports/` with
-[the report template](../reports/TEMPLATE.md). If not, put the results in the
+[the report template](../../../testing/reports/TEMPLATE.md). If not, put the results in the
 pull request. Keep private evidence out of the repository.

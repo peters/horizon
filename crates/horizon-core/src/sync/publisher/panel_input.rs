@@ -32,7 +32,6 @@ mod message_guard;
 mod permission_guard;
 mod placeholder;
 mod question_digit;
-pub(in crate::sync::publisher) mod story_note;
 mod text_submit;
 mod waiting_questions;
 
@@ -198,18 +197,6 @@ impl HeldPanelInputs {
             return None;
         }
         Some((item, expires_at_ms))
-    }
-
-    pub(super) fn is_busy_for_story_note(&mut self, panel_id: &str, now: Instant) -> bool {
-        self.purge_expired_pastes(now);
-        self.is_panel_held(panel_id)
-            || self.active_pastes.contains_key(panel_id)
-            || self.waits_for_enter(panel_id)
-            || self.messages.field_can_be_old(panel_id, now)
-    }
-
-    pub(super) fn note_story_enter(&mut self, panel_id: &str, now: Instant) {
-        self.messages.note_enter(panel_id, now);
     }
 
     pub(super) fn deferred_board_actions_len(&self) -> usize {

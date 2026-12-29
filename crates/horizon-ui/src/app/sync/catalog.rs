@@ -92,11 +92,11 @@ type SyncAttentionMap = HashMap<PanelId, PanelAttentionInfo>;
 
 /// The values that the last catalog published for each panel, by panel local id, with the time each value changed.
 #[derive(Default)]
-pub(in crate::app) struct PublishedPanelValues {
+pub(super) struct PublishedPanelValues {
     briefs: HashMap<String, (AgentBrief, Instant)>,
     prompt_details: HashMap<String, (PromptDetail, Instant)>,
     contexts: HashMap<String, (AgentContextUse, Instant)>,
-    pub(in crate::app) agent_why: super::agent_why::AgentWhyCache,
+    pub(super) agent_why: super::agent_why::AgentWhyCache,
 }
 
 struct PlannedWorkspace {
@@ -642,7 +642,7 @@ impl HorizonApp {
         panels
     }
 
-    pub(in crate::app) fn effective_panel_model_for_publish(
+    pub(super) fn effective_panel_model_for_publish(
         &self,
         panel: &Panel,
     ) -> Option<horizon_core::agent_work::AgentModelInUse> {

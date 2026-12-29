@@ -15,6 +15,11 @@ in `user_skills`. Skill references ship with their entry points. The repository
 check compares shipped MCP tools and qualified operation lists with the linked guidance.
 Private integration caches use exact file synchronization and remove retired
 references. They accept prior unrecorded bundles and refuse symlinks before writes.
+When Horizon stops to ship a skill, its name stays in `user_skills` as a retired skill, because a
+host that crashed leaves its copies on the computer and an agent would continue to follow them.
+Horizon removes a copy at startup only if the ownership record or the digest of the last shipped
+file agrees. An edited copy stays. `cargo nextest run -p horizon-ui -- retired` examines the owned
+copy, the edited copy, and the copy of a host that is still live.
 
 
 Remote-development provisioning, workers, managed SSH views, repository transfer,

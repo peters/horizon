@@ -41,7 +41,5 @@ mod simulated_link;
 #[cfg(unix)]
 mod slow_history_page;
 mod slow_message;
-mod stories;
-mod story_films;
 #[cfg(unix)]
 mod subscriber_e2e;

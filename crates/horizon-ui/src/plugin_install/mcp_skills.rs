@@ -11,77 +11,6 @@ use sha2::{Digest, Sha256};
 
 use super::EmbeddedFile;
 
-pub(super) const BROWSER_SKILL_FILES: &[EmbeddedFile] = &[EmbeddedFile {
-    relative_path: "SKILL.md",
-    content: include_str!(concat!(
-        env!("OUT_DIR"),
-        "/assets/plugins/codex/skills/horizon-browser/SKILL.md"
-    )),
-}];
-
-pub(super) const CAST_SKILL_FILES: &[EmbeddedFile] = &[
-    EmbeddedFile {
-        relative_path: "SKILL.md",
-        content: include_str!(concat!(
-            env!("OUT_DIR"),
-            "/assets/plugins/codex/skills/horizon-cast/SKILL.md"
-        )),
-    },
-    EmbeddedFile {
-        relative_path: "references/casting.md",
-        content: include_str!(concat!(
-            env!("OUT_DIR"),
-            "/assets/plugins/codex/skills/horizon-cast/references/casting.md"
-        )),
-    },
-];
-
-pub(super) const DEVICE_SKILL_FILES: &[EmbeddedFile] = &[EmbeddedFile {
-    relative_path: "SKILL.md",
-    content: include_str!(concat!(
-        env!("OUT_DIR"),
-        "/assets/plugins/codex/skills/horizon-device/SKILL.md"
-    )),
-}];
-
-pub(super) const MOBILE_SKILL_FILES: &[EmbeddedFile] = &[
-    EmbeddedFile {
-        relative_path: "SKILL.md",
-        content: include_str!(concat!(
-            env!("OUT_DIR"),
-            "/assets/plugins/codex/skills/horizon-mobile/SKILL.md"
-        )),
-    },
-    EmbeddedFile {
-        relative_path: "references/android.md",
-        content: include_str!(concat!(
-            env!("OUT_DIR"),
-            "/assets/plugins/codex/skills/horizon-mobile/references/android.md"
-        )),
-    },
-    EmbeddedFile {
-        relative_path: "references/ios.md",
-        content: include_str!(concat!(
-            env!("OUT_DIR"),
-            "/assets/plugins/codex/skills/horizon-mobile/references/ios.md"
-        )),
-    },
-    EmbeddedFile {
-        relative_path: "references/provider.md",
-        content: include_str!(concat!(
-            env!("OUT_DIR"),
-            "/assets/plugins/codex/skills/horizon-mobile/references/provider.md"
-        )),
-    },
-    EmbeddedFile {
-        relative_path: "scripts/mobile_session.py",
-        content: include_str!(concat!(
-            env!("OUT_DIR"),
-            "/assets/plugins/codex/skills/horizon-mobile/scripts/mobile_session.py"
-        )),
-    },
-];
-
 pub(super) const MACHINES_SKILL_FILES: &[EmbeddedFile] = &[
     EmbeddedFile {
         relative_path: "SKILL.md",
@@ -134,14 +63,6 @@ pub(super) const MACHINES_SKILL_FILES: &[EmbeddedFile] = &[
     },
 ];
 
-pub(super) const STORIES_SKILL_FILES: &[EmbeddedFile] = &[EmbeddedFile {
-    relative_path: "SKILL.md",
-    content: include_str!(concat!(
-        env!("OUT_DIR"),
-        "/assets/plugins/codex/skills/horizon-stories/SKILL.md"
-    )),
-}];
-
 pub(super) const SYNC_SKILL_FILES: &[EmbeddedFile] = &[
     EmbeddedFile {
         relative_path: "SKILL.md",
@@ -188,6 +109,10 @@ const RETIRED_SPEECH_SKILL_DIGESTS: &[(&str, &str)] = &[
         "b54a9e13e385b7565614f49836b72cea5db24d1a56b9ff5581de3a6406903529",
     ),
 ];
+const RETIRED_STORIES_SKILL_DIGESTS: &[(&str, &str)] = &[(
+    "SKILL.md",
+    "e82da0e0f168212746dbb6fc881a8161c4b05bedec06a395eaefe7a6b7176347",
+)];
 
 struct OwnershipRecord {
     version: u32,
@@ -262,6 +187,12 @@ pub(super) fn validate_retired_cloud_skill(dir: &Path) -> io::Result<()> {
 /// installed content before startup/shutdown cleanup removes it.
 pub(super) fn validate_retired_speech_skill(dir: &Path) -> io::Result<()> {
     validate_retired_skill(dir, RETIRED_SPEECH_SKILL_DIGESTS)
+}
+
+/// Confirm a retired `horizon-stories` skill directory still matches Horizon's
+/// installed content before startup/shutdown cleanup removes it.
+pub(super) fn validate_retired_stories_skill(dir: &Path) -> io::Result<()> {
+    validate_retired_skill(dir, RETIRED_STORIES_SKILL_DIGESTS)
 }
 
 /// Confirm a retired skill directory still matches Horizon's installed content

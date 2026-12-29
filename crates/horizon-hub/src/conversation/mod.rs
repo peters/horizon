@@ -1,7 +1,7 @@
 mod files;
 mod history;
 mod outbound;
-pub(crate) mod picture_outbound;
+mod picture_outbound;
 mod pictures;
 
 pub(crate) use self::files::{

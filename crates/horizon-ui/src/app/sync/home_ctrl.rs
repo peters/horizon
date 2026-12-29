@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::push_alerts::{PromptInput, PromptKindLabel};
-use horizon_core::stories::{StoryActionHandle, StoryFeed, StoryPullRequestSink};
 use horizon_core::sync::{
     AgentModelReader, HomeTailnetDiscovery, SyncDeviceRole, SyncHomeService, SyncInputOutcome, TailscaleRecoveryAction,
     TailscaleRecoveryOutcome,
@@ -40,22 +39,6 @@ const POPOVER_TAILSCALE_PROBE_INTERVAL: Duration = Duration::from_millis(2_500);
 const BACKGROUND_TAILSCALE_PROBE_INTERVAL: Duration = Duration::from_secs(6);
 
 impl SyncController {
-    pub(in crate::app) fn set_story_pull_requests(&mut self, sink: StoryPullRequestSink) {
-        self.home.story_pull_requests = Some(sink);
-    }
-
-    pub(in crate::app) fn set_story_feed(&mut self, feed: StoryFeed) {
-        self.home.story_feed = Some(feed);
-    }
-
-    pub(in crate::app) fn set_story_actions(&mut self, actions: StoryActionHandle) {
-        self.home.story_actions = Some(actions);
-    }
-
-    pub(in crate::app) fn invalidate_catalog_cursor(&mut self) {
-        self.cursors.1 = None;
-    }
-
     pub(in crate::app::sync) fn install_home_service(
         &mut self,
         service: Arc<Mutex<SyncHomeService>>,
@@ -80,11 +63,6 @@ impl SyncController {
     #[must_use]
     pub(in crate::app::sync) fn is_home_mode_active(&self, cfg: &Config) -> bool {
         cfg.sync.mode == SyncMode::Home || self.home_service.is_some() || self.home.is_starting()
-    }
-
-    #[must_use]
-    pub(in crate::app) fn home_service_active(&self) -> bool {
-        self.home_service.is_some() || self.home.is_starting()
     }
 
     #[cfg(test)]
@@ -290,10 +268,7 @@ impl SyncController {
             root: root.to_path_buf(),
             cfg: Box::new(cfg.clone()),
             explicit_setup,
-            overrides: Box::new(self.home.start_overrides.clone()),
-            story_pull_requests: self.home.story_pull_requests.clone(),
-            story_feed: self.home.story_feed.clone(),
-            story_actions: self.home.story_actions.clone(),
+            overrides: self.home.start_overrides.clone(),
         };
         if !self.send_op(Some(ctx), CtrlOp::Home(op)) {
             self.home.start_gen = None;
@@ -559,7 +534,7 @@ impl HorizonApp {
         self.sync.dispatch_start_home(&root, &cfg, want_code, ctx);
     }
 
-    pub(in crate::app) fn poll_home_mode(&mut self, ctx: &Context, had_panel_output: bool) -> Option<bool> {
+    pub(super) fn poll_home_mode(&mut self, ctx: &Context, had_panel_output: bool) -> Option<bool> {
         let configured_home =
             self.template_config.sync.effective_enabled() && self.template_config.sync.mode == SyncMode::Home;
         if !configured_home && self.sync.home_service.is_none() && !self.sync.home.is_starting() {
@@ -599,17 +574,12 @@ impl HorizonApp {
             self.sync.cursors.1 = None;
         }
         let mut changed = self.poll_inbound_board_actions(ctx);
-        changed |= self.poll_inbound_story_actions(ctx);
-        if self.startup_receiver.is_none() {
-            if self.sync.home_service.is_some() {
-                if let Some(cat) = self.next_home_catalog() {
-                    self.sync.home.pending_catalog = Some(cat);
-                    changed = true;
-                } else if had_panel_output {
-                    self.sync.home.set(FLAG_PENDING_OUTPUT, true);
-                }
-            } else {
-                self.refresh_agent_why_for_sync(Instant::now());
+        if self.sync.home_service.is_some() && self.startup_receiver.is_none() {
+            if let Some(cat) = self.next_home_catalog() {
+                self.sync.home.pending_catalog = Some(cat);
+                changed = true;
+            } else if had_panel_output {
+                self.sync.home.set(FLAG_PENDING_OUTPUT, true);
             }
         }
         self.poll_home_service_and_tailscale(ctx);

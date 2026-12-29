@@ -10,6 +10,8 @@ owner: peters
 
 # Device Sync story films test procedure
 
+This feature was removed on 29 December 2026. The procedure is a historical document.
+
 ## 1. Purpose
 
 This procedure proves four behaviors of `story-films-v1`:

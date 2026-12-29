@@ -111,17 +111,13 @@ fn start_and_drive_home_daemon(
     let mut runner = HeadlessHomeRunner::bootstrap(config, config_path, session_store, runner_options)
         .map_err(|error| error.to_string())?;
 
-    runner.app_mut().publish_story_presets();
     let mut home_cfg = SyncHomeConfig::new(horizon_home.root().to_path_buf(), node_id, display_name)
         .with_port(options.port)
         .with_allow_panel_file_fetch(allow_files)
         .with_network_proxy_port(config.sync.network_proxy_port)
         .with_agent_models(true)
         .with_device_mirror(device_mirror)
-        .with_client_software(horizon_core::sync::CLIENT_SOFTWARE_HOME)
-        .with_story_pull_requests(runner.app_mut().story_pull_request_sink())
-        .with_story_feed(runner.app_mut().story_feed())
-        .with_story_actions(runner.app_mut().story_actions());
+        .with_client_software(horizon_core::sync::CLIENT_SOFTWARE_HOME);
     home_cfg.enable_conversation_sync = enable_conversation_sync;
     if let Some(ips) = options.tailnet_ips {
         home_cfg = home_cfg.with_tailnet_ips(ips);

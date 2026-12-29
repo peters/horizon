@@ -28,7 +28,6 @@ mod permission;
 mod placeholder;
 mod question_digit;
 mod reply;
-mod story_note;
 mod submit;
 
 /// Three options with the cursor on the first one. `4` is the own-answer row.

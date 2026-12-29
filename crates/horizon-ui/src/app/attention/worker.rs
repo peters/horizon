@@ -9,9 +9,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel}
 use horizon_conversation::SentPictures;
 use horizon_core::PanelId;
 use horizon_core::agent_work::{
-    AgentBrief, PanelGitFacts, PanelMark, PromptDetail, ReconciledPanelSession, SessionFactsCache, SessionHelpers,
-    TurnLedger, WatchedAgentPanel, WatchedPanelGitTarget, WorkStore, poll_watched_agent_panels,
-    user_home_for_horizon_root,
+    AgentBrief, PanelGitFacts, PanelMark, PromptDetail, ReconciledPanelSession, SessionFactsCache, TurnLedger,
+    WatchedAgentPanel, WatchedPanelGitTarget, WorkStore, poll_watched_agent_panels, user_home_for_horizon_root,
 };
 
 use super::{AttentionRead, INTERVAL, RestartSyncResult};
@@ -52,7 +51,6 @@ pub(super) struct AttentionResult {
     pub git_facts: HashMap<String, PanelGitFacts>,
     pub briefs: HashMap<String, AgentBrief>,
     pub prompt_details: HashMap<String, PromptDetail>,
-    pub helpers: HashMap<String, SessionHelpers>,
     pub sent_pictures: HashMap<String, Arc<SentPictures>>,
 }
 
@@ -189,7 +187,6 @@ struct WorkerCache {
     git_facts: HashMap<String, PanelGitFacts>,
     briefs: HashMap<String, AgentBrief>,
     prompt_details: HashMap<String, PromptDetail>,
-    helpers: HashMap<String, SessionHelpers>,
     sent_pictures: HashMap<String, Arc<SentPictures>>,
 }
 
@@ -254,7 +251,6 @@ fn poll_watched(
         || resolved.git_facts != cache.git_facts
         || resolved.briefs != cache.briefs
         || resolved.prompt_details != cache.prompt_details
-        || resolved.helpers != cache.helpers
         || resolved.sent_pictures != cache.sent_pictures;
     cache.ledgers.clear();
     for (local_id, record) in poll.raw_records {
@@ -265,7 +261,6 @@ fn poll_watched(
     cache.git_facts.clone_from(&resolved.git_facts);
     cache.briefs.clone_from(&resolved.briefs);
     cache.prompt_details.clone_from(&resolved.prompt_details);
-    cache.helpers.clone_from(&resolved.helpers);
     cache.sent_pictures.clone_from(&resolved.sent_pictures);
     if differed || force_reply {
         if reads
@@ -279,7 +274,6 @@ fn poll_watched(
                 git_facts: resolved.git_facts,
                 briefs: resolved.briefs,
                 prompt_details: resolved.prompt_details,
-                helpers: resolved.helpers,
                 sent_pictures: resolved.sent_pictures,
             })
             .is_err()
@@ -322,7 +316,6 @@ fn handle_forget(store: &WorkStore, local_id: &str, cache: &mut WorkerCache, wat
     cache.ledgers.remove(local_id);
     cache.marks_read.remove(local_id);
     cache.git_facts.remove(local_id);
-    cache.helpers.remove(local_id);
     cache.session_ids.retain(|(id, _)| id != local_id);
     if let Some(board) = watched {
         board.panels.retain(|panel| panel.local_id != local_id);
@@ -377,7 +370,6 @@ fn run_worker(
                 }
                 if !board.has_targets() {
                     cache.git_facts.clear();
-                    cache.helpers.clear();
                 }
                 watched = Some(board);
             }

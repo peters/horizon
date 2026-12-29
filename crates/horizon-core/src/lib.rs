@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 
 mod agent_auto_mode;
-pub mod agent_model_args;
 pub mod agent_update;
 pub mod agent_work;
 mod agents;
@@ -52,7 +51,6 @@ pub mod session_pickup;
 mod session_store;
 mod shortcuts;
 mod ssh;
-pub mod stories;
 pub mod sync;
 mod terminal;
 mod transcript;
@@ -64,7 +62,6 @@ pub mod window_wake;
 mod workspace;
 pub mod workspace_order;
 
-pub use agent_model_args::apply_agent_model_args;
 pub use agent_work::{BlockedCause, BlockedKind};
 pub use agents::{
     AgentDefinition, AgentIntegrationKind, AgentPromptMode, AgentResumeMode, AgentSessionValidationMode, AgentStatus,

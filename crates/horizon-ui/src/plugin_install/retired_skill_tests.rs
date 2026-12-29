@@ -1,11 +1,11 @@
 use std::path::Path;
 
 use super::{
-    AgentHomes, AgentPluginHostLease, RETIRED_APP_TESTING_SKILL, RETIRED_CLOUD_SKILL, RETIRED_OFFLOAD_SKILL,
-    RETIRED_SPEECH_SKILL,
-    mcp_skills::{validate_retired_cloud_skill, validate_retired_speech_skill},
-    retired_cloud_skill_cleanup_dirs, retired_speech_skill_cleanup_dirs, user_skill_cleanup_dirs,
-    user_skill_lease_dirs,
+    AgentHomes, AgentMcpEntry, AgentPluginHostLease, HorizonHome, RETIRED_APP_TESTING_SKILL, RETIRED_CLOUD_SKILL,
+    RETIRED_OFFLOAD_SKILL, RETIRED_SPEECH_SKILL, RETIRED_STORIES_SKILL, install_agent_plugins_impl,
+    mcp_skills::{validate_retired_cloud_skill, validate_retired_speech_skill, validate_retired_stories_skill},
+    retired_cloud_skill_cleanup_dirs, retired_guarded_skill_cleanup_dirs, retired_speech_skill_cleanup_dirs,
+    user_skill_cleanup_dirs, user_skill_lease_dirs,
 };
 
 fn write_skill(dir: &Path) {
@@ -407,4 +407,60 @@ fn retired_speech_skill_preserves_user_authored_and_edited_copies() {
         std::fs::read_to_string(edited_dir.join("level.py")).expect("edited preserved after drop"),
         "print('user edit')\n"
     );
+}
+
+fn write_owned_stories_skill(dir: &Path) {
+    let skill = "# Horizon Stories\n";
+    std::fs::create_dir_all(dir).expect("stories skill directory");
+    std::fs::write(dir.join("SKILL.md"), skill).expect("skill file");
+    let record = serde_json::json!({ "version": 1, "files": { "SKILL.md": skill }, "pending": null });
+    std::fs::write(dir.join(".horizon-owned.json"), record.to_string()).expect("ownership record");
+}
+
+#[test]
+fn retired_stories_skill_removes_owned_copies_and_keeps_edited_ones() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let home = temp.path().join("home");
+    let guarded = retired_guarded_skill_cleanup_dirs(RETIRED_STORIES_SKILL, homes(Some(&home), None, None, None));
+    let copies = [".codex", ".grok", ".gemini/config"].map(|root| home.join(root).join("skills/horizon-stories"));
+    for copy in &copies {
+        assert!(guarded.contains(copy));
+        write_owned_stories_skill(copy);
+    }
+    let edited = &copies[0];
+    std::fs::write(edited.join("SKILL.md"), "my own notes").expect("edited skill");
+    let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/retired-stories")).expect("host lease");
+    lease
+        .bind_guarded_cleanup_skills(&guarded, validate_retired_stories_skill)
+        .expect("guarded cleanup leases");
+    for copy in &copies[1..] {
+        assert!(!copy.exists(), "an unmodified copy is removed at startup");
+    }
+    drop(lease);
+    assert_eq!(
+        std::fs::read_to_string(edited.join("SKILL.md")).expect("edited skill stays"),
+        "my own notes"
+    );
+}
+
+#[test]
+fn retired_stories_skill_leaves_the_private_integration_folder() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let horizon_home = HorizonHome::from_root(temp.path().join(".horizon"));
+    let copy = horizon_home.codex_integrations_dir().join(RETIRED_STORIES_SKILL);
+    write_skill(&copy);
+    let entry = AgentMcpEntry {
+        command: Path::new("/opt/horizon"),
+        browser_host: None,
+    };
+    install_agent_plugins_impl(
+        &horizon_home,
+        &horizon_home.claude_plugin_dir_for_host("host-a"),
+        homes(Some(&temp.path().join("home")), None, None, None),
+        entry,
+        None,
+    )
+    .expect("install agent plugins");
+    assert!(!copy.exists());
+    assert!(horizon_home.codex_browser_skill_dir().join("SKILL.md").is_file());
 }

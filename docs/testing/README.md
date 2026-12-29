@@ -75,6 +75,6 @@ documents that are not yet STE.
 
 ## Reports
 
-Retired cloud, tailnet, exposure, browser VM, image-publishing, and standalone
-`horizon-browser` CLI procedures and their historical reports remain in
+Retired cloud, tailnet, exposure, browser VM, image-publishing, story, and
+standalone `horizon-browser` CLI procedures and their historical reports remain in
 `docs/archive/testing/procedures/` and `docs/testing/reports/`.

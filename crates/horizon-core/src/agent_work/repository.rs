@@ -20,14 +20,8 @@ use crate::util::truncate_chars;
 
 use super::brief::{AgentBrief, JsonlBriefState, apply_jsonl_brief_value, line_may_contain_brief, scan_head_goal};
 use super::instructions::{InstructionUse, instruction_record, line_may_hold_instructions};
-use super::prompt_detail::{
-    OVERSIZED_LINE_PREFIX_BYTES, OversizedLineAction, PromptDetail, inspect_oversized_jsonl_prefix,
-};
+use super::prompt_detail::{OVERSIZED_LINE_PREFIX_BYTES, PromptDetail};
 use super::sent_pictures::{SentPictureLog, line_may_hold_sent_message};
-use super::session_pull_requests::{PrCreateTracker, SessionPullRequests, apply_jsonl_pull_requests};
-use super::session_shows::{SessionShows, apply_jsonl_shows, line_may_contain_show};
-use super::session_tokens::SessionTokenTracker;
-use super::tokens::TokenTotals;
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_BRANCH_CHARS: usize = 96;
@@ -42,79 +36,22 @@ pub const MAX_PULL_REQUEST_NUMBER: u64 = 999_999_999;
 pub struct RawSessionGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<(u64, Option<String>)>,
-    pub pull_requests: SessionPullRequests,
-    pub shows: SessionShows,
     pub model_in_use: Option<AgentModelInUse>,
     pub context_use: Option<AgentContextUse>,
     pub compaction_pace: Option<CompactionPace>,
     pub instructions: Option<InstructionUse>,
-    pub tokens: Option<TokenTotals>,
-    pub tokens_complete: bool,
-}
-
-impl RawSessionGitFacts {
-    /// Fills any unset fields from `fallback` and merges pull requests and shows.
-    pub(super) fn fill_missing_from(&mut self, fallback: Self, copy_tokens: bool) {
-        if self.branch.is_none() {
-            self.branch = fallback.branch;
-        }
-        if self.pull_request.is_none() {
-            self.pull_request = fallback.pull_request;
-        }
-        self.pull_requests.merge_from(&fallback.pull_requests);
-        self.shows.merge_from(&fallback.shows);
-        if self.model_in_use.is_none() {
-            self.model_in_use = fallback.model_in_use;
-        }
-        if self.context_use.is_none() {
-            self.context_use = fallback.context_use;
-        }
-        if self.compaction_pace.is_none() {
-            self.compaction_pace = fallback.compaction_pace;
-        }
-        if self.instructions.is_none() {
-            self.instructions = fallback.instructions;
-        }
-        if copy_tokens {
-            self.tokens = fallback.tokens;
-            self.tokens_complete = fallback.tokens_complete;
-        }
-    }
 }
 
 /// Sanitized Git branch and pull-request label (`PR #<n>`) for an agent panel,
-/// all linked or opened pull requests observed in the session,
-/// and the model, the context use, the compaction pace, the instructions that the agent read,
-/// and the cumulative session tokens, when its transcript gives them.
+/// and the model, the context use, the compaction pace and the instructions that the agent read, when its transcript gives them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PanelGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<String>,
-    pub pull_requests: SessionPullRequests,
-    pub shows: SessionShows,
     pub model_in_use: Option<AgentModelInUse>,
     pub context_use: Option<AgentContextUse>,
     pub compaction_pace: Option<CompactionPace>,
     pub instructions: Option<InstructionUse>,
-    pub tokens: Option<TokenTotals>,
-    pub tokens_complete: bool,
-}
-
-impl PanelGitFacts {
-    /// Whether this record carries at least one populated fact.
-    #[must_use]
-    pub(super) fn has_any(&self) -> bool {
-        self.branch.is_some()
-            || self.pull_request.is_some()
-            || !self.pull_requests.is_empty()
-            || !self.shows.is_empty()
-            || self.model_in_use.is_some()
-            || self.context_use.is_some()
-            || self.compaction_pace.is_some()
-            || self.instructions.is_some()
-            || self.tokens.is_some()
-            || self.tokens_complete
-    }
 }
 
 /// Cleans a Git branch name into a single-line display token without control
@@ -243,21 +180,13 @@ pub fn resolve_panel_git_facts(
         .and_then(accept_pr)
         .or_else(|| session.pull_request.as_ref().and_then(accept_pr))
         .and_then(format_pull_request);
-    let mut pull_requests = session.pull_requests.clone();
-    pull_requests.merge_from(&ledger.pull_requests);
-    let mut shows = session.shows.clone();
-    shows.merge_from(&ledger.shows);
     PanelGitFacts {
         branch,
         pull_request,
-        pull_requests,
-        shows,
         model_in_use: session.model_in_use.clone(),
         context_use: session.context_use,
         compaction_pace: session.compaction_pace,
         instructions: session.instructions.clone(),
-        tokens: session.tokens,
-        tokens_complete: session.tokens_complete,
     }
 }
 
@@ -289,9 +218,7 @@ pub(super) struct JsonlGitScanState {
     pub(super) last_scanned_bytes: u64,
     pub(super) skipping_oversized_line: bool,
     facts: RawSessionGitFacts,
-    pr_create_tracker: PrCreateTracker,
     compactions: CompactionTracker,
-    tokens: SessionTokenTracker,
     brief: JsonlBriefState,
     sent_pictures: SentPictureLog,
 }
@@ -443,15 +370,8 @@ fn scan_jsonl_with_budget(
             sent_pictures: state.sent_pictures.pictures(),
         });
     }
-    let file_session_id = path.file_stem().and_then(std::ffi::OsStr::to_str);
-    let reached_eof = scan_jsonl_from_offset(&mut file, state, file_session_id, scan_budget, line_budget);
+    let reached_eof = scan_jsonl_from_offset(&mut file, state, scan_budget, line_budget);
     state.caught_up_stamp = reached_eof.then_some(opened_stamp);
-    state.facts.tokens_complete = reached_eof;
-    state.facts.tokens = if reached_eof {
-        state.tokens.tokens()
-    } else {
-        Some(state.tokens.tokens().unwrap_or(TokenTotals::ZERO))
-    };
     Some(ScannedSessionFacts {
         facts: state.facts.clone(),
         brief: state.brief.to_brief(),
@@ -465,7 +385,6 @@ fn scan_jsonl_with_budget(
 fn scan_jsonl_from_offset(
     file: &mut fs::File,
     state: &mut JsonlGitScanState,
-    file_session_id: Option<&str>,
     scan_budget: u64,
     line_budget: usize,
 ) -> bool {
@@ -486,13 +405,13 @@ fn scan_jsonl_from_offset(
                         if !oversized {
                             if line_buf.is_empty() {
                                 if body.len() <= line_cap {
-                                    inspect_jsonl_bytes(state, body, file_session_id);
+                                    inspect_jsonl_bytes(state, body);
                                 } else {
                                     inspect_oversized_jsonl_line(state, &[], body);
                                 }
                             } else if line_buf.len() + body.len() <= line_cap {
                                 line_buf.extend_from_slice(body);
-                                inspect_jsonl_bytes(state, &line_buf, file_session_id);
+                                inspect_jsonl_bytes(state, &line_buf);
                             } else {
                                 inspect_oversized_jsonl_line(state, &line_buf, body);
                             }
@@ -519,7 +438,7 @@ fn scan_jsonl_from_offset(
         state.offset = cursor;
         state.skipping_oversized_line = true;
     } else if reached_eof && !line_buf.is_empty() {
-        inspect_jsonl_bytes(state, &line_buf, file_session_id);
+        inspect_jsonl_bytes(state, &line_buf);
     }
     state.last_scanned_bytes = cursor.saturating_sub(start_offset);
     reached_eof
@@ -536,39 +455,23 @@ fn inspect_oversized_jsonl_line(state: &mut JsonlGitScanState, head: &[u8], tail
         apply_codex_compaction(&mut state.facts.context_use, &mut state.compactions);
         state.facts.compaction_pace = state.compactions.pace();
     }
-    state.tokens.apply_oversized_prefix(prefix);
     if line_may_hold_instructions(prefix) {
         // The scan cannot read this newer record, so the result of an older one is not valid.
         state.facts.instructions = None;
-    }
-    if state.pr_create_tracker.has_open()
-        && let OversizedLineAction::CompleteToolCalls(ids) = inspect_oversized_jsonl_prefix(prefix)
-    {
-        state.pr_create_tracker.discard_ids(&ids);
     }
     state.brief.apply_oversized_jsonl_prefix(prefix);
     state.sent_pictures.apply_oversized(prefix);
 }
 
-fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8], file_session_id: Option<&str>) {
+fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
     let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
-    let want_git = line_may_contain_git_facts(trimmed, state.pr_create_tracker.has_open());
+    let want_git = line_may_contain_git_facts(trimmed);
     let want_model = line_may_name_model(trimmed);
     let want_context = line_may_hold_context(trimmed);
-    let want_tokens = state.tokens.wants_line(trimmed);
     let want_brief = line_may_contain_brief(trimmed);
     let want_instructions = line_may_hold_instructions(trimmed);
     let want_sent = line_may_hold_sent_message(trimmed);
-    let want_shows = line_may_contain_show(trimmed);
-    if !want_git
-        && !want_model
-        && !want_context
-        && !want_tokens
-        && !want_brief
-        && !want_instructions
-        && !want_sent
-        && !want_shows
-    {
+    if !want_git && !want_model && !want_context && !want_brief && !want_instructions && !want_sent {
         return;
     }
     let line = String::from_utf8_lossy(trimmed);
@@ -582,7 +485,7 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8], file_session_i
         || val.get("recordType").is_some_and(Value::is_string);
     if !is_sidechain_or_record {
         if want_git {
-            apply_jsonl_git_value(&mut state.facts, &mut state.pr_create_tracker, &val);
+            apply_jsonl_git_value(&mut state.facts, &val);
         }
         if want_model && let Some(in_use) = model_record(&val) {
             state.facts.model_in_use = Some(in_use);
@@ -591,17 +494,11 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8], file_session_i
             apply_context_record(&mut state.facts.context_use, &mut state.compactions, &val);
             state.facts.compaction_pace = state.compactions.pace();
         }
-        if want_tokens {
-            state.tokens.apply_record(&val, file_session_id);
-        }
         if want_instructions && let Some(record) = instruction_record(&val) {
             state.facts.instructions = record.measure();
         }
         if want_sent {
             state.sent_pictures.apply(&val);
-        }
-        if want_shows {
-            apply_jsonl_shows(&mut state.facts.shows, &val);
         }
     }
     if want_brief {
@@ -609,20 +506,13 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8], file_session_i
     }
 }
 
-pub(super) fn line_may_contain_git_facts(bytes: &[u8], has_open_pr_create: bool) -> bool {
-    let has_git_needle = [b"ranch".as_slice(), b"RefName", b"pr", b"pull_request"]
+fn line_may_contain_git_facts(bytes: &[u8]) -> bool {
+    [b"ranch".as_slice(), b"RefName", b"pr", b"pull_request"]
         .iter()
-        .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle));
-    if has_git_needle {
-        return true;
-    }
-    has_open_pr_create
-        && [b"tool_result".as_slice(), b"toolResult", b"call_output", b"\"tool\""]
-            .iter()
-            .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle))
+        .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle))
 }
 
-fn apply_jsonl_git_value(facts: &mut RawSessionGitFacts, tracker: &mut PrCreateTracker, val: &Value) {
+fn apply_jsonl_git_value(facts: &mut RawSessionGitFacts, val: &Value) {
     let branch_keys = ["gitBranch", "git_branch", "headBranch", "headRefName"];
     let line_branch = json_str(val, &branch_keys)
         .or_else(|| json_nested_str(val, "git", &["branch", "gitBranch", "git_branch"]))
@@ -636,8 +526,6 @@ fn apply_jsonl_git_value(facts: &mut RawSessionGitFacts, tracker: &mut PrCreateT
     if let Some(branch) = &line_branch {
         facts.branch = Some(branch.clone());
     }
-    let active_branch = line_branch.as_deref().or(facts.branch.as_deref());
-    apply_jsonl_pull_requests(&mut facts.pull_requests, tracker, val, active_branch);
     if let Some(pr) = extract_structured_pr(val) {
         facts.pull_request = Some((pr, line_branch.or_else(|| facts.branch.clone())));
     }
@@ -918,12 +806,18 @@ mod tests {
         let ledger = RawSessionGitFacts {
             branch: Some("feat/old".into()),
             pull_request: Some((142, Some("feat/old".into()))),
-            ..RawSessionGitFacts::default()
+            model_in_use: None,
+            context_use: None,
+            compaction_pace: None,
+            instructions: None,
         };
         let session = RawSessionGitFacts {
             branch: Some("feat/new".into()),
             pull_request: Some((199, Some("feat/new".into()))),
-            ..RawSessionGitFacts::default()
+            model_in_use: None,
+            context_use: None,
+            compaction_pace: None,
+            instructions: None,
         };
         for (active, expected_pr) in [
             ("feat/old", Some("PR #142")),
@@ -1039,20 +933,13 @@ mod tests {
         let initial_len = u64::try_from(content.len()).expect("len");
 
         let mut state = JsonlGitScanState::default();
-        let mut expected_prs = SessionPullRequests::default();
-        expected_prs.record(
-            None,
-            142,
-            Some("feat/x"),
-            None,
-            super::super::session_pull_requests::PullRequestSource::Linked,
-        );
         let expected = RawSessionGitFacts {
             branch: Some("feat/x".into()),
             pull_request: Some((142, Some("feat/x".into()))),
-            pull_requests: expected_prs,
-            tokens_complete: true,
-            ..RawSessionGitFacts::default()
+            model_in_use: None,
+            context_use: None,
+            compaction_pace: None,
+            instructions: None,
         };
         assert_eq!(scan_jsonl_git_facts(&tx, &mut state), Some(expected.clone()));
         assert_eq!((state.offset, state.last_scanned_bytes), (initial_len, initial_len));

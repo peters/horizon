@@ -985,6 +985,3 @@ fn lane_row_estimate_and_drawn_height_comparison_across_widths() {
         }
     }
 }
-
-#[path = "show_row_tests.rs"]
-mod show_row_tests;

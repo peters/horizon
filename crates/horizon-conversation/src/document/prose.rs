@@ -15,7 +15,6 @@ use crate::markdown::{self, write};
 use crate::model::{AgentKind, AssetRef, CodeToken, DocumentLimits, Inline, InlineStyle, Node};
 use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
 use crate::reader::{RawParagraph, ReaderLimits};
-use crate::show;
 
 use self::next_number::ListNumbers;
 use self::reply_links::convert_runs;
@@ -255,7 +254,6 @@ pub(crate) fn agent_nodes(
         remaining_doc_embeds,
     );
     heading::separate_opening_row(&paragraphs[0], &mut nodes);
-    show::split_adjacent_lines(&mut nodes);
     AgentNodesResult { nodes, sent_files }
 }
 

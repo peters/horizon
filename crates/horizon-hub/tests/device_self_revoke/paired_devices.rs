@@ -1,7 +1,11 @@
 //! A Full access away device lists the paired away devices and removes another one (`paired-devices-v1`).
 
 use horizon_sync_protocol::{
-    CAPABILITY_PAIRED_DEVICES_V1, PairedDevicesOutcome, PairedDevicesReply, PairedDevicesRequest,
+    CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_FILES_V1, CAPABILITY_CONVERSATION_V1,
+    CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_GITHUB_REFERENCES_V1, CAPABILITY_PAIRED_DEVICES_V1,
+    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
+    CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, MAX_CAPABILITIES,
+    MAX_WELCOME_CAPABILITIES, PairedDevicesOutcome, PairedDevicesReply, PairedDevicesRequest,
 };
 
 use super::*;
@@ -26,6 +30,23 @@ fn connect_with_list(hub: &HubHandle, token: &str, device_id: &str, node_id: &st
     let welcome = wait_welcome(&mut ws).expect("welcome");
     let offered = welcome.capabilities.iter().any(|c| c == CAPABILITY_PAIRED_DEVICES_V1);
     (ws, offered)
+}
+
+fn welcome_for(hub: &HubHandle, token: &str, device_id: &str, capabilities: Vec<String>) -> Vec<String> {
+    let req = build_bearer_ws_request(&ws_url(hub), token).expect("bearer req");
+    let (mut ws, _) = upgrade(hub.local_addr(), req);
+    assert!(send_payload(
+        &mut ws,
+        EnvelopePayload::Hello(Hello {
+            protocol_version: PROTOCOL_VERSION,
+            device_id: device_id.into(),
+            display_name: device_id.into(),
+            role: DeviceRole::Full as i32,
+            capabilities,
+            ..Default::default()
+        }),
+    ));
+    wait_welcome(&mut ws).expect("welcome").capabilities
 }
 
 fn issue(hub: &HubHandle, device_id: &str, name: &str, role: DeviceRole, node_id: &str) -> String {
@@ -169,6 +190,43 @@ fn sync_paired_devices_refuses_other_roles_publishers_and_unnamed_use() {
         assert!(closes(&mut ws), "a request without the capability ends the session");
     }
     assert_eq!(active_ids(&hub), before);
+}
+
+/// The other names already fill a list of 32, so the list of paired devices needs the longer `Welcome`.
+#[test]
+fn sync_paired_devices_is_offered_beside_every_other_capability() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_test_hub(&tmp);
+    let (ws, token, _) = pair_and_connect(&hub, DeviceRole::Full, "dev-all", "Every name");
+    drop(ws);
+    let names = |with_list: bool| {
+        let mut names: Vec<String> = [
+            CAPABILITY_CONVERSATION_EPOCH_V1,
+            CAPABILITY_CONVERSATION_FILES_V1,
+            CAPABILITY_CONVERSATION_V1,
+            CAPABILITY_DIRECT_DESKTOP_V1,
+            CAPABILITY_GITHUB_REFERENCES_V1,
+            CAPABILITY_PANEL_FILE_DISCARD_V1,
+            CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
+            CAPABILITY_PANEL_FILE_TRANSFER_V1,
+            CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
+            CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+        ]
+        .map(String::from)
+        .to_vec();
+        names.extend(with_list.then(|| CAPABILITY_PAIRED_DEVICES_V1.to_owned()));
+        names
+    };
+    let without = welcome_for(&hub, &token, "dev-all", names(false));
+    assert!(
+        without.len() <= MAX_CAPABILITIES,
+        "an older device rejects a longer list"
+    );
+    let with = welcome_for(&hub, &token, "dev-all", names(true));
+    assert!(with.len() <= MAX_WELCOME_CAPABILITIES);
+    for name in names(true) {
+        assert!(with.contains(&name), "{name}");
+    }
 }
 
 #[test]

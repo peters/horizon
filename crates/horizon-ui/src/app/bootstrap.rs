@@ -174,7 +174,7 @@ impl HorizonApp {
             settings_io,
         }: AppBootstrap,
     ) -> Self {
-        let (attention, stories, sync) = init_agent_controllers(session_store.home());
+        let attention = super::attention::AttentionState::new(session_store.home().root());
         Self {
             #[cfg(target_os = "linux")] casting: super::casting::CastState::new(session_store.home().root().join("cast-pairings")),
             board,
@@ -231,7 +231,7 @@ impl HorizonApp {
             remote_hosts_refresh_rx: None,
             remote_hosts_refresh_in_flight: false, remote_hosts_last_refresh: None,
             machine_forwards: super::machine_forwards::MachinePortForwardsController::default(), session_kills: Vec::new(),
-            machine_watch: super::machine_watch::MachineWatchController::default(), stories, sync,
+            machine_watch: super::machine_watch::MachineWatchController::default(), sync: super::sync::SyncController::default(),
             device_mirror_status: super::device_mirror_status::DeviceMirrorSnapshot::default(), reconnects: super::reconnect::ReconnectWaits::default(), panel_restarts: super::panel_restarts::PanelRestarts::default(), panel_starts: super::panel_starts::PanelStarts::default(),
             last_panel_output_at: Some(Instant::now()), browser_create_host: BrowserCreateHostState::default(),
             settings: None, settings_io, remote_desktop: super::settings::RemoteDesktop::default(), pending_reload_request: None,
@@ -275,22 +275,6 @@ impl HorizonApp {
             pending_close_workspace_panels: None, restart_drain: None, restart_wake: None, restart_seed_wake: None, agent_updates: AgentUpdateRestarts::default(), conversation_worker: horizon_core::ConversationWorker::new(), conversation_find_worker: horizon_core::ConversationFindWorker::new(), conversation_image_worker: horizon_core::conversation_assets::ConversationImageWorker::new(), conversation_embed_opener: super::panels::default_conversation_embed_opener(), conversation_repaint_hook: None, delayed_composer_writes: horizon_core::DelayedTerminalWrites::new(), stop_prompt_recoveries: std::collections::HashMap::new(), pending_clears: std::collections::HashMap::new(), composer_attachments: super::conversation_composer::ComposerAttachmentStager::new(), composer_file_picker: None,
         }
     }
-}
-
-fn init_agent_controllers(
-    home: &horizon_core::HorizonHome,
-) -> (
-    super::attention::AttentionState,
-    super::stories::StoriesController,
-    super::sync::SyncController,
-) {
-    let attention = super::attention::AttentionState::new(home.root());
-    let stories = super::stories::StoriesController::new(home);
-    let mut sync = super::sync::SyncController::default();
-    sync.set_story_pull_requests(stories.pull_request_sink());
-    sync.set_story_feed(stories.feed());
-    sync.set_story_actions(stories.action_handle());
-    (attention, stories, sync)
 }
 
 fn spawn_remote_browser_credentials(config: &Config) -> CredentialWorkbench {

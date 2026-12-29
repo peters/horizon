@@ -28,7 +28,7 @@ pub(super) const AGENT_WHY_PASS_INTERVAL: Duration = Duration::from_millis(250);
 
 /// The wire value of the why and plan of each agent panel, by panel local id.
 #[derive(Default)]
-pub(in crate::app) struct AgentWhyCache {
+pub(super) struct AgentWhyCache {
     entries: HashMap<String, AgentWhyEntry>,
     work: BackgroundWork,
     pass_gate: PeriodicGate,
@@ -44,12 +44,12 @@ struct AgentWhyEntry {
 
 impl AgentWhyCache {
     /// The value to publish for the panel, if it has one.
-    pub(in crate::app) fn get(&self, local_id: &str) -> Option<&AgentWhy> {
+    pub(super) fn get(&self, local_id: &str) -> Option<&AgentWhy> {
         self.entries.get(local_id).and_then(|entry| entry.why.as_ref())
     }
 
     /// A hash of the value to publish for the panel, `0` when it has none.
-    pub(in crate::app) fn fingerprint(&self, local_id: &str) -> u64 {
+    pub(super) fn fingerprint(&self, local_id: &str) -> u64 {
         self.entries.get(local_id).map_or(0, |entry| entry.fingerprint)
     }
 
@@ -74,21 +74,6 @@ impl AgentWhyCache {
     #[cfg(test)]
     pub(super) fn has_any(&self) -> bool {
         self.entries.values().any(|entry| entry.why.is_some())
-    }
-
-    #[cfg(test)]
-    pub(in crate::app) fn has_run_pass(&self) -> bool {
-        self.pass_gate.last().is_some()
-    }
-
-    #[cfg(test)]
-    pub(in crate::app) fn has_requested(&self, local_id: &str) -> bool {
-        self.last_request(local_id).is_some()
-    }
-
-    #[cfg(test)]
-    pub(in crate::app) fn observe_for_test(&mut self, local_id: &str, summary: Option<Arc<WhySummary>>) {
-        self.observe(local_id, summary);
     }
 
     /// Converts the summary of the panel again only when the document worker gave a new one.
@@ -173,7 +158,6 @@ impl HorizonApp {
             .agent_why
             .entries
             .retain(|local_id, _| panels.iter().any(|panel| panel.local_id == *local_id));
-        self.record_stories_from_board();
     }
 }
 
