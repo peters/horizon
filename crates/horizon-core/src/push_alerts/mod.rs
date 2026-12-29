@@ -1,20 +1,23 @@
 //! Durable away-device push alert scheduler with presence suppression, snooze,
 //! rate-limited digest bundling, and separate silent clear/badge updates.
 
+mod outbound;
 mod question;
 mod quiet_hours;
 pub mod relay;
 pub mod runtime;
 pub mod store;
+pub mod watch;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
+use self::outbound::hash16;
+pub use self::outbound::{OutboundPush, PushSubject};
 pub use self::question::{
-    MAX_QUESTION_LABEL_CHARS, MAX_RECENT_QUESTIONS, PlainQuestion, PushSubject, QUESTION_ALERT_DELAY_SECS,
+    MAX_QUESTION_LABEL_CHARS, MAX_RECENT_QUESTIONS, PlainQuestion, QUESTION_ALERT_DELAY_SECS,
     QUESTION_REPEAT_SILENT_SECS, QUESTION_SETTLE_SECS, RecentQuestionAlert, StoredPlainQuestion,
     plain_question_asks_hash,
 };
@@ -191,25 +194,6 @@ pub struct PushHomeIdentity<'a> {
     pub home_signing_public_key: &'a str,
 }
 
-/// Sanitized outbound push descriptor ready for sealing by the relay transport.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutboundPush {
-    /// Deterministic idempotency key (`16` bytes, suitable for `b64u` encoding).
-    pub push_id: [u8; 16],
-    /// Deterministic panel or digest collapse key (`16` bytes); `None` for silent badge-only updates.
-    pub panel_collapse_id: Option<[u8; 16]>,
-    pub panel_label: String,
-    pub workspace_label: Option<String>,
-    pub prompt_label: Cow<'static, str>,
-    pub subject: Option<PushSubject>,
-    pub panel_unhandled_count: u32,
-    pub badge: u32,
-    pub sound: bool,
-    pub remove: bool,
-    /// Number of distinct prompts folded into this alert when > 1.
-    pub digest_count: u32,
-}
-
 /// One persisted snooze entry (stored as a list so JSON serialization stays simple).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnoozeEntry {
@@ -343,6 +327,8 @@ impl PushAlertScheduler {
             home_key_id,
             home_signing_public_key,
             acked_request_ids: acked_request_ids[acked_start..].to_vec(),
+            watched_pull_requests: Vec::new(),
+            watches_pull_requests: true,
         }
     }
 
@@ -695,12 +681,12 @@ impl PushAlertScheduler {
             panel_label: String::new(),
             workspace_label: None,
             prompt_label: Cow::Borrowed(""),
-            subject: None,
             panel_unhandled_count,
             badge: self.notified_badge_count(),
             sound: false,
             remove: true,
             digest_count: 0,
+            subject: None,
         }
     }
 
@@ -771,12 +757,12 @@ impl PushAlertScheduler {
             panel_label,
             workspace_label,
             prompt_label,
-            subject,
             panel_unhandled_count,
             badge,
             sound,
             remove: false,
             digest_count: 1,
+            subject,
         })
     }
 
@@ -820,12 +806,12 @@ impl PushAlertScheduler {
             panel_label: first.panel_label,
             workspace_label: first.workspace_label,
             prompt_label: Cow::Borrowed("Multiple prompts waiting"),
-            subject: None,
             panel_unhandled_count,
             badge,
             sound,
             remove: false,
             digest_count: count,
+            subject: None,
         })
     }
 
@@ -954,13 +940,6 @@ fn validate_id(id: &str) -> Result<(), PushAlertError> {
 
 fn clean_label(raw: &str) -> String {
     clean_text_bounded(raw, MAX_LABEL_CHARS)
-}
-
-fn hash16(input: &str) -> [u8; 16] {
-    let digest = Sha256::digest(input.as_bytes());
-    let mut out = [0u8; 16];
-    out.copy_from_slice(&digest[..16]);
-    out
 }
 
 #[cfg(test)]

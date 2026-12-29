@@ -66,6 +66,28 @@ pub struct SealedPushBody {
     pub question_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u64>,
+}
+
+impl SealedPushBody {
+    fn set_subject(&mut self, subject: Option<&PushSubject>) {
+        match subject {
+            Some(PushSubject::Question { question_id, panel_id }) => {
+                self.kind = Some("question".to_owned());
+                self.question_id = Some(question_id.clone());
+                self.panel_id = Some(panel_id.clone());
+            }
+            Some(PushSubject::Ready { repository, number }) => {
+                self.kind = Some("ready".to_owned());
+                self.repository = Some(repository.clone());
+                self.number = Some(*number);
+            }
+            None => {}
+        }
+    }
 }
 
 /// Wire JSON body posted to `/v1/phones/{id}/pushes`.
@@ -237,15 +259,7 @@ pub fn build_push_json(
     let (enc, ct) = if push.remove {
         (None, None)
     } else {
-        let (kind, question_id, panel_id) = match push.subject.as_ref() {
-            Some(PushSubject::Question { question_id, panel_id }) => (
-                Some("question".to_owned()),
-                Some(question_id.clone()),
-                Some(panel_id.clone()),
-            ),
-            None => (None, None, None),
-        };
-        let sealed = SealedPushBody {
+        let mut sealed = SealedPushBody {
             home_id: target.home_id.clone(),
             panel_label: push.panel_label.clone(),
             workspace_label: push.workspace_label.clone(),
@@ -253,10 +267,13 @@ pub fn build_push_json(
             panel_unhandled_count: push.panel_unhandled_count,
             home_unhandled_count,
             digest_count: push.digest_count,
-            kind,
-            question_id,
-            panel_id,
+            kind: None,
+            question_id: None,
+            panel_id: None,
+            repository: None,
+            number: None,
         };
+        sealed.set_subject(push.subject.as_ref());
         let (e, c) = seal_push_payload(&target.sealing_public_key, &sealed)?;
         (Some(e), Some(c))
     };
@@ -407,7 +424,7 @@ impl RelayClient {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ring::signature::{ED25519, UnparsedPublicKey as SigPublicKey};
     use std::io::{Read, Write};
@@ -420,16 +437,16 @@ mod tests {
             panel_label: "Agent One".into(),
             workspace_label: Some("Main".into()),
             prompt_label: std::borrow::Cow::Borrowed("Question waiting"),
-            subject: None,
             panel_unhandled_count: 1,
             badge: 2,
             sound: !remove,
             remove,
             digest_count: 1,
+            subject: None,
         }
     }
 
-    fn unseal_with_shared_secret(
+    pub(crate) fn unseal_with_shared_secret(
         shared_secret: &[u8],
         ephemeral_pub: &[u8; 32],
         recipient_pub: &[u8; 32],
@@ -564,6 +581,8 @@ mod tests {
             kind: None,
             question_id: None,
             panel_id: None,
+            repository: None,
+            number: None,
         };
         let (enc, ct) =
             seal_push_payload_with_shared_secret(&shared_secret, &ephemeral_pub, &recipient_pub, nonce, &body)
@@ -595,10 +614,12 @@ mod tests {
             kind: None,
             question_id: None,
             panel_id: None,
+            repository: None,
+            number: None,
         };
         let perm_json = serde_json::to_value(&perm).expect("json");
         assert!(
-            ["kind", "question_id", "panel_id"]
+            ["kind", "question_id", "panel_id", "repository", "number"]
                 .iter()
                 .all(|k| perm_json.get(k).is_none())
         );

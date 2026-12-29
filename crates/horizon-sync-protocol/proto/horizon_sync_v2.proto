@@ -2210,6 +2210,8 @@ enum PushAlertCommandKind {
   PUSH_ALERT_COMMAND_KIND_SNOOZE = 1;
   PUSH_ALERT_COMMAND_KIND_WAKE = 2;
   PUSH_ALERT_COMMAND_KIND_MARK_HANDLED = 3;
+  PUSH_ALERT_COMMAND_KIND_WATCH_PULL_REQUEST = 4;
+  PUSH_ALERT_COMMAND_KIND_UNWATCH_PULL_REQUEST = 5;
 }
 
 // Optional per-home quiet hours schedule in local wall-clock minutes of day.
@@ -2235,7 +2237,7 @@ message PushTargetClear {
   string node_id = 1;
 }
 
-// Idempotent snooze, wake, or mark-handled command for push alerts on a home.
+// Idempotent snooze, wake, mark-handled, or pull-request watch command for push alerts on a home.
 message PushAlertCommand {
   string node_id = 1;
   string request_id = 2;
@@ -2243,6 +2245,14 @@ message PushAlertCommand {
   PushSnoozeScopeKind scope_kind = 4;
   string scope_id = 5;
   uint64 until_unix_secs = 6;
+  string repository = 7;
+  uint64 number = 8;
+}
+
+// One pull request that this home watches for an away device.
+message PushAlertPullRequest {
+  string repository = 1;
+  uint64 number = 2;
 }
 
 // One open unhandled prompt entry reported in `PushAlertState`.
@@ -2270,6 +2280,8 @@ message PushAlertState {
   string home_key_id = 7;
   string home_signing_public_key = 8;
   repeated string acked_request_ids = 9;
+  repeated PushAlertPullRequest watched_pull_requests = 10;
+  bool watches_pull_requests = 11;
 }
 
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.

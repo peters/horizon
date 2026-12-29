@@ -1,9 +1,9 @@
 //! Wire validation bounds for the `push-target-v1` capability messages.
 
 use crate::{
-    MAX_ID_BYTES, ProtocolValidationError as Invalid, PushAlertCommand, PushAlertCommandKind, PushAlertSnoozeEntry,
-    PushAlertState, PushAlertUnhandledEntry, PushSnoozeScopeKind, PushTargetClear, PushTargetRegister, QuietHours,
-    validate_sync_id,
+    MAX_ID_BYTES, ProtocolValidationError as Invalid, PushAlertCommand, PushAlertCommandKind, PushAlertPullRequest,
+    PushAlertSnoozeEntry, PushAlertState, PushAlertUnhandledEntry, PushSnoozeScopeKind, PushTargetClear,
+    PushTargetRegister, QuietHours, validate_repo_name_with_owner, validate_sync_id,
 };
 
 pub const CAPABILITY_PUSH_TARGET_V1: &str = "push-target-v1";
@@ -14,6 +14,8 @@ pub const HOME_SIGNING_PUBLIC_KEY_B64U_LEN: usize = 43;
 pub const MAX_QUIET_HOURS_TIMEZONE_BYTES: usize = 64;
 pub const MINUTES_PER_DAY: u32 = 24 * 60;
 pub const MAX_PUSH_STATE_ITEMS: usize = 256;
+/// Maximum number of pull requests watched at the same time on one home.
+pub const MAX_WATCHED_PULL_REQUESTS: usize = 20;
 /// Maximum allowed snooze horizon (30 days in seconds).
 pub const MAX_PUSH_SNOOZE_SECS: u64 = 30 * 24 * 3600;
 
@@ -140,24 +142,41 @@ impl PushTargetClear {
 
 impl PushAlertCommand {
     /// # Errors
-    /// Returns [`Invalid`] when identifiers, command kind, scope, or target timestamp are invalid.
+    /// Returns [`Invalid`] when identifiers, command kind, scope, pull request, or target timestamp are invalid.
     pub fn validate(&self) -> Result<(), Invalid> {
         validate_sync_id(&self.node_id, "push_alert_command.node_id")?;
         validate_sync_id(&self.request_id, "push_alert_command.request_id")?;
         match PushAlertCommandKind::try_from(self.kind) {
+            Ok(PushAlertCommandKind::WatchPullRequest | PushAlertCommandKind::UnwatchPullRequest) => {
+                validate_repo_name_with_owner(&self.repository, "push_alert_command.repository")?;
+                if self.number == 0 {
+                    return Err(Invalid::InvalidPayload("push_alert_command.number"));
+                }
+                if PushSnoozeScopeKind::try_from(self.scope_kind) != Ok(PushSnoozeScopeKind::Unspecified)
+                    || !self.scope_id.is_empty()
+                {
+                    return Err(Invalid::InvalidPayload("push_alert_command.scope"));
+                }
+                (self.until_unix_secs == 0)
+                    .then_some(())
+                    .ok_or(Invalid::InvalidPayload("push_alert_command.until_unix_secs"))
+            }
             Ok(PushAlertCommandKind::Snooze) => {
+                self.require_no_pull_request()?;
                 valid_scope(self.scope_kind, &self.scope_id, "push_alert_command.scope")?;
                 (self.until_unix_secs > 0)
                     .then_some(())
                     .ok_or(Invalid::InvalidPayload("push_alert_command.until_unix_secs"))
             }
             Ok(PushAlertCommandKind::Wake) => {
+                self.require_no_pull_request()?;
                 valid_scope(self.scope_kind, &self.scope_id, "push_alert_command.scope")?;
                 (self.until_unix_secs == 0)
                     .then_some(())
                     .ok_or(Invalid::InvalidPayload("push_alert_command.until_unix_secs"))
             }
             Ok(PushAlertCommandKind::MarkHandled) => {
+                self.require_no_pull_request()?;
                 valid_scope(self.scope_kind, &self.scope_id, "push_alert_command.scope")?;
                 if PushSnoozeScopeKind::try_from(self.scope_kind) != Ok(PushSnoozeScopeKind::Prompt) {
                     return Err(Invalid::InvalidPayload("push_alert_command.scope"));
@@ -168,6 +187,13 @@ impl PushAlertCommand {
             }
             Ok(PushAlertCommandKind::Unspecified) | Err(_) => Err(Invalid::InvalidPayload("push_alert_command.kind")),
         }
+    }
+
+    fn require_no_pull_request(&self) -> Result<(), Invalid> {
+        if !self.repository.is_empty() || self.number != 0 {
+            return Err(Invalid::InvalidPayload("push_alert_command.repository"));
+        }
+        Ok(())
     }
 }
 
@@ -180,6 +206,7 @@ impl PushAlertState {
             || self.snoozes.len() > MAX_PUSH_STATE_ITEMS
             || self.handled_open_prompt_ids.len() > MAX_PUSH_STATE_ITEMS
             || self.acked_request_ids.len() > MAX_PUSH_STATE_ITEMS
+            || self.watched_pull_requests.len() > MAX_WATCHED_PULL_REQUESTS
         {
             return Err(Invalid::InvalidPayload("push_alert_state.len"));
         }
@@ -220,6 +247,12 @@ impl PushAlertState {
         }
         for id in &self.acked_request_ids {
             validate_sync_id(id, "push_alert_state.acked_request_ids")?;
+        }
+        for PushAlertPullRequest { repository, number } in &self.watched_pull_requests {
+            validate_repo_name_with_owner(repository, "push_alert_state.watched_pull_requests.repository")?;
+            if *number == 0 {
+                return Err(Invalid::InvalidPayload("push_alert_state.watched_pull_requests.number"));
+            }
         }
         if let Some(qh) = &self.quiet_hours {
             qh.validate()?;
@@ -339,6 +372,8 @@ mod tests {
             scope_kind: PushSnoozeScopeKind::Home as i32,
             scope_id: String::new(),
             until_unix_secs: 1_800_000_000,
+            repository: String::new(),
+            number: 0,
         };
         assert_eq!(
             round_trip(EnvelopePayload::PushAlertCommand(cmd.clone())),
@@ -378,6 +413,8 @@ mod tests {
             home_key_id: valid_key_id.into(),
             home_signing_public_key: valid_pub_key.into(),
             acked_request_ids: vec!["req-1".into(), "req-2".into()],
+            watched_pull_requests: Vec::new(),
+            watches_pull_requests: false,
         };
         assert_eq!(
             round_trip(EnvelopePayload::PushAlertState(state.clone())),
@@ -418,5 +455,94 @@ mod tests {
         let mut oversized = state;
         oversized.handled_open_prompt_ids = (0..=MAX_PUSH_STATE_ITEMS).map(|i| format!("id-{i}")).collect();
         assert!(oversized.validate().is_err());
+    }
+
+    #[test]
+    fn push_alert_watch_pull_request_wire_round_trips_and_validates() {
+        for kind in [
+            PushAlertCommandKind::WatchPullRequest,
+            PushAlertCommandKind::UnwatchPullRequest,
+        ] {
+            let cmd = PushAlertCommand {
+                node_id: "home-1".into(),
+                request_id: "req-w1".into(),
+                kind: kind as i32,
+                repository: "example/app".into(),
+                number: 42,
+                ..Default::default()
+            };
+            assert_eq!(
+                round_trip(EnvelopePayload::PushAlertCommand(cmd.clone())),
+                EnvelopePayload::PushAlertCommand(cmd.clone())
+            );
+            for bad_repo in ["", "example", "../bad", "a/b/c"] {
+                let mut bad = cmd.clone();
+                bad.repository = bad_repo.into();
+                assert!(bad.validate().is_err(), "expected invalid repo: {bad_repo:?}");
+            }
+            let invalid = |mutate: fn(&mut PushAlertCommand)| {
+                let mut bad = cmd.clone();
+                mutate(&mut bad);
+                assert!(bad.validate().is_err());
+            };
+            invalid(|c| c.number = 0);
+            invalid(|c| c.scope_kind = PushSnoozeScopeKind::Home as i32);
+            invalid(|c| c.scope_id = "p-1".into());
+            invalid(|c| c.until_unix_secs = 1_800_000_000);
+        }
+
+        for (kind, scope_kind, scope_id, until) in [
+            (PushAlertCommandKind::Snooze, PushSnoozeScopeKind::Home, "", 1_800_000),
+            (PushAlertCommandKind::Wake, PushSnoozeScopeKind::Home, "", 0),
+            (PushAlertCommandKind::MarkHandled, PushSnoozeScopeKind::Prompt, "p-1", 0),
+        ] {
+            let base = PushAlertCommand {
+                node_id: "home-1".into(),
+                request_id: "req-old".into(),
+                kind: kind as i32,
+                scope_kind: scope_kind as i32,
+                scope_id: scope_id.into(),
+                until_unix_secs: until,
+                ..Default::default()
+            };
+            let mut with_repo = base.clone();
+            with_repo.repository = "example/app".into();
+            assert!(with_repo.validate().is_err());
+            let mut with_num = base;
+            with_num.number = 7;
+            assert!(with_num.validate().is_err());
+        }
+
+        // Old bytes without fields 10 and 11 decode to an empty list and `false`.
+        let old = PushAlertState {
+            node_id: "home-1".into(),
+            target_configured: true,
+            ..Default::default()
+        };
+        let EnvelopePayload::PushAlertState(decoded_old) = round_trip(EnvelopePayload::PushAlertState(old)) else {
+            panic!("expected PushAlertState");
+        };
+        assert!(decoded_old.watched_pull_requests.is_empty() && !decoded_old.watches_pull_requests);
+
+        let pr = |number| PushAlertPullRequest {
+            repository: "example/app".into(),
+            number,
+        };
+        let mut state = PushAlertState {
+            node_id: "home-1".into(),
+            watches_pull_requests: true,
+            watched_pull_requests: (1..=u64::try_from(MAX_WATCHED_PULL_REQUESTS).expect("20"))
+                .map(pr)
+                .collect(),
+            ..Default::default()
+        };
+        assert_eq!(
+            round_trip(EnvelopePayload::PushAlertState(state.clone())),
+            EnvelopePayload::PushAlertState(state.clone())
+        );
+        state.watched_pull_requests.push(pr(21));
+        assert!(state.validate().is_err());
+        state.watched_pull_requests = vec![pr(0)];
+        assert!(state.validate().is_err());
     }
 }

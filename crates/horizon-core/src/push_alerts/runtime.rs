@@ -19,6 +19,7 @@ use super::relay::{
     DEFAULT_RETRY_AFTER_SECS, DEFAULT_TTL_SECS, DeliveryOutcome, PushTarget, RelayClient, RelayError, build_push_json,
 };
 use super::store::{PendingDelivery, PersistedPushState, PushStoreError};
+use super::watch::{self, GhPullRequestListSource, PullRequestListSource, WatchChecker};
 use super::{
     MAX_UNHANDLED, OutboundPush, Presence, PromptInput, PushAlertScheduler, PushHomeIdentity, QUESTION_SETTLE_SECS,
     QuietHours, SnoozeScope,
@@ -202,8 +203,8 @@ impl Drop for DoneGuard<'_> {
     }
 }
 
-fn run_worker<B: PushStateBroadcaster, T: PushDeliveryTransport>(
-    mut engine: RuntimeEngine<B, T>,
+fn run_worker<B: PushStateBroadcaster, T: PushDeliveryTransport, S: PullRequestListSource>(
+    mut engine: RuntimeEngine<B, T, S>,
     call_rx: &Receiver<PushTargetCall>,
     prompt_inbox: &Mutex<Option<Vec<PromptInput>>>,
     last_local_input_secs: &AtomicU64,
@@ -238,13 +239,15 @@ fn run_worker<B: PushStateBroadcaster, T: PushDeliveryTransport>(
             break;
         }
     }
+    engine.watch_checker.cancel();
 }
 
-struct RuntimeEngine<B, T> {
+struct RuntimeEngine<B, T, S: PullRequestListSource = GhPullRequestListSource> {
     store_path: PathBuf,
     node_id: String,
     broadcaster: B,
     transport: T,
+    watch_checker: WatchChecker<S>,
     persisted: PersistedPushState,
     scheduler: PushAlertScheduler,
     home_key_id_b64u: String,
@@ -258,12 +261,24 @@ struct RuntimeEngine<B, T> {
     dirty: bool,
 }
 
-impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
+impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T, GhPullRequestListSource> {
     fn load_or_init(
         store_path: PathBuf,
         node_id: String,
         broadcaster: B,
         transport: T,
+    ) -> Result<Self, PushRuntimeError> {
+        Self::load_or_init_with_source(store_path, node_id, broadcaster, transport, GhPullRequestListSource)
+    }
+}
+
+impl<B: PushStateBroadcaster, T: PushDeliveryTransport, S: PullRequestListSource> RuntimeEngine<B, T, S> {
+    fn load_or_init_with_source(
+        store_path: PathBuf,
+        node_id: String,
+        broadcaster: B,
+        transport: T,
+        pr_source: S,
     ) -> Result<Self, PushRuntimeError> {
         let persisted = match PersistedPushState::load(&store_path) {
             Ok(Some(state)) => match state.signing_public_key_b64u() {
@@ -297,6 +312,7 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
             node_id,
             broadcaster,
             transport,
+            watch_checker: WatchChecker::new(pr_source),
             persisted,
             scheduler,
             home_key_id_b64u,
@@ -338,9 +354,38 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
         let presence = self.presence(last_local_input_at);
         let pushes = self.scheduler.poll(now, presence);
         self.enqueue_pushes(pushes, now);
+        self.step_watches(now);
         self.deliver_due(now, shutdown);
         self.persist_if_dirty();
         self.broadcast_if_changed();
+    }
+
+    fn step_watches(&mut self, now: u64) {
+        if self.watch_checker.poll(&mut self.persisted.watched_pull_requests, now) {
+            self.dirty = true;
+        }
+        if self.persisted.target.is_none() || self.scheduler.is_quiet_at(now) {
+            return;
+        }
+        let ready = watch::take_ready(&mut self.persisted.watched_pull_requests);
+        if ready.is_empty() {
+            return;
+        }
+        let pushes: Vec<OutboundPush> = ready
+            .into_iter()
+            .map(|(entry, info)| {
+                self.scheduler.emit_ready_pull_request(
+                    entry.repository,
+                    entry.number,
+                    entry.asked_at,
+                    info.title,
+                    info.kind.prompt_label(),
+                    now,
+                )
+            })
+            .collect();
+        self.enqueue_pushes(pushes, now);
+        self.dirty = true;
     }
 
     /// Presence of the device that owns the target. A target of an earlier version has no owner,
@@ -533,6 +578,25 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
         let Ok(kind) = PushAlertCommandKind::try_from(cmd.kind) else {
             return;
         };
+        if matches!(
+            kind,
+            PushAlertCommandKind::WatchPullRequest | PushAlertCommandKind::UnwatchPullRequest
+        ) {
+            if kind == PushAlertCommandKind::WatchPullRequest {
+                let _ = watch::watch_pull_request(
+                    &mut self.persisted.watched_pull_requests,
+                    &cmd.repository,
+                    cmd.number,
+                    now,
+                );
+            } else {
+                let _ =
+                    watch::unwatch_pull_request(&mut self.persisted.watched_pull_requests, &cmd.repository, cmd.number);
+            }
+            let _ = self.persisted.record_command_id(&cmd.request_id);
+            self.dirty = true;
+            return;
+        }
         let Ok(scope_kind) = PushSnoozeScopeKind::try_from(cmd.scope_kind) else {
             return;
         };
@@ -578,7 +642,9 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
                     self.persisted.record_handled_open(&prompt_id, &panel_id);
                 }
             }
-            PushAlertCommandKind::Unspecified => return,
+            PushAlertCommandKind::WatchPullRequest
+            | PushAlertCommandKind::UnwatchPullRequest
+            | PushAlertCommandKind::Unspecified => return,
         }
 
         let _ = self.persisted.record_command_id(&cmd.request_id);
@@ -685,13 +751,15 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
             home_key_id: &self.home_key_id_b64u,
             home_signing_public_key: &self.home_signing_public_key_b64u,
         };
-        self.scheduler.to_wire_state(
+        let mut state = self.scheduler.to_wire_state(
             &self.node_id,
             self.persisted.target.is_some(),
             &handled_ids,
             Some(identity),
             &self.persisted.seen_command_ids,
-        )
+        );
+        state.watched_pull_requests = watch::wire_watched(&self.persisted.watched_pull_requests);
+        state
     }
 
     fn persist_if_dirty(&mut self) {
@@ -748,6 +816,7 @@ mod tests {
 
     mod plain_question;
     mod presence;
+    mod watch;
 
     const OWNER: &str = "away-1";
     const OTHER: &str = "away-2";
@@ -997,6 +1066,8 @@ mod tests {
             scope_kind: PushSnoozeScopeKind::Home as i32,
             scope_id: String::new(),
             until_unix_secs: 1_010 + MAX_PUSH_SNOOZE_SECS + 10,
+            repository: String::new(),
+            number: 0,
         };
         engine.handle_command(&bad_snooze, 1_010);
         assert!(engine.wire_state().snoozes.is_empty());
@@ -1010,6 +1081,8 @@ mod tests {
             scope_kind: PushSnoozeScopeKind::Panel as i32,
             scope_id: "panel-1".into(),
             until_unix_secs: 2_000,
+            repository: String::new(),
+            number: 0,
         };
         engine.handle_command(&snooze, 1_010);
         engine.handle_command(&snooze, 1_011);
@@ -1024,6 +1097,8 @@ mod tests {
             scope_kind: PushSnoozeScopeKind::Panel as i32,
             scope_id: "panel-1".into(),
             until_unix_secs: 0,
+            repository: String::new(),
+            number: 0,
         };
         engine.handle_command(&wake, 1_100);
         engine.step(1_100, None, None, Vec::new(), &stop);
@@ -1038,6 +1113,8 @@ mod tests {
             scope_kind: PushSnoozeScopeKind::Prompt as i32,
             scope_id: "p1".into(),
             until_unix_secs: 0,
+            repository: String::new(),
+            number: 0,
         };
         engine.handle_command(&mark, 1_105);
         engine.step(
@@ -1217,6 +1294,8 @@ mod tests {
                 scope_kind: PushSnoozeScopeKind::Prompt as i32,
                 scope_id: "p-live-1".into(),
                 until_unix_secs: 0,
+                repository: String::new(),
+                number: 0,
             }),
         );
         let handled = recv_push_state_matching(&mut ws, &|s| s.acked_request_ids.iter().any(|id| id == "req-live-1"));

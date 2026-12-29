@@ -162,9 +162,48 @@ restart persistence, and relay error handling.
    - `push-alerts.json` loads in both directions across versions with the same
      signing key and stores no question text.
 
+### 5.6 PA-06: Check watched pull-request alerts (`SYNC-242`)
+
+1. Run the push-alert and pull-request node tests in `horizon-core`.
+
+   ```sh
+   cargo nextest run --locked -p horizon-core -- push_alerts pull_requests_node
+   ```
+
+   Result: All tests pass:
+   - Duplicate watches change nothing, ASCII case matches the same repository,
+     the 21st watch removes the oldest, and unwatch removes a matching entry.
+   - `push-alerts.json` loads in both directions between old and new versions
+     with the same signing identity, and restarts keep the watch list.
+   - Checks run at once after a request or restart, stay idle when empty or all
+     ready, run one call at a time at most once in 2 minutes (then every 15
+     minutes at 3 hours old), keep entries on failure, and cancel on shutdown
+     so the worker does not block.
+   - `IN_TEST_BUILD` and `ON_HOME` become ready with their fixed labels, closed
+     without merge and entries older than 14 days leave with no alert, and
+     open, waiting, or absent entries stay.
+   - Ready alerts seal `kind`, `repository`, `number`, and the sanitized title,
+     ignore presence and the 12/hour cap (and count in it), wait during
+     quiet hours or without a target, keep the badge unchanged, send two ready
+     items together with shared sound pacing, and do not send twice on restart.
+   - The deterministic RFC 7748 sealed-body test vector stays identical.
+
+2. Run the protocol, hub, core, and UI push tests.
+
+   ```sh
+   cargo nextest run --locked -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- push
+   ```
+
+   Result: All tests pass. Both `WatchPullRequest` and `UnwatchPullRequest`
+   validate and round-trip, older bytes decode with an empty watch list and
+   `watches_pull_requests = false`, lists of 21 entries fail validation, and
+   both `Full` and `ViewAndApprove` away devices route watch commands through
+   the hub and receive broadcast state updates.
+
 ## 6. Pass criteria
 
-- Tasks `PA-01`, `PA-02`, `PA-03`, `PA-04`, and `PA-05` exit with status `0`.
+- Tasks `PA-01`, `PA-02`, `PA-03`, `PA-04`, `PA-05`, and `PA-06` exit with status
+  `0`.
 - `<horizon_root>/push-alerts.json` uses mode `0600` on Unix, keeps
   unhandled prompts across reload, and stores no plain-text question text.
 - Outbound pushes stay off until an away device sends `PushTargetRegister`.

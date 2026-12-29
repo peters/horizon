@@ -240,11 +240,54 @@ persistence, `push-target-v1` hub routing, background home runtime
   question whose text is absent. A digest keeps its fixed text
   (`"Multiple prompts waiting"`) and has no subject. No terminal output or tool
   arguments enter the queue.
-- **Limits:** `MAX_UNHANDLED = 256`, `MAX_SNOOZES = 256`, and
+- **Watched pull requests (`SYNC-242`):** an away device can ask the home to
+  watch a pull request until it is ready to try.
+  - `PushAlertCommandKind` adds `WATCH_PULL_REQUEST` (`4`) and
+    `UNWATCH_PULL_REQUEST` (`5`), with `PushAlertCommand.repository` (`7`) and
+    `PushAlertCommand.number` (`8`). Validation requires a repository name that
+    `validate_repo_name_with_owner` accepts, a number above `0`, no scope
+    (`UNSPECIFIED` and an empty `scope_id`), and `until_unix_secs = 0`. Older
+    command kinds refuse a non-empty `repository` or non-zero `number`.
+  - `PushAlertState` adds `watched_pull_requests` (`10`, at most
+    `MAX_WATCHED_PULL_REQUESTS = 20`) and `watches_pull_requests` (`11`, always
+    `true` in this version). A home without the two new kinds refuses the frame
+    and the hub ends the session, so a device sends watch commands only when
+    `watches_pull_requests` is `true`.
+  - `push_alerts::watch` keeps at most `20` entries in `PersistedPushState`
+    (`watched_pull_requests`, optional with a default so older and newer stores
+    load each other with the same signing key). Matching ignores ASCII case, a
+    second watch for the same pull request changes nothing, and a 21st entry
+    removes the oldest.
+  - Only while at least one entry is not ready, `WatchChecker` runs
+    `pull_requests_node::fetch_list` on a `gh` worker thread, one call at a
+    time. The first check starts at once after a request or a home start. Then
+    a check runs every `2` minutes while any waiting entry is younger than `3`
+    hours, else every `15` minutes. A failed call logs one line without
+    repository names and waits for the next usual interval. Runtime shutdown
+    cancels an active call and does not block the worker.
+  - Check results: `Merged` with `IN_TEST_BUILD` becomes ready with text
+    `Ready to try in a test build`; `Merged` with `ON_HOME` becomes ready with
+    text `Ready to try on this home`; `Closed` without a merge leaves the list
+    with no alert; open, waiting, or absent entries stay; entries older than
+    `14` days leave the list with no alert because the GitHub list covers `14`
+    days.
+  - Delivery rules: a ready alert ignores presence because the user explicitly
+    asked for it. Quiet hours hold the entry in the list as ready until quiet
+    hours end, so alerts still respect sleep windows; a missing push target
+    holds it in the same way. The alert counts in the hourly alert tally, but
+    the `12`/hour cap does not hold it. It carries the sanitized pull request
+    title as `panel_label`, no `workspace_label`, the ready text as
+    `prompt_label`, `kind = "ready"`, `repository`, and `number` in
+    `SealedPushBody`, collapse ID `pull:<lowercase repository>#<number>`, the
+    current badge count, does not change `unhandled`, and uses shared sound
+    pacing. Once queued, the entry leaves the list and the new state broadcasts
+    to connected devices.
+- **Limits:** `MAX_UNHANDLED = 256`, `MAX_SNOOZES = 256`,
   `MAX_PENDING_CLEARS = 256` (coalesced to one pending clear per collapse key
-  when the 60/hour clear ceiling is reached). When the unhandled queue reaches
-  capacity, `record_prompt` reports `PushAlertError::QueueFull` without
-  evicting existing unhandled items.
+  when the 60/hour clear ceiling is reached), and
+  `MAX_WATCHED_PULL_REQUESTS = 20`. When the unhandled queue reaches capacity,
+  `record_prompt` reports `PushAlertError::QueueFull` without evicting existing
+  unhandled items.
 
 ## Verification
 
@@ -346,4 +389,15 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   - `horizon_core::push_alerts::runtime::tests::plain_question::start_settle_keeps_missing_stored_mutes_unknown_and_waits_for_list_on_due_question`
     checks the 90-second startup settle rules, due-question wait for list, and
     stable `push_id` after restart.
+- Watched pull-request wire round-trip, validation, old-bytes decoding, and 20-item
+  cap in `horizon-sync-protocol::push_target::tests::push_alert_watch_pull_request_wire_round_trips_and_validates`;
+  dedup, 21st eviction, ASCII-case matching, and check outcomes in
+  `horizon-core::push_alerts::watch::tests`; two-way store compatibility,
+  cadence, single-flight, failure recovery, non-blocking hang cancellation,
+  sealed ready payload, presence override, quiet hours, missing target, hourly
+  cap bypass, unchanged badge, simultaneous pair, and restart idempotency in
+  `horizon-core::push_alerts::runtime::tests::watch`; and hub `Full` /
+  `ViewAndApprove` routing and broadcast in
+  `horizon-hub::push_presence::full_and_view_and_approve_devices_send_watch_commands_and_receive_state_broadcast`.
+  Run `cargo nextest run --locked -p horizon-core -- push_alerts pull_requests_node`.
   See [the push-alerts test procedure](../testing/procedures/push-alerts.md).

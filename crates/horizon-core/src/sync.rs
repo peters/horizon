@@ -32,7 +32,7 @@ pub(crate) mod panel_upload;
 mod panel_upload_client;
 mod predict;
 mod publisher;
-mod pull_requests_node;
+pub(crate) mod pull_requests_node;
 mod repo_clone_client;
 mod repo_clone_node;
 mod subscriber;
