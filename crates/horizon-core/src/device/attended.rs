@@ -3,6 +3,7 @@ mod direct;
 mod managed;
 pub(super) mod protocol;
 mod transport;
+mod unattended;
 
 use super::{DeviceEventWaker, DeviceInputCommand};
 use crate::ssh::SshConnection;
@@ -24,6 +25,32 @@ impl From<SshConnection> for DesktopTarget {
     }
 }
 
+/// The authority behind a session. A worker must name the one that this Home asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Profile {
+    Attended,
+    Managed,
+    Unattended,
+}
+
+impl Profile {
+    fn reply(self) -> &'static str {
+        match self {
+            Self::Attended => "direct-v1",
+            Self::Managed => "managed-direct-v1",
+            Self::Unattended => "unattended-direct-v1",
+        }
+    }
+
+    fn refusal(self) -> Failure {
+        match self {
+            Self::Attended => Failure::Approval,
+            Self::Managed => Failure::ManagedAccess,
+            Self::Unattended => Failure::Unattended,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 enum Failure {
     #[error("Desktop sharing requires a direct SSH host and optional user and port.")]
@@ -38,6 +65,12 @@ enum Failure {
     ManagedTarget,
     #[error("Managed desktop did not start. Check the pinned SSH host, operator key and administrator policy.")]
     ManagedAccess,
+    #[error("This home has no desktop helper for Linux. Use a Linux home with the complete Horizon package.")]
+    Helper,
+    #[error("Cannot install the desktop helper. Check SSH access and that the computer runs Linux.")]
+    Install,
+    #[error("The desktop did not open. Check that its user is signed in to GNOME on the computer.")]
+    Unattended,
     #[error("The desktop helper sent an invalid response.")]
     Protocol,
     #[error("The desktop connection closed.")]

@@ -53,7 +53,7 @@ def property_call(bus, destination, path, interface, method, args, result):
                          Gio.DBusCallFlags.NO_AUTO_START, 1200, None).unpack()[0]
 
 
-def local_session(bus, uid):
+def local_session(bus, uid, unlockable=False):
     sessions = property_call(bus, LOGIN, LOGIN_PATH, LOGIN + ".Manager",
                              "ListSessions", None, "(a(susso))")
     matches = []
@@ -64,7 +64,7 @@ def local_session(bus, uid):
                               GLib.Variant("(s)", (LOGIN + ".Session",)), "(a{sv})")
         if (props.get("Type") == "wayland" and props.get("Class") == "user"
                 and props.get("Active") is True and props.get("Remote") is False
-                and props.get("LockedHint") is False):
+                and (props.get("LockedHint") is False or (unlockable and props.get("LockedHint") is True))):
             matches.append(path)
     require(len(matches) == 1)
     return matches[0]
@@ -75,7 +75,7 @@ def owned_socket(path, uid):
     require(os.path.isabs(path) and stat.S_ISSOCK(info.st_mode) and info.st_uid == uid)
 
 
-def desktop_session(managed=False):
+def desktop_session(managed=False, unlockable=False):
     uid = os.geteuid()
     require(uid != 0 and uid == os.getuid() and "WAYLAND_SOCKET" not in os.environ)
     display = os.environ.get("WAYLAND_DISPLAY")
@@ -96,7 +96,7 @@ def desktop_session(managed=False):
     if discover:
         os.environ.pop("DBUS_SYSTEM_BUS_ADDRESS", None)
         bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-        login = bus, local_session(bus, uid)
+        login = bus, local_session(bus, uid, unlockable)
         os.environ["XDG_RUNTIME_DIR"] = runtime
         os.environ["DBUS_SESSION_BUS_ADDRESS"] = address
     else:
@@ -488,6 +488,15 @@ class Host:
                            name)
             self.watch(LOCK, LOCK, "ActiveChanged", LOCK_PATH,
                        lambda active: self.stop() if active else None)
+            if isinstance(self.managed, Unattended):
+                self.managed.unlock(self, self.admit)
+                return False
+            return self.admit()
+        except Exception:
+            return self.stop("Cannot start GNOME sharing on an unlocked desktop")
+
+    def admit(self):
+        try:
             self.unlocked()
             if self.managed:
                 self.managed.start(self)
@@ -673,6 +682,9 @@ def main():
     if sys.flags.isolated and sys.argv[0] == "-c" and args[:1] == ["--managed"] and len(args) >= 2:
         managed = Managed(args[1])
         args = args[2:]
+    elif sys.flags.isolated and sys.argv[0] == "-c" and args[:1] == ["--unattended"]:
+        managed = Unattended()
+        args = args[1:]
     video = args[:1] == ["--video"]
     if video:
         args = args[1:]
@@ -685,7 +697,7 @@ def main():
         os.dup2(null.fileno(), 1)
     os.set_blocking(output, False)
     try:
-        login = desktop_session(managed is not None or personal is not None)
+        login = desktop_session(managed is not None or personal is not None, isinstance(managed, Unattended))
         Gst.init(None)
         require(all(Gst.ElementFactory.find(name) for name in
                     ("pipewiresrc", "videoconvert", "videoscale", "appsink")))

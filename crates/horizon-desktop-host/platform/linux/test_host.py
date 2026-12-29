@@ -18,7 +18,7 @@ if __name__ == "__main__" and "--gi-only" in sys.argv:
         sys.modules["gi.overrides." + name] = None
 
 host = types.ModuleType("host")
-for filename in ("remember.py", "managed.py", "video.py", "personal.py", "host.py"):
+for filename in ("remember.py", "managed.py", "unattended.py", "video.py", "personal.py", "host.py"):
     source = Path(__file__).with_name(filename)
     exec(compile(source.read_bytes(), str(source), "exec"), host.__dict__)
 host.Gst.init(None)
@@ -44,6 +44,14 @@ class DiscoveryTest(unittest.TestCase):
                 else:
                     self.assertEqual(host.local_session(bus, 101), "/desktop")
                 self.assertEqual(bus.call_sync.call_args.args[1], "/desktop")
+        for locked, accepted in ((False, True), (True, True), (None, False)):
+            bus.call_sync.side_effect = [
+                Mock(unpack=lambda: (sessions,)), Mock(unpack=lambda: ({**desktop, "LockedHint": locked},))]
+            if accepted:
+                self.assertEqual(host.local_session(bus, 101, True), "/desktop")
+            else:
+                with self.assertRaises(ValueError):
+                    host.local_session(bus, 101, True)
         sessions.append(("4", 101, "user", "seat1", "/second"))
         bus.call_sync.side_effect = [Mock(unpack=lambda: (sessions,))] + [Mock(unpack=lambda: (desktop,))] * 2
         with self.assertRaises(ValueError):
@@ -349,6 +357,124 @@ class ManagedTest(unittest.TestCase):
         self.banners.return_value = True
         for self.displays in ([], [self.logical, self.logical]):
             self.assertTrue(self.launch().failed)
+
+
+class UnattendedTest(ManagedTest):
+    """Run the managed cases that still apply, with the lock state of a computer without a person."""
+    test_no_fallback_on_denial_or_unsupported_configuration = None
+    test_view_has_no_input_service_and_dismissal_stops_sharing = None
+
+    def setUp(self):
+        super().setUp()
+        self.banners.return_value = False
+        self.locked = False
+        self.replies["Inhibit"] = 31
+        self.timers = []
+        self.enterContext(patch.object(host.GLib, "timeout_add", side_effect=lambda _ms, poll: self.timers.append(poll)))
+
+    def login_reply(self, _service, _path, _interface, method, *_):
+        self.calls.append((host.LOGIN, method, None))
+        if self.denied == method:
+            raise host.GLib.Error("denied")
+        if method in ("Lock", "Unlock"):
+            self.replies["GetActive"] = method == "Lock"
+        return Mock(unpack=lambda: (self.locked,))
+
+    def launch(self, control=True, seat=True):
+        self.calls = []
+        self.timers.clear()
+        self.replies["GetActive"] = self.locked
+        bus, login = Mock(), Mock()
+        bus.call_sync.side_effect = self.reply
+        login.call_sync.side_effect = self.login_reply
+        with patch.object(host.Gio, "bus_get_sync", return_value=bus):
+            service = host.Host(-1, control, (login, "/seat") if seat else None, host.Unattended())
+        self.addCleanup(service.preferences.close)
+        service.start()
+        if self.timers:
+            self.assertFalse(self.timers.pop()())
+        self.assertNotIn(host.PORTAL, [name for name, _, _ in self.calls])
+        return service
+
+    def methods(self):
+        return [method for _, method, _ in self.calls]
+
+    def test_locked_screen_opens_for_the_session_and_locks_again(self):
+        self.locked = True
+        service = self.launch()
+        self.assertFalse(service.failed)
+        methods = self.methods()
+        self.assertLess(methods.index("Unlock"), methods.index("Inhibit"))
+        self.assertLess(methods.index("Inhibit"), methods.index("CreateSession"))
+        inhibit = next(params for _, method, params in self.calls if method == "Inhibit")
+        self.assertEqual(inhibit.unpack(), ("Horizon", 0, "Remote desktop", 8))
+        self.signal(service, "PipeWireStreamAdded", 18)
+        service.worker.start.assert_called_once()
+        self.assertNotIn("Lock", methods)
+        service.stop()
+        order = []
+        service.bus.call.side_effect = lambda *args: order.append(args[3])
+        self.managed_lock = service.managed.host.login[0].call_sync
+        self.managed_lock.side_effect = lambda *args: order.append(args[3])
+        service.preferences.close()
+        self.assertEqual(order, ["Stop", "CloseNotification", "Lock"])
+
+    def test_open_screen_stays_open_after_the_session(self):
+        service = self.launch()
+        service.stop()
+        service.preferences.close()
+        self.assertNotIn("Lock", self.methods())
+
+    def test_failed_unlock_or_setup_never_shares_and_locks_again(self):
+        self.locked = True
+        for method in ("Unlock", "Inhibit", "CreateSession", "Start"):
+            with self.subTest(denied=method):
+                self.denied = method
+                service = self.launch()
+                self.assertTrue(service.failed)
+                self.assertIsNone(service.worker)
+                self.denied = None
+                service.preferences.close()
+                self.assertEqual(self.methods()[-1], "Lock")
+        self.denied = None
+        self.assertTrue(self.launch(seat=False).failed)
+        self.assertTrue(self.launch(control=False).failed)
+        with patch.dict(self.properties, {"ShellVersion": "51.0"}):
+            self.assertTrue(self.launch().failed)
+
+    def test_screen_that_stays_locked_times_out(self):
+        service = self.launch()
+        service.managed.session = Mock()
+        self.replies["GetActive"] = True
+        with patch.object(host.time, "monotonic", side_effect=[0, 9, 11]):
+            service.managed.unlock(service, Mock())
+            poll = self.timers.pop()
+            self.assertTrue(poll())
+            self.assertFalse(poll())
+        self.assertTrue(service.failed)
+
+    def test_primary_of_an_extended_layout_and_an_unchanged_wake(self):
+        second = (1920, 0, 1.0, 0, False, [("Other", "", "", "")], {})
+        self.displays = [second, self.logical]
+        service = self.launch()
+        self.assertFalse(service.failed)
+        record = next(params for _, method, params in self.calls if method == "RecordMonitor")
+        self.assertEqual(record.unpack()[0], "Display")
+        self.signal(service, "MonitorsChanged")
+        self.assertFalse(service.capture.stopped.is_set())
+        self.displays = [(*second[:4], True, *second[5:])]
+        self.signal(service, "MonitorsChanged")
+        self.assertTrue(service.capture.stopped.is_set())
+
+    def test_stop_lock_display_change_and_invalid_stream_prevent_first_frame(self):
+        for name, values in (("ActionInvoked", (7, "stop")), ("ActiveChanged", (True,)), ("Closed", ()),
+                             ("PipeWireStreamAdded", (0,))):
+            with self.subTest(signal=name):
+                service = self.launch()
+                self.signal(service, name, *values)
+                self.signal(service, "PipeWireStreamAdded", 18)
+                self.assertTrue(service.capture.stopped.is_set())
+                self.assertIsNone(service.worker)
 
 
 class PortalTest(unittest.TestCase):

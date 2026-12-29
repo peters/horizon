@@ -5,7 +5,7 @@ use std::process::{Child, Command as Process, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{DesktopTarget, Failure, SshConnection, managed};
+use super::{DesktopTarget, Failure, Profile, SshConnection, managed};
 use crate::machines_file::{validate_ssh_host, validate_ssh_user};
 
 pub(super) const APPROVAL_LIMIT: Duration = Duration::from_mins(2);
@@ -47,11 +47,11 @@ pub(super) fn launch(
     target: &DesktopTarget,
     control: bool,
     peer: UnixStream,
-    stopped: impl FnOnce() -> bool,
-) -> Result<Child, Failure> {
-    let mut command = match target {
-        DesktopTarget::Attended(ssh) => ssh_command(ssh, control)?,
-        DesktopTarget::Managed(id) => managed::ssh_command(id, control)?,
+    stopped: impl Fn() -> bool,
+) -> Result<(Child, Profile), Failure> {
+    let (mut command, profile) = match target {
+        DesktopTarget::Attended(ssh) => (ssh_command(ssh, control)?, Profile::Attended),
+        DesktopTarget::Managed(id) => managed::ssh_command(id, control, &stopped)?,
     };
     let input = peer.try_clone().map_err(|_| Failure::Launch)?;
     command
@@ -61,7 +61,8 @@ pub(super) fn launch(
     if stopped() {
         return Err(Failure::Closed);
     }
-    command.spawn().map_err(|_| Failure::Launch)
+    let child = command.spawn().map_err(|_| Failure::Launch)?;
+    Ok((child, profile))
 }
 
 pub(super) fn reap(child: &mut Child) {
@@ -78,6 +79,10 @@ pub(super) fn reap(child: &mut Child) {
             }
         }
     }
+    end(child);
+}
+
+pub(super) fn end(child: &mut Child) {
     if let Err(error) = child.kill() {
         tracing::warn!(kind = ?error.kind(), "Cannot stop desktop SSH process");
     }

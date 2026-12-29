@@ -49,7 +49,7 @@ impl Fixture {
     }
 
     fn command(&self, control: bool) -> io::Result<Command> {
-        command_for(&self.home, &alias(), control)
+        command_for(&self.home, &alias(), control).map(|(command, _)| command)
     }
 }
 
@@ -123,6 +123,31 @@ fn managed_ssh_uses_only_the_named_private_key_pin_and_exact_access() {
     fs::write(fixture.dir.join("target"), view).unwrap();
     assert!(fixture.command(false).is_ok());
     assert!(fixture.command(true).is_err());
+}
+
+#[test]
+fn unattended_route_is_explicit_control_only_and_can_use_network_authentication() {
+    let fixture = Fixture::new();
+    let profile = PROFILE.replace("horizon-managed-v1", "horizon-unattended-v1");
+    let target = fixture.dir.join("target");
+    fs::write(&target, &profile).unwrap();
+    for identity in ["IdentityFile=./identity", "IdentityFile=none"] {
+        let (command, access) = command_for(&fixture.home, &alias(), true).unwrap();
+        assert_eq!(access, Profile::Unattended);
+        let args: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
+        assert!(args.contains(&identity) && args.contains(&"StrictHostKeyChecking=yes"));
+        assert!(args.ends_with(&["-l", "support", "desktop.example"]));
+        assert!(fixture.command(false).is_err());
+        let _ = fs::remove_file(fixture.dir.join("identity"));
+    }
+    symlink("missing", fixture.dir.join("identity")).unwrap();
+    assert!(fixture.command(true).is_err());
+    fs::remove_file(fixture.dir.join("identity")).unwrap();
+    fs::write(&target, PROFILE).unwrap();
+    assert!(fixture.command(true).is_err());
+    for control in [true, false] {
+        assert!(Destination::parse(&profile.replace("access control", "access view"), control).is_none());
+    }
 }
 
 #[test]

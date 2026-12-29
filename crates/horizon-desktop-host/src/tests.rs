@@ -15,8 +15,12 @@ fn explicit_desktop_modes_only() {
     assert_eq!(args("--direct --control"), Some(Mode::Direct { control: true }));
     #[cfg(target_os = "linux")]
     assert_eq!(args("--managed-direct-session"), Some(Mode::ManagedDirect));
+    #[cfg(target_os = "linux")]
+    assert_eq!(args("--unattended-direct"), Some(Mode::Unattended));
     #[cfg(not(target_os = "linux"))]
-    assert_eq!(args("--managed-direct-session"), None);
+    for flag in ["--managed-direct-session", "--unattended-direct"] {
+        assert_eq!(args(flag), None);
+    }
     for command in [
         "--personal --control",
         "--personal --personal-serve",
@@ -30,6 +34,10 @@ fn explicit_desktop_modes_only() {
         "--direct --control --control",
         "--managed-direct-session --control",
         "--managed-session --direct",
+        "--unattended-direct --control",
+        "--unattended-direct --direct",
+        "--direct --unattended-direct",
+        "--unattended",
     ] {
         assert_eq!(args(command), None);
     }

@@ -15,14 +15,14 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 
 use crate::bridge::Bridge;
 use crate::pipe::{self, Writer};
-use crate::{Access, CONSENT_LIMIT, SESSION_LIMIT, adapter};
+use crate::{Access, CONSENT_LIMIT, adapter};
 
 use self::control::{Command, invalid, mode};
 use self::frames::{Frame, Frames};
@@ -32,16 +32,21 @@ use self::socket::Peer;
 pub(super) fn run(access: &mut Access, stopped: &Arc<AtomicBool>) -> io::Result<()> {
     let addr = socket::address()?;
     let (mut picker, commands, frames) = adapter::Adapter::start(access, true)?;
-    let native = Writer::new(commands, std::time::Duration::from_millis(500))?;
-    let ssh = Writer::new(io::stdout(), std::time::Duration::from_millis(500))?;
+    let native = Writer::new(commands, Duration::from_millis(500))?;
+    let ssh = Writer::new(io::stdout(), Duration::from_millis(500))?;
     let bridge = Arc::new(Bridge::for_access(access));
     let (tx, mut rx) = frames::channel()?;
     let worker = crate::start_capture(&bridge, stopped, frames, tx)?;
     let mut session = Session::new(addr, &bridge, native, ssh, stopped);
     let start = Instant::now();
+    let limit = access.limit();
+    let mut watch = Watch {
+        limit: access.unwatched_limit(),
+        last: start,
+    };
     let result = (|| {
         let stdin = io::stdin();
-        while !stopped.load(Ordering::Acquire) && start.elapsed() < SESSION_LIMIT {
+        while !stopped.load(Ordering::Acquire) && start.elapsed() < limit {
             #[cfg(target_os = "linux")]
             access.check()?;
             if worker.is_finished() || picker.exited()? {
@@ -49,6 +54,9 @@ pub(super) fn run(access: &mut Access, stopped: &Arc<AtomicBool>) -> io::Result<
             }
             if !session.ready && start.elapsed() >= CONSENT_LIMIT {
                 return Err(io::ErrorKind::TimedOut.into());
+            }
+            if watch.abandoned(session.grant.is_some(), Instant::now()) {
+                break;
             }
             if !session.step(&stdin, &io::stdout(), &mut rx)? {
                 break;
@@ -63,6 +71,21 @@ pub(super) fn run(access: &mut Access, stopped: &Arc<AtomicBool>) -> io::Result<
     drop(picker);
     let _ = worker.join();
     result
+}
+
+struct Watch {
+    limit: Option<Duration>,
+    last: Instant,
+}
+
+impl Watch {
+    /// A grant needs a renewal from the Home, so it also ends when the Home disappears.
+    fn abandoned(&mut self, granted: bool, now: Instant) -> bool {
+        if granted {
+            self.last = now;
+        }
+        self.limit.is_some_and(|limit| now.duration_since(self.last) >= limit)
+    }
 }
 
 struct Session<'a, N: AsFd, S: AsFd> {

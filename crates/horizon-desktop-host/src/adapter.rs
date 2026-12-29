@@ -12,6 +12,8 @@ fn linux_host() -> Command {
         "\n",
         include_str!("../platform/linux/managed.py"),
         "\n",
+        include_str!("../platform/linux/unattended.py"),
+        "\n",
         include_str!("../platform/linux/video.py"),
         "\n",
         include_str!("../platform/linux/personal.py"),
@@ -95,9 +97,15 @@ impl Adapter {
     pub(super) fn start(access: &super::Access, video: bool) -> io::Result<Source> {
         let mut cmd = platform()?;
         #[cfg(target_os = "linux")]
-        if let super::Access::Managed(session) = access {
+        match access {
+            super::Access::Attended(_) => {}
             // The desktop identity and bus come from the seat, never from an SSH environment.
-            cmd.env_clear().args(["--managed", session.operator()]);
+            super::Access::Managed(session) => {
+                cmd.env_clear().args(["--managed", session.operator()]);
+            }
+            super::Access::Unattended => {
+                cmd.env_clear().arg("--unattended");
+            }
         }
         if video {
             cmd.arg("--video");

@@ -12,9 +12,12 @@ def object_path(service):
 
 
 class SharingNotice:
-    def announce(self):
+    def banners(self):
         schema = Gio.SettingsSchemaSource.get_default().lookup("org.gnome.desktop.notifications", True)
         require(schema and Gio.Settings.new_full(schema, None, None).get_boolean("show-banners"))
+
+    def announce(self):
+        self.banners()
         path = object_path(NOTIFICATIONS)
         for signal_name in ("NotificationClosed", "ActionInvoked"):
             self.host.watch(NOTIFICATIONS, NOTIFICATIONS, signal_name, path, self.notification_event)
@@ -54,13 +57,23 @@ class Managed(SharingNotice):
                              GLib.Variant("(ss)", (service + suffix, name)), "(v)")
 
     def monitor(self):
+        self.host.watch(DISPLAY_CONFIG, DISPLAY_CONFIG, "MonitorsChanged", object_path(DISPLAY_CONFIG),
+                        self.layout_changed)
+        return self.connector()
+
+    def layout_changed(self):
+        self.host.stop()
+
+    def connector(self):
         path = object_path(DISPLAY_CONFIG)
-        self.host.watch(DISPLAY_CONFIG, DISPLAY_CONFIG, "MonitorsChanged", path, self.host.stop)
         reply = self.bus.call_sync(DISPLAY_CONFIG, path, DISPLAY_CONFIG, "GetCurrentState", None,
                                    GLib.VariantType.new("(ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv})"),
                                    Gio.DBusCallFlags.NO_AUTO_START, 1200, None)
+        return self.select(reply.get_child_value(2).unpack())
+
+    def select(self, displays):
         # Reject extended and cloned layouts. Never guess which output to expose.
-        logical, = reply.get_child_value(2).unpack()
+        logical, = displays
         monitor, = logical[5]
         require(logical[4] and monitor[0])
         return monitor[0]

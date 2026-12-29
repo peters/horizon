@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use horizon_sync_protocol::{DIRECT_DESKTOP_LEASE, DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply};
 
-use super::{DesktopTarget, DeviceEventWaker, Failure, transport};
+use super::{DesktopTarget, DeviceEventWaker, Failure, Profile, transport};
 
 /// The panel alone owns the approval. A published catalog cannot keep the helper running.
 pub struct DirectDesktop(Arc<Session>);

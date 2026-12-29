@@ -172,6 +172,33 @@ fn authenticated_viewer_gets_media_and_input_directly_while_ssh_carries_only_aut
 }
 
 #[test]
+fn only_an_unattended_desktop_ends_when_no_viewer_is_left() {
+    let start = Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
+    let mut watch = Watch {
+        limit: Some(Duration::from_secs(120)),
+        last: start,
+    };
+    for (granted, seconds, ends) in [
+        (false, 119, false),
+        (true, 300, false),
+        (false, 301, false),
+        (false, 419, false),
+        (false, 420, true),
+    ] {
+        assert_eq!(watch.abandoned(granted, after(seconds)), ends);
+    }
+    assert_eq!(crate::Access::Attended(true).unwatched_limit(), None);
+    #[cfg(target_os = "linux")]
+    assert!(crate::Access::Unattended.unwatched_limit().is_some());
+    let mut attended = Watch {
+        limit: None,
+        last: start,
+    };
+    assert!(!attended.abandoned(false, after(3000)));
+}
+
+#[test]
 fn grants_require_exact_authority_and_a_deadline_even_for_silent_connections() {
     let stop = AtomicBool::new(false);
     let bridge = Bridge::new(false);
