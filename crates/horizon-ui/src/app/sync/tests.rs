@@ -11,6 +11,7 @@ mod home_switch;
 mod lifecycle;
 mod ownership;
 mod popover_route;
+mod pr_links;
 mod prompt_detail;
 mod update_wait;
 

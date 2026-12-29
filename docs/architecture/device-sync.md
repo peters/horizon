@@ -2794,7 +2794,7 @@ program can change its screen between the check and the write. The fixed key
 cannot answer a question in that case. The desktops keep the divider without
 an action, because they have the terminal.
 
-### 24. Pull request list of a home (`SYNC-173`..`SYNC-175`)
+### 24. Pull request list of a home (`SYNC-173`..`SYNC-175`, `SYNC-236`)
 
 A person on an away device wants to see their open pull requests and the
 pull requests that merged or closed recently. The away device has no GitHub
@@ -2842,6 +2842,24 @@ search:
   the last 14 days. GitHub cannot sort them by finish time.
 - Only a **Full access** device can ask, because the rows can include private
   repositories.
+- `PullRequestRow` carries `panel_id` in field `13` (`SYNC-236`). It names the
+  open Claude panel on this home that linked the pull request first. The value
+  is empty when no open panel matches, when the transcript is not read yet, on
+  `GithubReferenceReply`, or from an older home.
+- On the home, the attention worker reads `pr-link` records during its single
+  incremental JSONL scan (`crates/horizon-core/src/agent_work/pr_links.rs`), off
+  the UI thread and without a second watcher. Each open Claude panel keeps at
+  most 64 `(repository, number, linked_at_ms)` entries in memory. A shorter or
+  replaced transcript resets from its start, a new session starts an empty set,
+  and a closed panel drops its set.
+- A missing `prRepository` is taken from a valid GitHub address. An invalid
+  `prRepository`, or one that differs from the address, makes the home ignore
+  the record. When the address and `prNumber` differ, the home also ignores
+  the record.
+- On each `PullRequestListReply`, the publisher joins rows by repository
+  (without ASCII case) and number across the Claude panels that the catalog
+  publishes to away devices. When two panels match, the oldest record wins.
+  Protocol sanitization clears a bad `panel_id` and keeps the row.
 
 **Limits.** A reply has at most 50 open and 100 finished rows. `truncated` tells
 that GitHub has more rows, or withheld some. An away device sees only the
@@ -2852,7 +2870,10 @@ merge state is unspecified from an older home. The receiver also reads a value
 that it does not know as unspecified, so a newer home does not make the list
 fail. `READY` can be up to 60 seconds old, and it does not say that a person
 approved the merge. A sentence of a summary can be technical or can describe the
-problem and not the result.
+problem and not the result. The 64 newest links in file order stay for a
+session. A panel that is not published in the catalog never appears in
+`panel_id`. Drawn desktop frames, undrawn window passes and windowless home
+ticks push changed links through `HorizonApp::sync_linked_pull_requests`.
 Titles, branch names and summaries are untrusted text. Read
 [the trust boundary](../review/trust-boundaries/sync-pull-requests.md).
 
@@ -5101,16 +5122,22 @@ and [CV-132](../testing/procedures/conversation-view.md).
   block that is not a divider, a count of `0` or above `64`, and a device
   without **Full access**.
 
-### Pull request list of a home (`SYNC-173`..`SYNC-175`)
+### Pull request list of a home (`SYNC-173`..`SYNC-175`, `SYNC-236`)
 
-Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- pull_requests`
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- pull_requests pr_link`
 and [the procedure](../testing/procedures/sync-pull-requests.md).
 
 - Normal case: `sync_pull_requests_hub_relays_per_device_without_store_writes`
   shows that two devices with the same request ID each get their own answer.
   `sync_pull_requests_v1_wire_bytes_are_fixed` fixes the wire format.
+  `sync_pull_requests_v1_panel_id_compat_and_sanitization` proves forward and
+  backward compatibility for `panel_id` (field `13`).
+  `sync_pull_requests_hub_relays_panel_id_and_clears_invalid_panel_id` proves
+  that the hub relays a valid `panel_id`.
   `sync_pull_requests_node_serves_many_requests_from_one_gh_call` shows that
   several requests start `gh` one time.
+  `sync_pull_requests_node_panel_join_matches_case_insensitively_and_picks_oldest_panel`
+  shows case-insensitive join and oldest-record selection across two panels.
   `sync_pull_requests_node_summary_prefers_what_people_see` shows the order of
   the sections.
   `sync_pull_requests_node_says_ready_or_conflict_only_when_github_does` shows
@@ -5120,6 +5147,23 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   value, and for a draft that has no conflict.
   `sync_pull_requests_v1_reads_an_unknown_merge_state_as_not_said` shows that a
   new value does not make the reply invalid.
+  `sync_pull_requests_v1_panel_id_compat_and_sanitization` and
+  `sync_pull_requests_hub_relays_panel_id_and_clears_invalid_panel_id` show
+  that an invalid `panel_id` becomes empty and keeps the row.
+  `parse_pr_link_record_handles_valid_invalid_and_mismatched_records`,
+  `linked_pull_requests_caps_at_64_and_keeps_oldest_timestamp_for_repeats`,
+  `incremental_scan_handles_partial_last_line_shorter_file_and_sidechain`,
+  `new_session_in_panel_starts_an_empty_set_and_closed_panel_drops_its_set`,
+  `sync_pull_requests_node_panel_join_excludes_closed_hidden_and_invalid_panels`,
+  `sync_pull_requests_node_panel_join_uses_catalog_visibility_rules`,
+  `session_facts_cache_uses_observed_session_when_work_record_ledger_session_differs`,
+  `sync_pull_requests_session_attaches_panel_id_only_for_published_linked_panels`,
+  `replacing_standalone_publisher_pushes_existing_pr_links_to_new_publisher`,
+  and `undrawn_logic_pass_pushes_changed_pr_links_to_home_and_standalone_publisher`
+  prove the parser rejections, the 64-entry cap, partial lines, shorter or
+  replaced files, new and observed sessions, closed panels, catalog visibility
+  rules, publisher session wiring, standalone publisher replacement and undrawn
+  pass updates.
   `sync_pull_requests_node_summary_reads_prose_only` shows that hidden comments,
   code and labels do not become a summary,
   `sync_pull_requests_node_summary_skips_a_text_without_plain_words` shows that

@@ -1781,6 +1781,9 @@ message PullRequestRow {
   bool has_picture = 11;
   // `READY` only on an open row, and never `READY` or `CONFLICT` on a finished one.
   PullRequestMerge merge = 12;
+  // The panel of the open agent on this home that linked the pull request first.
+  // Empty when it is not known, or from an older home.
+  string panel_id = 13;
 }
 
 // Home-node or hub reply to a `PullRequestListRequest`.

@@ -53,8 +53,9 @@ picture host.
    cargo nextest run --locked -p horizon-sync-protocol --test pull_requests_v1 --test pull_request_pictures_v1 --test github_references_v1
    ```
 
-   Result: All 14 tests pass. They prove the wire bytes of envelope fields
-   `119` to `124`, the round trip of each state, the text limits, the refusal
+   Result: All 15 tests pass. They prove the wire bytes of envelope fields
+   `119` to `124`, field `13` (`panel_id`) compatibility and sanitization
+   (`SYNC-236`), the round trip of each state, the text limits, the refusal
    of invalid values, that an unknown merge state reads as unspecified, that
    the largest list fits in one frame, and that only an `OK` reply has a
    picture or an item.
@@ -67,7 +68,8 @@ picture host.
    cargo nextest run --locked -p horizon-hub --test pull_requests_relay
    ```
 
-   Result: All eight tests pass. They prove the route to the device that asked,
+   Result: All nine tests pass. They prove the route to the device that asked,
+   the relay and sanitization of `panel_id` (`SYNC-236`),
    the refusals for the role, the capability and an absent home, the direction
    checks, the replacement of an older request, the time limit, the rate limit,
    zero writes to the store, and a picture request and a lookup beside an open
@@ -81,16 +83,37 @@ picture host.
    cargo nextest run --locked -p horizon-core -- sync_pull_requests_node
    ```
 
-   Result: All 20 tests pass. They prove the conversion of each state, that a row
+   Result: All 23 tests pass. They prove the conversion of each state, that a row
    is ready or in conflict only when GitHub says so, the
    order, the 14-day limit, the mark for an incomplete list, one `gh` call for
-   many requests, and the status and the wait after a failure. They also prove
+   many requests, the status and the wait after a failure, and the join of
+   `panel_id` across visible Claude panels (`SYNC-236`). They also prove
    which sentence of a description becomes the summary, that code, hidden
    comments and lists of names do not, and the length limit. The picture tests
    prove the only permitted host, the size of the copy, one job for one version
    of a pull request, the limit of three jobs, and the wait after a failure.
 
-2. Run the tests of the lookup of one item:
+2. Run the transcript `pr-link`, session wiring and observed-session tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- pr_link sync_pull_requests_session session_facts_cache_uses_observed_session
+   ```
+
+   Result: All six tests pass. They prove `pr-link` parsing, invalid and
+   mismatched record refusal, the 64-entry cap, partial last lines, shorter and
+   replaced files, new and observed sessions, closed panels and publisher
+   session attachment (`SYNC-236`).
+
+3. Run the UI publisher-wiring and undrawn-pass tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-ui -- replacing_standalone_publisher_pushes_existing_pr_links_to_new_publisher undrawn_logic_pass_pushes_changed_pr_links_to_home_and_standalone_publisher
+   ```
+
+   Result: Both tests pass. They prove that standalone publisher replacement
+   and undrawn window passes push linked pull requests (`SYNC-236`).
+
+4. Run the tests of the lookup of one item:
 
    ```bash
    cargo nextest run --locked -p horizon-core -- sync_github_references_node
@@ -98,10 +121,10 @@ picture host.
 
    Result: All seven tests pass. They prove the arguments of `gh`, the states of an
    issue, a commit and a workflow run, the difference between a missing item and a
-   failure, the time that an answer stays, and the limits of three calls and 64
-   answers.
+   failure, the time that an answer stays, the limits of three calls and 64
+   answers, and that references leave `panel_id` empty.
 
-3. Run the tests of the repository list, which uses the same `gh` runner:
+5. Run the tests of the repository list, which uses the same `gh` runner:
 
    ```bash
    cargo nextest run --locked -p horizon-core -- repo_clone

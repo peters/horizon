@@ -770,3 +770,92 @@ fn undrawn_logic_pass_notifies_codex_title_transitions_and_settles_with_no_repai
         "settled undrawn board must schedule zero repaints"
     );
 }
+
+#[test]
+fn undrawn_logic_pass_pushes_changed_pr_links_to_home_and_standalone_publisher() {
+    use std::collections::HashMap;
+
+    use horizon_core::agent_work::{LinkedPullRequest, SessionLinkedPullRequests};
+    use horizon_core::sync::{SyncHomeConfig, SyncHomeService, SyncPublisher, SyncPublisherConfig};
+
+    let links_for = |number: u64| {
+        let mut set = SessionLinkedPullRequests::default();
+        set.record(LinkedPullRequest {
+            repository: "example/board".into(),
+            number,
+            linked_at_ms: Some(1_000),
+        });
+        HashMap::from([("panel-claude".to_owned(), set)])
+    };
+
+    let (temp, ctx, mut app) = window();
+    settle_startup_background_work(&mut app, &[], |app| run_app_frame(&ctx, app));
+
+    let home_dir = temp.path().join("sync-home");
+    std::fs::create_dir_all(&home_dir).expect("create sync home dir");
+    let home_cfg = SyncHomeConfig::new(home_dir, "node-undrawn-pr", "Home")
+        .with_port(0)
+        .with_tailnet_ips(Vec::new())
+        .with_agent_models(false);
+    let home = Arc::new(Mutex::new(
+        SyncHomeService::start(home_cfg).expect("start home service"),
+    ));
+    app.attach_sync_home_service(Arc::clone(&home));
+
+    let first = links_for(42);
+    app.attention.set_linked_pull_requests_for_test(first.clone());
+    assert!(
+        home.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .linked_pull_requests_snapshot()
+            .is_empty()
+    );
+
+    run_logic_pass(&ctx, &mut app);
+    assert_eq!(
+        *home
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .linked_pull_requests_snapshot(),
+        first
+    );
+
+    let second = links_for(43);
+    app.attention.set_linked_pull_requests_for_test(second.clone());
+    run_logic_pass(&ctx, &mut app);
+    assert_eq!(
+        *home
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .linked_pull_requests_snapshot(),
+        second
+    );
+
+    let detached_home = app.sync.take_test_home_service();
+    if let Some(svc) = detached_home {
+        svc.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stop(Duration::from_secs(2));
+    }
+
+    let mut pub_cfg = SyncPublisherConfig::new(
+        "ws://127.0.0.1:9/sync",
+        "tok_0123456789abcdef0123456789abcdef",
+        "dev-undrawn",
+        "node-undrawn-pr",
+        "Home",
+    );
+    pub_cfg.read_agent_models = false;
+    app.sync
+        .set_test_standalone_publisher(Some(SyncPublisher::start(pub_cfg).expect("start publisher")));
+    assert!(app.sync.test_standalone_pr_links_snapshot().is_empty());
+
+    run_logic_pass(&ctx, &mut app);
+    assert_eq!(*app.sync.test_standalone_pr_links_snapshot(), second);
+
+    app.attention.set_linked_pull_requests_for_test(HashMap::new());
+    run_logic_pass(&ctx, &mut app);
+    assert!(app.sync.test_standalone_pr_links_snapshot().is_empty());
+
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+}

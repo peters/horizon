@@ -15,6 +15,7 @@ mod lifecycle;
 mod model_in_use;
 mod person_text;
 mod policy;
+mod pr_links;
 mod prompt_detail;
 mod prompt_harmless;
 mod repository;
@@ -44,6 +45,7 @@ pub use instructions::InstructionUse;
 pub use ledger::{BlockedCause, BlockedKind, HookEvent, RestingTurn, TurnLedger, WaitNotification};
 pub use model_in_use::AgentModelInUse;
 pub use policy::{AskReason, RestartDecision, RestartEvidence, ResumePolicy, SuspendRecord};
+pub use pr_links::{LinkedPullRequest, MAX_LINKED_PULL_REQUESTS, SessionLinkedPullRequests, parse_pr_link_record};
 pub use prompt_detail::PromptDetail;
 pub use prompt_harmless::classify_prompt_harmless;
 pub use repository::{

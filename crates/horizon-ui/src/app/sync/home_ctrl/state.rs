@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use horizon_core::agent_work::SessionLinkedPullRequests;
 use horizon_core::sync::{
     AgentModelReader, DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HomePairedDevice, HomePairingCode,
     HomeTailnetDiscovery, HomeTailscaleStatus, PairingQrMatrix, SHORT_PAIRING_CODE_CHARS, SyncDeviceRole,
@@ -158,6 +159,7 @@ pub(in crate::app::sync) struct HomeUiState {
     pub selected_role: SyncDeviceRole,
     pub snapshot: Option<HomeStatusView>,
     pub active_code: Option<ActiveHomeCode>,
+    pub published_pr_links: Option<Arc<HashMap<String, SessionLinkedPullRequests>>>,
     pub pairing_qr: PairingQrCache,
     pub copied_until: Option<Instant>,
     pub revoking_ids: HashSet<String>,

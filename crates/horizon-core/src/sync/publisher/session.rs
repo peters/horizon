@@ -248,7 +248,20 @@ pub(super) fn handle_pull_requests(ctx: &mut SessionCtx<'_>, payload: EnvelopePa
     let service = &mut ctx.rt.pull_requests;
     let reply = match payload {
         EnvelopePayload::PullRequestListRequest(req) if req.node_id == *node_id => {
-            EnvelopePayload::PullRequestListReply(service.handle(req, Instant::now()))
+            let mut reply = service.handle(req, Instant::now());
+            if reply.status() == horizon_sync_protocol::PullRequestListStatus::Ok && !reply.rows.is_empty() {
+                let catalog = ctx.slot.catalog_lock().clone();
+                let links = ctx.slot.linked_pull_requests_snapshot();
+                if let Some(cat) = catalog.as_ref() {
+                    super::super::pull_requests_node::attach_panel_ids_for_catalog(
+                        &mut reply.rows,
+                        &links,
+                        cat,
+                        ctx.rt.direct.enabled,
+                    );
+                }
+            }
+            EnvelopePayload::PullRequestListReply(reply)
         }
         EnvelopePayload::PullRequestPictureRequest(req) if req.node_id == *node_id => {
             EnvelopePayload::PullRequestPictureReply(service.handle_picture(req, Instant::now()))

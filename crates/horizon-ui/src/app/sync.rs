@@ -563,7 +563,8 @@ impl SyncController {
                         .collect();
                     self.dismissed_hydrated = true;
                     (self.flags[0], self.flags[1], self.status_error) = (false, has_tok, err);
-                    (self.pub_sub, self.cursors.1) = (pair, None);
+                    self.install_standalone_publisher(pair.0);
+                    self.pub_sub.1 = pair.1;
                     if let Some(id_pair) = pinned {
                         self.pending_identity_persist = Some(id_pair);
                     }
@@ -586,7 +587,8 @@ impl SyncController {
                             .into_iter()
                             .collect();
                         self.dismissed_hydrated = true;
-                        (self.pub_sub, self.cursors.1) = ((None, sub_opt), None);
+                        self.install_standalone_publisher(None);
+                        self.pub_sub.1 = sub_opt;
                     }
                 }
                 CtrlEvent::AwayPairStarted(_, sub_opt, _, _) => stop_old_pair((None, sub_opt)),
@@ -600,8 +602,7 @@ impl SyncController {
                         if let Some(p) = maybe_pub
                             && self.pub_sub.0.is_none()
                         {
-                            self.pub_sub.0 = Some(p);
-                            self.cursors.1 = None;
+                            self.install_standalone_publisher(Some(p));
                         }
                     }
                 }
@@ -613,8 +614,7 @@ impl SyncController {
                         if let Some(p) = maybe_pub
                             && self.pub_sub.0.is_none()
                         {
-                            self.pub_sub.0 = Some(p);
-                            self.cursors.1 = None;
+                            self.install_standalone_publisher(Some(p));
                         }
                     }
                 }
@@ -891,11 +891,7 @@ impl HorizonApp {
         let mut changed = self.reap_closed_sync_mirrors();
         changed |= self.poll_inbound_board_actions(ctx);
         if self.sync.pub_sub.0.is_some() && self.startup_receiver.is_none() {
-            match (self.next_sync_catalog(), &self.sync.pub_sub.0) {
-                (Some(cat), Some(p)) => p.set_catalog(cat),
-                (None, Some(p)) if had_panel_output => p.notify_output(),
-                _ => {}
-            }
+            self.sync_standalone_publisher(had_panel_output);
         }
         // A pending subscriber may still hold an offline board from an earlier pairing.
         if self.sync.away.pending_pair.is_none() {

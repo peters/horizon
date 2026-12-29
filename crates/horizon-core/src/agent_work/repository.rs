@@ -20,6 +20,7 @@ use crate::util::truncate_chars;
 
 use super::brief::{AgentBrief, JsonlBriefState, apply_jsonl_brief_value, line_may_contain_brief, scan_head_goal};
 use super::instructions::{InstructionUse, instruction_record, line_may_hold_instructions};
+use super::pr_links::{SessionLinkedPullRequests, parse_pr_link_record};
 use super::prompt_detail::{OVERSIZED_LINE_PREFIX_BYTES, PromptDetail};
 use super::sent_pictures::{SentPictureLog, line_may_hold_sent_message};
 
@@ -218,6 +219,7 @@ pub(super) struct JsonlGitScanState {
     pub(super) last_scanned_bytes: u64,
     pub(super) skipping_oversized_line: bool,
     facts: RawSessionGitFacts,
+    linked_pull_requests: SessionLinkedPullRequests,
     compactions: CompactionTracker,
     brief: JsonlBriefState,
     sent_pictures: SentPictureLog,
@@ -252,6 +254,7 @@ impl JsonlGitScanState {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ScannedSessionFacts {
     pub(super) facts: RawSessionGitFacts,
+    pub(super) linked_pull_requests: SessionLinkedPullRequests,
     pub(super) brief: AgentBrief,
     pub(super) prompt_detail: Option<PromptDetail>,
     pub(super) sent_pictures: Option<Arc<SentPictures>>,
@@ -339,6 +342,7 @@ fn scan_jsonl_with_budget(
     if state.file_id == Some(pre_id) && state.caught_up_stamp == Some(pre_stamp) {
         return Some(ScannedSessionFacts {
             facts: state.facts.clone(),
+            linked_pull_requests: state.linked_pull_requests.clone(),
             brief: state.brief.to_brief(),
             prompt_detail: state.brief.prompt_detail_for(preferred_prompt_id),
             sent_pictures: state.sent_pictures.pictures(),
@@ -365,6 +369,7 @@ fn scan_jsonl_with_budget(
     if (scanned_head || state.offset > 0) && file.seek(SeekFrom::Start(state.offset)).is_err() {
         return Some(ScannedSessionFacts {
             facts: state.facts.clone(),
+            linked_pull_requests: state.linked_pull_requests.clone(),
             brief: state.brief.to_brief(),
             prompt_detail: None,
             sent_pictures: state.sent_pictures.pictures(),
@@ -374,6 +379,7 @@ fn scan_jsonl_with_budget(
     state.caught_up_stamp = reached_eof.then_some(opened_stamp);
     Some(ScannedSessionFacts {
         facts: state.facts.clone(),
+        linked_pull_requests: state.linked_pull_requests.clone(),
         brief: state.brief.to_brief(),
         prompt_detail: reached_eof
             .then(|| state.brief.prompt_detail_for(preferred_prompt_id))
@@ -486,6 +492,9 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
     if !is_sidechain_or_record {
         if want_git {
             apply_jsonl_git_value(&mut state.facts, &val);
+            if let Some(link) = parse_pr_link_record(&val) {
+                state.linked_pull_requests.record(link);
+            }
         }
         if want_model && let Some(in_use) = model_record(&val) {
             state.facts.model_in_use = Some(in_use);

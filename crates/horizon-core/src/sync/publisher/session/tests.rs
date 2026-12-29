@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_FILES_V1, CAPABILITY_CONVERSATION_V1, ClientInput,
     ClientInputPayload, ConversationFileChunk, ConversationFileOutcome, EnvelopePayload, InputOutcome, PanelKind, Ping,
-    PromptAction, PromptDecision, Welcome, decode_and_sanitize_envelope,
+    PromptAction, PromptDecision, PullRequestListReply, PullRequestListRequest, PullRequestListStatus, Welcome,
+    decode_and_sanitize_envelope,
 };
 use tungstenite::protocol::Role;
 use tungstenite::{Message, WebSocket};
@@ -381,4 +382,161 @@ fn sync_text_with_its_enter_is_typed_once_and_has_one_result_across_a_reconnect(
         );
         assert_eq!(handle.input_count(), 2);
     }
+}
+
+fn fake_gh_pull_request_list_script(dir: &std::path::Path) -> std::path::PathBuf {
+    use crate::sync::repo_clone_node::tests::write_executable_script;
+
+    let response = serde_json::json!({
+        "data": {
+            "viewer": {
+                "open": {
+                    "pageInfo": { "hasNextPage": false },
+                    "nodes": [
+                        {
+                            "repository": { "nameWithOwner": "example/board" },
+                            "number": 42,
+                            "title": "Linked work",
+                            "headRefName": "feat/linked",
+                            "state": "OPEN",
+                            "isDraft": false,
+                            "reviewDecision": null,
+                            "updatedAt": "2026-04-10T10:00:00Z",
+                            "closedAt": null,
+                            "body": "Links the active agent panel.",
+                            "statusCheckRollup": null
+                        },
+                        {
+                            "repository": { "nameWithOwner": "example/board" },
+                            "number": 99,
+                            "title": "Unpublished panel work",
+                            "headRefName": "feat/hidden",
+                            "state": "OPEN",
+                            "isDraft": false,
+                            "reviewDecision": null,
+                            "updatedAt": "2026-04-10T09:00:00Z",
+                            "closedAt": null,
+                            "body": "Linked only by an unpublished panel.",
+                            "statusCheckRollup": null
+                        }
+                    ]
+                },
+                "finished": {
+                    "pageInfo": { "hasNextPage": false },
+                    "nodes": []
+                }
+            }
+        }
+    });
+    std::fs::write(dir.join("out"), response.to_string()).expect("write response");
+    let script = format!("#!/bin/sh\ncat \"{}/out\"\n", dir.display());
+    write_executable_script(dir, "gh", &script)
+}
+
+#[test]
+fn sync_pull_requests_session_attaches_panel_id_only_for_published_linked_panels() {
+    use crate::agent_work::{LinkedPullRequest, SessionLinkedPullRequests};
+    use crate::sync::pull_requests_node::PullRequestsNodeService;
+
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let gh_path = fake_gh_pull_request_list_script(dir.path());
+
+    let cfg = SyncPublisherConfig::new("ws://127.0.0.1:1", "token", "device-1", "home-1", "Home");
+    let slot = PublisherSlot::default();
+    *slot.catalog_lock() = Some(SyncNodeCatalog {
+        panels: vec![SyncPanelRegistration::new(
+            "panel-claude",
+            "ws-1",
+            "Claude",
+            PanelKind::Claude,
+            None,
+        )],
+        ..SyncNodeCatalog::default()
+    });
+    let mut published_links = SessionLinkedPullRequests::default();
+    published_links.record(LinkedPullRequest {
+        repository: "Example/Board".into(),
+        number: 42,
+        linked_at_ms: Some(1_000),
+    });
+    let mut hidden_links = SessionLinkedPullRequests::default();
+    hidden_links.record(LinkedPullRequest {
+        repository: "example/board".into(),
+        number: 99,
+        linked_at_ms: Some(500),
+    });
+    *slot
+        .linked_pull_requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(HashMap::from([
+        ("panel-claude".to_owned(), published_links),
+        ("panel-unpublished".to_owned(), hidden_links),
+    ]));
+
+    let mut rt = PublisherRuntime {
+        pull_requests: PullRequestsNodeService::new(Some(gh_path)),
+        ..PublisherRuntime::default()
+    };
+    let sync_wake: SyncWakeFn = Arc::new(|| {});
+    let (mut home, mut hub) = socket_pair();
+    hub.get_ref()
+        .set_read_timeout(Some(STEP_DEADLINE))
+        .expect("read timeout");
+
+    let mut ctx = SessionCtx {
+        ws: &mut home,
+        cfg: &cfg,
+        slot: &slot,
+        rt: &mut rt,
+        sync_wake: &sync_wake,
+    };
+
+    let ask_once =
+        |ctx: &mut SessionCtx<'_>, hub: &mut WebSocket<TcpStream>, request_id: u64| -> PullRequestListReply {
+            let req = PullRequestListRequest {
+                node_id: ctx.cfg.node_id.clone(),
+                request_id,
+            };
+            assert!(super::handle_pull_requests(
+                ctx,
+                EnvelopePayload::PullRequestListRequest(req)
+            ));
+            loop {
+                let Message::Binary(bytes) = hub.read().expect("reply frame") else {
+                    continue;
+                };
+                let env = decode_and_sanitize_envelope(&bytes).expect("valid reply");
+                if let Some(EnvelopePayload::PullRequestListReply(reply)) = env.payload {
+                    return reply;
+                }
+            }
+        };
+
+    let deadline = Instant::now() + STEP_DEADLINE;
+    let first = loop {
+        let reply = ask_once(&mut ctx, &mut hub, 1);
+        if reply.status() != PullRequestListStatus::Loading {
+            break reply;
+        }
+        assert!(Instant::now() < deadline, "stand-in gh call did not finish");
+        std::thread::yield_now();
+    };
+    assert_eq!(first.status(), PullRequestListStatus::Ok);
+    assert_eq!(first.rows.len(), 2);
+    assert_eq!(first.rows[0].number, 42);
+    assert_eq!(first.rows[0].panel_id, "panel-claude");
+    assert_eq!(first.rows[1].number, 99);
+    assert!(
+        first.rows[1].panel_id.is_empty(),
+        "unpublished panel must not appear in panel_id"
+    );
+
+    *slot
+        .linked_pull_requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::default();
+    let without_links = ask_once(&mut ctx, &mut hub, 2);
+    assert_eq!(without_links.status(), PullRequestListStatus::Ok);
+    assert_eq!(without_links.rows.len(), 2);
+    assert!(without_links.rows.iter().all(|row| row.panel_id.is_empty()));
 }

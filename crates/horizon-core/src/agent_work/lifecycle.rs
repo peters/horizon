@@ -12,6 +12,7 @@ use crate::runtime_state::{AgentSessionCatalog, LiveClaudePanelProbe};
 use crate::{Board, PanelId, PanelKind};
 
 use super::brief::AgentBrief;
+use super::pr_links::SessionLinkedPullRequests;
 use super::prompt_detail::PromptDetail;
 use super::repository::{
     JsonlGitScanState, PanelGitFacts, RawSessionGitFacts, ScannedSessionFacts, read_folder_branch,
@@ -62,6 +63,7 @@ enum CachedTranscriptPath {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolvedSessionFacts {
     pub git_facts: HashMap<String, PanelGitFacts>,
+    pub linked_pull_requests: HashMap<String, SessionLinkedPullRequests>,
     pub briefs: HashMap<String, AgentBrief>,
     pub prompt_details: HashMap<String, PromptDetail>,
     pub sent_pictures: HashMap<String, Arc<SentPictures>>,
@@ -158,6 +160,7 @@ impl SessionFactsCache {
                 }
                 ScannedSessionFacts {
                     facts,
+                    linked_pull_requests: SessionLinkedPullRequests::default(),
                     brief,
                     prompt_detail,
                     sent_pictures,
@@ -244,6 +247,7 @@ impl SessionFactsCache {
         let mut folder_branches: HashMap<PathBuf, Option<String>> = HashMap::new();
         let mut resolved = ResolvedSessionFacts {
             git_facts: HashMap::with_capacity(targets.len()),
+            linked_pull_requests: HashMap::new(),
             briefs: HashMap::with_capacity(targets.len()),
             prompt_details: HashMap::with_capacity(targets.len()),
             sent_pictures: HashMap::new(),
@@ -276,6 +280,11 @@ impl SessionFactsCache {
             {
                 resolved.git_facts.insert(target.local_id.clone(), facts);
             }
+            if target.kind == PanelKind::Claude && !scanned.linked_pull_requests.is_empty() {
+                resolved
+                    .linked_pull_requests
+                    .insert(target.local_id.clone(), scanned.linked_pull_requests);
+            }
             if !scanned.brief.is_empty() {
                 resolved.briefs.insert(target.local_id.clone(), scanned.brief);
             }
@@ -298,7 +307,10 @@ impl SessionFactsCache {
     ) -> ScannedSessionFacts {
         let preferred_prompt_id = owned_record.and_then(|r| r.ledger.blocked_tool_use_id());
         let direct = owned_record
-            .filter(|r| !r.transcript_path.as_os_str().is_empty())
+            .filter(|r| {
+                !r.transcript_path.as_os_str().is_empty()
+                    && (sid.is_none() || r.ledger.session_id.is_empty() || Some(r.ledger.session_id.as_str()) == sid)
+            })
             .and_then(|r| self.read_cached_jsonl(&r.transcript_path, preferred_prompt_id));
         let had_direct_transcript = direct.is_some();
         let mut scanned = direct.unwrap_or_default();
@@ -329,6 +341,9 @@ impl SessionFactsCache {
             }
             if scanned.facts.instructions.is_none() {
                 scanned.facts.instructions = from_store.facts.instructions;
+            }
+            if scanned.linked_pull_requests.is_empty() {
+                scanned.linked_pull_requests = from_store.linked_pull_requests;
             }
             if scanned.brief.is_empty() {
                 scanned.brief = from_store.brief;
@@ -1291,5 +1306,84 @@ mod tests {
 
         let skipped = poll_watched_agent_panels(&store, Some(&home), &[]);
         assert!(skipped.foreign_claude_sessions.is_empty());
+    }
+
+    #[test]
+    fn session_facts_cache_uses_observed_session_when_work_record_ledger_session_differs() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let home = dir.path().join("home");
+        let store = WorkStore::new(&dir.path().join(".horizon"));
+        let old_sid = "00000000-0000-4000-8000-000000000301";
+        let new_sid = "00000000-0000-4000-8000-000000000302";
+
+        let project_dir = home.join(".claude/projects/-repo");
+        std::fs::create_dir_all(&project_dir).expect("create project dir");
+        let old_transcript = project_dir.join(format!("{old_sid}.jsonl"));
+        std::fs::write(
+            &old_transcript,
+            concat!(
+                "{\"type\":\"user\",\"sessionId\":\"00000000-0000-4000-8000-000000000301\",\"gitBranch\":\"feat/old-work\"}\n",
+                "{\"type\":\"pr-link\",\"prNumber\":10,\"prRepository\":\"example/board\",\"prUrl\":\"https://github.com/example/board/pull/10\",\"timestamp\":\"2026-04-01T10:00:00Z\"}\n",
+            ),
+        )
+        .expect("write old transcript");
+        let new_transcript = project_dir.join(format!("{new_sid}.jsonl"));
+        std::fs::write(
+            &new_transcript,
+            concat!(
+                "{\"type\":\"user\",\"sessionId\":\"00000000-0000-4000-8000-000000000302\",\"gitBranch\":\"feat/new-work\"}\n",
+                "{\"type\":\"pr-link\",\"prNumber\":20,\"prRepository\":\"example/board\",\"prUrl\":\"https://github.com/example/board/pull/20\",\"timestamp\":\"2026-04-02T10:00:00Z\"}\n",
+            ),
+        )
+        .expect("write new transcript");
+
+        store
+            .register_owner("p-claude", PanelKind::Claude, "owner-1", Some(old_sid), dir.path())
+            .expect("register owner");
+        let hook_input: super::super::HookInput = serde_json::from_value(serde_json::json!({
+            "session_id": old_sid,
+            "prompt_id": "prompt-1",
+            "hook_event_name": "UserPromptSubmit",
+            "cwd": dir.path(),
+            "transcript_path": old_transcript,
+        }))
+        .expect("hook input");
+        store
+            .apply_hook("p-claude", PanelKind::Claude, "owner-1", &hook_input, 1_000)
+            .expect("apply hook");
+
+        let target = WatchedPanelGitTarget {
+            local_id: "p-claude".into(),
+            kind: PanelKind::Claude,
+            cwd: Some(dir.path().to_path_buf()),
+            session_id: Some(old_sid.into()),
+            work_owner_token: Some("owner-1".into()),
+        };
+        let poll = WatchedAgentPoll {
+            sessions: vec![ReconciledPanelSession {
+                panel_id: PanelId(1),
+                local_id: "p-claude".into(),
+                kind: PanelKind::Claude,
+                work_owner_token: Some("owner-1".into()),
+                session_id: new_sid.into(),
+                updated_at_millis: 2_000,
+                from_live_process: true,
+            }],
+            ..WatchedAgentPoll::default()
+        };
+
+        let mut cache = SessionFactsCache::default();
+        let resolved = cache.resolve_with_briefs(&store, Some(&home), &[target], &poll);
+        let facts = resolved.git_facts.get("p-claude").expect("git facts");
+        assert_eq!(facts.branch.as_deref(), Some("feat/new-work"));
+        assert_eq!(facts.pull_request.as_deref(), Some("PR #20"));
+
+        let links = resolved
+            .linked_pull_requests
+            .get("p-claude")
+            .expect("linked pull requests");
+        assert_eq!(links.len(), 1);
+        assert_eq!(links.entries()[0].repository, "example/board");
+        assert_eq!(links.entries()[0].number, 20);
     }
 }

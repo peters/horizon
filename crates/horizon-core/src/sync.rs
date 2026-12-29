@@ -38,7 +38,7 @@ mod repo_clone_node;
 mod subscriber;
 mod ws_poll;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -616,6 +616,7 @@ pub(crate) struct PublisherSlot {
     pub(crate) browser_pictures: publisher::PictureSlot,
     pub(crate) device_pictures: publisher::PictureSlot,
     pub(crate) home_health: home_health::HomeHealthSlot,
+    pub(crate) linked_pull_requests: Mutex<Arc<HashMap<String, crate::agent_work::SessionLinkedPullRequests>>>,
     #[cfg(test)]
     pub(crate) browser_video_test_override: Option<Arc<dyn device_video::DeviceH264EncoderFactory>>,
     pub(crate) stop: AtomicBool,
@@ -646,6 +647,12 @@ impl PublisherSlot {
 
     pub(crate) fn board_actions_lock(&self) -> std::sync::MutexGuard<'_, VecDeque<(SyncInboundBoardAction, u64)>> {
         self.board_actions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn linked_pull_requests_snapshot(
+        &self,
+    ) -> Arc<HashMap<String, crate::agent_work::SessionLinkedPullRequests>> {
+        Arc::clone(&self.linked_pull_requests.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub(crate) fn board_action_results_lock(&self) -> std::sync::MutexGuard<'_, VecDeque<InputStatus>> {
@@ -752,6 +759,29 @@ impl SyncPublisher {
     pub fn set_catalog(&self, catalog: SyncNodeCatalog) {
         *self.0.catalog_lock() = Some(catalog);
         self.0.wake();
+    }
+
+    #[must_use]
+    pub fn try_set_linked_pull_requests(
+        &self,
+        links: Arc<HashMap<String, crate::agent_work::SessionLinkedPullRequests>>,
+    ) -> bool {
+        match self.0.linked_pull_requests.try_lock() {
+            Ok(mut guard) => {
+                *guard = links;
+                true
+            }
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                *poisoned.into_inner() = links;
+                true
+            }
+            Err(std::sync::TryLockError::WouldBlock) => false,
+        }
+    }
+
+    #[must_use]
+    pub fn linked_pull_requests_snapshot(&self) -> Arc<HashMap<String, crate::agent_work::SessionLinkedPullRequests>> {
+        self.0.linked_pull_requests_snapshot()
     }
 
     pub fn notify_output(&self) {

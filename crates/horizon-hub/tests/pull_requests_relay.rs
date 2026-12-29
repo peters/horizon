@@ -10,8 +10,8 @@ use horizon_sync_protocol::{
     PROTOCOL_VERSION, Ping, Pong, PullRequestChecks, PullRequestListReply, PullRequestListRequest,
     PullRequestListStatus, PullRequestMerge, PullRequestPictureReply, PullRequestPictureRequest,
     PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState, SyncEnvelope,
-    decode_and_sanitize_envelope, encode_envelope, github_reference_error_reply, pull_request_list_error_reply,
-    pull_request_picture_error_reply,
+    decode_and_sanitize_envelope, decode_envelope, encode_envelope, github_reference_error_reply,
+    pull_request_list_error_reply, pull_request_picture_error_reply,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -85,12 +85,16 @@ fn send(ws: &mut ClientWs, payload: EnvelopePayload) {
     ws.send(Message::Binary(bytes.into())).expect("send");
 }
 
-fn recv<T>(ws: &mut ClientWs, mut pick: impl FnMut(EnvelopePayload) -> Option<T>) -> T {
+fn recv_with<T>(
+    ws: &mut ClientWs,
+    decode: impl Fn(&[u8]) -> Result<SyncEnvelope, horizon_sync_protocol::WireCodecError>,
+    mut pick: impl FnMut(EnvelopePayload) -> Option<T>,
+) -> T {
     let end = Instant::now() + WAIT;
     while Instant::now() < end {
         match ws.read() {
             Ok(Message::Binary(bytes)) => {
-                let payload = decode_and_sanitize_envelope(&bytes).expect("decode").payload;
+                let payload = decode(&bytes).expect("decode").payload;
                 match payload.expect("payload") {
                     EnvelopePayload::Ping(Ping { seq, sent_at_ms, .. }) => {
                         send(
@@ -115,6 +119,17 @@ fn recv<T>(ws: &mut ClientWs, mut pick: impl FnMut(EnvelopePayload) -> Option<T>
         }
     }
     panic!("no matching payload in {WAIT:?}");
+}
+
+fn recv<T>(ws: &mut ClientWs, pick: impl FnMut(EnvelopePayload) -> Option<T>) -> T {
+    recv_with(ws, decode_and_sanitize_envelope, pick)
+}
+
+fn recv_raw_reply(ws: &mut ClientWs) -> PullRequestListReply {
+    recv_with(ws, decode_envelope, |p| match p {
+        EnvelopePayload::PullRequestListReply(reply) => Some(reply),
+        _ => None,
+    })
 }
 
 fn ask(ws: &mut ClientWs, node_id: &str, request_id: u64) {
@@ -186,6 +201,7 @@ fn answer(request_id: u64) -> PullRequestListReply {
             summary: "The gate opens again.".into(),
             has_picture: true,
             merge: PullRequestMerge::Conflict as i32,
+            panel_id: "panel-7".into(),
         }],
         truncated: true,
     }
@@ -522,4 +538,31 @@ fn sync_github_references_hub_refuses_by_role_capability_and_direction() {
 
     send(&mut away, EnvelopePayload::GithubReferenceReply(issue(1)));
     assert_policy_violation(&mut away);
+}
+
+#[test]
+fn sync_pull_requests_hub_relays_panel_id_and_clears_invalid_panel_id() {
+    let fx = Fixture::start(|_| {});
+    let mut home = fx.home();
+    let mut away = fx.away("away");
+
+    ask(&mut away, NODE, 11);
+    let first = recv_ask(&mut home);
+    send(
+        &mut home,
+        EnvelopePayload::PullRequestListReply(answer(first.request_id)),
+    );
+    let ok = recv_raw_reply(&mut away);
+    assert_eq!(ok.rows.len(), 1);
+    assert_eq!(ok.rows[0].panel_id, "panel-7");
+
+    ask(&mut away, NODE, 12);
+    let second = recv_ask(&mut home);
+    let mut bad = answer(second.request_id);
+    bad.rows[0].panel_id = "bad panel id".into();
+    send(&mut home, EnvelopePayload::PullRequestListReply(bad));
+    let sanitized = recv_raw_reply(&mut away);
+    assert_eq!(sanitized.rows.len(), 1);
+    assert!(sanitized.rows[0].panel_id.is_empty());
+    assert_eq!(sanitized.rows[0].number, 7);
 }

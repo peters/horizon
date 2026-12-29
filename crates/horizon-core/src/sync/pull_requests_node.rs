@@ -29,9 +29,12 @@ use self::summary::summary_of;
 use crate::current_unix_millis;
 use crate::repo_clone::{DEFAULT_GITHUB_HOST, GhCall, GhClient, GhError, classify_call_failure, spawn_gh_call};
 
+mod panel_links;
 mod pictures;
 mod references;
 mod summary;
+
+pub(crate) use self::panel_links::attach_panel_ids_for_catalog;
 
 /// How long one successful list answers requests before the home asks GitHub again.
 const LIST_TTL: Duration = Duration::from_mins(1);
@@ -361,6 +364,7 @@ fn row_from_node(node: Node) -> Option<PullRequestRow> {
         summary: summary_of(&node.body),
         has_picture: has_picture(&node.body),
         merge: merge as i32,
+        panel_id: String::new(),
     };
     sanitize_pull_request_row(&mut row).ok()?;
     Some(row)
