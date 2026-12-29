@@ -32,6 +32,8 @@ the main display. Use **Create QR code**. On the viewer, select
 Keep the code private. Compare the numbers on both screens. If they match,
 select **Allow**. Otherwise, select **Cancel**.
 
+If the session chooser appears at startup, select a session first.
+The window checks for saved access only after a session opens.
 **Stop sharing** ends one session. **Remove** revokes one device.
 **Turn off** removes all pairings and saved permission. To change the mode,
 turn off access and pair again. See

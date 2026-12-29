@@ -163,6 +163,36 @@ device IDs and addresses from evidence. Never record the private pipes.
 
    Result: The page gives network instructions. No other transport starts.
 
+### 6.5 RD-05 — Start with the session chooser
+
+1. Run `cargo nextest run -p horizon-ui -- remote_desktop_resume_waits_for_a_session_choice`.
+
+   Result: Both chooser variants request one check after selection.
+   The test uses no real helper.
+
+2. Return to the test computer and profile from RD-03 step 9.
+   Keep the paired viewer from that step. Open **Settings** → **General**.
+   Set **When the window is closed** to **Quit Horizon**. Save the change.
+3. Start a second instance with the same profile. Leave the session
+   chooser open. Quit the first instance. Wait for its helper to exit.
+
+   Result: The second instance has no helper while the chooser is open.
+
+   > **CAUTION:** RESUME ONLY THE TEST SHARE. Check that the selected
+   > display still contains only test data.
+
+4. Select **Open New Session**. Leave **Settings** closed.
+5. Connect from the paired viewer.
+
+   Result: The computer starts one helper. The viewer can see the test
+   display. **Stop sharing** ends the share.
+
+   > **CAUTION:** REMOVE ONLY DISPOSABLE PAIRINGS.
+
+6. Turn off access and confirm. Repeat steps 3 and 4.
+
+   Result: No helper starts in the second instance.
+
 ## 7. Pass criteria
 
 All applicable results match. Record each untested case. A test with

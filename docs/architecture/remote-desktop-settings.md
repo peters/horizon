@@ -18,8 +18,11 @@ The graphical window starts the adjacent `horizon-desktop-host` with
 of the running application. Never search the command path. Require a
 regular executable without set-ID bits. The user or root must own the
 helper and its directory. Reject write access for the group and others.
-On a normal start, look for the user's enabled marker on a worker
-thread. Resume only if the marker exists. Skip automatic start in tests, in a headless process
+On a normal start, check the enabled marker on a worker thread after
+a persistent session opens. If the session chooser appears, wait for
+a successful choice. This keeps the stop control available when the
+helper starts. A failed choice must not start a helper. Resume only if
+the marker exists. Skip automatic start in tests, in a headless process
 and with `--ephemeral`. Only the helper owns the device list, permissions,
 connections and the limit of one instance per user.
 
@@ -68,6 +71,11 @@ On network recovery, the same access mode and a full device list replace
 the previous status. A mode change without approval stops the helper.
 These tests use synthetic messages. They cannot establish system permission or network
 access on a real desktop.
+
+Run `remote_desktop_resume_waits_for_a_session_choice` and RD-05.
+Both chooser variants must request the marker check once after selection.
+The waiting window must not request it. With no marker, the worker
+exits without starting a helper.
 
 Run `workspace_obeys_background_work_spawn_and_gate_guard` to check the
 service and both G3 entries. In the Settings test

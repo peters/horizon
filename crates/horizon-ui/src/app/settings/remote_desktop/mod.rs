@@ -53,6 +53,8 @@ enum Problem {
 }
 
 pub(in crate::app) struct RemoteDesktop {
+    #[cfg(test)]
+    pub(in crate::app) resume_requests: usize,
     worker: Option<Worker>,
     phase: Phase,
     problem: Option<Problem>,
@@ -67,6 +69,8 @@ pub(in crate::app) struct RemoteDesktop {
 impl Default for RemoteDesktop {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            resume_requests: 0,
             worker: None,
             phase: Phase::Dormant,
             problem: None,
@@ -82,6 +86,10 @@ impl Default for RemoteDesktop {
 
 impl RemoteDesktop {
     pub(in crate::app) fn resume(&mut self, ctx: &Context) {
+        #[cfg(test)]
+        {
+            self.resume_requests += 1;
+        }
         self.start(ctx, true);
     }
 

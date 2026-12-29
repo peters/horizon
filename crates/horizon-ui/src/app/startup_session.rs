@@ -56,6 +56,7 @@ impl HorizonApp {
     fn activate_startup_session(&mut self, ctx: &Context, session: &horizon_core::ResolvedSession) {
         self.activate_persistent_session(session);
         self.restore_window_viewport(ctx);
+        self.remote_desktop.resume(ctx);
     }
 
     /// The local board is ready. Restore its selection and zoom first so a saved
@@ -254,17 +255,41 @@ mod tests {
     use egui::ViewportCommand;
     use horizon_core::{Config, RuntimeState, StartupChooser, StartupDecision, StartupPromptReason, WindowConfig};
 
+    fn choose(reason: StartupPromptReason) -> StartupDecision {
+        StartupDecision::Choose(StartupChooser {
+            reason,
+            config_path: "config.yaml".into(),
+            sessions: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn remote_desktop_resume_waits_for_a_session_choice() {
+        for reason in [
+            StartupPromptReason::LiveConflict,
+            StartupPromptReason::MultipleRecoverable,
+        ] {
+            let (_temp, ctx, mut app) = test_app_with_config_and_startup(&Config::default(), choose(reason));
+            assert_eq!(app.remote_desktop.resume_requests, 0);
+            let session = app
+                .session_store
+                .create_session_from_runtime(RuntimeState::default())
+                .expect("test session");
+
+            app.activate_startup_session(&ctx, &session);
+
+            assert!(app.startup_chooser.is_none());
+            assert_eq!(app.remote_desktop.resume_requests, 1);
+        }
+    }
+
     #[test]
     fn choosing_a_session_restores_its_bounds_only_on_windowed_launch() {
         for maximized in [true, false] {
             let mut config = Config::default();
             config.features.start_maximized = maximized;
-            let chooser = StartupChooser {
-                reason: StartupPromptReason::MultipleRecoverable,
-                config_path: "config.yaml".into(),
-                sessions: Vec::new(),
-            };
-            let (_temp, ctx, mut app) = test_app_with_config_and_startup(&config, StartupDecision::Choose(chooser));
+            let (_temp, ctx, mut app) =
+                test_app_with_config_and_startup(&config, choose(StartupPromptReason::MultipleRecoverable));
             let session = app
                 .session_store
                 .create_session_from_runtime(RuntimeState {
