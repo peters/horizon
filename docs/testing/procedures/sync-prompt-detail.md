@@ -130,9 +130,37 @@ transcripts of the person.
     Result: the home clears `active_prompt_id`, `prompt_detail`, `prompt_tool`,
     and sets `prompt_harmless` to `false` on the next publish.
 
+### 6.2 PROMPT-02 — Failed turn and next question
+
+1. Run the catalog and mirror tests.
+
+   ```bash
+   cargo nextest run -p horizon-ui -- sync::tests::prompt_detail
+   ```
+
+   Result: A failure ends a permission prompt immediately. The next catalog
+   has no prompt ID, menu, detail, tool or wait for an answer. The value of
+   `prompt_harmless` is `false`. The restart check keeps its internal wait.
+   The mirror closes the reply bar. A blocked turn without a cause at
+   the same time still gets a prompt.
+
+2. Do step 5 of [A2](agent-attention.md#62-a2--background-work-and-failed-turns)
+   with the test panel in terminal view.
+
+   Result: The home and the paired away device show **Needs you**.
+   Neither shows a reply bar or a wait for an answer.
+
+3. Resize the window and fit the panels. Then focus the test panel on the home.
+
+   Result: No reply bar appears. Focus clears the mark on the home.
+
+4. Start a new turn and send an `Elicitation` event.
+
+   Result: The new question has a reply bar. It has no detail from the failed turn.
+
 ## 7. Pass criteria
 
-- All `PROMPT-01` results match the expected output.
+- All `PROMPT-01` and `PROMPT-02` results match the expected output.
 - The automated tests named in `SYNC-86` pass.
 
 ## 8. Cleanup

@@ -1060,7 +1060,11 @@ Notes:
   device or with the home offline, the command changes nothing and a notice
   gives the cause. A home with an older Horizon version refuses the command,
   and with an older hub the away device shows a notice and sends nothing.
-- **Needs you** can mean a question or an approval. A waiting title
+- **Needs you** can mean a question, an approval or a failed turn.
+  An unread failure has no reply field or approval buttons. Read the
+  terminal output. Use the usual composer for a new message.
+  A blocked agent can still take a reply without question text.
+  A waiting title
   alone gives no **Allow** or **Deny** buttons. Without a permission
   hook, a desktop or headless home shows them only for a recognized
   approval with the usual one-time confirmation and cancellation
@@ -1529,8 +1533,9 @@ Horizon log tells why a panel on an older program waits
 (`an agent panel on an older program waits for its restart`). While a panel
 waits, the sidebar row on the home and on connected away devices shows a small
 `Update` mark with the wait reason in its tooltip (`Agent update waits: ...`).
-Ask the person
-before you set it.
+A failed turn still prevents a restart until the person sees it.
+The sidebar omits the answer hint when no agent waits for an answer.
+Ask the person before you set it.
 
 When the setting is off, or on macOS, and `--status` shows agents on an older
 program, tell the person. With their approval, restart the home when its

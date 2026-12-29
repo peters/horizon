@@ -253,7 +253,7 @@ impl HorizonApp {
             let title = panel.display_title().into_owned();
             let label = self.sidebar_panel_label(panel, &title);
             let brief = self.panel_brief(panel).cloned();
-            let update_wait = self.agent_update_wait(panel.id);
+            let update_wait = self.agent_update_wait(panel);
             (title, label, brief, update_wait)
         } else {
             (String::new(), String::new(), None, None)

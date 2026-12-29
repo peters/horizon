@@ -670,6 +670,13 @@ asks, and the agent wrote the lane line.
 
 ## Prompt detail
 
+An attention mark alone cannot open a prompt. The home checks the turn
+state before it assigns a prompt ID. It uses the reported wait for a
+watched SSH session and keeps the screen check for a title wait.
+On failure, the home clears the ID, menu and cached detail at the next
+publish, even if the mark stays **Needs you**. No terminal error text
+can create a prompt. The update wait is only a display hint.
+
 When a local agent panel waits in `Attention::NeedsYou` with an active prompt,
 the home reads an in-memory `PromptDetail` (`detail`, `tool`, `harmless`) from
 its `.jsonl` transcript on `AttentionWorker` and publishes it in `PanelSummary`

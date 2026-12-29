@@ -5,7 +5,12 @@ use horizon_core::sync::{SyncAgentUpdateWait, SyncBoardSummary, SyncPanelKind};
 use horizon_core::{Panel, PanelContent, PanelId, PanelKind};
 
 use super::{attach_stub_subscriber, mk_node, mk_panel, mk_ws, test_app};
+use crate::app::HorizonApp;
 use crate::app::agent_updates::UpdateWait;
+
+fn displayed_wait(app: &HorizonApp, id: PanelId) -> Option<UpdateWait> {
+    app.agent_update_wait(app.board.panel(id).expect("panel"))
+}
 
 #[test]
 fn home_catalog_publishes_agent_update_wait_and_changes_fingerprint_only_on_change() {
@@ -44,7 +49,7 @@ fn home_catalog_publishes_agent_update_wait_and_changes_fingerprint_only_on_chan
     // Setting a wait changes the fingerprint and publishes once.
     app.agent_updates
         .set_wait_for_test(PanelId(101), Some(UpdateWait::Working));
-    assert_eq!(app.agent_update_wait(PanelId(101)), Some(UpdateWait::Working));
+    assert_eq!(displayed_wait(&app, PanelId(101)), Some(UpdateWait::Working));
     let working = app.next_sync_catalog_at(t0).expect("working wait republishes");
     assert_eq!(wait_of(&working), SyncAgentUpdateWait::Working as i32);
     assert!(app.next_sync_catalog_at(t0).is_none(), "steady state publishes nothing");
@@ -58,7 +63,7 @@ fn home_catalog_publishes_agent_update_wait_and_changes_fingerprint_only_on_chan
 
     // Clearing the wait changes the fingerprint and publishes None (0).
     app.agent_updates.set_wait_for_test(PanelId(101), None);
-    assert_eq!(app.agent_update_wait(PanelId(101)), None);
+    assert_eq!(displayed_wait(&app, PanelId(101)), None);
     let cleared = app.next_sync_catalog_at(t0).expect("cleared wait republishes");
     assert_eq!(wait_of(&cleared), SyncAgentUpdateWait::None as i32);
     assert!(app.next_sync_catalog_at(t0).is_none());
@@ -99,7 +104,7 @@ fn away_device_keeps_agent_update_wait_for_mirror_panel_and_clears_when_none() {
         .get(&("studio".into(), "agent-1".into()))
         .expect("mirror panel")
         .0;
-    assert_eq!(app.agent_update_wait(mirror_pid), Some(UpdateWait::NeedsYou));
+    assert_eq!(displayed_wait(&app, mirror_pid), Some(UpdateWait::NeedsYou));
 
     // Updated reason propagates to the mirror panel.
     assert!(app.sync.reconcile(
@@ -108,14 +113,14 @@ fn away_device_keeps_agent_update_wait_for_mirror_panel_and_clears_when_none() {
         &mut app.board,
         &wake
     ));
-    assert_eq!(app.agent_update_wait(mirror_pid), Some(UpdateWait::Focused));
+    assert_eq!(displayed_wait(&app, mirror_pid), Some(UpdateWait::Focused));
 
     // Unknown wire values map to None.
     assert!(
         app.sync
             .reconcile(&app.template_config, &summary_with(3, 99), &mut app.board, &wake)
     );
-    assert_eq!(app.agent_update_wait(mirror_pid), None);
+    assert_eq!(displayed_wait(&app, mirror_pid), None);
 
     // Explicit None clears the wait.
     assert!(app.sync.reconcile(
@@ -124,12 +129,12 @@ fn away_device_keeps_agent_update_wait_for_mirror_panel_and_clears_when_none() {
         &mut app.board,
         &wake
     ));
-    assert_eq!(app.agent_update_wait(mirror_pid), Some(UpdateWait::IdleTooShort));
+    assert_eq!(displayed_wait(&app, mirror_pid), Some(UpdateWait::IdleTooShort));
     assert!(app.sync.reconcile(
         &app.template_config,
         &summary_with(5, SyncAgentUpdateWait::None as i32),
         &mut app.board,
         &wake
     ));
-    assert_eq!(app.agent_update_wait(mirror_pid), None);
+    assert_eq!(displayed_wait(&app, mirror_pid), None);
 }
