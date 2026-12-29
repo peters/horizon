@@ -11,7 +11,36 @@ def object_path(service):
     return "/" + service.replace(".", "/")
 
 
-class Managed:
+class SharingNotice:
+    def announce(self):
+        schema = Gio.SettingsSchemaSource.get_default().lookup("org.gnome.desktop.notifications", True)
+        require(schema and Gio.Settings.new_full(schema, None, None).get_boolean("show-banners"))
+        path = object_path(NOTIFICATIONS)
+        for signal_name in ("NotificationClosed", "ActionInvoked"):
+            self.host.watch(NOTIFICATIONS, NOTIFICATIONS, signal_name, path, self.notification_event)
+        capabilities = self.bus.call_sync(NOTIFICATIONS, path, NOTIFICATIONS, "GetCapabilities", None,
+                                          GLib.VariantType.new("(as)"), Gio.DBusCallFlags.NONE, 1500, None)
+        require({"actions", "body"}.issubset(capabilities.unpack()[0]))
+        access = "can view and control" if self.host.control else "can view"
+        params = GLib.Variant("(susssasa{sv}i)", (
+            "Horizon", 0, "screen-shared-symbolic", "Horizon desktop sharing",
+            f"{self.operator} {access} this desktop.", ["stop", "Stop sharing"],
+            {"resident": GLib.Variant("b", True)}, 0))
+        self.notification = property_call(self.bus, NOTIFICATIONS, path, NOTIFICATIONS, "Notify", params, "(u)")
+        require(self.notification)
+
+    def notification_event(self, identifier, action):
+        if identifier == self.notification and (isinstance(action, int) or action == "stop"):
+            self.host.stop()
+
+    def close_notice(self):
+        if self.notification:
+            self.bus.call(NOTIFICATIONS, object_path(NOTIFICATIONS), NOTIFICATIONS, "CloseNotification",
+                          GLib.Variant("(u)", (self.notification,)), None,
+                          Gio.DBusCallFlags.NO_AUTO_START, 500, None, None)
+
+
+class Managed(SharingNotice):
     """One visible session. The Rust service owns policy, identity and lifetime."""
     def __init__(self, operator):
         self.operator = operator
@@ -35,27 +64,6 @@ class Managed:
         monitor, = logical[5]
         require(logical[4] and monitor[0])
         return monitor[0]
-
-    def announce(self):
-        schema = Gio.SettingsSchemaSource.get_default().lookup("org.gnome.desktop.notifications", True)
-        require(schema and Gio.Settings.new_full(schema, None, None).get_boolean("show-banners"))
-        path = object_path(NOTIFICATIONS)
-        for signal_name in ("NotificationClosed", "ActionInvoked"):
-            self.host.watch(NOTIFICATIONS, NOTIFICATIONS, signal_name, path, self.notification_event)
-        capabilities = self.bus.call_sync(NOTIFICATIONS, path, NOTIFICATIONS, "GetCapabilities", None,
-                                          GLib.VariantType.new("(as)"), Gio.DBusCallFlags.NONE, 1500, None)
-        require({"actions", "body"}.issubset(capabilities.unpack()[0]))
-        access = "can view and control" if self.host.control else "can view"
-        params = GLib.Variant("(susssasa{sv}i)", (
-            "Horizon", 0, "screen-shared-symbolic", "Horizon desktop sharing",
-            f"{self.operator} {access} this desktop.", ["stop", "Stop sharing"],
-            {"resident": GLib.Variant("b", True)}, 0))
-        self.notification = property_call(self.bus, NOTIFICATIONS, path, NOTIFICATIONS, "Notify", params, "(u)")
-        require(self.notification)
-
-    def notification_event(self, identifier, action):
-        if identifier == self.notification and (isinstance(action, int) or action == "stop"):
-            self.host.stop()
 
     def start(self, host):
         require(host.login and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", self.operator))
@@ -128,7 +136,4 @@ class Managed:
         if self.desktop or self.cast:
             self.bus.call(service, self.desktop or self.cast, service + ".Session", "Stop",
                           None, None, Gio.DBusCallFlags.NO_AUTO_START, 500, None, None)
-        if self.notification:
-            self.bus.call(NOTIFICATIONS, object_path(NOTIFICATIONS), NOTIFICATIONS, "CloseNotification",
-                          GLib.Variant("(u)", (self.notification,)), None,
-                          Gio.DBusCallFlags.NO_AUTO_START, 500, None, None)
+        self.close_notice()

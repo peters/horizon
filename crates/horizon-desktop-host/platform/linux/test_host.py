@@ -18,10 +18,12 @@ if __name__ == "__main__" and "--gi-only" in sys.argv:
         sys.modules["gi.overrides." + name] = None
 
 host = types.ModuleType("host")
-for filename in ("remember.py", "managed.py", "video.py", "host.py"):
+for filename in ("remember.py", "managed.py", "video.py", "personal.py", "host.py"):
     source = Path(__file__).with_name(filename)
     exec(compile(source.read_bytes(), str(source), "exec"), host.__dict__)
 host.Gst.init(None)
+cases = Path(__file__).with_name("personal_cases.py")
+exec(compile(cases.read_bytes(), str(cases), "exec"))
 
 
 class DiscoveryTest(unittest.TestCase):

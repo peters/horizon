@@ -10,16 +10,18 @@ final class Capture: NSObject, CaptureDriver, SCStreamDelegate, SCStreamOutput {
     private lazy var frames = Frames(size: geometry, video: video, delivered: { [weak self] in
         self?.session.delivered()
     }, failed: stop)
+    private let primaryOnly: Bool
     private let control: Bool
     private let video: Bool
     private(set) lazy var session = Session(driver: self, controls: control
         ? Controls(geometry: geometry, send: Events().send) : nil)
 
-    init?(selection: SCContentFilter, control: Bool, video: Bool, stop: @escaping () -> Void) {
+    init?(selection: SCContentFilter, control: Bool, video: Bool, primaryOnly: Bool, stop: @escaping () -> Void) {
         guard selection.style == .display, selection.includedDisplays.count == 1,
               let id = selection.includedDisplays.first?.displayID,
               let geometry = Geometry(bounds: CGDisplayBounds(id), scale: CGFloat(selection.pointPixelScale), video: video)
         else { return nil }
+        self.primaryOnly = primaryOnly
         self.display = id
         self.geometry = geometry
         self.filter = selection
@@ -29,7 +31,8 @@ final class Capture: NSObject, CaptureDriver, SCStreamDelegate, SCStreamOutput {
     }
 
     var valid: Bool {
-        CGDisplayIsActive(display) != 0 && CGDisplayBounds(display) == geometry.bounds
+        (!primaryOnly || (display == CGMainDisplayID() && CGDisplayIsInMirrorSet(display) == 0))
+            && CGDisplayIsActive(display) != 0 && CGDisplayBounds(display) == geometry.bounds
     }
 
     func ready() {
@@ -85,6 +88,7 @@ final class Capture: NSObject, CaptureDriver, SCStreamDelegate, SCStreamOutput {
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer,
                 of type: SCStreamOutputType) {
         guard type == .screen, stream === self.stream, session.wantsFrame else { return }
+        if primaryOnly && !valid { return stop() }
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(
             sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let value = attachments.first?[.status] as? Int,

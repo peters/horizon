@@ -254,9 +254,60 @@ private func frames() {
     output.offer(image)
 }
 
+private func personal() throws {
+    let ssh = ["SSH_CONNECTION": "synthetic"]
+    precondition(AdapterOptions(["--video", "--control"])?.allowsCaller(ssh) == true)
+    for invalid in [["--personal", "--personal"], ["--personal", "--managed"],
+                    ["--personal-setup", "--video"], ["--personal-forget", "--control"],
+                    ["--control", "--personal"], ["--personal", "--control", "--control"]] {
+        precondition(AdapterOptions(invalid) == nil)
+    }
+    guard let view = AdapterOptions(["--personal-setup"]),
+          let control = AdapterOptions(["--personal", "--control", "--video"]) else {
+        fatalError("personal options")
+    }
+    precondition(!view.allowsCaller(ssh) && !control.allowsCaller(ssh))
+    precondition(view.allowed(screen: true, accessibility: false, events: false))
+    precondition(!view.allowed(screen: false, accessibility: true, events: true))
+    precondition(!control.allowed(screen: true, accessibility: false, events: true))
+    precondition(!control.allowed(screen: true, accessibility: true, events: false))
+    precondition(control.allowed(screen: true, accessibility: true, events: true))
+    let fs = FileManager.default
+    let scratch = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try fs.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? fs.removeItem(at: scratch) }
+    let folder = scratch.appendingPathComponent(".horizon-personal-desktop")
+    let marker = folder.appendingPathComponent("mac")
+    let first = PersonalRegistration(home: scratch.path, access: view.access)
+    let other = PersonalRegistration(home: scratch.path, access: control.access)
+    try first.forget()
+    precondition((try? first.current()) == nil)
+    try first.enroll()
+    let id = try first.current()
+    precondition((try? other.current()) == nil)
+    precondition((try? other.enroll()) == nil)
+    precondition((try? first.current()) == id)
+    try first.forget()
+    try first.enroll()
+    let fresh = try first.current()
+    precondition(fresh != id)
+    try fs.setAttributes([.posixPermissions: 0o644], ofItemAtPath: marker.path)
+    precondition((try? first.current()) == nil)
+    try first.forget()
+    try fs.createSymbolicLink(at: marker, withDestinationURL: scratch)
+    precondition((try? first.current()) == nil)
+    precondition((try? first.enroll()) == nil)
+    try first.forget()
+    try fs.removeItem(at: folder)
+    try fs.createSymbolicLink(at: folder, withDestinationURL: scratch)
+    precondition((try? other.enroll()) == nil)
+    precondition(!fs.fileExists(atPath: scratch.appendingPathComponent("mac").path))
+}
+
 @main
 enum Tests {
-    static func main() {
+    static func main() throws {
+        try personal()
         commands()
         demand()
         input()

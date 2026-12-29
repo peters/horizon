@@ -413,7 +413,9 @@ def pipeline_for(fd, node, serial, video=False):
 
 
 class Host:
-    def __init__(self, output, control, login=None, managed=None, video=False):
+    def __init__(self, output, control, login=None, managed=None, video=False, personal=None):
+        require(not (managed and personal))
+        self.personal = personal
         self.login = login
         self.managed = managed
         self.control = control
@@ -476,6 +478,9 @@ class Host:
                 bus.signal_subscribe(LOGIN, PROPERTIES, "PropertiesChanged", path, LOGIN + ".Session",
                                      Gio.DBusSignalFlags.NONE, self.session_changed)
             services = self.managed.services(self.control) if self.managed else (PORTAL,)
+            if self.personal:
+                self.personal.prepare(self)
+                services = (PORTAL, NOTIFICATIONS)
             for name in (LOCK, SHELL, *services):
                 self.watch("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
                            "/org/freedesktop/DBus",
@@ -523,26 +528,32 @@ class Host:
         self.watch(PORTAL, "org.freedesktop.portal.Session", "Closed", self.session, lambda *_: self.stop())
         if self.control:
             options = {"types": GLib.Variant("u", 3)}
-            state = self.preferences.enter_context(ControlState.open())
-            token = state.take() if state else None
-            if token is not None:
-                self.remember = state
-                options["persist_mode"] = GLib.Variant("u", 2)
-                if token:
-                    options["restore_token"] = GLib.Variant("s", token)
+            if self.personal:
+                self.personal.select(options)
             else:
-                self.preferences.close()
+                state = self.preferences.enter_context(ControlState.open())
+                token = state.take() if state else None
+                if token is not None:
+                    self.remember = state
+                    options["persist_mode"] = GLib.Variant("u", 2)
+                    if token:
+                        options["restore_token"] = GLib.Variant("s", token)
+                else:
+                    self.preferences.close()
             self.request(REMOTE, "SelectDevices", "o", (self.session,), options, self.choose)
         else:
             self.choose(None)
 
     def choose(self, _result):
         # Only RemoteDesktop owns the grant for a combined session.
-        self.request(SCREEN, "SelectSources", "o", (self.session,), {
+        options = {
             "types": GLib.Variant("u", 1),
             "multiple": GLib.Variant("b", False),
             "cursor_mode": GLib.Variant("u", 2),
-        }, self.prompt)
+        }
+        if self.personal and not self.control:
+            self.personal.select(options)
+        self.request(SCREEN, "SelectSources", "o", (self.session,), options, self.prompt)
 
     def prompt(self, _result):
         self.request(self.api, "Start", "os", (self.session, ""), {}, self.authorized)
@@ -550,6 +561,9 @@ class Host:
     def authorized(self, result):
         self.unlocked()
         self.node, size, self.serial = monitor(result, self.control)
+        if self.personal and self.personal.setup:
+            self.personal.authorized(result)
+            return
         if self.control:
             require(not result.get("clipboard_enabled"))
             self.inputs = Input(self.notify, self.node, size)
@@ -559,7 +573,10 @@ class Host:
                     self.remember.write(token)
                 self.preferences.close()
                 self.remember = None
-        self.begin_capture()
+        if self.personal:
+            self.personal.authorized(result)
+        else:
+            self.begin_capture()
 
     def begin_capture(self):
         self.worker = threading.Thread(target=self.capture.run, args=(self.control,), daemon=True)
@@ -616,6 +633,8 @@ class Host:
             data = os.read(fd, 4096)
             if not data:
                 return self.stop()
+            if self.personal and not self.worker:
+                return self.stop("Unexpected command before personal approval")
             lines = (self.pending + data).split(b"\n")
             self.pending = lines.pop()
             require(len(self.pending) <= MAX_LINE)
@@ -637,12 +656,20 @@ class Host:
             self.loop.run()
         if self.worker:
             self.worker.join(.5)
-        return int(self.failed)
+        return int(self.failed or bool(self.personal and not self.personal.ready))
 
 
 def main():
     args = sys.argv[1:]
-    managed = None
+    managed = personal = None
+    if args[:1] in (["--personal"], ["--personal-setup"]):
+        try:
+            require(sys.flags.isolated and sys.argv[0] == "-c" and local_parent())
+            require(all(stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in (0, 1)))
+            personal = Personal(args)
+            args = (["--video"] if personal.video else []) + (["--control"] if personal.control else [])
+        except (OSError, ValueError):
+            return 1
     if sys.flags.isolated and sys.argv[0] == "-c" and args[:1] == ["--managed"] and len(args) >= 2:
         managed = Managed(args[1])
         args = args[2:]
@@ -658,11 +685,11 @@ def main():
         os.dup2(null.fileno(), 1)
     os.set_blocking(output, False)
     try:
-        login = desktop_session(managed is not None)
+        login = desktop_session(managed is not None or personal is not None)
         Gst.init(None)
         require(all(Gst.ElementFactory.find(name) for name in
                     ("pipewiresrc", "videoconvert", "videoscale", "appsink")))
-        return Host(output, bool(args), login, managed, video).run()
+        return Host(output, bool(args), login, managed, video, personal).run()
     except Exception:
         print("GNOME desktop services or GStreamer plugins unavailable", file=sys.stderr)
         return 1
