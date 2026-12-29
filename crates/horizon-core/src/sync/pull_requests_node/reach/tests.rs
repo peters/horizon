@@ -136,6 +136,38 @@ fn sync_pull_requests_node_reach_reads_a_build_on_the_commit_of_another_person()
 }
 
 #[test]
+fn sync_pull_requests_node_reach_names_the_first_build_that_the_home_knows() {
+    let finished = [
+        merged("example/app", 1, "aaa", "08:00:00", Some(("PENDING", None))),
+        merged("example/app", 2, "ccc", "10:00:00", Some(ok("Delivered 13"))),
+    ];
+    let own = commit("aaa", "08:00:00", None);
+    let of_another = [
+        commit("bb1", "08:30:00", Some(ok("Delivered 11"))),
+        commit("bb2", "09:00:00", Some(ok("Delivered 12"))),
+    ];
+    let last = commit("ccc", "10:00:00", Some(ok("Delivered 13")));
+    let [first, second] = of_another;
+    // The oldest commits of the answer go away one by one. Each build that is named has the change.
+    let histories = [
+        (vec![last.clone(), second.clone(), first.clone(), own], "11"),
+        (vec![last.clone(), second.clone(), first], "11"),
+        (vec![last.clone(), second], "12"),
+        (vec![last], "13"),
+        (vec![], "13"),
+    ];
+    for (commits, build) in histories {
+        assert_eq!(
+            rows_on_branch(&finished, &commits),
+            [(1, R::InTestBuild, build.into()), (2, R::InTestBuild, "13".into())],
+            "{commits:?}"
+        );
+    }
+    // The second call failed.
+    assert_eq!(rows(&finished, &Value::Null)[0], (1, R::InTestBuild, "13".into()));
+}
+
+#[test]
 fn sync_pull_requests_node_reach_waits_only_when_the_newest_commits_have_the_change() {
     let pending = Some(("PENDING", None));
     let finished = [merged("example/app", 1, "aaa", "08:00:00", pending)];

@@ -2927,11 +2927,15 @@ search:
   builds. This call reads the newest commits of the default branch, with their
   `internal-beta` status. It reads at most 10 repositories and 100 commits of
   each, and no commit that is older than the merged rows of that repository.
-- A merged row gets `IN_TEST_BUILD` with the first delivered build on its own
-  merge commit or a newer commit. It gets `WAITS_FOR_TEST_BUILD` only when the
-  second answer is complete and has the merge commit, and no commit from there
-  on delivered a build. Else it gets `UNSPECIFIED`, because the home does not
-  know. A second call that fails does not change the list.
+- A merged row gets `IN_TEST_BUILD` with the first delivered build that the
+  home knows on its own merge commit or a newer commit. That build always has
+  the change. An earlier build can exist when the second answer does not go
+  back to the merge commit, or when the second call fails. A person can still
+  try the change, so the row keeps the value.
+- A merged row gets `WAITS_FOR_TEST_BUILD` only when the second answer is
+  complete and has the merge commit, and no commit from there on delivered a
+  build. Else it gets `UNSPECIFIED`, because the home does not know. A second
+  call that fails does not change the list.
 - A row that merged into another branch than the default branch stays
   `UNSPECIFIED`, and its status does not count for other rows. This is also
   the rule for Horizon's own repository, because a home updates from the

@@ -1776,7 +1776,7 @@ enum PullRequestReach {
   PULL_REQUEST_REACH_UNSPECIFIED = 0;
   // The repository reports test builds, and none has this change yet.
   PULL_REQUEST_REACH_WAITS_FOR_TEST_BUILD = 1;
-  // A test build with this change was delivered. `test_build` names the first one.
+  // A test build with this change was delivered. `test_build` names the first one that the home knows.
   PULL_REQUEST_REACH_IN_TEST_BUILD = 2;
   // A change of Horizon itself that the version of this home does not have.
   PULL_REQUEST_REACH_WAITS_FOR_HOME = 3;
@@ -1813,7 +1813,8 @@ message PullRequestRow {
   string panel_id = 13;
   // Where a merged pull request can be tried.
   PullRequestReach reach = 14;
-  // The number of the first delivered test build with this change. Empty unless `reach` is `IN_TEST_BUILD`.
+  // The number of a delivered test build with this change, the first one that the home knows. An earlier one can exist.
+  // Empty unless `reach` is `IN_TEST_BUILD`.
   string test_build = 15;
 }
 

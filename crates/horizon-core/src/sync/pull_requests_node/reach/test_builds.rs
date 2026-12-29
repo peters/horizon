@@ -129,8 +129,9 @@ impl<'a> TestBuilds<'a> {
         }
     }
 
-    /// `InTestBuild` with the first known test build that has the change. `WaitsForTestBuild` when the change is one of
-    /// the newest commits of the default branch and no commit from there on delivered a build.
+    /// `InTestBuild` with the first known test build that has the change. An earlier one can exist when the home did not
+    /// read each commit from the change on. `WaitsForTestBuild` when the change is one of the newest commits of the
+    /// default branch and no commit from there on delivered a build.
     pub(super) fn reach(&self, row: &FinishedRow) -> (PullRequestReach, String) {
         let known = self
             .repositories
