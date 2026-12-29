@@ -52,6 +52,22 @@ impl Grant {
         ))
     }
 
+    /// One paired viewer owns its connection until local revocation or the session limit.
+    pub fn paired(peer: Peer, control: bool, now: Instant) -> Self {
+        Self {
+            id: 1,
+            control,
+            deadline: now + crate::SESSION_LIMIT,
+            admit_until: now,
+            invitation: None,
+            peer: Some(peer),
+            flow: Flow::default(),
+            jpeg_only: false,
+            started: false,
+            line: Vec::new(),
+        }
+    }
+
     pub fn expired(&self, now: Instant) -> bool {
         now >= self.deadline || (self.peer.is_none() && now >= self.admit_until) || self.flow.stalled(now)
     }

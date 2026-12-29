@@ -1,4 +1,4 @@
-//! A single desktop stream, a restricted local relay, or a GNOME consent setting.
+//! One desktop stream or an explicitly enabled, locally paired viewer.
 #![forbid(unsafe_code)]
 
 mod adapter;
@@ -33,6 +33,8 @@ const USAGE: &str = "Usage: horizon-desktop-host --stdio [--control]\n\
 
 fn print_usage() {
     eprintln!("{USAGE}");
+    eprintln!("Use --personal with a private local controller for desktop pairing.");
+    eprintln!("Use --personal-serve to accept paired devices without a controller.");
     #[cfg(target_os = "linux")]
     eprintln!(
         "Usage: horizon-desktop-host --remember-control\n\
@@ -47,6 +49,8 @@ fn print_usage() {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
+    Personal,
+    PersonalServe,
     Help,
     Stdio {
         control: bool,
@@ -66,6 +70,8 @@ enum Mode {
 
 fn parse(args: &[OsString]) -> Option<Mode> {
     match args {
+        [flag] if flag == "--personal" => Some(Mode::Personal),
+        [flag] if flag == "--personal-serve" => Some(Mode::PersonalServe),
         [help] if help == "-h" || help == "--help" => Some(Mode::Help),
         [mode] if mode == "--direct" => Some(Mode::Direct { control: false }),
         [mode, grant] if mode == "--direct" && grant == "--control" => Some(Mode::Direct { control: true }),
@@ -100,10 +106,10 @@ impl Access {
         }
     }
 
+    #[cfg(target_os = "linux")]
     fn check(&mut self) -> io::Result<()> {
         match self {
             Self::Attended(_) => Ok(()),
-            #[cfg(target_os = "linux")]
             Self::Managed(session) => session.check(),
         }
     }
@@ -151,6 +157,7 @@ fn run(access: &mut Access, direct: bool) -> io::Result<()> {
         let mut line = Vec::new();
         let mut buf = [0; 4096];
         while !stopped.load(Ordering::Acquire) && start.elapsed() < SESSION_LIMIT {
+            #[cfg(target_os = "linux")]
             access.check()?;
             if worker.is_finished() || picker.exited()? {
                 return Err(io::Error::other("desktop sharing ended"));
@@ -182,6 +189,8 @@ fn run(access: &mut Access, direct: bool) -> io::Result<()> {
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let result = match parse(&args) {
+        Some(Mode::Personal) => direct::personal::run(false),
+        Some(Mode::PersonalServe) => direct::personal::run(true),
         Some(Mode::Stdio { control }) => run(&mut Access::Attended(control), false),
         Some(Mode::Direct { control }) => run(&mut Access::Attended(control), true),
         #[cfg(target_os = "linux")]

@@ -75,6 +75,19 @@ A lock, local stop or loss of permission ends access. Never reconnect, change ro
 on a refusal. A new session needs a new explicit request. See
 `docs/testing/procedures/managed-desktop-panel.md` in the source checkout.
 
+### Personal viewer connections
+
+A local desktop controller can pair one viewer at a time. This mode needs
+an eligible private tunnel address and TCP 33589. No Home, SSH or VNC is
+in the connection. A local user must compare the numbers. Never request
+the invitation or device key. No MCP operation can enroll a viewer.
+
+The owner can run `horizon-desktop-host --personal-serve` in the foreground
+after pairing. Close the controller first. This command cannot pair devices.
+Stop it before you use the controller again. A local stop ends one share.
+Remove the viewer to prevent a later connection. See
+`docs/testing/procedures/personal-desktop-host.md` in the source checkout.
+
 ### Open an attended desktop in this conversation
 
 For a computer with local approval, use `device_panel` with

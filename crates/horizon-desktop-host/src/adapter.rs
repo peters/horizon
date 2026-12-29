@@ -52,14 +52,48 @@ impl ControlPreference {
     }
 }
 
+fn platform() -> io::Result<Command> {
+    #[cfg(target_os = "linux")]
+    {
+        let cmd = linux_host();
+        std::fs::metadata(cmd.get_program())?;
+        Ok(cmd)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Ok(Command::new(
+            std::env::current_exe()?.with_file_name("horizon-desktop-macos"),
+        ))
+    }
+}
+
+pub(super) fn personal_consent(request: Option<bool>) -> io::Result<Child> {
+    let mut cmd = platform()?;
+    if let Some(control) = request {
+        cmd.arg("--personal-setup").stdin(Stdio::piped());
+        if control {
+            cmd.arg("--control");
+        }
+    } else {
+        cmd.arg("--personal-forget").stdin(Stdio::null());
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+}
+
+pub(crate) type Source = (Adapter, ChildStdin, ChildStdout);
+
 impl Adapter {
-    pub(super) fn start(access: &super::Access, video: bool) -> io::Result<(Self, ChildStdin, ChildStdout)> {
-        #[cfg(target_os = "linux")]
-        let mut cmd = linux_host();
-        #[cfg(target_os = "macos")]
-        let mut cmd = Command::new(std::env::current_exe()?.with_file_name("horizon-desktop-macos"));
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        compile_error!("desktop sharing requires Linux or macOS");
+    pub(super) fn personal(control: bool) -> io::Result<Source> {
+        let mut cmd = platform()?;
+        cmd.args(["--personal", "--video"]).stderr(Stdio::null());
+        if control {
+            cmd.arg("--control");
+        }
+        Self::spawn(cmd)
+    }
+
+    pub(super) fn start(access: &super::Access, video: bool) -> io::Result<Source> {
+        let mut cmd = platform()?;
         #[cfg(target_os = "linux")]
         if let super::Access::Managed(session) = access {
             // The desktop identity and bus come from the seat, never from an SSH environment.
@@ -71,6 +105,10 @@ impl Adapter {
         if access.control() {
             cmd.arg("--control");
         }
+        Self::spawn(cmd)
+    }
+
+    pub(crate) fn spawn(mut cmd: Command) -> io::Result<Source> {
         let mut adapter = Self(cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?);
         let (Some(input), Some(output)) = (adapter.0.stdin.take(), adapter.0.stdout.take()) else {
             return Err(io::Error::other("missing adapter pipes"));

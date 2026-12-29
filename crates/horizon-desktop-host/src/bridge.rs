@@ -129,7 +129,6 @@ impl State {
 
 pub struct Bridge {
     pub(crate) control: bool,
-    #[cfg(target_os = "linux")]
     managed: bool,
     state: Mutex<State>,
 }
@@ -138,7 +137,6 @@ impl Bridge {
     pub fn new(control: bool) -> Self {
         Self {
             control,
-            #[cfg(target_os = "linux")]
             managed: false,
             state: Mutex::default(),
         }
@@ -156,7 +154,6 @@ impl Bridge {
     }
 
     pub(crate) fn direct_profile(&self) -> &'static str {
-        #[cfg(target_os = "linux")]
         if self.managed {
             return "managed-direct-v1";
         }

@@ -9,6 +9,8 @@ fn args(line: &str) -> Option<Mode> {
 
 #[test]
 fn explicit_desktop_modes_only() {
+    assert_eq!(args("--personal"), Some(Mode::Personal));
+    assert_eq!(args("--personal-serve"), Some(Mode::PersonalServe));
     assert_eq!(args("--direct"), Some(Mode::Direct { control: false }));
     assert_eq!(args("--direct --control"), Some(Mode::Direct { control: true }));
     #[cfg(target_os = "linux")]
@@ -16,6 +18,12 @@ fn explicit_desktop_modes_only() {
     #[cfg(not(target_os = "linux"))]
     assert_eq!(args("--managed-direct-session"), None);
     for command in [
+        "--personal --control",
+        "--personal --personal-serve",
+        "--personal-serve --control",
+        "--personal-serve --managed-session",
+        "--personal-serve --stdio",
+        "--personal --listen",
         "--direct --stdio",
         "--direct --video",
         "--direct --listen",
