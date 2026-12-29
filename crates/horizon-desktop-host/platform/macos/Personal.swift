@@ -56,7 +56,10 @@ struct PersonalRegistration {
         self.access = access
     }
 
-    private func directory<T>(create: Bool = false, _ body: (Int32) throws -> T) throws -> T {
+    private enum Operation { case inspect, enroll, forget }
+
+    private func directory<T>(_ operation: Operation, _ body: (Int32) throws -> T) throws -> T {
+        let create = operation == .enroll
         guard home.hasPrefix("/"), getuid() == geteuid() else { throw Failure.denied }
         let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
         let root = open(home, flags)
@@ -71,13 +74,17 @@ struct PersonalRegistration {
         if dir < 0 && errno == ENOENT && !create { return try body(-1) }
         guard dir >= 0 else { throw Failure.denied }
         defer { close(dir) }
-        guard fstat(dir, &status) == 0, status.st_uid == geteuid(), status.st_mode & 0o7777 == 0o700,
-              flock(dir, LOCK_EX | LOCK_NB) == 0 else { throw Failure.denied }
+        guard fstat(dir, &status) == 0, status.st_uid == geteuid(), status.st_mode & 0o7777 == 0o700 else {
+            throw Failure.denied
+        }
+        // A reader validates one open file. It must not treat a competing
+        // directory lock as revocation. Writers never edit a live marker.
+        if operation != .inspect, flock(dir, LOCK_EX | LOCK_NB) != 0 { throw Failure.denied }
         return try body(dir)
     }
 
     func enroll() throws {
-        try directory(create: true) { dir in
+        try directory(.enroll) { dir in
             let flags = O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL | O_NOFOLLOW
             let fd = openat(dir, file, flags, 0o600)
             guard fd >= 0 else { throw Failure.denied }
@@ -91,7 +98,7 @@ struct PersonalRegistration {
     }
 
     func current() throws -> UUID {
-        try directory { dir in
+        try directory(.inspect) { dir in
             guard dir >= 0 else { throw Failure.denied }
             let fd = openat(dir, file, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
             guard fd >= 0 else { throw Failure.denied }
@@ -114,7 +121,7 @@ struct PersonalRegistration {
     }
 
     func forget() throws {
-        try directory { dir in
+        try directory(.forget) { dir in
             if dir >= 0, unlinkat(dir, file, 0) != 0, errno != ENOENT { throw Failure.denied }
         }
     }

@@ -1,3 +1,4 @@
+import Darwin
 import CoreVideo
 import CoreGraphics
 import Foundation
@@ -284,6 +285,15 @@ private func personal() throws {
     precondition((try? first.current()) == nil)
     try first.enroll()
     let id = try first.current()
+    do {
+        let lock = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        precondition(lock >= 0)
+        defer { close(lock) }
+        precondition(flock(lock, LOCK_EX | LOCK_NB) == 0)
+        precondition((try? first.current()) == id)
+        precondition((try? first.forget()) == nil)
+        precondition((try? first.current()) == id)
+    }
     precondition((try? other.current()) == nil)
     precondition((try? other.enroll()) == nil)
     precondition((try? first.current()) == id)

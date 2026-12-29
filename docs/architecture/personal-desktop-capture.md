@@ -35,6 +35,10 @@ to post events. Only setup requests these permissions. Check them again at
 connection and during use. Stop on a change of main display, display
 mirroring, lock, sleep, console switch or permission loss. The helper owns
 a visible stop panel and a menu bar item. Keep the attended picker separate.
+Serialize registration changes with an exclusive directory lock. A reader
+checks the mode and generation of one open marker without that lock.
+A competing directory lock alone must not end the share. Stop on a
+missing, invalid or replaced marker.
 
 On GNOME Wayland, require the desktop user's single active, local, unlocked
 session. Use the portal picker for one monitor. ScreenCast owns a view grant.
@@ -52,4 +56,6 @@ Follow the [personal desktop procedure](../testing/procedures/personal-desktop-c
 `PersonalTest` checks mode separation, token rotation, cancellation, notification
 failure and independence from the SSH grant. The Swift `personal` test checks
 the option combinations, permissions, registration generation and unsafe files.
+Hold the directory lock on a second descriptor. A read must still return
+the same generation. A concurrent removal must fail.
 The isolated live cases check OS prompts, local stop and revocation separately.
