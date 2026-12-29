@@ -34,8 +34,8 @@ class DesktopReleaseTests(unittest.TestCase):
         (self.host / "platform/macos").mkdir(parents=True)
         (self.host / "platform/macos/build.sh").write_text('echo "$1" > swift.args\n')
         self.write_program(self.root / "uname", 'if [ "$1" = -m ]; then echo arm64; else echo "$PLATFORM"; fi')
-        self.write_program(self.root / "lipo", '[ "$1" = -verify_arch ] && [ "$2" = arm64 ] && '
-                           '! grep -q wrong_arch "$3"')
+        self.write_program(self.root / "lipo", '[ "$#" -eq 3 ] && [ -f "$1" ] && '
+                           '[ "$2" = -verify_arch ] && [ "$3" = arm64 ] && ! grep -q wrong_arch "$1"')
         self.write_program(self.root / "cargo", 'echo "$@" > cargo.args')
         self.write_program(self.root / "otool", 'echo "minos 12.0"\necho "minos 15.2"')
         self.write_program(self.root / "sips", 'touch "$6"')
@@ -85,6 +85,17 @@ class DesktopReleaseTests(unittest.TestCase):
                 if swift.exists():
                     self.assertEqual(swift.read_text().strip(), "target/release")
                 self.assert_archive(os_name, programs)
+
+    def test_mac_archive_from_relative_release_directory(self):
+        self.invoke("Darwin", PACKAGE, "--binary", "target/release/horizon",
+                    "--kind", "tar", "--output", "desktop.tar.gz")
+        with tarfile.open(self.root / "desktop.tar.gz") as archive:
+            self.assertEqual(archive.getnames(), MAC)
+
+    def test_macos_companion_build_failure_stops_before_cargo(self):
+        (self.host / "platform/macos/build.sh").write_text("exit 1\n")
+        self.invoke("Darwin", BUILD, "--locked", success=False)
+        self.assertFalse((self.root / "cargo.args").exists())
 
     def test_no_partial_or_linked_packages(self):
         self.assertFalse(self.package("unknown", success=False).exists())

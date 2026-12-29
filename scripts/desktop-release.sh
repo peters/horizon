@@ -31,7 +31,7 @@ copy_desktop_programs() {
       printf 'Expected a regular executable at %s/%s\n' "$source_dir" "$name" >&2
       return 1
     fi
-    if [[ "$desktop_system" == Darwin ]] && ! lipo -verify_arch "$architecture" "$source_dir/$name"; then
+    if [[ "$desktop_system" == Darwin ]] && ! lipo "$source_dir/$name" -verify_arch "$architecture"; then
       printf 'Missing %s executable code in %s/%s\n' "$architecture" "$source_dir" "$name" >&2
       return 1
     fi
@@ -41,8 +41,8 @@ copy_desktop_programs() {
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   cd "$desktop_root"
-  cargo build --release --target-dir target "${desktop_packages[@]}" "$@"
   if [[ "$desktop_has_host" == true && "$desktop_system" == Darwin ]]; then
     bash crates/horizon-desktop-host/platform/macos/build.sh target/release
   fi
+  cargo build --release --target-dir target "${desktop_packages[@]}" "$@"
 fi

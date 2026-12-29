@@ -121,7 +121,7 @@ jobs:
     name: Artifacts (${{ matrix.name }})
     needs: validate-release
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.rid == 'osx-x64' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:

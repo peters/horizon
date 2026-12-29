@@ -20,6 +20,23 @@ func rgba(_ buffer: CVPixelBuffer, for size: Geometry) -> Data? {
     return status == kvImageNoError ? bytes : nil
 }
 
+struct FramePacket {
+    let header: String
+    let bytes: Data
+
+    init?(_ image: CVPixelBuffer, size: Geometry, codec: VideoEncoder?) {
+        let dimensions = "\(size.width) \(size.height)"
+        if let video = codec?.encode(image) {
+            header = "H264 \(dimensions) \(video.count)\n"
+            bytes = video
+        } else {
+            guard let pixels = rgba(image, for: size) else { return nil }
+            header = "FRAME \(dimensions)\n"
+            bytes = pixels
+        }
+    }
+}
+
 // Schedule the conversion and the pipe write together. Slow subscribers can
 // retain one pending surface. The main queue stays available for local stop.
 final class Frames {
@@ -72,16 +89,13 @@ final class Frames {
         let current = generation
         let codec = jpegOnly ? nil : encoder
         queue.async {
-            let video = codec?.encode(image)
-            guard let bytes = video ?? rgba(image, for: self.size) else {
+            guard let packet = FramePacket(image, size: self.size, codec: codec) else {
                 DispatchQueue.main.async { self.failed() }
                 return
             }
-            let size = "\(self.size.width) \(self.size.height)"
-            let header = video == nil ? "FRAME \(size)\n" : "H264 \(size) \(bytes.count)\n"
             do {
-                try FileHandle.standardOutput.write(contentsOf: Data(header.utf8))
-                try FileHandle.standardOutput.write(contentsOf: bytes)
+                try FileHandle.standardOutput.write(contentsOf: Data(packet.header.utf8))
+                try FileHandle.standardOutput.write(contentsOf: packet.bytes)
                 DispatchQueue.main.async {
                     self.writing = false
                     if self.generation == current { self.delivered() }
