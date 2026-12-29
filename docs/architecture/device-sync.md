@@ -1655,6 +1655,18 @@ first empty-path request.
 
 ### 16. Prompt detail for waiting agents
 
+An unseen failure and a blocked turn can both show **Needs you**. Only a
+blocked turn can ask for input. A watched SSH session reports its own wait.
+For a wait from a terminal title, the home still requires the screen check.
+A blocked turn can lack a cause, a tool call ID and prompt detail.
+
+On failure, the home withdraws the prompt ID and detail together, even
+during the two-second limit on detail changes. The local reply bar closes.
+The catalog includes prompt availability in its change check because the
+two states can have the same time and attention mark.
+The home also hides the update hint about an answer when the wait ends.
+This does not change the restart decision.
+
 When a local agent panel waits in `Attention::NeedsYou` with an active prompt,
 the home reads an in-memory `PromptDetail` (`detail`, `tool`, `harmless`) from
 its `.jsonl` transcript on `AttentionWorker`. It writes no new file to disk.
@@ -4970,6 +4982,14 @@ for the automated checks and
 | Check the label size (`SYNC-163`) | A label at the byte limit survives a page. One more byte fails on full, delta and page input. A bad delta leaves the prior document intact and sets the resync flag. | `sync_conversation_divider_checks_label_bytes_in_full_delta_and_history`, `sync_conversation_divider_oversized_delta_leaves_the_last_good_document_in_place` |
 | Keep the history rule (`SYNC-163`) | The home can end paging even if the flag is absent. A divider alone cannot end paging. | `sync_conversation_divider_flag_is_independent_of_history_extent` |
 | Draw the row (`SYNC-163`) | The mirror centers the marked label and shows an unmarked answer at the left of the reading column. The row grows to fit a long label without truncation. | `sync_conversation_divider_renders_on_a_mirrored_panel`, `sync_conversation_divider_wraps_the_whole_label_at_the_byte_limit` |
+
+### Failed turn with an attention mark
+
+Run [PROMPT-02](../testing/procedures/sync-prompt-detail.md#62-prompt-02--failed-turn-and-next-question)
+for `SYNC-86` and `SYNC-150`. After a failure, the home and the mirror keep
+**Needs you** until the person looks. Neither shows a reply bar or a wait
+for an answer. The next question has its own ID and detail.
+At the same timestamp, a blocked turn without a cause still has a reply bar.
 
 ### Open permission prompt on a mirror
 

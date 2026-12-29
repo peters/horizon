@@ -42,16 +42,15 @@ struct PanelAttentionInfo {
     att: horizon_core::Attention,
     since_ms: i64,
     cause: Option<BlockedCause>,
-    title_wait: bool,
     screen: Option<TitlePermission>,
-    prompt_number: u64,
+    prompt_number: Option<u64>,
     menu: Option<u64>,
     background_tasks: u32,
 }
 
 impl PanelAttentionInfo {
     fn hash_for_publish(&self, h: &mut DefaultHasher) {
-        (self.att, self.since_ms, self.cause, self.title_wait).hash(h);
+        (self.att, self.since_ms, self.cause).hash(h);
         (self.prompt_number, self.menu, self.background_tasks).hash(h);
         self.screen.as_ref().map(TitlePermission::id).hash(h);
     }
@@ -59,10 +58,7 @@ impl PanelAttentionInfo {
 
 impl HorizonApp {
     fn catalog_prompt_detail(&self, panel: &Panel, info: &PanelAttentionInfo, now: Instant) -> Option<PromptDetail> {
-        let prompt_active = !info.title_wait
-            && !panel.child_exited()
-            && info.att == horizon_core::Attention::NeedsYou
-            && panel.terminal().is_some();
+        let prompt_active = info.prompt_number.is_some() && !panel.child_exited() && panel.terminal().is_some();
         effective_prompt_detail_for_publish(
             prompt_active,
             self.attention.prompt_detail(&panel.local_id),
@@ -76,7 +72,14 @@ impl HorizonApp {
         let (att, since_ms) = self.panel_attention_and_since(panel);
         let source = self.attention.board();
         let title_wait = source.waits_on_title(&panel.local_id);
-        let screen = self.published_title_permission(panel).cloned();
+        let screen = if title_wait {
+            self.published_title_permission(panel).cloned()
+        } else {
+            None
+        };
+        // A blocked turn can have no cause or detail. Only the turn state distinguishes it from a failure.
+        let prompt_number =
+            (!title_wait && self.panel_waits_for_input(panel, att)).then(|| source.prompt_number(&panel.local_id));
         let background_tasks = if !panel.child_exited()
             && panel.kind.is_agent()
             && !self.sync.is_mirror_panel(panel.id)
@@ -90,9 +93,8 @@ impl HorizonApp {
             att,
             since_ms,
             cause: source.needs_you_cause(&panel.local_id),
-            title_wait,
             screen,
-            prompt_number: source.prompt_number(&panel.local_id),
+            prompt_number,
             menu: source.open_menu(&panel.local_id),
             background_tasks,
         }
@@ -435,11 +437,7 @@ impl HorizonApp {
                 let info = self.catalog_attention(p);
                 info.hash_for_publish(&mut h);
                 published_panel_activity_ms(workspace_panel_activity_millis(p, info.since_ms)).hash(&mut h);
-                (self
-                    .agent_updates
-                    .wait_for(p.id)
-                    .map_or(SyncAgentUpdateWait::None, UpdateWait::to_sync) as i32)
-                    .hash(&mut h);
+                self.local_agent_update_wait(p).hash(&mut h);
                 self.effective_panel_model_for_publish(p)
                     .as_ref()
                     .map(|m| (m.model.as_str(), m.effort.as_str()))
@@ -636,6 +634,7 @@ impl HorizonApp {
                 record_throttled_publish(&local_id, brief.as_ref(), prev_brief, now, &mut next_published_briefs);
                 let prev_prompt_detail = self.sync.published.prompt_details.get(&local_id);
                 let prompt_detail = self.catalog_prompt_detail(&self.board.panels[idx], &att_info, now);
+                let agent_update_wait = self.local_agent_update_wait(&self.board.panels[idx]);
                 let p = &mut self.board.panels[idx];
                 record_throttled_publish(
                     &local_id,
@@ -644,7 +643,6 @@ impl HorizonApp {
                     now,
                     &mut next_published_prompt_details,
                 );
-                let agent_update_wait = self.agent_updates.wait_for(pid);
                 let mut reg = build_sync_panel_registration(
                     p,
                     ws_id,
@@ -762,7 +760,6 @@ fn build_sync_panel_registration(
         att,
         since_ms,
         cause,
-        title_wait,
         screen,
         prompt_number,
         menu,
@@ -818,18 +815,18 @@ fn build_sync_panel_registration(
         .agent_update_wait
         .map_or(SyncAgentUpdateWait::None, UpdateWait::to_sync) as i32;
     if !exited && att == horizon_core::Attention::NeedsYou && p.terminal().is_some() {
-        if title_wait {
-            reg.active_prompt = screen.as_ref().map(TitlePermission::prompt);
-            reg.title_permission = screen;
-        } else {
+        if let Some(number) = prompt_number {
             reg.active_prompt = Some(Config::sync_active_prompt_for_attention(
                 p.kind,
                 &p.local_id,
                 att_ms,
-                prompt_number,
+                number,
                 cause,
             ));
             reg.prompt_menu = menu;
+        } else if let Some(approval) = screen {
+            reg.active_prompt = Some(approval.prompt());
+            reg.title_permission = Some(approval);
         }
         if let Some(detail) = inputs.prompt_detail {
             detail.detail.clone_into(&mut reg.summary.prompt_detail);

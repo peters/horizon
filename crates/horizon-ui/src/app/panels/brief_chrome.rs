@@ -12,7 +12,7 @@ use egui::{
 };
 use horizon_core::agent_work::BlockedCause;
 use horizon_core::sync::{PROMPT_SUBMIT_ENTER_DELAY, SyncActivePrompt, SyncPromptAction, split_prompt_submit_bytes};
-use horizon_core::{Attention, Config, PanelId, SYNC_PROMPT_LABEL_INPUT, TitlePermission};
+use horizon_core::{Config, PanelId, SYNC_PROMPT_LABEL_INPUT, TitlePermission};
 
 use crate::app::HorizonApp;
 use crate::app::sync::prompt::{SyncPromptBarOutcome, format_prompt_detail_tooltip};
@@ -380,7 +380,7 @@ impl HorizonApp {
             return None;
         }
         let (attention, since_ms) = self.panel_attention_and_since(panel);
-        if attention != Attention::NeedsYou {
+        if !self.panel_waits_for_input(panel, attention) {
             return None;
         }
         let source = self.attention.board();

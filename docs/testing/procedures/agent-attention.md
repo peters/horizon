@@ -146,7 +146,8 @@ and that these marks stay after a restart.
 5. Send `UserPromptSubmit` and then `StopFailure` on the `Claude` panel while
    `Beta` holds focus.
 
-   Result: The `Claude` panel row shows **Needs you**.
+   Result: The `Claude` panel row shows **Needs you**. The panel has no
+   reply bar. The row does not say that the agent waits for an answer.
 
 6. Click the `Claude` panel row in the sidebar.
 

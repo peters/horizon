@@ -96,7 +96,7 @@ pub(super) struct AgentCheck {
 }
 
 /// Why a panel on an older program does not restart now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum UpdateWait {
     Working,
     NeedsYou,
@@ -109,18 +109,18 @@ impl UpdateWait {
     const fn reason(self) -> &'static str {
         match self {
             Self::Working => "the agent works",
-            Self::NeedsYou => "the agent waits for an answer",
+            Self::NeedsYou => "the panel needs attention",
             Self::BackgroundWork => "the agent still has background work",
             Self::IdleTooShort => "the panel has not been idle for long enough",
             Self::Focused => "the panel has the focus",
         }
     }
 
-    /// The reason for a person: the same as [`Self::reason`], except that it
-    /// says when the restart of an idle panel comes.
+    /// The reason to show after the current turn filters the last restart check.
     pub(super) const fn tooltip_reason(self) -> &'static str {
         match self {
             Self::IdleTooShort => "the restart comes after two idle minutes",
+            Self::NeedsYou => "the agent waits for an answer",
             other => other.reason(),
         }
     }
@@ -157,14 +157,21 @@ pub(super) enum UpdateHost {
 }
 
 impl HorizonApp {
-    /// Why `panel_id` waits for its agent-program update restart: local state
+    /// Why `panel` waits for its agent-program update restart: local state
     /// for a local panel, or the home's published state for a mirror panel.
-    pub(super) fn agent_update_wait(&self, panel_id: PanelId) -> Option<UpdateWait> {
-        if self.sync.is_mirror_panel(panel_id) {
-            self.sync.mirror_agent_update_wait(panel_id)
+    pub(super) fn agent_update_wait(&self, panel: &Panel) -> Option<UpdateWait> {
+        if self.sync.is_mirror_panel(panel.id) {
+            self.sync.mirror_agent_update_wait(panel.id)
         } else {
-            self.agent_updates.wait_for(panel_id)
+            self.local_agent_update_wait(panel)
         }
+    }
+
+    pub(super) fn local_agent_update_wait(&self, panel: &Panel) -> Option<UpdateWait> {
+        // The restart check runs once a minute. A failure or a new turn can end the wait for input sooner.
+        self.agent_updates.wait_for(panel.id).filter(|wait| {
+            *wait != UpdateWait::NeedsYou || self.panel_waits_for_input(panel, self.panel_attention_of(panel))
+        })
     }
 
     /// Starts a check of the agent programs when one is due, and asks for the

@@ -821,6 +821,13 @@ impl HorizonApp {
         self.panel_attention_and_since(panel).0
     }
 
+    /// Only a blocked turn can ask for input. A watched SSH session reports its wait outside the local ledger.
+    pub(in crate::app) fn panel_waits_for_input(&self, panel: &horizon_core::Panel, attention: Attention) -> bool {
+        attention == Attention::NeedsYou
+            && (panel.kind == PanelKind::Ssh
+                || self.attention.board().turn_state(&panel.local_id) == TurnState::Blocked)
+    }
+
     pub(in crate::app) fn panel_attention_and_since(&self, panel: &horizon_core::Panel) -> (Attention, i64) {
         if let Some((attention, since_millis)) = self.sync.mirror_attention_and_since(panel.id) {
             return if panel.child_exited() {

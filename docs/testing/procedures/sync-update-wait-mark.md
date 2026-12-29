@@ -98,6 +98,11 @@ show the `Update` mark and its reason in the sidebar.
    value for a mirror panel. The sidebar row draws the `Update` pill only when a
    wait exists, and the tooltip includes `Agent update waits: <reason>`.
 
+2. Run step 1 of [PROMPT-02](sync-prompt-detail.md#62-prompt-02--failed-turn-and-next-question).
+
+   Result: After a failure, the home hides the wait for an answer during
+   the next turn. The hint returns only when a new question waits for input.
+
 ### 6.5 UWAIT-05: Windowless home and an away device on the isolated desktop
 
 1. Start a windowless Linux home (`horizon home run`) with private state and

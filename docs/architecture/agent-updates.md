@@ -49,6 +49,13 @@ a Node.js installation once.
 These rules do not detect an update of the Pi extensions alone, a Pi install
 that is not managed, or a Pi process on macOS that shows as `node`.
 
+### When to show a wait for an answer
+
+The restart check can still report **Needs you** after a failure or a new
+turn. The sidebar and the home catalog show this wait only while the agent
+waits for input. The program uses the current turn state for this display
+check. The restart check keeps its own result until the next check.
+
 ### When an idle panel restarts
 
 A panel on an older program restarts only when no person and no work can
@@ -77,6 +84,10 @@ for example a server that it starts on demand, makes the panel wait until
 that child stops. A wait cannot stop work, so these limits are safe.
 
 ## Verification
+
+Run [UWAIT-04](../testing/procedures/sync-update-wait-mark.md#64-uwait-04-home-catalog-away-state-and-sidebar-row).
+The wait for an answer appears for an open question and disappears on failure,
+even before the next restart check.
 
 Run the following command on Linux:
 
