@@ -244,6 +244,13 @@ local adapter. Input needs a control grant and an acknowledged picture
 from the current watch. A view grant refuses input. A late acknowledgment
 from before a pause cannot enable input.
 
+For direct connections, first put the complete picture in the bounded
+queue. Then record delivery if the stream is still active. Only then
+wake the network worker. A fast acknowledgment can otherwise reach the
+input check before the delivery record. Never hold the input lock while
+waiting for queue capacity. The pipe output records delivery only after
+the full write.
+
 ### Remember control on GNOME Wayland
 
 A person who often shares the same monitor can let the GNOME portal
@@ -389,6 +396,12 @@ Close the managed desktop with its conversation, even if a panel
 has moved. Never store the route or restore a managed session.
 
 ## Verification
+
+Run `picture_is_committed_before_a_viewer_can_acknowledge_it` with
+[HOST-06](../testing/procedures/attended-desktop.md#66-host-06--check-the-direct-worker).
+For JPEG and H.264, the wake byte must be absent until the delivery
+callback runs. The first acknowledged press and release must arrive.
+The same input before an acknowledgment must have no effect.
 
 Run [HOST-06](../testing/procedures/attended-desktop.md#66-host-06--check-the-direct-worker).
 The loopback viewer receives a picture and sends a click. Only grant

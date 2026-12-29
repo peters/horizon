@@ -14,7 +14,12 @@ use crate::protocol::{self, Command, Event};
 pub(crate) trait Output {
     fn ready(&self, header: &[u8], stopped: &AtomicBool) -> io::Result<()>;
     fn paused(&self, stopped: &AtomicBool) -> io::Result<()>;
-    fn picture(&self, frame: Picture<'_>, stopped: &AtomicBool) -> io::Result<()>;
+    fn picture(
+        &self,
+        frame: Picture<'_>,
+        stopped: &AtomicBool,
+        queued: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()>;
 }
 
 pub(crate) struct Picture<'a> {
@@ -31,7 +36,12 @@ impl<T: AsFd> Output for Writer<T> {
     fn paused(&self, stopped: &AtomicBool) -> io::Result<()> {
         self.send(b"PAUSED\n", stopped)
     }
-    fn picture(&self, frame: Picture<'_>, stopped: &AtomicBool) -> io::Result<()> {
+    fn picture(
+        &self,
+        frame: Picture<'_>,
+        stopped: &AtomicBool,
+        queued: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
         let Picture {
             width,
             height,
@@ -42,7 +52,8 @@ impl<T: AsFd> Output for Writer<T> {
             return Err(io::Error::other("unexpected video from image adapter"));
         }
         self.send(format!("JPEG {width} {height} {}\n", data.len()).as_bytes(), stopped)?;
-        self.send(data, stopped)
+        self.send(data, stopped)?;
+        queued()
     }
 }
 
@@ -208,6 +219,12 @@ impl Bridge {
         Ok(())
     }
 
+    fn picture_queued(&self) -> io::Result<()> {
+        let mut state = self.state()?;
+        state.delivered = state.active();
+        Ok(())
+    }
+
     pub fn stream(&self, mut reader: impl BufRead, viewer: &impl Output, stopped: &AtomicBool) -> io::Result<()> {
         let ready = protocol::handshake(&mut reader, self.control)?;
         // A managed client must never accept an attended worker, or vice versa.
@@ -248,9 +265,8 @@ impl Bridge {
                                 video: true,
                             },
                             stopped,
+                            || self.picture_queued(),
                         )?;
-                        let mut state = self.state()?;
-                        state.delivered = state.active();
                     }
                 }
                 Event::Frame {
@@ -275,10 +291,9 @@ impl Bridge {
                             video: false,
                         },
                         stopped,
+                        || self.picture_queued(),
                     )?;
                     delivered_size = Some((width, height));
-                    let mut state = self.state()?;
-                    state.delivered = state.active();
                 }
                 Event::Frame { .. } => {}
             }
