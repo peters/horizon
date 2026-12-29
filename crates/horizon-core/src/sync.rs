@@ -63,7 +63,9 @@ pub use self::browser::{
     browser_command_to_action, browser_video_codec_allows_h264, decode_browser_frame_rgb, match_local_browser_host_ref,
 };
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
-pub use self::client_info::{PanelFileClientLookup, format_client_version, horizon_client_version};
+pub use self::client_info::{
+    PanelFileClientLookup, format_client_version, horizon_build_commit, horizon_client_version,
+};
 pub(crate) use self::conversation::refused_canonical_path_group;
 pub use self::conversation::{
     CONVERSATION_MIN_UPDATE_INTERVAL, DeltaApplyOutcome, MAX_CONVERSATION_REVISION_HISTORY,

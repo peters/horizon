@@ -6,11 +6,19 @@ use std::sync::Arc;
 /// session's sanitized `(client_software, client_version)` to home-side refusal logs.
 pub type PanelFileClientLookup = Arc<dyn Fn(u64) -> Option<(String, String)> + Send + Sync>;
 
+/// Short Git commit of this Horizon build when tracked at build time, or `None` when omitted.
+#[must_use]
+pub fn horizon_build_commit() -> Option<&'static str> {
+    option_env!("HORIZON_GIT_SHORT_COMMIT")
+        .map(str::trim)
+        .filter(|commit| !commit.is_empty())
+}
+
 /// Workspace version plus the short Git commit (`<version>+<commit>`) when reliably tracked
 /// at build time, or `<version>` only when omitted or unresolvable.
 #[must_use]
 pub fn horizon_client_version() -> String {
-    format_client_version(env!("CARGO_PKG_VERSION"), option_env!("HORIZON_GIT_SHORT_COMMIT"))
+    format_client_version(env!("CARGO_PKG_VERSION"), horizon_build_commit())
 }
 
 /// Format a version string with an optional short commit suffix for `Hello.client_version`.
@@ -107,6 +115,8 @@ mod tests {
     #[test]
     fn horizon_client_version_passes_protocol_boundary_validation() {
         let ver = horizon_client_version();
+        let expected = format_client_version(env!("CARGO_PKG_VERSION"), horizon_build_commit());
+        assert_eq!(ver, expected);
         assert!(ver.starts_with(env!("CARGO_PKG_VERSION")));
         assert_eq!(sanitize_client_info_for_log(&ver, MAX_CLIENT_VERSION_BYTES), ver);
         assert_ne!(ver, CLIENT_INFO_INVALID);

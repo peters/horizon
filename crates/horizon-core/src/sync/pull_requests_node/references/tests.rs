@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use horizon_sync_protocol::{PullRequestMerge, PullRequestState};
+use horizon_sync_protocol::{PullRequestMerge, PullRequestReach, PullRequestState};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -134,6 +134,8 @@ fn sync_github_references_node_finds_a_pull_request_outside_the_list() {
     );
     assert!(!row.has_picture, "the home has pictures only for its list");
     assert!(row.panel_id.is_empty(), "references leave panel_id empty");
+    assert_eq!(row.reach(), PullRequestReach::Unspecified);
+    assert!(row.test_build.is_empty());
 
     let calls = fixture.calls().join("\n");
     assert!(
