@@ -104,10 +104,17 @@ the minimum macOS version. The native adapter needs macOS 15.2 or later.
 
 Use only the named regular executables from the build. Stop packaging
 if one is missing or is a symbolic link. On macOS, each program
-must contain code for the native architecture. A recovery build of a tag
-before the host crate keeps the original single executable. An update
-replaces the full set. The package supplies no service, credentials,
-desktop permissions or SSH setup. A user must authorize access separately.
+must contain code for the native architecture. Put the executable path
+before `-verify_arch`. The option takes a list of architectures. Some
+versions of `lipo` read a path after that option as another architecture.
+A macOS x64 build without a cache can take more than 30 minutes before
+the archive check. Allow 45 minutes for this platform in the check and
+release jobs. Keep the 30-minute limit for the other platforms.
+
+A recovery build of a tag before the host crate keeps the original
+single executable. An update replaces the full set. The package supplies
+no service, credentials, desktop permissions or SSH setup. A user must
+authorize access separately.
 
 ### Attended display worker
 
@@ -483,7 +490,11 @@ a fresh frame must restore input after each type of pause.
 Run [PACKAGE](../testing/procedures/release-without-surge.md#54-package--desktop-executables)
 and `python3 -B scripts/test_desktop_release.py -v`. The archive must
 contain only the executables for its platform. Homebrew must install
-the same files. In `test_bundle_upgrade_and_incomplete_build`, a complete
+the same files. In `test_mac_archive_from_relative_release_directory`,
+the relative path from the build job must give the three macOS programs.
+Run `python3 -B scripts/test_detect_ci_build_inputs.py -v`. Only the
+macOS x64 archive job has the longer time limit in both workflows.
+In `test_bundle_upgrade_and_incomplete_build`, a complete
 build replaces all three programs. A missing adapter leaves the previous
 installation intact. In `test_mac_rejects_mixed_architectures`,
 a program for a different processor stops both packaging paths.

@@ -274,6 +274,13 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertEqual(top_env(workflow), top_env(WORKFLOW.read_text()))
 
 
+    def test_only_the_macos_x64_archive_has_the_longer_cold_build_limit(self):
+        check = jobs_of(ARTIFACTS_WORKFLOW.read_text())["rust-artifacts"]
+        release = jobs_of(RELEASE_WORKFLOW.read_text())["build-artifacts"]
+        self.assertIn("timeout-minutes: ${{ matrix.id == 'macos-x64' && 45 || 30 }}", check)
+        self.assertIn("timeout-minutes: ${{ matrix.rid == 'osx-x64' && 45 || 30 }}", release)
+        self.assertIn("rid: osx-x64", release)
+
     def test_artifact_workflow_passes_the_selection_to_its_matrix(self):
         workflow = ARTIFACTS_WORKFLOW.read_text()
         self.assertRegex(workflow, r"(?m)^  workflow_call:\n    inputs:\n      platforms:\n")

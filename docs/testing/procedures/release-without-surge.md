@@ -141,6 +141,9 @@ It tests the release guard, desktop packages, toolbar, startup and saved state.
    for program in target/desktop-extracted/*; do
      cmp "$program" "target/release/${program##*/}" || exit 1
      file "$program"
+     if [ "$(uname -s)" = Darwin ]; then
+       lipo "$program" -verify_arch "$(uname -m)" || exit 1
+     fi
    done
    ```
 

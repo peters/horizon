@@ -31,7 +31,7 @@ copy_desktop_programs() {
       printf 'Expected a regular executable at %s/%s\n' "$source_dir" "$name" >&2
       return 1
     fi
-    if [[ "$desktop_system" == Darwin ]] && ! lipo -verify_arch "$architecture" "$source_dir/$name"; then
+    if [[ "$desktop_system" == Darwin ]] && ! lipo "$source_dir/$name" -verify_arch "$architecture"; then
       printf 'Missing %s executable code in %s/%s\n' "$architecture" "$source_dir" "$name" >&2
       return 1
     fi

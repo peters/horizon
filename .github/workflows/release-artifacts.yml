@@ -65,8 +65,8 @@ jobs:
     name: ${{ matrix.name }}
     needs: platforms
     runs-on: ${{ matrix.os }}
-    # A cold macOS x64 build takes about 22 minutes.
-    timeout-minutes: 30
+    # A cold macOS x64 build can use more than 30 minutes before packaging.
+    timeout-minutes: ${{ matrix.id == 'macos-x64' && 45 || 30 }}
     strategy:
       fail-fast: false
       # The `'[]'` fallback only gives `localci check`, which reads empty
