@@ -244,7 +244,7 @@ pub(super) fn try_open_upload_asset(
         return UploadResolution::Matched(Err(AssetResolveError::NotRegularFile));
     }
 
-    UploadResolution::Matched(open_verified_upload_leaf(
+    UploadResolution::Matched(open_private_leaf(
         &own.folder.dir,
         &own.folder.canonical_path,
         leaf_name,
@@ -275,7 +275,7 @@ fn has_parent_dir_component(path: &Path) -> bool {
     path.components().any(|c| matches!(c, Component::ParentDir))
 }
 
-fn open_verified_upload_leaf(
+pub(super) fn open_private_leaf(
     dir: &File,
     canon_panel_dir: &Path,
     name: &OsStr,
@@ -334,6 +334,6 @@ fn open_verified_upload_leaf(
             byte_len,
         },
         file,
-        own_upload: true,
+        own_private_file: true,
     })
 }

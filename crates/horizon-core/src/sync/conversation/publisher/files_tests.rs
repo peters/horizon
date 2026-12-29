@@ -530,6 +530,53 @@ fn sync_conversation_file_serves_the_own_upload_and_refuses_other_horizon_state(
 }
 
 #[test]
+fn sync_conversation_file_serves_the_kept_copy_of_a_moved_picture() {
+    use std::collections::HashMap;
+
+    use crate::agent_work::AgentSentPicture;
+    use crate::conversation_assets::{PanelUploadScope, SentPictureKeeper};
+    use crate::sync::PanelFilePolicy;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let home = fs::canonicalize(tmp.path()).expect("canonical").join("home");
+    let (work, task) = (home.join("tide-pool"), home.join("reef-wt/task"));
+    fs::create_dir_all(&work).expect("work");
+    fs::create_dir_all(&task).expect("task");
+    let path = task.join("chart.png");
+    image::RgbaImage::new(8, 6).save(&path).expect("picture");
+    let original = fs::read(&path).expect("original");
+
+    let sent = AgentSentPicture {
+        call: "call-1".to_owned(),
+        path: path.clone(),
+    };
+    SentPictureKeeper::for_home(Some(&home)).pass(&HashMap::from([(PANEL.to_owned(), Arc::new(vec![sent]))]));
+    fs::rename(&task, home.join("archive")).expect("move");
+
+    let name = path.display().to_string();
+    let policy = PanelFilePolicy::new(Some(home.clone()), None);
+    for (panel, outcome) in [
+        ("panel-2", ConversationFileOutcome::NotFound),
+        (PANEL, ConversationFileOutcome::Ok),
+    ] {
+        let doc = make_doc(
+            1,
+            vec![sent_file_embed(&name, EmbedKind::Image)],
+            vec![AssetRef::new(name.as_str())],
+        );
+        let (mut publisher, epoch) = make_publisher_with_doc(&home, 1024, vec![doc]);
+        let mut reg = make_reg(Some(work.clone()));
+        let scope = PanelUploadScope::from_policy(&policy, NODE, panel);
+        reg.conversation_assets = reg.conversation_assets.with_panel_upload(scope);
+        let request = request_msg(epoch, 1, 10, 0, 43, 64 * 1024);
+        let chunk = submit_and_wait_first_chunk(&mut publisher, &reg, &request, Instant::now());
+        assert_eq!(chunk.outcome, outcome as i32, "{panel}");
+        let expected = if panel == PANEL { original.as_slice() } else { &[] };
+        assert_eq!(chunk.data, expected, "{panel}");
+    }
+}
+
+#[test]
 fn sync_conversation_file_idle_and_total_timeouts_end_transfer() {
     let tmp = TempDir::new().expect("tempdir");
     let home = tmp.path().join("home");

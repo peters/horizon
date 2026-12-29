@@ -16,6 +16,7 @@ use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, fstat, openat, readlinkat
 use rustix::io::Errno;
 
 use super::AssetResolveError;
+use super::kept::{kept_root, open_existing_kept_root};
 use super::resolve::MAX_SYMLINK_HOPS;
 use super::upload::PanelUploadScope;
 use crate::sync::panel_upload::{open_existing_old_upload_root, open_existing_upload_root, upload_root};
@@ -60,7 +61,8 @@ struct OpenedTreeRoot {
 }
 
 /// Opened handles and `(st_dev, st_ino)` identities of the private Device Sync
-/// upload roots (current cache tree and legacy `.horizon-panel-files` tree).
+/// upload roots (current cache tree and legacy `.horizon-panel-files` tree), and of
+/// the folder with the copies of sent pictures.
 pub(super) struct PrivateUploadTrees {
     roots: Vec<OpenedTreeRoot>,
     #[cfg(test)]
@@ -86,6 +88,9 @@ impl PrivateUploadTrees {
                 if let Some(handle) = open_existing_upload_root(cache_path) {
                     push_root(handle);
                 }
+                if let Some(handle) = open_existing_kept_root(&kept_root(cache_path)) {
+                    push_root(handle);
+                }
             } else if let Some(home) = scope.home_dir().or(home_dir) {
                 let fallback = upload_root(home, cache_env.clone());
                 if let Some(handle) = open_existing_upload_root(&fallback) {
@@ -101,6 +106,9 @@ impl PrivateUploadTrees {
         if let Some(home) = home_dir {
             let default_cache = upload_root(home, cache_env);
             if let Some(handle) = open_existing_upload_root(&default_cache) {
+                push_root(handle);
+            }
+            if let Some(handle) = open_existing_kept_root(&kept_root(&default_cache)) {
                 push_root(handle);
             }
             if let Some(handle) = open_existing_old_upload_root(home) {

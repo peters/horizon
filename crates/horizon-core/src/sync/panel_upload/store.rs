@@ -145,7 +145,7 @@ fn owned_directory(dir: &OwnedFd, private: bool) -> Result<(), Errno> {
     owned_directory_for_uid(dir, private, getuid().as_raw())
 }
 
-fn owned_directory_for_uid(dir: &OwnedFd, private: bool, expected_uid: u32) -> Result<(), Errno> {
+pub(crate) fn owned_directory_for_uid(dir: &OwnedFd, private: bool, expected_uid: u32) -> Result<(), Errno> {
     let stat = fstat(dir)?;
     let open_to_others = if private { 0o077 } else { 0o022 };
     if stat.st_uid != expected_uid || stat.st_mode & open_to_others != 0 {

@@ -467,6 +467,13 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   from an agent on another computer, was sent while Claude Code worked, or is
   one of several equal messages. The home then shows no picture, because it
   cannot prove which one is correct.
+- **A picture that a Claude Code agent sent stays available after its file
+  moves.** The home keeps a private copy of each such picture in the cache
+  folder of its user (`horizon/sent-pictures`), for at most 30 days and 1 GiB.
+  It uses the copy only when the sent path has no file. If a picture shows as
+  not available, an older home sent it, its file left in less than one second,
+  it is larger than 20 MiB, or another agent sent it. Ask that agent to send
+  the picture again. Delete the folder to remove all copies.
 - **Each away device pairs with the home itself.** The address is the MagicDNS
   name of the home and the port of `horizon home` (`8787` by default). Do not
   give an away device the address of a separate `horizon-hub` service.

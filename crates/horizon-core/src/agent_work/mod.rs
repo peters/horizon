@@ -1,6 +1,7 @@
 //! Conservative evidence for continuing work after a host restart.
 //! Reading a conversation is not permission to start another turn.
 
+mod agent_pictures;
 mod background_brief;
 mod brief;
 mod codex_session;
@@ -30,6 +31,7 @@ pub use startup::resume_brief;
 pub(crate) use startup::{RestoreBudget, WorkContinuation, append_seed, configured_resume_limit};
 
 pub use crate::runtime_state::live_claude_session_ids_for_horizon_root;
+pub use agent_pictures::AgentSentPicture;
 pub use background_brief::published_agent_brief;
 pub use brief::{AgentBrief, MAX_BRIEF_HEAD_BYTES, MAX_BRIEF_HEAD_LINE_BYTES, MAX_BRIEF_HEAD_LINES};
 pub use codex_session::codex_hook_is_from_its_panel;

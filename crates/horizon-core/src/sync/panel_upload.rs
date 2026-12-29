@@ -18,8 +18,8 @@ use uuid::Uuid;
 
 pub(crate) use self::store::{
     OLD_UPLOADS, OpenedPanelFolder, is_upload_name, node_folder, open_existing_old_panel_folder_for_uid,
-    open_existing_old_upload_root, open_existing_panel_folder_for_uid, open_existing_upload_root, panel_folder,
-    upload_root,
+    open_existing_old_upload_root, open_existing_panel_folder_for_uid, open_existing_upload_root,
+    owned_directory_for_uid, panel_folder, upload_root,
 };
 pub(super) use self::store::{UploadKeeper, UploadLimits};
 use self::store::{
@@ -27,7 +27,7 @@ use self::store::{
     part_name, remove_upload_file,
 };
 
-const DIRECTORY: OFlags = OFlags::RDONLY
+pub(crate) const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
@@ -272,7 +272,7 @@ fn discard_saved(root: Option<&Path>, home: Option<&Path>, req: &PanelFileDiscar
     }
 }
 
-pub(super) fn open_directory(path: &Path) -> Result<OwnedFd, Errno> {
+pub(crate) fn open_directory(path: &Path) -> Result<OwnedFd, Errno> {
     if !path.is_absolute() {
         return Err(Errno::INVAL);
     }

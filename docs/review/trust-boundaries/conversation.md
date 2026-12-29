@@ -918,6 +918,19 @@ by the agent. The same panel and file checks apply to every request.
        and the directory identity guard of the walk both refuse them.
      - The panel must run on this computer. An SSH, remote workspace, machine,
        transient or synced-mirror panel does not have this source.
+  A kept copy is not one more source. When a path of source 3 has no file, the
+  resolver can open the copy that the home made when the agent sent that picture
+  (`crates/horizon-core/src/conversation_assets/kept/`). These rules apply:
+  - The paths of the copies come from the session log of the agent. A log line
+    can thus make Horizon copy a picture that the user owns. The copy goes only
+    to a private folder of the same user. The refuse list, the size limit, the
+    owner check and the check of the picture header come before the copy.
+  - A copy needs the same sent-file marker as its original. The panel ID and the
+    full path select the copy. A refused path never gets a copy.
+  - The folder `horizon/sent-pictures/` is a private tree, as the upload trees
+    are. The identity guard of the walk refuses each path into it.
+  - A picture that the user deleted can stay there for 30 days. Refer to
+    [the decision](../../architecture/sent-picture-copies.md).
   The session log of Claude Code or Codex can name the picture of a message that
   shows only `[Image #n]` (`agent_work/sent_pictures.rs`). This name goes in the
   document as an embed of a person turn. It is not a source and it gives no
@@ -1036,7 +1049,8 @@ by the agent. The same panel and file checks apply to every request.
   serve an `agent_sent_files` entry to a subscribed `DeviceRole::Full` away
   device through `horizon-hub` (subject to the home refuse list, regular-file,
   owner, and size checks; the refuse list does not apply to the panel's own
-  upload, which the resolver matched by the identity of its opened folder). The rule never grants
+  upload, which the resolver matched by the identity of its opened folder, or to
+  the kept copy of a sent picture, which passed the list before the copy). The rule never grants
   access from PERSON blocks, tool output, or quoted output.
 - **Panel sources and non-blocking resolver-gated Open.** One shared source in
   `horizon-core::conversation_assets` (`PanelConversationAssetSource`, reached
