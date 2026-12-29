@@ -866,6 +866,49 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   after the ID went out gives a new ID, because the size is a part of the
   proof.
 
+  **A long command (`CONV-341`).** The second choice of a command menu
+  holds the command, so Codex cuts a long one into rows. The home accepts
+  such rows only when it can join them again to exactly the label that the
+  reader has. The first row must be full: the first piece of the next row
+  has no room on it. Each later row starts with five spaces and stands
+  directly below the row before it. Codex drops one space at some cuts and
+  nothing at other cuts, for example after `/` or a hyphen. The two look
+  the same on the screen. The command above the choices must show which one
+  it was: it holds the two words with a space, or it holds them without a
+  space, but not both. If the command does not show this, a row that ends
+  where Codex never cuts a word also proves a space. All other checks of
+  the menu stay the same. The key and the text of the first and the last
+  choice are exact, no other row stands between the choices and the footer,
+  and the digest covers each row of the screen. **Allow** sends `1` and
+  never the second choice.
+
+  The reason for this strict rule is that the buttons approve a command from
+  another device. A doubtful cut gives no buttons, and the person answers in
+  the terminal. These menus have a doubtful cut:
+
+  - The command holds two spaces in sequence, and the choice has more than
+    one row.
+  - One word is wider than a row, and Codex cuts it at the same place in
+    the command and in the choice.
+  - A later row of the choice starts like a numbered choice or holds the
+    text of the footer.
+  - The terminal changed its size, and Codex did not draw the menu again.
+
+  The title of the menu must stand in one row. In a narrow panel, for
+  example at 44 columns, Codex cuts the title, and the menu has no buttons.
+
+  The person must see the full command before **Allow** is available. Codex
+  can put a row such as `[… 12 lines] ^a view all` in place of a part
+  of a tall command. The home then gives no buttons. It also gives no
+  buttons when the heading of the menu stands two times on the live screen,
+  because the reader can then start at a heading inside the command. A menu
+  that is taller than the panel has its heading above the live screen, and
+  it has no buttons.
+
+  Codex 0.180.0 cuts the rows with the default rules of the Rust library
+  `textwrap` 0.16.2. A release of Codex with other rules can only take the
+  buttons away.
+
   **The first ID (`CONV-333`).** The row of the controls takes space from
   the terminal, so the first proof of a request can change the size and end
   itself. Thus the empty row takes its place first, and only the publication
@@ -961,8 +1004,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   under a press. The space holds no prompt text, decision or authority. The
   price: when the menu changes to a question under the same title, a row of
   46 px stays empty until the question has its answer. A request that never
-  had controls gets no row. An example is a menu in a terminal of 60
-  columns, where a choice has two rows: the home does not know this menu,
+  had controls gets no row. An example is a menu in a terminal of 40
+  columns, where the footer has no room: the home does not know this menu,
   and the person answers in the terminal.
 
   **Allow** sends the first numbered choice, `1`. **Deny** sends the
@@ -7298,6 +7341,16 @@ For `CONV-130`, `CONV-331`, `CONV-332` and `CONV-333`, run
 [CV-135](../testing/procedures/conversation-view.md).
 Check the absence of approval bytes during questions and the return of
 the controls for a genuine permission prompt on a headless home.
+For a long command (`CONV-341`), run
+`cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -E 'test(option_rows) + test(cut_options) + test(command_longer_than_a_row)'`
+and [CV-341](../testing/procedures/conversation-view.md). In the normal case,
+a menu with a cut choice has its full label at 60, 72, 80, 120 and 200 columns,
+and **Allow** sends `1`. Two of these menus are recordings of Codex 0.180.0. The
+boundary cases have no buttons: 44 and 40 columns, a menu that the top of the
+screen cuts, a cut that can stand for two commands, a row that looks like a
+choice or the footer, rows that Codex does not draw, a new size, and a command
+that the screen shows in part. An answer to a menu that changed only in the second row of a choice sends
+nothing.
 For the first ID of a request, run
 `cargo nextest run -p horizon-ui -E 'test(sync_title_permission_first_id)'`.
 In the normal case, the row takes three rows from the terminal, the program

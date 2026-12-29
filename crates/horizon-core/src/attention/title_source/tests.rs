@@ -1,9 +1,11 @@
 use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 
-use horizon_conversation::{PermissionPromptCode, PermissionPromptOption};
+use horizon_conversation::PermissionPromptCode;
 
 use super::*;
+
+mod cut_options;
 
 const TITLE: &str = "[ ! ] Action Required | Badge";
 const BLINK: &str = "[ . ] Action Required | Badge";

@@ -1,0 +1,30 @@
+
+[38;2;140;145;155m■ Conversation interrupted - use /feedback if something went wrong[39m
+
+[48;2;53;56;64m
+[1;2m[38;2;224;230;241m› [0m[38;2;224;230;241m[48;2;53;56;64mWRAPCMD 24708b[39m
+
+[49m
+[1m[38;2;224;230;241m•[0m [1mRunning[0m [38;2;137;180;250mtouch[38;2;205;214;244m mark-24708b.txt [38;2;148;226;213m&&[38;2;205;214;244m [38;2;137;180;250mecho[38;2;205;214;244m this is a harmless sample text[39m
+[2m  │ [0m[38;2;205;214;244mthat only makes the line longer than one row of a panel [38;2;148;226;213m>>[39m
+[2m  │ [0m[38;2;205;214;244mmark-24708b.txt[39m
+
+[48;2;43;47;55m
+  [1mWould you like to run the following command?[0m[48;2;43;47;55m
+
+  Environment: [1mlocal[0m[48;2;43;47;55m
+
+  Reason: [3mSample question of the test[0m[48;2;43;47;55m
+
+  $ [38;2;137;180;250mtouch[38;2;205;214;244m mark-24708b.txt [38;2;148;226;213m&&[38;2;205;214;244m [38;2;137;180;250mecho[38;2;205;214;244m this is a harmless sample text that[39m
+  [38;2;205;214;244monly makes the line longer than one row of a panel [38;2;148;226;213m>>[39m
+  [38;2;205;214;244mmark-24708b.txt[39m
+
+
+[1m[38;2;0;0;46m[48;2;99;168;248m› 1. Yes, proceed ([38;2;57;59;62my[38;2;0;0;46m)
+[0m[48;2;43;47;55m  2. Yes, and don't ask again for commands that start with `touch mark-
+     24708b.txt && echo this is a harmless sample text that only makes
+     the line longer than one row of a panel >> mark-24708b.txt` ([1m[38;2;224;230;241mp[0m[48;2;43;47;55m)
+  3. No, and tell Codex what to do differently ([1m[38;2;224;230;241mesc[0m[48;2;43;47;55m)
+
+[49m  [2mPress [0;1m[38;2;224;230;241menter[0;2m to confirm or [0;1m[38;2;224;230;241mesc[0;2m to cancel

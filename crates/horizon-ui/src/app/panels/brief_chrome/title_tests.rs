@@ -515,3 +515,54 @@ fn sync_title_permission_asks_for_a_new_look_after_a_missed_one() {
     settle(&mut app, &ctx, id);
     assert_eq!(app.panel_prompt_state(id).expect("same approval").prompt_id, first);
 }
+
+/// The second option of a long command needs two rows here. Codex cuts it at a space.
+#[test]
+fn sync_title_permission_has_buttons_for_a_command_longer_than_a_row() {
+    let menu = "  Would you like to run the following command?
+
+  Environment: local
+
+  $ cat notes/harbour-list.txt && echo this is a plain sample text that only makes the line longer than one row >>
+  notes/harbour-copy.txt
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `cat notes/harbour-list.txt && echo this is a plain sample
+     text that only makes the line longer than one row >> notes/harbour-copy.txt` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel";
+    for (is_allowed, key) in [(true, b"1"), (false, b"3")] {
+        let (_temp, mut app) = test_app();
+        let ctx = egui::Context::default();
+        let (id, writes) = setup(&mut app);
+        replace_screen(&app, id, menu);
+        settle(&mut app, &ctx, id);
+        let approval = app.panel_prompt_state(id).expect("a long command has buttons");
+        assert_eq!(approval.controls, PromptBarControls::PermissionButtons);
+        let catalog = app.next_sync_catalog().expect("catalog");
+        let prompt = catalog.panels[0].active_prompt.as_ref().expect("away device");
+        assert_eq!(prompt.prompt_id, approval.prompt_id);
+
+        // Only the second row of the option differs from the menu that the person saw.
+        replace_screen(
+            &app,
+            id,
+            &menu.replace("harbour-copy.txt` (p)", "harbour-cope.txt` (p)"),
+        );
+        let action = SyncPromptAction::approve(&approval.prompt_id);
+        app.dispatch_panel_prompt_action(id, approval.target, action, &ctx);
+        assert_eq!(*writes.lock().expect("writes"), b"", "an answer to a changed menu");
+
+        replace_screen(&app, id, menu);
+        settle(&mut app, &ctx, id);
+        let approval = app.panel_prompt_state(id).expect("the first menu again");
+        let action = if is_allowed {
+            SyncPromptAction::approve(&approval.prompt_id)
+        } else {
+            SyncPromptAction::reject(&approval.prompt_id)
+        };
+        app.dispatch_panel_prompt_action(id, approval.target, action, &ctx);
+        assert_eq!(*writes.lock().expect("writes"), key);
+    }
+}

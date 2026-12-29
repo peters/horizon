@@ -4916,6 +4916,34 @@ board for the run before and the run after.
      `✗ You did not approve codex to run echo first`.
      Result: the result is the same.
 
+- **CV-341** Check the buttons for a long Codex command (`CONV-341`).
+  1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -E 'test(option_rows) + test(cut_options) + test(command_longer_than_a_row)'`.
+     Result: all tests pass.
+  2. In an isolated test panel of 120 columns, open a stand-in program as a
+     Codex panel without hooks. The program must not run commands. Set the
+     terminal title to `[ ! ] Action Required | Sample`. Print the menu of
+     `sync_title_permission_has_buttons_for_a_command_longer_than_a_row`.
+     Result: the panel shows **Deny** and **Allow**, and the card shows the
+     full command.
+  3. Click **Allow** one time.
+     Result: the program gets one key, `1`.
+  4. Do steps 2 and 3 again on an away desktop with the role **Full access**.
+     Result: the result is the same.
+  5. Print the menu again. Put one more space before `text` in the second row
+     of choice 2.
+     Result: the panel shows no buttons.
+  6. Print the menu again. Put the row `  [… 12 lines] ^a view all`
+     directly below the command.
+     Result: the panel shows no buttons.
+  7. In a disposable directory, start Codex 0.180.0 without hooks. Set it to
+     ask before each command. Ask it to run an `echo` command of about 150
+     characters that writes to a file. Use panels of 60, 80 and 120 columns.
+     Compare the card with the command in **Terminal**.
+     Result: the panel shows **Deny** and **Allow**, and the card shows the
+     full command.
+  8. Click **Deny** one time.
+     Result: Codex does not run the command.
+
 - **CV-336** Check the rows that a clear of Claude Code keeps (`CONV-336`).
   1. Run `cargo nextest run --locked -p horizon-pty-tap -p horizon-core -E 'package(horizon-pty-tap) + test(clear_keep)'`.
      Result: all tests pass.

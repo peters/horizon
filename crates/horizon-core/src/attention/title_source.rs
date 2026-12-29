@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{PermissionPrompt, PermissionPromptKind};
+use horizon_conversation::{PermissionPrompt, PermissionPromptKind, PermissionPromptOption, join_codex_option_rows};
 use sha2::{Digest, Sha256};
 
 use super::{AttentionBoard, LedgerOutcome, ledger_outcome};
@@ -327,7 +327,7 @@ impl TitleSource {
                 }
                 PromptLook::Unreadable => return self.withdraw(),
             };
-            if shows(prompt, &screen.rows) {
+            if shows(prompt, &screen) {
                 proof = digest(&screen).map(|screen| Proof {
                     refusal,
                     fingerprint,
@@ -422,26 +422,32 @@ fn digest(screen: &PromptScreen) -> Option<[u8; 32]> {
     Some(hash.finalize().into())
 }
 
-// The reader can recognize a permission in a longer tail. Require the
-// options and footer to end the actual live screen without extra rows.
-fn shows(prompt: &PermissionPrompt, rows: &[String]) -> bool {
-    let mut lines = rows.iter().rev().map(|line| line.trim()).filter(|s| !s.is_empty());
-    if lines.next() != Some(FOOTER) {
+/// Whether the menu of `prompt` ends the live screen, and the screen shows its whole command.
+///
+/// The reader can recognize a permission in a longer tail. The options and the footer must be the last rows here, and
+/// the rows of an option that Codex cut must give exactly the label of the reader.
+fn shows(prompt: &PermissionPrompt, screen: &PromptScreen) -> bool {
+    let mut rows = screen.rows.iter().rev().map(|row| row.trim_end());
+    let command = prompt.code.as_ref().map_or("", |code| code.text.as_str());
+    if rows.find(|row| !row.is_empty()).map(str::trim) != Some(FOOTER)
+        || !prompt
+            .options
+            .iter()
+            .rev()
+            .all(|option| shows_option(option, &mut rows, screen.columns, command))
+    {
         return false;
     }
-    for option in prompt.options.iter().rev() {
-        let Some(line) = lines.next() else {
-            return false;
-        };
-        let actual = line.trim_start_matches(['›', '❯']).trim_start().split_once(". ");
-        if actual != Some((option.key.as_str(), option.label.as_str())) {
-            return false;
-        }
-    }
+    let mut lines = rows.map(str::trim).filter(|line| !line.is_empty());
     let mut body = false;
-    for line in lines {
+    while let Some(line) = lines.next() {
         if line == prompt.title {
-            return body;
+            // A second heading above can belong to the same command. The reader saw only one of the two.
+            return body && lines.all(|line| line != prompt.title);
+        }
+        // Codex puts this row in place of the end of a command that has no room.
+        if line.starts_with("[… ") && line.contains(" lines]") {
+            return false;
         }
         body |= match prompt.kind {
             PermissionPromptKind::Command => line.starts_with("$ "),
@@ -450,6 +456,31 @@ fn shows(prompt: &PermissionPrompt, rows: &[String]) -> bool {
         };
     }
     false
+}
+
+/// Whether the next rows, from the bottom to the top, are `option`. Takes these rows from `rows`.
+fn shows_option<'a>(
+    option: &PermissionPromptOption,
+    rows: &mut impl Iterator<Item = &'a str>,
+    columns: usize,
+    command: &str,
+) -> bool {
+    let mut cut: Vec<&str> = rows.find(|row| !row.is_empty()).into_iter().collect();
+    // Only a later row of an option starts with this many spaces. It stands directly below the row before it.
+    while cut.last().is_some_and(|row| row.starts_with("     ")) {
+        let Some(above) = rows.next() else {
+            return false;
+        };
+        cut.push(above);
+    }
+    cut.reverse();
+    join_codex_option_rows(&cut, columns, command).is_some_and(|text| {
+        text.trim_start()
+            .trim_start_matches(['›', '❯'])
+            .trim_start()
+            .split_once(". ")
+            == Some((option.key.as_str(), option.label.as_str()))
+    })
 }
 
 impl AttentionBoard {
