@@ -941,8 +941,9 @@ trust boundary.
 RAM only. It uses the
 admission checks, the relay IDs, the search time limit and the rate window of
 the repository clone relay. The hub names `github-references-v1` only to a
-device that named it, and leaves the name out when the `Welcome` already has
-`MAX_CAPABILITIES` names. Read
+device that named it, and leaves the name out when the `Welcome` is full:
+`MAX_WELCOME_CAPABILITIES` names for a device that names `paired-devices-v1`, and
+`MAX_CAPABILITIES` names for each other device. Read
 `docs/review/trust-boundaries/sync-pull-requests.md` for the trust boundary.
 
 ## Conversation older history relay (`conversation-history-v1`)

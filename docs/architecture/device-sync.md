@@ -4623,9 +4623,10 @@ about one item: a repository and a number, a commit ID or a workflow run.
 - The hub uses the relay of the list with a third table, so that a lookup does
   not replace an open list or picture request.
 - The hub names `github-references-v1` in its `Welcome` only to a device that
-  named it in its `Hello`, and only while the list has fewer than 32 names
-  (`MAX_CAPABILITIES`). A device refuses a longer list and cannot connect. A
-  device works without a lookup, so this name gives way.
+  named it in its `Hello`, and only while the list has room: 64 names
+  (`MAX_WELCOME_CAPABILITIES`) for a device that names `paired-devices-v1`, and 32
+  names (`MAX_CAPABILITIES`) for each other device. A device refuses a longer list
+  and cannot connect. A device works without a lookup, so this name gives way.
 
 **Limits.** The home reads GitHub with the account of `gh`. An address of a
 file, a release or a settings page has no lookup. A device shows its address.
