@@ -14,20 +14,39 @@ persistence, `push-target-v1` hub routing, background home runtime
 
 ## Decision
 
-- **Single trigger:** only entering `NeedsYou` with a non-empty `prompt_id`
-  creates an unhandled item. Finished turns, started turns, ordinary output,
-  and errors do not enqueue alerts.
+- **Two triggers:** an unhandled item enters the queue from two sources.
+  1. An agent panel enters `NeedsYou` with a non-empty `prompt_id` (permission
+     or form prompt).
+  2. An agent panel without an open prompt publishes a live plain-text question
+     through `published_plain_question`. Its prompt ID is
+     `question:<question_id>:<panel_id>` (`plain_question_prompt_id`). If
+     `validate_sync_id` refuses the ID, the home skips the question. An open
+     permission or form prompt on the same panel wins over a plain-text
+     question. Finished turns without a question, started turns, ordinary
+     output, stale lanes, mirror panels, ended programs, and errors do not
+     enqueue alerts.
+- **Who gets the alert for a plain-text question:** the away device that
+  registered the push target, with **Full access** or **View & approve**. The
+  board already shows the question to both roles (`SYNC-238`). Only a device
+  with **Full access** can answer it (`SYNC-239`).
 - **Balance constants (Unix seconds):**
-  - `ALERT_DELAY_SECS = 20`: wait 20 seconds after eligibility before sending;
-    answering or resolving within that window cancels the alert.
+  - `ALERT_DELAY_SECS = 20`: wait 20 seconds after eligibility before an alert
+    for a permission or form prompt goes out; an answer within that window
+    cancels the alert.
+  - `QUESTION_ALERT_DELAY_SECS = 120`: wait 120 seconds after eligibility
+    before an alert for a plain-text question goes out. The longer delay
+    avoids alerts when the person answers at the desktop or when the agent
+    continues on its own. An answer within 120 seconds gives no alert and no
+    clear.
   - `LOCAL_PRESENCE_SECS = 120`: hold alerts while the device that owns the
     push target is present, or while the home recorded local keyboard or pointer
     input within the last 2 minutes. Held prompts stay in the unhandled queue.
   - `PRESENCE_SETTLE_SECS = 10`: when that presence ends, a held prompt becomes
-    eligible at the later of 20 seconds after it opened and 10 seconds after
-    the presence ended. The usual reconnect of a device takes less than 10
+    eligible at the later of its delay (`20` seconds for a permission or form,
+    `120` seconds for a plain-text question) after it opened and 10 seconds
+    after the presence ended. The usual reconnect of a device takes less than 10
     seconds, so a short drop gives no alert. The prompt already waited, so it
-    does not wait the full 20 seconds again.
+    does not wait the full delay again.
   - `SOUND_WINDOW_SECS = 300`: send sound on the first alert in a 5-minute
     window; subsequent alerts inside that window set `sound = false`.
   - `ALERTS_PER_HOUR = 12` (window `3600 s`): alert pushes above 12/hour are
@@ -177,10 +196,45 @@ persistence, `push-target-v1` hub routing, background home runtime
   durably for state sync. Resolving or marking handled a prompt that was never
   sent to the device therefore leaves the device badge accurate and emits no
   silent clear, spending zero slots of the 60/hour clear budget.
-- **Sanitized metadata only:** outbound `OutboundPush` descriptors contain only
-  cleaned single-line labels (max `60` characters, control chars removed), a
-  fixed prompt kind label, collapse key, badge count, `sound`, `remove`, and
-  `digest_count`. No terminal, prompt body, or tool text enters the queue.
+- **Plain-text question startup settle (`QUESTION_SETTLE_SECS = 90`):** after a
+  home starts, conversation documents parse one after another, so the first
+  prompt lists are incomplete. During the first 90 seconds of the runtime:
+  - A stored plain-text question that is absent from the list stays stored.
+    After 90 seconds, any stored plain-text question still absent from the
+    latest list resolves.
+  - A plain-text question in the list that is absent from the store was open
+    before the home started. The runtime records no entry, no alert, and no
+    badge for it for as long as it stays in the list, so a home update does not
+    alert on old open questions.
+  - A stored plain-text question that is already due after a restart waits
+    until the panel list restores its text in memory.
+  - Permission and form prompts keep their earlier startup behavior.
+- **Repeated plain-text questions (`QUESTION_REPEAT_SILENT_SECS = 86_400`,
+  `MAX_RECENT_QUESTIONS = 64`):** an agent with background work can wake, work
+  briefly, and repeat the same question. Each plain-text question carries
+  `asks`, a SHA-256 digest over `newest_ask` and `ask_count`. When a plain-text
+  question that gave an alert returns within 24 hours with the same prompt ID
+  and the same `asks`, its new alert sets `sound = false` without resetting the
+  5-minute sound window. When `asks` changed, the person wrote in between and
+  the alert uses sound as for a new question. The store keeps at most 64 recent
+  entries (`prompt_id`, `asks`, `alerted_at`) in an optional list and removes
+  the oldest on overflow. The `push_id` of a plain-text question includes
+  `opened_at`, so a returning question gets a new relay idempotency key while a
+  stored question keeps the same `push_id` after a restart. New store fields
+  are optional with defaults and add no new enum value, so older and newer
+  homes read `push-alerts.json` in both directions.
+- **Sealed display metadata and no stored question text:** panel and workspace
+  labels stay cleaned single-line strings up to `60` characters (`panel_label`
+  uses the lane title for a plain-text question, or the panel label when the
+  lane has none). For a plain-text question, `prompt_label` carries the cleaned
+  single-line question text up to `MAX_QUESTION_LABEL_CHARS = 240` characters,
+  and `SealedPushBody` adds optional `kind` (`"question"`), `question_id`, and
+  `panel_id` (absent for permissions, forms, and digests). The question text
+  leaves the home only inside the sealed body and is never stored on disk; it
+  stays in memory from the latest panel list, and `poll` skips any plain-text
+  question whose text is absent. A digest keeps its fixed text
+  (`"Multiple prompts waiting"`) and has no subject. No terminal output or tool
+  arguments enter the queue.
 - **Limits:** `MAX_UNHANDLED = 256`, `MAX_SNOOZES = 256`, and
   `MAX_PENDING_CLEARS = 256` (coalesced to one pending clear per collapse key
   when the 60/hour clear ceiling is reached). When the unhandled queue reaches
@@ -264,4 +318,23 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   classification in `horizon-ui`. Run:
   `cargo nextest run --locked -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- push`
   and `cargo nextest run --locked -p horizon-ui --test background_work_guard`.
+- Plain-text agent question alerts (`SYNC-241`):
+  - `horizon_core::agent_work::sync_why::tests::plain_question_id_ignores_whitespace_and_changes_with_word_or_slug`
+    checks `plain_question_prompt_id` and `validate_sync_id` limits.
+  - `horizon_ui::app::sync::home_ctrl::plain_question_alerts::tests::collect_push_alert_prompts_handles_plain_questions_precedence_filters_and_stamp`
+    checks collection, lane-title and fallback labels, open-permission
+    precedence, working/stale/mirror/exited filters, and stamp stability.
+  - `horizon_core::push_alerts::question_tests` checks the 120-second delay,
+    20-second permission delay, 10-second release after presence, quiet hours
+    single and digest outputs, snooze/wake/mark-handled/clear with
+    `question:<question_id>:<panel_id>`, 24-hour silent repeats, `asks` change
+    sound, 64-entry history eviction, two-way store compatibility with the same
+    signing key, and absence of question text from the store file.
+  - `horizon_core::push_alerts::relay::tests::sealed_body_includes_question_subject_omits_for_permission_and_fits_max_ct`
+    and `seal_matches_deterministic_rfc7748_interop_vector` check the sealed
+    subject fields, unchanged fixed vector bytes, and `MAX_CT_B64U` bounds for
+    240 four-byte characters and 240 quotation marks.
+  - `horizon_core::push_alerts::runtime::tests::plain_question::start_settle_keeps_missing_stored_mutes_unknown_and_waits_for_list_on_due_question`
+    checks the 90-second startup settle rules, due-question wait for list, and
+    stable `push_id` after restart.
   See [the push-alerts test procedure](../testing/procedures/push-alerts.md).

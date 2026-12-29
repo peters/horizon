@@ -12,7 +12,7 @@ use ring::signature::{Ed25519KeyPair, KeyPair as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{MAX_ID_BYTES, OutboundPush};
+use super::{MAX_ID_BYTES, OutboundPush, PushSubject};
 
 pub const AUTH_HEADER: &str = "Horizon-Push-Auth";
 pub const SIGNING_PREFIX: &str = "horizon-push/v1";
@@ -60,6 +60,12 @@ pub struct SealedPushBody {
     pub panel_unhandled_count: u32,
     pub home_unhandled_count: u32,
     pub digest_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_id: Option<String>,
 }
 
 /// Wire JSON body posted to `/v1/phones/{id}/pushes`.
@@ -231,14 +237,25 @@ pub fn build_push_json(
     let (enc, ct) = if push.remove {
         (None, None)
     } else {
+        let (kind, question_id, panel_id) = match push.subject.as_ref() {
+            Some(PushSubject::Question { question_id, panel_id }) => (
+                Some("question".to_owned()),
+                Some(question_id.clone()),
+                Some(panel_id.clone()),
+            ),
+            None => (None, None, None),
+        };
         let sealed = SealedPushBody {
             home_id: target.home_id.clone(),
             panel_label: push.panel_label.clone(),
             workspace_label: push.workspace_label.clone(),
-            prompt_label: push.prompt_label.to_owned(),
+            prompt_label: push.prompt_label.as_ref().to_owned(),
             panel_unhandled_count: push.panel_unhandled_count,
             home_unhandled_count,
             digest_count: push.digest_count,
+            kind,
+            question_id,
+            panel_id,
         };
         let (e, c) = seal_push_payload(&target.sealing_public_key, &sealed)?;
         (Some(e), Some(c))
@@ -402,7 +419,8 @@ mod tests {
             panel_collapse_id: Some([2; 16]),
             panel_label: "Agent One".into(),
             workspace_label: Some("Main".into()),
-            prompt_label: "Question waiting",
+            prompt_label: std::borrow::Cow::Borrowed("Question waiting"),
+            subject: None,
             panel_unhandled_count: 1,
             badge: 2,
             sound: !remove,
@@ -543,6 +561,9 @@ mod tests {
             panel_unhandled_count: 1,
             home_unhandled_count: 3,
             digest_count: 1,
+            kind: None,
+            question_id: None,
+            panel_id: None,
         };
         let (enc, ct) =
             seal_push_payload_with_shared_secret(&shared_secret, &ephemeral_pub, &recipient_pub, nonce, &body)
@@ -554,6 +575,92 @@ mod tests {
         );
         let opened = unseal_with_shared_secret(&shared_secret, &ephemeral_pub, &recipient_pub, &ct);
         assert_eq!(opened, body);
+    }
+
+    #[test]
+    fn sealed_body_includes_question_subject_omits_for_permission_and_fits_max_ct() {
+        let ephemeral_pub = decode_hex::<32>("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
+        let recipient_pub = decode_hex::<32>("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+        let shared_secret = decode_hex::<32>("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+        let nonce = decode_hex::<NONCE_LEN>("000102030405060708090a0b");
+
+        let perm = SealedPushBody {
+            home_id: "home-1".into(),
+            panel_label: "Agent One".into(),
+            workspace_label: Some("Main".into()),
+            prompt_label: "Permission needed".into(),
+            panel_unhandled_count: 1,
+            home_unhandled_count: 1,
+            digest_count: 1,
+            kind: None,
+            question_id: None,
+            panel_id: None,
+        };
+        let perm_json = serde_json::to_value(&perm).expect("json");
+        assert!(
+            ["kind", "question_id", "panel_id"]
+                .iter()
+                .all(|k| perm_json.get(k).is_none())
+        );
+
+        let recipient_priv = EphemeralPrivateKey::generate(&X25519, &SystemRandom::new()).expect("key");
+        let pub_bytes: [u8; 32] = recipient_priv
+            .compute_public_key()
+            .expect("pub")
+            .as_ref()
+            .try_into()
+            .expect("32");
+        let target = PushTarget {
+            relay_url: "https://relay.example".into(),
+            relay_device_id: "dev_1".into(),
+            sealing_public_key: pub_bytes,
+            home_id: "home-1".into(),
+            owner_device_id: None,
+        };
+        let mut q_push = sample_push(false);
+        q_push.prompt_label = std::borrow::Cow::Owned("Should I deploy example/board?".into());
+        q_push.subject = Some(PushSubject::Question {
+            question_id: "0123456789abcdef".into(),
+            panel_id: "panel-1".into(),
+        });
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&build_push_json(&q_push, &target, 1, DEFAULT_TTL_SECS).expect("push"))
+                .expect("json");
+        let enc: [u8; 32] = URL_SAFE_NO_PAD
+            .decode(parsed["enc"].as_str().expect("enc"))
+            .expect("b64")
+            .try_into()
+            .expect("32");
+        let opened = agree_ephemeral(recipient_priv, &UnparsedPublicKey::new(&X25519, &enc), |ss| {
+            unseal_with_shared_secret(ss, &enc, &pub_bytes, parsed["ct"].as_str().expect("ct"))
+        })
+        .expect("agree");
+        assert_eq!(
+            (
+                opened.kind.as_deref(),
+                opened.question_id.as_deref(),
+                opened.panel_id.as_deref()
+            ),
+            (Some("question"), Some("0123456789abcdef"), Some("panel-1"))
+        );
+        assert_eq!(opened.prompt_label, "Should I deploy example/board?");
+
+        for prompt_label in ["\u{1F600}".repeat(240), "\"".repeat(240)] {
+            let max_body = SealedPushBody {
+                home_id: "h".repeat(MAX_ID_BYTES),
+                panel_label: "\u{1F600}".repeat(super::super::MAX_LABEL_CHARS),
+                workspace_label: Some("\u{1F600}".repeat(super::super::MAX_LABEL_CHARS)),
+                prompt_label,
+                kind: Some("question".into()),
+                question_id: Some("a".repeat(64)),
+                panel_id: Some("p".repeat(MAX_ID_BYTES)),
+                ..perm.clone()
+            };
+            let (_, ct) =
+                seal_push_payload_with_shared_secret(&shared_secret, &ephemeral_pub, &recipient_pub, nonce, &max_body)
+                    .expect("fits within MAX_CT_B64U");
+            assert!(ct.len() <= MAX_CT_B64U);
+        }
     }
 
     #[test]

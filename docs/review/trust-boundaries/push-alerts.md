@@ -13,9 +13,10 @@ transport seals and signs them.
 
 ## What is untrusted
 
-- **Panel names, workspace names, and prompt labels.** An agent controls its
-  terminal title and prompt text. Strings can contain control characters, line
-  breaks, ANSI escapes, markup, or arbitrary length.
+- **Panel names, workspace names, lane titles, and plain-text questions.** An
+  agent controls its terminal title, lane title, and question text. The
+  question text is untrusted text of an agent. Strings can contain control
+  characters, line breaks, ANSI escapes, markup, or arbitrary length.
 - **Incoming snooze and handling commands from an away device.** Times can be
   far in the future, in the past, or overflow integer arithmetic; prompt IDs
   can be oversized or unknown.
@@ -24,19 +25,28 @@ transport seals and signs them.
 
 ## What the code guarantees
 
-1. **No terminal, prompt body, or tool content.** Outbound alert descriptors
-   carry only a cleaned single-line panel label, workspace label (when
-   present), short fixed prompt category label, collapse hash, badge count, and
-   delivery flags (`sound`, `remove`, `digest_count`). Transcripts, tool
-   arguments, paths, and raw prompts never enter the outbound descriptor.
-2. **Clean bounded strings.** Panel and workspace labels strip control
-   characters and line breaks, collapse whitespace to ASCII spaces, and cap at
-   `MAX_LABEL_CHARS` (`60` characters).
+1. **No terminal output, tool content, or stored question text.** For
+   permission and form prompts, outbound alert descriptors carry only a cleaned
+   single-line panel label, workspace label (when present), short fixed prompt
+   category label, collapse hash, badge count, and delivery flags (`sound`,
+   `remove`, `digest_count`). For a plain-text agent question, `prompt_label`
+   carries the cleaned single-line question text (up to `240` characters) and
+   optional subject identifiers (`kind = "question"`, `question_id`,
+   `panel_id`) inside the sealed body only. The relay and the push service see
+   only the sealed form (`enc` and `ct`), never the question text or labels.
+   Question text is never written to `push-alerts.json`. Transcripts, tool
+   arguments, and file paths never enter the outbound descriptor.
+2. **Clean bounded strings.** Panel labels, lane titles, and workspace labels
+   strip control characters and line breaks, collapse whitespace to ASCII
+   spaces, and cap at `MAX_LABEL_CHARS` (`60` characters). Plain-text question
+   labels apply the same sanitization with a cap of `MAX_QUESTION_LABEL_CHARS`
+   (`240` characters), fitting inside `MAX_CT_B64U` (`3200`).
 3. **Bounded durable state.** The unhandled queue, snooze table, pending clear
-   buffer (coalesced per panel), idempotency keys, and sliding-window timestamp
-   logs all enforce fixed upper bounds (`MAX_UNHANDLED = 256`,
-   `MAX_SNOOZES = 256`, `MAX_PENDING_CLEARS = 256`) and saturating timestamp
-   arithmetic.
+   buffer (coalesced per panel), idempotency keys, recent-question repeat
+   history (`MAX_RECENT_QUESTIONS = 64`), and sliding-window timestamp logs all
+   enforce fixed upper bounds (`MAX_UNHANDLED = 256`, `MAX_SNOOZES = 256`,
+   `MAX_PENDING_CLEARS = 256`, `MAX_RECENT_QUESTIONS = 64`) and saturating
+   timestamp arithmetic.
 4. **Never silently drops open prompts.** Delay, input at the home, presence of
    the device that owns the push target, snooze, and the 12/hour alert cap defer
    delivery and keep the prompt in the unhandled queue. Another paired device

@@ -27,6 +27,29 @@ pub fn plain_question_id(slug: &str, question: &str) -> String {
     id
 }
 
+const PLAIN_QUESTION_PROMPT_PREFIX: &str = "question:";
+
+/// Whether `question:<question_id>:<panel_id>` passes [`horizon_sync_protocol::validate_sync_id`] without allocating.
+#[must_use]
+pub fn plain_question_prompt_id_is_valid(question_id: &str, panel_id: &str) -> bool {
+    horizon_sync_protocol::validate_sync_id(question_id, "question_id").is_ok()
+        && horizon_sync_protocol::validate_sync_id(panel_id, "panel_id").is_ok()
+        && PLAIN_QUESTION_PROMPT_PREFIX.len() + question_id.len() + 1 + panel_id.len()
+            <= horizon_sync_protocol::MAX_ID_BYTES
+}
+
+/// Stable push-alert prompt ID `question:<question_id>:<panel_id>`, or `None` when `validate_sync_id` refuses it.
+#[must_use]
+pub fn plain_question_prompt_id(question_id: &str, panel_id: &str) -> Option<String> {
+    if !plain_question_prompt_id_is_valid(question_id, panel_id) {
+        return None;
+    }
+    let prompt_id = format!("{PLAIN_QUESTION_PROMPT_PREFIX}{question_id}:{panel_id}");
+    horizon_sync_protocol::validate_sync_id(&prompt_id, "prompt_id")
+        .ok()
+        .map(|()| prompt_id)
+}
+
 /// Whether a home panel may publish or alert on a plain-text question right now:
 /// the program runs, the turn of the agent ended, and no prompt is active in the summary.
 ///
@@ -247,6 +270,18 @@ mod tests {
         assert_eq!(a, b);
         assert_ne!(a, c);
         assert_ne!(a, d);
+
+        assert_eq!(
+            plain_question_prompt_id(&a, "panel-1").as_deref(),
+            Some(format!("question:{a}:panel-1").as_str())
+        );
+        assert!(plain_question_prompt_id_is_valid(&a, "panel-1"));
+        assert!(plain_question_prompt_id("", "panel-1").is_none() && plain_question_prompt_id(&a, "").is_none());
+        assert_eq!(plain_question_prompt_id(&a, "bad space"), None);
+        let oversized = "p".repeat(horizon_sync_protocol::MAX_ID_BYTES);
+        assert!(
+            plain_question_prompt_id(&a, &oversized).is_none() && !plain_question_prompt_id_is_valid(&a, &oversized)
+        );
     }
 
     #[test]
