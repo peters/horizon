@@ -550,9 +550,15 @@ impl Panel {
 
 impl AttentionBoard {
     /// Records one read of the work ledger of `panel`. Answers whether the
-    /// state of the panel changed or another request waits for the person.
+    /// state of the panel changed, another request waits for the person, or
+    /// the background job count changed while the panel stays in
+    /// [`Attention::Background`].
     pub fn observe_ledger(&mut self, panel: &str, ledger: &TurnLedger, now_millis: i64) -> bool {
-        let before = (self.state(panel), self.prompt_number(panel));
+        let before = (
+            self.state(panel),
+            self.prompt_number(panel),
+            self.background_tasks(panel),
+        );
         let restored = self.restored_marks.remove(panel);
         let held = self
             .panels
@@ -609,8 +615,10 @@ impl AttentionBoard {
             }
         }
         let after = self.state(panel);
-        // A second request in one wait is news too.
-        after != before.0 || (after == Attention::NeedsYou && self.prompt_number(panel) != before.1)
+        // A second request in one wait, or a changed background job count, is news too.
+        after != before.0
+            || (after == Attention::NeedsYou && self.prompt_number(panel) != before.1)
+            || (after == Attention::Background && self.background_tasks(panel) != before.2)
     }
 
     /// Records the state that the terminal title of `panel` claims for a launch
@@ -886,6 +894,16 @@ impl AttentionBoard {
     #[must_use]
     pub fn state(&self, panel: &str) -> Attention {
         self.panels.get(panel).map_or(Attention::Idle, Panel::attention)
+    }
+
+    /// Number of background jobs reported by the last work ledger of `panel`
+    /// while it is in [`Attention::Background`], or `0` otherwise.
+    #[must_use]
+    pub fn background_tasks(&self, panel: &str) -> u32 {
+        self.panels
+            .get(panel)
+            .filter(|held| held.attention() == Attention::Background)
+            .map_or(0, |held| held.background_tasks)
     }
 
     /// The underlying [`TurnState`] of `panel`.

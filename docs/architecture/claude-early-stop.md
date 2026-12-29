@@ -63,6 +63,13 @@ server. The program wrote to the main screen, as
    then keeps **Done**, **Idle** or **Background**.
 6. **The rule is only for Claude Code.** Codex sends an event for an
    interrupted turn.
+7. **Background work count stays readable and notifies changes.**
+   `AttentionBoard::background_tasks` returns the `background_tasks` count from
+   the work record while the panel is in **Background**, and `0` in every other
+   state. `AttentionBoard::observe_ledger` reports a change when that count
+   changes while the panel stays in **Background** (for example from 3 to 2), so
+   Device Sync catalog publication sends the new count at once (see
+   [device-sync.md](device-sync.md#13-agent-brief-goal-now-result)).
 
 Limits. In these cases the panel keeps **Working** until the next `Stop` or stop
 line:
@@ -84,6 +91,10 @@ line:
 A teammate agent is not in the count of background work. A turn that stops
 early while a teammate works shows **Idle**, the same as after `Stop`.
 
+The count of background jobs comes from the last `Stop` event in the work
+record. A background job that ends without a new turn leaves the old number
+until the next `Stop` event.
+
 ## Verification
 
 Run these commands:
@@ -103,6 +114,7 @@ cargo test --locked -p horizon-ui an_early_stop
 | The title never turns | **Working** stays. | `a_title_that_never_spun_proves_nothing` |
 | A tool, an answered permission or a queued prompt | **Working** stays without the stop line. | `an_esc_during_a_tool_keeps_working_without_the_line`, `an_answered_permission_is_not_a_new_prompt`, `a_queued_prompt_keeps_working`, `work_that_comes_with_the_first_read_of_the_prompt_keeps_working` |
 | Background work, or an unknown count | **Working** stays. | `background_work_from_the_turn_before_keeps_working`, `a_turn_that_no_read_showed_counts_as_work` |
+| Background job count changes from 3 to 2 | **Background** stays, `background_tasks` returns `2`, `observe_ledger` returns `true` (then `false` when unchanged), and no desktop notification or push prompt fires. | `background_tasks_keep_panel_in_background_attention`, `background_job_count_change_gives_no_desktop_notification_or_push_prompt` |
 | A sign of work in the 3 seconds | The wait starts again, or **Working** stays. | `a_spinner_or_a_hook_event_in_the_wait_starts_it_again`, `a_hook_event_in_the_last_read_keeps_working` |
 | The spinner turns after the result | **Working**, and **Idle** 3 seconds after the spinner ends. | `a_live_spinner_after_an_early_stop_shows_working_again`, `a_live_spinner_after_an_interrupt_line_shows_working_again` |
 | The spinner turns after `Stop` | No change. | `a_spinner_after_a_stop_never_shows_working` |

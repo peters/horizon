@@ -3890,17 +3890,22 @@ Rules in `crates/horizon-conversation/src/lane.rs` (`CONV-71`):
   through `lane_line_in_block`. It scans blocks newest to oldest up to
   `LANE_MAX_SCAN_BLOCKS` (4,096 blocks) or a `Conversation cleared` divider (a
   `Conversation compacted` divider does not stop it). It collects only the
-  newest slug until a line has a `plan:` field, then folds oldest to newest:
-  newest `title` wins, `plan:` replaces the steps and clears marks, out-of-range
-  marks are ignored, and `state`, `next`, and `waits` come from the newest line
-  only. After the fold, if the newest line has state `done`, each step whose
-  mark is not `LaneMark::Done` gets `LaneMark::Done` and its note is cleared
-  while steps marked `done` keep their notes. A later line of the same lane
-  that reports `working` shows the steps' own marks again, and a lane with no
-  plan is unchanged. `fresh` is `true` when no non-command person message
-  follows the newest lane block. In a local panel, the fold starts with the
-  lane lines that left the reader input (`CONV-291`), so a step mark finds its
-  plan. A mark never uses the plan of an older session.
+  newest slug until a line has a `plan:` field. If no collected line has a
+  title, the same walk continues inside those limits for the title only. It
+  takes the first title of that slug. Steps, marks, `next`, `waits`, and
+  `fresh` do not change during that title search. The fold runs oldest to
+  newest: the newest `title` wins, `plan:` replaces the steps and clears marks,
+  out-of-range marks are ignored, and `state`, `next`, and `waits` come from
+  the newest line only. After the fold, if the newest line has state `done`,
+  each step whose mark is not `LaneMark::Done` gets `LaneMark::Done` and its
+  note is cleared while steps marked `done` keep their notes. A later line of
+  the same lane that reports `working` shows the steps' own marks again, and a
+  lane with no plan is unchanged. `fresh` is `true` when no non-command person
+  message follows the newest lane block. In a local panel, the fold also reads
+  the lane lines that left the reader input (`CONV-291`). A step mark finds its
+  plan there, and a replan without a title takes only the title from the kept
+  lane if `LANE_MAX_SCAN_BLOCKS` did not stop the walk. No mark, plan, or title
+  comes from an older session.
 - **Bounds and summary field.** Every stored string passes through
   `why::sanitize_and_bound` with character caps: slug 48, title 120, at most
   `LANE_MAX_STEPS` (10) steps of 120, note 200, `next` and `waits` 240, and at

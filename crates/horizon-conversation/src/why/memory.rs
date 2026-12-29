@@ -54,10 +54,13 @@ impl WhyMemory {
         if self.tail_start < tail.start {
             self.passed_start = self.passed_start.max(self.tail_start);
         }
+        if let Some(start) = tail.session_start.filter(|&start| start < tail.start) {
+            self.passed_start = self.passed_start.max(start);
+        }
+        self.lanes.forget_before(self.passed_start);
         if let Some(previous) = previous {
             self.lanes.absorb(previous, &(self.passed_start..tail.start));
         }
-        self.lanes.forget_before(self.passed_start);
         self.tail_start = tail.session_start.max(cleared_line(doc)).unwrap_or(0);
         let session_start = self.passed_start.max(self.tail_start);
 

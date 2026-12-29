@@ -66,6 +66,20 @@ person.
    catalog of the home carries the ask `Fix the tide-pool build`, the lane
    `tide` in the state `working`, and the first of three steps as done.
 
+3. Run the lane title and memory tests in `horizon-conversation`.
+
+   ```sh
+   cargo nextest run -p horizon-conversation -E 'test(lane) + test(why::memory)'
+   ```
+
+   Result: all tests pass, with `horizon_conversation::lane::tests::title`,
+   `horizon_conversation::lane::kept::tests`, and
+   `horizon_conversation::why::memory::tests`. A new `plan:` line without a
+   `title:` keeps the earlier title of the same slug in both the document and
+   `KeptLanes`. Old marks, `next`, and `waits` stay clear, no title, plan, or
+   mark leaks across a session start or `Conversation cleared`, and the walk
+   obeys `LANE_MAX_SCAN_BLOCKS`.
+
 ### 6.2 WHY-02 — A real home sends the value to a client
 
 1. Start an isolated home. Open a Claude Code or Codex panel in a synthetic

@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+mod title;
+
 use super::*;
 use crate::model::{
     AssetRef, Block, BlockBody, BlockId, ConversationDocument, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node,
@@ -443,7 +445,8 @@ fn fold_plan_marks_replan_invalid_steps_other_slugs_and_newest_fields() {
     assert_step(&summary, 2, Some(LaneMark::Waits), Some("review PR #12"));
     assert_stats(&summary, 2, 3, Some(2), Some("please review"));
 
-    // A new plan replaces the old plan, clears prior marks, and stops the walk at the plan line.
+    // A new plan replaces the old plan and clears prior marks, while keeping an
+    // earlier title of the same slug when no newer line provides one.
     let replan_doc = doc_with_blocks(vec![
         person_block(1, "Start"),
         agent_block(
@@ -457,7 +460,11 @@ fn fold_plan_marks_replan_invalid_steps_other_slugs_and_newest_fields() {
         agent_block(4, "[lane buoy-parser] working | next: keep going"),
     ]);
     let replan = derive_lane_summary(&replan_doc).expect("replan summary");
-    assert_eq!(replan.title, None, "walk stops at the newest plan line");
+    assert_eq!(
+        replan.title.as_deref(),
+        Some("Old"),
+        "a new plan without a title keeps the earlier title of the same slug while prior steps and marks clear"
+    );
     assert_eq!(replan.steps[0].text, "new a");
     assert_step(&replan, 0, Some(LaneMark::Working), Some("started"));
     assert_step(&replan, 1, None, None);

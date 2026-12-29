@@ -77,15 +77,30 @@ fn finished_and_failed_turns_clear_on_look_while_open_questions_persist() {
 fn background_tasks_keep_panel_in_background_attention() {
     let mut board = AttentionBoard::default();
     let mut finished = ledger(TurnState::Finished, 20);
-    finished.background_tasks = 2;
-    board.observe_ledger("panel", &finished, 10);
+    finished.background_tasks = 3;
+    assert!(board.observe_ledger("panel", &finished, 10));
     assert_eq!(board.state("panel"), Attention::Background);
+    assert_eq!(board.background_tasks("panel"), 3);
     assert_eq!(board.state("panel").word(), Some("Background"));
     assert_eq!(board.state("panel").workspace_word(), Some("background"));
     assert_eq!(board.state("panel").spoken(), Some("Works in the background"));
     assert_eq!(board.state("panel").rank(), Attention::Working.rank());
     board.note_look("panel", 30);
     assert_eq!(board.state("panel"), Attention::Background);
+
+    // Changing background job count from 3 to 2 is reported as a change; polling unchanged 2 is not.
+    let mut two_left = ledger(TurnState::Finished, 40);
+    two_left.background_tasks = 2;
+    assert!(board.observe_ledger("panel", &two_left, 40));
+    assert_eq!(board.state("panel"), Attention::Background);
+    assert_eq!(board.background_tasks("panel"), 2);
+    assert!(!board.observe_ledger("panel", &two_left, 50));
+
+    let mut done = ledger(TurnState::Finished, 60);
+    done.background_tasks = 0;
+    assert!(board.observe_ledger("panel", &done, 60));
+    assert_eq!(board.state("panel"), Attention::Done);
+    assert_eq!(board.background_tasks("panel"), 0);
 
     let mut teammate_ledger = TurnLedger::default();
     let start: HookEvent = serde_json::from_value(serde_json::json!({

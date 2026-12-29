@@ -1079,6 +1079,13 @@ mod tests {
         owned_a_ts.panels[0].summary.owner_updated_at_ms = 1_700_000_200;
         assert_eq!(catalog_sig(&owned_a_ts), sig_a);
 
+        // Background job count changes in brief_now change the republish signature.
+        let mut bg_three = base.clone();
+        bg_three.panels[0].summary.brief_now = "3 background jobs".into();
+        let mut bg_two = base.clone();
+        bg_two.panels[0].summary.brief_now = "2 background jobs".into();
+        assert_ne!(catalog_sig(&bg_three), catalog_sig(&bg_two));
+
         let mut owned_b = owned_a.clone();
         owned_b.panels[0].summary.owner_panel_id = "agent-b".into();
         assert_ne!(catalog_sig(&owned_b), sig_a);

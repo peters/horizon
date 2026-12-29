@@ -89,6 +89,10 @@ fn new_plan_replaces_the_plan_that_left_the_input() {
     );
     let summary = reader.read(100, None, vec![agent(110, "Still at work.")]);
     assert_eq!(plan(&summary), Some(("tide", 1, 2)));
+    assert_eq!(
+        summary.lane.as_ref().and_then(|lane| lane.title.as_deref()),
+        Some("Tide report")
+    );
 }
 
 #[test]
@@ -193,4 +197,132 @@ fn kept_state_has_a_limit() {
     assert_eq!(summary.asks.len(), WHY_MAX_ASKS);
     assert_eq!(reader.memory.asks.len(), WHY_MAX_ASKS);
     assert_eq!(reader.memory.lanes.len(), 4);
+}
+
+#[test]
+fn older_session_title_does_not_return_after_new_plan_leaves_input() {
+    let mut reader = Reader::default();
+    let _ = reader.read(0, None, vec![person(1, "Write the report"), agent(5, PLAN)]);
+    let summary = reader.read(
+        50,
+        Some(80),
+        vec![
+            person(90, "New task"),
+            agent(95, "[lane tide] working | plan: check; send"),
+        ],
+    );
+    assert_eq!(plan(&summary), Some(("tide", 0, 2)));
+    assert_eq!(summary.lane.as_ref().and_then(|lane| lane.title.as_deref()), None);
+
+    let summary = reader.read(100, None, vec![agent(110, "Still at work.")]);
+    assert_eq!(plan(&summary), Some(("tide", 0, 2)));
+    assert_eq!(
+        summary.lane.as_ref().and_then(|lane| lane.title.as_deref()),
+        None,
+        "title of an older session must not return once the new plan leaves the input"
+    );
+}
+
+#[test]
+fn older_session_plan_and_marks_do_not_leak_through_marks_only_line() {
+    let mut reader = Reader::default();
+    let _ = reader.read(
+        0,
+        None,
+        vec![
+            person(1, "Write the report"),
+            agent(
+                5,
+                "[lane tide] working | title: Tide report | plan: read; compare; report | 1 done",
+            ),
+        ],
+    );
+    let summary = reader.read(
+        50,
+        Some(80),
+        vec![person(90, "New task"), agent(95, "[lane tide] working | 2 done")],
+    );
+    assert_eq!(plan(&summary), Some(("tide", 0, 0)));
+    assert_eq!(summary.lane.as_ref().and_then(|lane| lane.title.as_deref()), None);
+
+    let summary = reader.read(100, None, vec![agent(110, "Still at work.")]);
+    assert_eq!(plan(&summary), Some(("tide", 0, 0)));
+    assert_eq!(
+        summary.lane.as_ref().and_then(|lane| lane.title.as_deref()),
+        None,
+        "marks-only line in a new session must not inherit old plan, marks, or title"
+    );
+}
+
+#[test]
+fn start_and_new_plan_leaving_input_together_do_not_join_earlier_session() {
+    // Session start and new plan both leave the input between two reads while an
+    // older line stays before the start in the previous document and in KeptLanes.
+    let mut reader = Reader::default();
+    let _ = reader.read(0, None, vec![person(1, "Old task"), agent(5, PLAN)]);
+    let summary = reader.read(
+        25,
+        Some(35),
+        vec![
+            agent(30, "[lane tide] working | title: Old second | plan: a; b | 1 done"),
+            person(40, "New task"),
+            agent(45, "[lane tide] working | plan: check; send"),
+        ],
+    );
+    assert_eq!(plan(&summary), Some(("tide", 0, 2)));
+    assert_eq!(summary.lane.as_ref().and_then(|lane| lane.title.as_deref()), None);
+
+    let summary = reader.read(50, None, vec![agent(60, "Still at work.")]);
+    assert_eq!(plan(&summary), Some(("tide", 0, 2)));
+    assert_eq!(
+        summary.lane.as_ref().and_then(|lane| lane.title.as_deref()),
+        None,
+        "neither kept line nor line before start in previous doc may leak title"
+    );
+
+    // A session start inside the absorbed range (session_start < tail.start)
+    // must not join an earlier line in the same call.
+    let mut reader = Reader::default();
+    let _ = reader.read(
+        0,
+        None,
+        vec![
+            person(1, "Old task"),
+            agent(5, PLAN),
+            person(35, "New task"),
+            agent(40, "[lane tide] working | plan: check; send"),
+        ],
+    );
+    let summary = reader.read(50, Some(30), vec![agent(60, "Still at work.")]);
+    assert_eq!(plan(&summary), Some(("tide", 0, 2)));
+    assert_eq!(
+        summary.lane.as_ref().and_then(|lane| lane.title.as_deref()),
+        None,
+        "session start inside the absorbed range must isolate the new plan"
+    );
+
+    // A clear divider inside the absorbed range must not join an earlier line
+    // even when a newer live start is later withdrawn by compaction.
+    let mut reader = Reader::default();
+    let cleared = block(20, BlockBody::Divider(CONVERSATION_CLEARED_LABEL.to_owned()));
+    let _ = reader.read(
+        0,
+        Some(60),
+        vec![
+            person(1, "Old task"),
+            agent(5, PLAN),
+            cleared,
+            person(25, "Session two"),
+            agent(30, "[lane tide] working | plan: check; send"),
+        ],
+    );
+    let _ = reader.read(50, Some(60), Vec::new());
+    let compacted = block(62, BlockBody::Divider(CONVERSATION_COMPACTED_LABEL.to_owned()));
+    let summary = reader.read(55, None, vec![compacted]);
+    assert_eq!(plan(&summary), Some(("tide", 0, 2)));
+    assert_eq!(
+        summary.lane.as_ref().and_then(|lane| lane.title.as_deref()),
+        None,
+        "clear divider inside the absorbed range must not leak the older title"
+    );
 }
