@@ -24,6 +24,12 @@ use bridge::Bridge;
 use pipe::{Status, Writer};
 
 const SESSION_LIMIT: Duration = Duration::from_hours(1);
+// Work on a remote computer can last a day. The SSH channel still ends the session at once.
+#[cfg(target_os = "linux")]
+const UNATTENDED_LIMIT: Duration = Duration::from_hours(12);
+// A dead network can hide the end of SSH for hours. Never leave the screen open for nobody.
+#[cfg(target_os = "linux")]
+const UNWATCHED_LIMIT: Duration = Duration::from_mins(2);
 const CONSENT_LIMIT: Duration = Duration::from_mins(2);
 const USAGE: &str = "Usage: horizon-desktop-host --stdio [--control]\n\
     Or: horizon-desktop-host --direct [--control]\n\
@@ -43,7 +49,9 @@ fn print_usage() {
          Stop remembering control permission and forget the saved grant.\n\
          For administered installations only, --managed-session needs a system socket,\n\
          and --managed-relay needs a restricted SSH account.\n\
-         Use --managed-direct-session only on an authorized local service socket."
+         Use --managed-direct-session only on an authorized local service socket.\n\
+         --unattended-direct controls the desktop of this account over SSH without a person\n\
+         at the computer. It unlocks the screen and locks it again at the end."
     );
 }
 
@@ -66,6 +74,8 @@ enum Mode {
     ManagedDirect,
     #[cfg(target_os = "linux")]
     ManagedRelay,
+    #[cfg(target_os = "linux")]
+    Unattended,
 }
 
 fn parse(args: &[OsString]) -> Option<Mode> {
@@ -87,6 +97,8 @@ fn parse(args: &[OsString]) -> Option<Mode> {
         [flag] if flag == "--managed-session" => Some(Mode::ManagedSession),
         #[cfg(target_os = "linux")]
         [flag] if flag == "--managed-relay" => Some(Mode::ManagedRelay),
+        #[cfg(target_os = "linux")]
+        [flag] if flag == "--unattended-direct" => Some(Mode::Unattended),
         _ => None,
     }
 }
@@ -95,6 +107,8 @@ enum Access {
     Attended(bool),
     #[cfg(target_os = "linux")]
     Managed(managed::Session),
+    #[cfg(target_os = "linux")]
+    Unattended,
 }
 
 impl Access {
@@ -103,13 +117,32 @@ impl Access {
             Self::Attended(control) => *control,
             #[cfg(target_os = "linux")]
             Self::Managed(session) => session.control(),
+            #[cfg(target_os = "linux")]
+            Self::Unattended => true,
         }
+    }
+
+    /// How long the desktop may stay open without a viewer that the Home still authorizes.
+    fn unwatched_limit(&self) -> Option<Duration> {
+        #[cfg(target_os = "linux")]
+        if matches!(self, Self::Unattended) {
+            return Some(UNWATCHED_LIMIT);
+        }
+        None
+    }
+
+    fn limit(&self) -> Duration {
+        #[cfg(target_os = "linux")]
+        if matches!(self, Self::Unattended) {
+            return UNATTENDED_LIMIT;
+        }
+        SESSION_LIMIT
     }
 
     #[cfg(target_os = "linux")]
     fn check(&mut self) -> io::Result<()> {
         match self {
-            Self::Attended(_) => Ok(()),
+            Self::Attended(_) | Self::Unattended => Ok(()),
             Self::Managed(session) => session.check(),
         }
     }
@@ -203,6 +236,8 @@ fn main() -> ExitCode {
         }
         #[cfg(target_os = "linux")]
         Some(Mode::ManagedRelay) => managed::relay::relay(),
+        #[cfg(target_os = "linux")]
+        Some(Mode::Unattended) => run(&mut Access::Unattended, true),
         #[cfg(target_os = "linux")]
         Some(Mode::Preference(preference)) => preference.apply(),
         Some(Mode::Help) => {

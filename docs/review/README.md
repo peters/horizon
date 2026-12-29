@@ -69,7 +69,7 @@ the guarantee and the limit of each boundary.
    `panel-holder`, `pty-socket`, `push-alerts`, `recent-folders`, `remote-browser-sessions`, `remote-machine-panels`,
    `repo-clone`, `sync-device`,
    `sync-folder-list`, `sync-hub`, `sync-link-simulator`, `sync-protocol`, `sync-publisher`, `sync-pull-requests`, `sync-repo-clone`, `sync-subscriber`, `terminal-click-targets`,
-   `terminal-picture-preview`, `window-wake`.
+   `terminal-picture-preview`, `unattended-desktop`, `window-wake`.
 
 2. **Development pods** — a rented pod restores a build cache that an earlier
    pod wrote. Boundaries: `runpod-build-cache`.

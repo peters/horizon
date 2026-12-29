@@ -382,6 +382,71 @@ with failure and write nothing. Do the same if a check fails. The
 worker can detect a shared descriptor. Only the administrator can
 ensure that a separate channel sends events to the local journal.
 
+### Unattended desktop of your own account
+
+A person can already sign in over SSH to a computer that has no person
+in front of it. That account can unlock its own GNOME session. A local
+picker or an administrator policy adds no protection against this
+account. It only stops the person who must do the work. Use a separate
+mode for this case: `--unattended-direct`.
+
+The owner of the Home makes one local profile for each computer. The
+first line is `horizon-unattended-v1`. No profile exists by default.
+The profile is the standing permission. It has no expiry. Delete the
+profile, or remove the SSH access of the Home, to end the permission.
+Use the `managed_desktop` operation and the same alias rules. All full
+devices of the Home can control the computer without its password. The
+profile must acknowledge this audience.
+
+The profile requires `access control`, because the SSH account owns the
+desktop. A view limit would be false. Require a pinned host key. Use the
+private key in the profile. When the profile has no key, use only the
+authentication that the private network gives. Never use the SSH agent
+or the default keys of the person.
+
+Horizon installs the helper. Before each session, the Home sends one
+fixed command that keeps the installed copy or writes a new one. The
+file name is the SHA-256 digest of the helper beside Horizon. The target
+checks the digest before it uses the file. Thus the target always runs
+the version of the Home, and an update of Horizon needs no separate
+rollout. The command writes only in `~/.local/lib/horizon/unattended`.
+It needs no administrator. It refuses a different system or processor.
+
+The worker accepts a locked local session only in this mode. It uses
+these steps:
+
+1. Unlock the session through logind.
+2. Stop the idle lock with a GNOME session inhibitor.
+3. Wait until GNOME reports an open screen. Stop after 10 seconds.
+4. Show the notification with **Stop sharing**, then start the capture.
+
+If the session was locked, lock it again at the end. Do this also when
+a later step fails. If the session was open, leave it open. A process
+that the system kills cannot lock the screen. Its inhibitor ends with
+it, and the idle lock of GNOME applies. A lock during the session, a
+local stop, a disconnection or the 12-hour limit ends the session.
+
+End the session also after two minutes without an authorized viewer. A
+broken network can hide the end of the SSH connection for hours. The
+grant of a viewer needs a renewal from the Home, so the target detects
+a lost Home without a message. The screen then locks. The person selects
+the computer again to continue.
+
+A screen on site shows the desktop while the session is open. A person
+there can use the computer. This is a known limit of the GNOME session.
+The user must be signed in to GNOME. The worker does not start a login
+session after a restart. Set automatic login for such a computer.
+
+Use the primary monitor of an extended layout. A person who works on the
+computer can see and stop the share, so refusal gives no protection. A
+report of the same layout, for example when a screen wakes, does not end
+the session. A change of the primary monitor ends it. The hidden banner
+setting of GNOME does not refuse the session.
+
+The managed mode does not change. It still refuses a locked screen, an
+extended layout and hidden notifications. The Home accepts only
+`READY unattended-direct-v1 control` for an unattended profile.
+
 ### Managed client transport
 
 The client accepts a target ID and a request for view or control.
@@ -427,6 +492,24 @@ Close the managed desktop with its conversation, even if a panel
 has moved. Never store the route or restore a managed session.
 
 ## Verification
+
+Run `UnattendedTest` in the
+[Linux adapter tests](../../crates/horizon-desktop-host/platform/linux/VERIFY.md)
+and the [unattended desktop procedure](../testing/procedures/unattended-desktop.md).
+A locked screen must open for the session and lock again at the end.
+A refused unlock, inhibitor or capture must give no picture, and the
+screen must lock again. An open screen must stay open.
+
+Run `only_an_unattended_desktop_ends_when_no_viewer_is_left`. A desktop
+without a viewer must end after two minutes. An attended share must stay.
+
+Run `installs_one_private_verified_copy_and_starts_only_that_version`
+and `damaged_copy_is_never_installed`. A second connection must keep the
+copy. A copy with a wrong digest must not stay on the target.
+
+Run `unattended_route_is_explicit_control_only_and_can_use_network_authentication`
+and `sync_unattended_desktop_accepts_only_its_own_control_reply`.
+A view profile and the reply of another mode must fail.
 
 Run `picture_is_committed_before_a_viewer_can_acknowledge_it` with
 [HOST-06](../testing/procedures/attended-desktop.md#66-host-06--check-the-direct-worker).

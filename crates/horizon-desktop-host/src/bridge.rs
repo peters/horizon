@@ -127,9 +127,19 @@ impl State {
     }
 }
 
+/// A client accepts only the reply of the authority that it asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    Attended,
+    #[cfg(target_os = "linux")]
+    Managed,
+    #[cfg(target_os = "linux")]
+    Unattended,
+}
+
 pub struct Bridge {
     pub(crate) control: bool,
-    managed: bool,
+    profile: Profile,
     state: Mutex<State>,
 }
 
@@ -137,7 +147,7 @@ impl Bridge {
     pub fn new(control: bool) -> Self {
         Self {
             control,
-            managed: false,
+            profile: Profile::Attended,
             state: Mutex::default(),
         }
     }
@@ -147,17 +157,25 @@ impl Bridge {
             super::Access::Attended(control) => Self::new(*control),
             #[cfg(target_os = "linux")]
             super::Access::Managed(session) => Self {
-                managed: true,
+                profile: Profile::Managed,
                 ..Self::new(session.control())
+            },
+            #[cfg(target_os = "linux")]
+            super::Access::Unattended => Self {
+                profile: Profile::Unattended,
+                ..Self::new(true)
             },
         }
     }
 
     pub(crate) fn direct_profile(&self) -> &'static str {
-        if self.managed {
-            return "managed-direct-v1";
+        match self.profile {
+            Profile::Attended => "direct-v1",
+            #[cfg(target_os = "linux")]
+            Profile::Managed => "managed-direct-v1",
+            #[cfg(target_os = "linux")]
+            Profile::Unattended => "unattended-direct-v1",
         }
-        "direct-v1"
     }
 
     fn state(&self) -> io::Result<MutexGuard<'_, State>> {
@@ -226,10 +244,10 @@ impl Bridge {
         let ready = protocol::handshake(&mut reader, self.control)?;
         // A managed client must never accept an attended worker, or vice versa.
         #[cfg(target_os = "linux")]
-        let ready: &[u8] = match (self.managed, self.control) {
-            (true, true) => b"READY managed-v1 control\n",
-            (true, false) => b"READY managed-v1 view\n",
-            (false, _) => ready,
+        let ready: &[u8] = match (self.profile, self.control) {
+            (Profile::Managed, true) => b"READY managed-v1 control\n",
+            (Profile::Managed, false) => b"READY managed-v1 view\n",
+            _ => ready,
         };
         let mut encoder = protocol::compressor()?;
         self.state()?.ready = true;
