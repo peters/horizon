@@ -287,7 +287,13 @@ untrusted input.
   evidence. A menu that is only in the scrollback is no evidence for an open and no
   evidence for a closed prompt
   (`crates/horizon-core/src/panel/conversation/live_menu.rs`). The reader knows no input field of `OpenCode`, `KiloCode` and `Pi`, so
-  their idle screen is sufficient. `TerminalPrompt` comes from
+  their idle screen is sufficient. For a question of `Claude Code`, a view that
+  covers the form is the open question while its last row says that a dialog waits
+  (`crates/horizon-core/src/panel/conversation/waiting_dialog.rs`). This row is
+  untrusted terminal text. It can only keep a wait that a hook event opened. A
+  hook event that closes the question ends the wait also while the row shows. The
+  row opens no prompt and sends no key. While it shows, the home refuses a text
+  reply to the prompt. `TerminalPrompt` comes from
   a `Notification` event. For it, a prompt that the reader does not know
   (`PermissionPromptForm::Unknown`) or a fresh interrupt marker is also
   sufficient as the observation. Every other blocker kind

@@ -13,6 +13,11 @@ The ID of a prompt came from the panel and the start time of the wait. A second
 request in the same wait, for example from a sub-agent, had the same ID. A
 device could not see that another request was open.
 
+A question of Claude Code uses the older rule for an idle screen: it closes when
+the screen does not show its form. The full transcript (`Ctrl+O`) also hides the
+form. About one second after this view opened, **Needs you** went away, although
+the question still waited. It did not come back when the view closed.
+
 ## Decision
 
 1. **The live screen ends the wait after an approval.** The panel shows
@@ -83,11 +88,13 @@ device could not see that another request was open.
    closed. A view that covers an open prompt must not cause this.
 6. **Horizon reads the screen during an open permission also while the title
    spins.** For other work, a title that spins makes this read unnecessary.
-7. **The end of each read asks for a frame while a permission is open.** This
-   applies also when the read found no change. Reason: a title that spins is new
-   terminal output, but it changes nothing in the document. A quiet window
-   without this frame looks again only after the title changed again. The read is
-   then old, and it cannot show the menu of a new request.
+7. **The end of each read asks for a frame while a permission or a question is
+   open.** This applies also when the read found no change. Reason: a title that
+   spins is new terminal output, but it changes nothing in the document. A quiet
+   window without this frame looks again only after the title changed again. The
+   read is then old, and it cannot show the menu of a new request. The words of
+   decision 13 are also not in the document. Without this frame, a quiet window
+   does not see that the question below the view closed.
 8. **A read that cannot start gets a time for the next try.** The interval
    between two reads of a panel is at least 50 ms. When it stops a read,
    Horizon asks for a frame at the end of this interval. When the queue of the
@@ -185,6 +192,41 @@ device could not see that another request was open.
     Two alternatives were rejected. A check for an empty screen misses a screen
     with only the first rows of the work. A rule that ignores each read of such a
     screen also loses the title, and the prompt stayed open after the answer.
+13. **A question below a view is open while the program says so.** Claude Code
+    writes `dialog waiting` at the start of the last row of a view that covers a
+    dialog. When a hook event opened a question and no event closed it, Horizon
+    reads these words as the open question. **Needs you**, the prompt ID and the
+    start time stay the same while the view is open, and after it. An away device
+    thus gets no second notice, and an answer on its way keeps its prompt.
+
+    The words count only when all these conditions are true:
+    - The agent program is Claude Code.
+    - The words start the row directly below the last rule of the live screen.
+    - Only the end of this row follows them.
+    - The screen has no free input field. A screen with the field and the words is
+      not clear, and it closes the question.
+
+    The words cannot open a question. They also cannot keep a question that a hook
+    event closed. When the words go, the question closes as on each other screen
+    without the form.
+
+    Decision 9 does not apply to a question. Reason: Claude Code can close a
+    question without a hook event, for example after `Esc`. Then only the screen
+    shows the end. A question that closed and keeps **Needs you** is worse than a
+    question that closes too early. Thus a view that says nothing stays a screen
+    without the question.
+
+    Two alternatives were rejected. The first one opens the question again when its
+    form returns. An away device then gets a second notice, and the home refuses an
+    answer to the first one. The second one keeps the question until the screen shows
+    an input field (decision 9). When Horizon does not know the field, a question
+    that closed keeps **Needs you** until the next hook event.
+14. **No text goes to a view that covers a prompt.** While the words of decision 13
+    show, the home refuses a text reply from the computer and from an away device.
+    The reason tells the person to answer in the terminal. The text goes back to the
+    reply field on the computer. Reason: the view ignores the text, and the reply is
+    lost. Before decision 13, the question closed first, and an away device got
+    `PromptStale`.
 
 Limits:
 
@@ -244,10 +286,22 @@ Limits:
   than a request that nobody sees.
 - When the hook event of a second request comes after its menu, the notice changes
   its ID one more time.
-- An open question or elicitation keeps the older rule. A view that covers it can
-  still remove **Needs you** until the next hook event.
-- A question and an elicitation do not follow the screen. Their rules do not
-  change.
+- Decision 13 applies only to a question of Claude Code. A view that covers a
+  question of another program, or a view without the words, can still remove
+  **Needs you** until the next hook event.
+- The words come from Claude Code 2.1.358. They were recorded above an open question
+  and above an open permission prompt. When the program writes them in another form,
+  the view says nothing. A panel with less than 20 columns cuts them, and the view
+  then also says nothing.
+- The words do not name the dialog. When the person cancels a question and another
+  dialog waits below the same view, **Needs you** stays until the words go.
+- An older version of Horizon can store that such a question closed. The question
+  then stays closed until the next hook event, also after an update.
+- When an away device sends the number of an option while a view covers the question,
+  the home writes no key. The reason says that the question changed or closed
+  (`SYNC-190`). It does not name the view.
+- A sign of work on the screen does not end a question. An elicitation does not
+  follow the screen at all.
 
 ## Verification
 
@@ -259,6 +313,7 @@ cargo nextest run -p horizon-conversation --test claude_draft_menu
 cargo nextest run -p horizon-core -p horizon-ui sync_permission_closes sync_decision local_permission a_quiet_window a_home_without_a_window
 cargo nextest run -p horizon-core -p horizon-ui live_menu cleared_screen only_in_the_scrollback left_the_live
 cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_document answer_input a_wheel_that_sends
+cargo nextest run -p horizon-core -p horizon-ui covered_question covers_the_question waiting_dialog
 ```
 
 | Case | Expected result | Check |
@@ -309,7 +364,19 @@ cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_documen
 | Another command ends after the answer | **Working** stays. | `the_end_of_another_command_does_not_open_an_answered_prompt_again` |
 | The person stops the approved command | **Idle**. | `a_command_that_the_person_stops_after_the_answer_shows_idle` |
 | The program sends a late notification about the open request | The same ID. | `a_notice_about_an_open_prompt_keeps_its_id` |
-| A question is open | The screen does not end it. | `a_question_does_not_follow_the_screen` |
+| The screen shows work or a permission menu while a question is open | The question stays open. | `a_question_does_not_follow_the_screen` |
+| The full transcript covers an open question for 10 seconds, and then the form is back | **Needs you** stays, with the same ID and the same start time. | `an_open_question_stays_the_same_prompt_below_the_transcript_view`, `a_view_that_names_the_dialog_keeps_the_question_until_the_screen_says_that_it_closed` |
+| The full transcript opens and closes two times, with 0.1, 0.3 and 1.5 seconds for each screen | The same. | `a_view_that_opens_and_closes_two_times_does_not_change_the_question` |
+| The question ends below the view | **Working** after the hook event. Without a hook event, **Idle** in 2 seconds of the test clock after the words went. | `a_question_that_ends_below_the_view_closes`, `a_hook_event_ends_a_question_below_the_view` |
+| The words go in a quiet window | The end of the read asks for a frame. | `a_view_that_loses_the_words_asks_for_a_frame` |
+| The person cancels the question, with and without the view before it | **Done** after the hook event. Without a hook event, **Idle** in 2 seconds of the test clock. | `a_question_that_the_person_cancels_closes` |
+| The program ends while the view covers the question | **Idle**. | `a_program_that_ends_below_the_view_needs_nobody` |
+| Another question comes after a covered one | **Needs you**, with a new ID and a new start time. | `a_question_after_a_covered_one_is_a_new_prompt` |
+| Other hook events arrive while the view covers the question | The same ID. | `a_hook_event_below_the_view_does_not_change_the_question` |
+| Horizon starts again while the view covers the question | **Needs you** stays, with the same ID. When the words go, the question closes. | `a_question_below_the_view_stays_open_over_a_restart_of_horizon` |
+| The view covers a question, and the panel is quiet | No frame is requested. | `a_quiet_panel_with_a_covered_question_asks_for_no_frame` |
+| The words are in another row, in another program, below a free input field, or over another kind of wait | They change nothing. | `the_words_in_another_place_say_nothing`, `a_view_without_the_words_does_not_say_that_a_dialog_waits`, `a_view_that_names_the_dialog_keeps_the_question_until_the_screen_says_that_it_closed`, `the_words_do_not_change_another_wait` |
+| A text reply comes while the view covers the question | No text and no key. The reason tells the person to answer in the terminal. On the computer, the text stays in the reply field. | `sync_reply_does_not_go_to_a_view_that_covers_the_question`, `local_reply_stays_in_its_row_while_another_view_covers_the_question` |
 | An answer to a menu that another menu replaced | No key, and a refusal with the reason. | `sync_decision_never_answers_another_menu_than_the_published_one` |
 | An answer comes while the full transcript or a panel that is too small covers the open prompt | No key. The reason does not say that the prompt closed. | `sync_decision_never_says_closed_while_another_view_covers_the_prompt`, `local_permission_buttons_never_say_closed_while_another_view_covers_the_prompt` |
 | An answer comes after the end of the prompt, also while the approved command runs | No key. The reason says that the prompt is no longer open. | `sync_decision_says_closed_while_the_approved_command_runs`, `sync_decision_without_an_open_permission_prompt_sends_no_key`, `a_prompt_of_an_agent_that_ended_is_closed` |
@@ -325,4 +392,5 @@ cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_documen
 | A real terminal with a stand-in agent that repaints all the time | The published panel is **Working** without a prompt. When the same menu returns without a hook event, it has a new ID. | `sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_a_new_id` |
 
 On an isolated desktop, do
-[A16](../testing/procedures/agent-attention.md#616-a16-permission-prompt-that-the-person-answers).
+[A16](../testing/procedures/agent-attention.md#616-a16-permission-prompt-that-the-person-answers)
+and [A17](../testing/procedures/agent-attention.md#617-a17-question-that-another-view-covers).

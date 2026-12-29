@@ -351,6 +351,7 @@ fn needs_you_cause_and_since_millis_track_hooks_title_claims_and_screen_fallback
 mod approved_permission;
 mod cleared_screen;
 pub(crate) mod covered_prompt;
+mod covered_question;
 mod early_stop;
 mod parallel_calls;
 mod real_recordings;

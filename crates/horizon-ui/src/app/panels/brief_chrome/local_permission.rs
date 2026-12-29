@@ -1,7 +1,9 @@
-//! The key of **Allow** and **Deny** in the row below a local panel (SYNC-28).
+//! The live screen before an answer in the row below a local panel (SYNC-28).
 
 use horizon_core::sync::{SyncActivePrompt, SyncPromptAction, SyncPromptDecision};
-use horizon_core::{PanelId, PermissionDecision, TitlePermission, agent_kind_for_panel, live_permission_key};
+use horizon_core::{
+    PanelId, PermissionDecision, TitlePermission, agent_kind_for_panel, live_permission_key, live_reply_refusal,
+};
 
 use crate::app::HorizonApp;
 
@@ -31,5 +33,14 @@ impl HorizonApp {
             menu,
             decision,
         ))
+    }
+
+    /// Why the text reply to a hook prompt must not go to the agent now, from the live screen.
+    pub(super) fn local_reply_refusal(&self, id: PanelId, action: &SyncPromptAction) -> Option<&'static str> {
+        if action.decision() != SyncPromptDecision::ReplyText {
+            return None;
+        }
+        let panel = self.board.panel(id)?;
+        live_reply_refusal(agent_kind_for_panel(panel.kind)?, &panel.terminal()?.sync_handle())
     }
 }

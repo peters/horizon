@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use horizon_conversation::{PermissionPrompt, PermissionPromptKind};
+use horizon_conversation::{PermissionPrompt, PermissionPromptKind, QuestionCardForm};
 
 use super::{AttentionBoard, Panel, TerminalStateObservation};
 use crate::agent_work::{BlockedCause, TurnState};
@@ -31,6 +31,8 @@ pub struct ScreenEvidence {
     pub shows_free_field: bool,
     /// The reader found a menu, but its end is only in the scrollback. The live screen does not show it.
     pub menu_is_above_screen: bool,
+    /// The program says that a dialog waits below the view on the screen.
+    pub dialog_waits_below_view: bool,
 }
 
 impl ScreenEvidence {
@@ -188,8 +190,14 @@ fn shows_work(seen: TerminalStateObservation, menu: Menu) -> bool {
 }
 
 impl Panel {
+    /// What the hook events say that the agent waits for.
+    fn open_prompt_cause(&self) -> Option<BlockedCause> {
+        let is_open = self.hooked && self.state == TurnState::Blocked;
+        self.blocked_cause.filter(|_| is_open)
+    }
+
     pub(super) fn waits_for_permission(&self) -> bool {
-        self.hooked && self.state == TurnState::Blocked && self.blocked_cause == Some(BlockedCause::Permission)
+        self.open_prompt_cause() == Some(BlockedCause::Permission)
     }
 }
 
@@ -236,6 +244,9 @@ impl AttentionBoard {
     /// Gives [`Self::reconcile_terminal_state`] the screen of `panel`. While a permission is open, a screen without
     /// a free input field is a view over the menu: the full transcript, a panel that is too small, or a menu that the
     /// program painted in part. A menu that is only in the scrollback says as little, also when no permission is open.
+    ///
+    /// A question is open below such a view only while the program says so. Nothing else ends the wait for a question
+    /// that closed without a hook event, so a view that says nothing stays a screen without the question.
     #[must_use]
     pub fn screen_over_open_prompt(
         &self,
@@ -243,18 +254,18 @@ impl AttentionBoard {
         seen: TerminalStateObservation,
         read: Option<ScreenEvidence>,
     ) -> TerminalStateObservation {
-        let covered = seen.panel_state == PanelAgentState::WaitingForInput
-            && !read.is_some_and(|read| read.shows_free_field)
-            && self.waits_for_permission(panel);
-        let covered = covered || read.is_some_and(|read| read.has_only_an_old_menu(seen));
-        TerminalStateObservation {
-            panel_state: if covered {
-                PanelAgentState::OverlayOpen
-            } else {
-                seen.panel_state
-            },
-            ..seen
-        }
+        let covers_prompt =
+            seen.panel_state == PanelAgentState::WaitingForInput && !read.is_some_and(|read| read.shows_free_field);
+        let dialog_waits = read.is_some_and(|read| read.dialog_waits_below_view);
+        let panel_state = match self.panels.get(panel).and_then(Panel::open_prompt_cause) {
+            Some(BlockedCause::Permission) if covers_prompt => PanelAgentState::OverlayOpen,
+            Some(BlockedCause::Question) if covers_prompt && dialog_waits => {
+                PanelAgentState::QuestionOpen(QuestionCardForm::Fallback)
+            }
+            _ if read.is_some_and(|read| read.has_only_an_old_menu(seen)) => PanelAgentState::OverlayOpen,
+            _ => seen.panel_state,
+        };
+        TerminalStateObservation { panel_state, ..seen }
     }
 
     /// How long until a quiet panel can show that its prompt closed with no new output.
@@ -275,6 +286,14 @@ impl AttentionBoard {
     #[must_use]
     pub fn waits_for_permission(&self, panel: &str) -> bool {
         self.panels.get(panel).is_some_and(Panel::waits_for_permission)
+    }
+
+    /// Whether a hook event of `panel` asked for a permission or an answer, and no other event closed it.
+    #[must_use]
+    pub fn waits_for_answer(&self, panel: &str) -> bool {
+        self.panels
+            .get(panel)
+            .is_some_and(|held| held.open_prompt_cause().is_some())
     }
 
     /// Tells two prompts of one wait apart. The number is part of the prompt ID.

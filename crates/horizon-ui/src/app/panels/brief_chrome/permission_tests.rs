@@ -1,4 +1,4 @@
-//! **Allow** and **Deny** of a hook prompt in the row below a local panel (SYNC-28).
+//! **Allow**, **Deny** and the reply of a hook prompt in the row below a local panel (SYNC-28).
 use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::BlockedCause;
@@ -17,6 +17,8 @@ const SERVER_TOOL: &str =
 const FIELD: &str = "⏺ All done.\n\n────────────────────\n❯\u{a0}\n────────────────────\n  ? for shortcuts\n";
 const TRANSCRIPT_VIEW: &str =
     "⏺ Bash(make tide)\n  ⎿  Waiting…\n\n────────────────────\n  dialog waiting · Showing detailed transcript\n";
+const QUESTION: &str =
+    include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/q1-single-two-options.txt");
 const CUT_MENU: &str = " Do you want to proceed?\n ❯ 1. Yes\n ↑ 12 more lines\n tab to amend · esc to cancel\n";
 const DRAFT_BELOW_MENU: &str = "⏺ Bash(make tide)\n  ⎿  Waiting…\n\n────────────────────\n Bash command\n\n   make tide\n\n \
     Do you want to proceed?\n   1. Yes\n   2. No\n\n Send or clear your message to answer · ctrl+s to stash\n\
@@ -25,9 +27,20 @@ const DRAFT_BELOW_MENU: &str = "⏺ Bash(make tide)\n  ⎿  Waiting…\n\n──
 /// The byte that the test types after the click. The agent reads nothing after it.
 const END: &str = "~";
 
-/// Clicks a button of a hook prompt while a live agent shows `screen`. The agent keeps the first `reads` bytes of
-/// its input. Returns these bytes and the notice.
+/// Clicks a button of a permission prompt. Returns the first `reads` bytes that the agent gets, and the notice.
 fn click(kind: PanelKind, screen: &str, decision: SyncPromptDecision, reads: usize) -> (String, Option<String>) {
+    let (keys, notice, _) = answer(kind, screen, (BlockedCause::Permission, decision, ""), reads);
+    (keys, notice)
+}
+
+/// Answers a hook prompt while a live agent shows `screen`. The agent keeps the first `reads` bytes of its input.
+/// Returns these bytes, the notice and the text in the reply field.
+fn answer(
+    kind: PanelKind,
+    screen: &str,
+    (cause, decision, reply_text): (BlockedCause, SyncPromptDecision, &str),
+    reads: usize,
+) -> (String, Option<String>, String) {
     let (directory, mut app) = test_app();
     let ctx = egui::Context::default();
     let workspace = app.board.create_workspace("Studio");
@@ -62,11 +75,11 @@ fn click(kind: PanelKind, screen: &str, decision: SyncPromptDecision, reads: usi
     wait_until("the agent shows its screen", || {
         terminal(&app, &|terminal| terminal.last_lines_text(60).contains(last_row.trim()))
     });
-    let prompt = Config::sync_active_prompt_for_attention(kind, "p1", 1, 0, Some(BlockedCause::Permission));
+    let prompt = Config::sync_active_prompt_for_attention(kind, "p1", 1, 0, Some(cause));
     let action = SyncPromptAction {
         prompt_id: prompt.prompt_id.clone(),
         decision: decision as i32,
-        reply_text: String::new(),
+        reply_text: reply_text.into(),
     };
     HorizonApp::dispatch_panel_prompt_action(&mut app, id, PromptDispatchTarget::Local(prompt), action, &ctx);
     terminal(&app, &|terminal| {
@@ -76,7 +89,8 @@ fn click(kind: PanelKind, screen: &str, decision: SyncPromptDecision, reads: usi
     let done = directory.path().join("done");
     wait_until("the agent reads its input", || done.exists());
     let keys = std::fs::read_to_string(done).expect("keys");
-    (keys, app.sync.notice_text().map(str::to_owned))
+    let notice = app.sync.notice_text().map(str::to_owned);
+    (keys, notice, app.sync.prompt_reply_draft_mut(id).clone())
 }
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -162,4 +176,19 @@ fn local_allow_of_a_tool_of_a_server_leaves_the_choice_to_the_terminal() {
     );
     let (keys, notice) = click(PanelKind::Claude, SERVER_TOOL, SyncPromptDecision::Reject, 2);
     assert_eq!((keys, notice), (format!("\x1b{END}"), None));
+}
+
+/// The view takes no text, so the reply would be lost. The person finds it in its row again.
+#[test]
+fn local_reply_stays_in_its_row_while_another_view_covers_the_question() {
+    let reply = (BlockedCause::Question, SyncPromptDecision::ReplyText, "north bed");
+    let (keys, notice, field) = answer(PanelKind::Claude, TRANSCRIPT_VIEW, reply, 1);
+    assert_eq!((keys.as_str(), field.as_str()), (END, "north bed"));
+    assert_eq!(
+        notice.as_deref(),
+        Some("No key was sent: the terminal does not show the prompt now; answer in the terminal.")
+    );
+
+    let sent = answer(PanelKind::Claude, QUESTION, reply, "north bed~".len());
+    assert_eq!(sent, (format!("north bed{END}"), None, String::new()));
 }

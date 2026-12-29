@@ -24,7 +24,7 @@ const CODEX_RUNS: &str = concat!(
     "› \x1b[2mAsk Codex to do anything\x1b[0m\n\n  gpt-5.5 low · /work\n"
 );
 
-const CLAUDE_TRANSCRIPT_VIEW: &str = concat!(
+pub(super) const CLAUDE_TRANSCRIPT_VIEW: &str = concat!(
     "⏺ Bash(make tide)\n  ⎿  Waiting…\n\n",
     "────────────────────────────────────────\n",
     "  dialog waiting · Showing detailed transcript · ctrl+o to toggle\n"

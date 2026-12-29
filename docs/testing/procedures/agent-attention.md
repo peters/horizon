@@ -1037,6 +1037,85 @@ value of the panel.
     and the device shows that the terminal does not show the prompt now. The second
     click sends `1`.
 
+### 6.17 A17: Question that another view covers
+
+The form is the screen
+`crates/horizon-conversation/tests/fixtures/claude-2-1-355-single-own-empty.txt`.
+The view is the screen
+`crates/horizon-ui/src/app/attention/prompt_wake_tests/screens/question-view.txt`.
+Use a panel with at least 113 columns. Make the stand-in clear its screen before it
+writes one of them.
+
+1. Start the candidate with the private home and `--new-session`. Do not use
+   `--ephemeral`. Make a workspace `Alpha` with one stand-in `Claude` panel and a
+   workspace `Beta` with one `Shell` panel. If an away device is available, pair it
+   with the candidate. Click `Beta`.
+
+   Result: `Beta` is the active workspace.
+
+2. Send `UserPromptSubmit`, and then `PreToolUse` with tool name
+   `AskUserQuestion` and a tool ID. Make the stand-in write the idle title
+   `\u{2733} Ready status check` and the form. Wait three seconds.
+
+   Result: The row shows **Needs you**. The away device shows one notice.
+
+3. Make the stand-in write the view, wait ten seconds, and make it write the form
+   again. Send no hook event.
+
+   Result: The row shows **Needs you** all the time. The away device shows no
+   second notice.
+
+4. Do step 3 two times, one directly after the other, with 0.3 seconds for each
+   screen.
+
+   Result: The result is the same as in step 3.
+
+5. Make the stand-in write the view. Send a text reply from the prompt bar of the
+   panel on the computer. On the away device, click **Terminal**, and send a text
+   reply from the prompt bar there.
+
+   Result: The stand-in gets no text. Each device shows the reason `the terminal
+   does not show the prompt now; answer in the terminal`. On the computer, the text
+   stays in the reply field.
+
+6. Keep the view, and send `PostToolUse` with the tool ID of step 2.
+
+   Result: Within two seconds the row shows **Working**.
+
+7. Do step 2 with a new tool ID. Make the stand-in write the view, and wait three
+   seconds. Then make it write the view without the words `dialog waiting · `.
+   Send no hook event.
+
+   Result: The row shows **Needs you** while the words show. Two seconds after the
+   words went, it does not show **Needs you**. The notice on the away device goes
+   away.
+
+8. Do step 2 with a new tool ID, and make the stand-in write the view. Make the
+   stand-in program stop.
+
+   Result: The row does not show **Needs you**.
+
+9. If the [panel holder](../../architecture/panel-holder.md) keeps the stand-in,
+   start a new stand-in. Do step 2 with it, and make it write the view. Close the
+   candidate window. Start the candidate again on the same private home without
+   `--new-session`.
+
+   Result: The row shows **Needs you**. The away device shows no second notice for
+   the question.
+
+10. If a real `Claude` is available, tell it to ask one question with choices. Press
+    `Ctrl+O` in the terminal, wait ten seconds, and press `Ctrl+O` again. Then
+    choose an answer.
+
+    Result: The last row of the view starts with `dialog waiting`. The row shows
+    **Needs you** until the answer. It does not show **Needs you** two seconds after
+    the answer.
+
+    Then do this step again, but press `Esc` as an alternative to the answer. Do it
+    also with two questions, and with a panel of 60 columns.
+
+    Result: The results are the same.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -1111,6 +1190,9 @@ value of the panel.
   **Working** while the approved command runs, shows **Needs you** again for the
   next prompt, and removes the notice on an away device without an answer there.
   A view that covers the open prompt does not remove **Needs you**.
+- 6.17 keeps **Needs you** and the one notice while a view of `Claude` covers an open
+  question and says that a dialog waits. It removes both when the question ends, also
+  below the view. No text reply goes to the view.
 
 ## 8. Cleanup
 

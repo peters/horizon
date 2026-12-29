@@ -37,6 +37,7 @@ pub mod stop_guard;
 pub mod stop_recovery;
 pub(crate) mod take_back;
 mod text_size;
+mod waiting_dialog;
 mod why_summaries;
 mod worker;
 pub mod write_machine;
@@ -399,7 +400,9 @@ pub use model_switch_wait::{
 pub use paging::{
     HistoryGenerationChange, HistoryGenerationChangeReason, HistoryView, HistoryViewKey, PageRequestStatus,
 };
-pub use permission_decision::{PermissionDecision, live_permission_key, permission_keys_are_known, permission_menu};
+pub use permission_decision::{
+    PermissionDecision, live_permission_key, live_reply_refusal, permission_keys_are_known, permission_menu,
+};
 pub use reading_position::{ReadingPosition, ReadingTarget};
 pub use screen_read::ScreenRead;
 pub use scroll_tracker::{ConversationScrollTracker, TrackerTransition};

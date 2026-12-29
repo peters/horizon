@@ -62,6 +62,7 @@ pub(super) const fn read(at_millis: i64, answer_at_millis: Option<i64>) -> Scree
         answer_at_millis,
         shows_free_field: true,
         menu_is_above_screen: false,
+        dialog_waits_below_view: false,
     }
 }
 
@@ -202,7 +203,7 @@ fn a_distinct_parallel_command_ends_only_its_own_request() {
     assert_eq!(board.state("p"), Attention::Working, "the other call needs no answer");
 }
 
-fn call(ledger: &mut TurnLedger, at: i64, name: &str, fields: serde_json::Value) {
+pub(super) fn call(ledger: &mut TurnLedger, at: i64, name: &str, fields: serde_json::Value) {
     let mut value = serde_json::json!({"session_id": "s1", "prompt_id": "p1", "hook_event_name": name});
     let serde_json::Value::Object(fields) = fields else {
         panic!("the fields of an event are an object");
