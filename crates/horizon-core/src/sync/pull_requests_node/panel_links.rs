@@ -93,6 +93,8 @@ mod tests {
             has_picture: false,
             merge: PullRequestMerge::None as i32,
             panel_id: String::new(),
+            reach: 0,
+            test_build: String::new(),
         }
     }
 

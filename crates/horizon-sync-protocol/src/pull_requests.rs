@@ -4,8 +4,8 @@ use crate::sanitize::ensure;
 use crate::{
     CAPABILITY_PULL_REQUESTS_V1, ProtocolValidationError, PullRequestChecks, PullRequestListReply,
     PullRequestListRequest, PullRequestListStatus, PullRequestMerge, PullRequestPictureReply,
-    PullRequestPictureRequest, PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState,
-    sanitize_label, validate_repo_name_with_owner, validate_sync_id,
+    PullRequestPictureRequest, PullRequestPictureStatus, PullRequestReach, PullRequestReview, PullRequestRow,
+    PullRequestState, sanitize_label, validate_repo_name_with_owner, validate_sync_id,
 };
 
 /// Maximum number of open and draft rows that a home puts in a [`PullRequestListReply`].
@@ -25,6 +25,9 @@ pub const MAX_PULL_REQUEST_BRANCH_CHARS: usize = 255;
 
 /// Maximum character length of a sanitized [`PullRequestRow::summary`].
 pub const MAX_PULL_REQUEST_SUMMARY_CHARS: usize = 240;
+
+/// Maximum byte length of [`PullRequestRow::test_build`].
+pub const MAX_PULL_REQUEST_TEST_BUILD_BYTES: usize = 32;
 
 /// Maximum size of [`PullRequestPictureReply::jpeg`]. A reply with it uses a quarter of a frame.
 pub const MAX_PULL_REQUEST_PICTURE_BYTES: usize = 256 * 1024;
@@ -78,6 +81,16 @@ pub fn pull_request_picture_error_reply(
     }
 }
 
+/// Returns `true` when `raw` is a valid test build number: 1 to 32 ASCII bytes in `0-9`, `A-Z`, `a-z`, `.` or `-`.
+#[must_use]
+pub fn is_valid_pull_request_test_build(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    (1..=MAX_PULL_REQUEST_TEST_BUILD_BYTES).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+}
+
 /// Bounds the text of `row` and checks its repository, number, states and times.
 ///
 /// # Errors
@@ -117,6 +130,19 @@ pub fn sanitize_pull_request_row(row: &mut PullRequestRow) -> VResult {
     ensure(agrees, VErr::InvalidPayload("pull_request_row.merge"))?;
     if !row.panel_id.is_empty() && validate_sync_id(&row.panel_id, "pull_request_row.panel_id").is_err() {
         row.panel_id.clear();
+    }
+    let mut reach = row.reach();
+    if row.state() != PullRequestState::Merged {
+        reach = PullRequestReach::Unspecified;
+    }
+    if reach == PullRequestReach::InTestBuild && is_valid_pull_request_test_build(&row.test_build) {
+        row.reach = reach as i32;
+    } else {
+        if reach == PullRequestReach::InTestBuild {
+            reach = PullRequestReach::Unspecified;
+        }
+        row.reach = reach as i32;
+        row.test_build.clear();
     }
     Ok(())
 }

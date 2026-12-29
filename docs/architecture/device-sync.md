@@ -2841,7 +2841,7 @@ program can change its screen between the check and the write. The fixed key
 cannot answer a question in that case. The desktops keep the divider without
 an action, because they have the terminal.
 
-### 24. Pull request list of a home (`SYNC-173`..`SYNC-175`, `SYNC-236`)
+### 24. Pull request list of a home (`SYNC-173`..`SYNC-175`, `SYNC-236`, `SYNC-240`)
 
 A person on an away device wants to see their open pull requests and the
 pull requests that merged or closed recently. The away device has no GitHub
@@ -2907,6 +2907,29 @@ search:
   (without ASCII case) and number across the Claude panels that the catalog
   publishes to away devices. When two panels match, the oldest record wins.
   Protocol sanitization clears a bad `panel_id` and keeps the row.
+- `PullRequestRow` carries `reach` in field `14` and `test_build` in field `15`
+  (`SYNC-240`). A merged change is not ready to try at once: another repository
+  can deliver test builds later, and a Horizon change works on a home only
+  after the home updates.
+- In the same GraphQL call, the home asks for `mergeCommit` (`oid`,
+  `committedDate` and the `internal-beta` commit status) on finished rows.
+  When a checked repository and hex build commit exist, the query also asks
+  for the commit date of this Horizon build.
+- A repository with at least one `internal-beta` status on a merged row
+  reports test builds. A `SUCCESS` status whose description starts with
+  `Delivered` and ends with a valid build number (1 to 32 ASCII characters in
+  `0-9`, `A-Z`, `a-z`, `.` or `-`) counts as delivered. A merged row gets
+  `IN_TEST_BUILD` with the first delivered build on its own merge commit or a
+  newer commit, or `WAITS_FOR_TEST_BUILD` when none covers it.
+- For Horizon's own repository (from `CARGO_PKG_REPOSITORY`, without ASCII
+  case), the home compares the merge commit date to the home commit date. It
+  sends `ON_HOME` when the merge commit is not newer, `WAITS_FOR_HOME` when
+  it is newer, and `UNSPECIFIED` when the build commit is absent or unknown.
+  Horizon's own repository does not read test builds.
+- Non-merged rows, rows without a merge commit or readable date, repositories
+  without the status, and `GithubReferenceReply` stay `UNSPECIFIED` with an
+  empty `test_build`. Receive sanitization cleans invalid values and keeps the
+  row.
 
 **Limits.** A reply has at most 50 open and 100 finished rows. `truncated` tells
 that GitHub has more rows, or withheld some. An away device sees only the
@@ -2920,9 +2943,13 @@ approved the merge. A sentence of a summary can be technical or can describe the
 problem and not the result. The 64 newest links in file order stay for a
 session. A panel that is not published in the catalog never appears in
 `panel_id`. Drawn desktop frames, undrawn window passes and windowless home
-ticks push changed links through `HorizonApp::sync_linked_pull_requests`.
-Titles, branch names and summaries are untrusted text. Read
-[the trust boundary](../review/trust-boundaries/sync-pull-requests.md).
+ticks push changed links through `HorizonApp::sync_linked_pull_requests`. A
+repository without the `internal-beta` status shows nothing (`UNSPECIFIED`).
+The commit date comparison needs a linear default branch, as squash merges
+give. Two different commits in the same second do not claim each other's test
+build. Withheld GraphQL parts (`errors`, null `home`) keep the rows.
+Titles, branch names, summaries and status descriptions are untrusted text.
+Read [the trust boundary](../review/trust-boundaries/sync-pull-requests.md).
 
 ### 25. Picture of a pull request (`SYNC-176`..`SYNC-178`)
 
@@ -5177,7 +5204,7 @@ and [CV-132](../testing/procedures/conversation-view.md).
   block that is not a divider, a count of `0` or above `64`, and a device
   without **Full access**.
 
-### Pull request list of a home (`SYNC-173`..`SYNC-175`, `SYNC-236`)
+### Pull request list of a home (`SYNC-173`..`SYNC-175`, `SYNC-236`, `SYNC-240`)
 
 Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- pull_requests pr_link`
 and [the procedure](../testing/procedures/sync-pull-requests.md).
@@ -5197,6 +5224,14 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   the sections.
   `sync_pull_requests_node_says_ready_or_conflict_only_when_github_does` shows
   the two merge states.
+  `sync_pull_requests_v1_reach_compat_and_sanitization` proves forward and
+  backward compatibility for `reach` (field `14`) and `test_build` (field `15`).
+  `sync_pull_requests_hub_relays_reach_and_cleans_bad_values` proves that the
+  hub relays valid reach fields.
+  `sync_pull_requests_node_reach_delivered_on_self_newer_and_first_of_two`,
+  `sync_pull_requests_node_reach_own_repository_compares_home_commit_and_ignores_test_builds`
+  and `sync_pull_requests_node_fetch_list_returns_reach_from_gh` prove test
+  build delivery matching and home commit comparison.
 - Failure and boundary cases:
   The same test shows `NONE` for a blocked, unstable, unknown or absent GitHub
   value, and for a draft that has no conflict.
@@ -5205,6 +5240,17 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   `sync_pull_requests_v1_panel_id_compat_and_sanitization` and
   `sync_pull_requests_hub_relays_panel_id_and_clears_invalid_panel_id` show
   that an invalid `panel_id` becomes empty and keeps the row.
+  `sync_pull_requests_v1_reach_compat_and_sanitization` and
+  `sync_pull_requests_hub_relays_reach_and_cleans_bad_values` show that
+  unknown reach, non-merged reach, stray `test_build` and bad build numbers
+  clean safely while the row stays.
+  `sync_pull_requests_node_reach_non_delivered_statuses_wait_and_absent_status_is_unspecified`,
+  `sync_pull_requests_node_reach_isolates_repositories_and_same_second_commits`,
+  `sync_pull_requests_node_reach_skips_non_merged_missing_commit_and_keeps_rows_on_errors`
+  and `sync_pull_requests_node_reach_query_checks_repo_and_hex_commit` prove
+  skipped, pending, failed and malformed descriptions, absent statuses,
+  repository isolation, same-second commits, missing home or merge commits,
+  non-merged rows, withheld errors and checked query parts.
   `parse_pr_link_record_handles_valid_invalid_and_mismatched_records`,
   `linked_pull_requests_caps_at_64_and_keeps_oldest_timestamp_for_repeats`,
   `incremental_scan_handles_partial_last_line_shorter_file_and_sidechain`,

@@ -11,8 +11,8 @@ description of one of them (`pull-request-pictures-v1`). It can also ask what on
 pull request, issue, commit or workflow run on GitHub is
 (`github-references-v1`). The decisions are in
 [the Device Sync ADR](../../architecture/device-sync.md), sections 24, 25 and 55.
-The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`, and
-`SYNC-236`.
+The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`,
+`SYNC-236` and `SYNC-240`.
 
 ## Untrusted input
 
@@ -29,6 +29,8 @@ The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`, and
   contain instructions for an agent, or can imitate a message from Horizon.
 - The rendered description that GitHub gives, each address in it, and the bytes
   that GitHub sends for a picture.
+- The state and description of a commit status on a merge commit. Other people
+  with status access in a repository can write arbitrary text in it.
 - Transcript `pr-link` JSONL records of local Claude Code sessions on the home.
 
 ## Guarantees of the protocol
@@ -48,6 +50,12 @@ The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`, and
   finished row, makes the envelope invalid.
 - `panel_id` (field `13`) is optional. When it is not a valid sync ID, receive
   sanitization clears it to empty and keeps the row. Older peers skip field `13`.
+- `reach` (field `14`) and `test_build` (field `15`) are optional (`SYNC-240`).
+  Receive sanitization reads an unknown `reach` or a non-`UNSPECIFIED` `reach`
+  on a non-merged row as `UNSPECIFIED`. `test_build` keeps only 1 to 32 ASCII
+  characters in `0-9`, `A-Z`, `a-z`, `.` or `-` and is empty unless `reach` is
+  `IN_TEST_BUILD`. `IN_TEST_BUILD` without a valid number reads as
+  `UNSPECIFIED`, and the row always stays. Older peers skip fields `14` and `15`.
 - A reply with a status other than `OK` has no rows.
 - A picture reply with the status `OK` has from 3 to 262,144 bytes that start as a
   JPEG file. Each other status has no bytes. The protocol does not decode the
@@ -76,8 +84,9 @@ The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`, and
 
 ## Guarantees of the home
 
-- A list request selects nothing. The query, the host (`github.com`) and the
-  arguments of `gh` are constants, and no shell runs. The query only reads.
+- A list request selects nothing. The query is built once from constants and
+  checked repository and hexadecimal build commit parts, the host is
+  `github.com`, and no shell runs. The query only reads.
 - A picture request selects one row of the last list. For another repository or
   number the home starts nothing and answers `FAILED`. Only the repository and
   the number of that row go to `gh`, as variables of a constant query.
@@ -107,6 +116,9 @@ The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`, and
   sentence of its prose, without markup, hidden comments, code and addresses of
   links. The answer of `gh` has a limit of 16 MiB, because it contains the
   descriptions. A larger answer gives `GH_FAILED`.
+- The description of a commit status is untrusted text and does not leave the
+  home. Only the checked build number leaves in `test_build`. `GithubReferenceReply`
+  leaves `reach` unspecified and `test_build` empty.
 - The home bounds and checks each row before it sends it. It leaves out a row
   that is not valid, and sets `truncated`.
 - A failure gives a status only. The error text of `gh` stays in the log of the

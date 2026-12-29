@@ -257,10 +257,12 @@ fn sync_pull_requests_node_says_when_the_list_is_not_complete() {
 
 #[test]
 fn sync_pull_requests_node_query_asks_for_the_row_limits() {
-    assert!(QUERY.contains(&format!("states:OPEN,first:{MAX_OPEN_PULL_REQUESTS},")));
-    assert!(QUERY.contains(&format!("states:[MERGED,CLOSED],first:{MAX_FINISHED_PULL_REQUESTS},")));
-    assert!(QUERY.contains(" body "));
-    assert_eq!(QUERY.matches("mergeable mergeStateStatus").count(), 1);
+    let query = list_query();
+    assert!(query.contains(&format!("states:OPEN,first:{MAX_OPEN_PULL_REQUESTS},")));
+    assert!(query.contains(&format!("states:[MERGED,CLOSED],first:{MAX_FINISHED_PULL_REQUESTS},")));
+    assert!(query.contains(" body "));
+    assert_eq!(query.matches("mergeable mergeStateStatus").count(), 1);
+    assert_eq!(query.matches("mergeCommit{oid committedDate").count(), 1);
     assert_eq!(FINISHED_WINDOW_MS, 14 * DAY_MS);
 }
 
@@ -390,5 +392,27 @@ mod gh_process {
         let reply = settle(&mut service, Instant::now());
         assert_eq!(reply.status(), PullRequestListStatus::Ok);
         assert_eq!((reply.rows.len(), reply.truncated), (1, true));
+    }
+
+    #[test]
+    fn sync_pull_requests_node_fetch_list_returns_reach_from_gh() {
+        let dir = TempDir::new().expect("tempdir");
+        let now = OffsetDateTime::now_utc();
+        let now_rfc = now.format(&Rfc3339).expect("now");
+        let mut merged = node(1, "MERGED", &now_rfc, Some(&now_rfc));
+        merged["repository"]["nameWithOwner"] = json!("example/app");
+        merged["mergeCommit"] = json!({
+            "oid": "abcdef1234567",
+            "committedDate": now_rfc,
+            "status": {"context": {"state": "SUCCESS", "description": "Delivered 2026.12-1"}},
+        });
+        let payload = body(&[], false, &[merged], false);
+        fs::write(dir.path().join("out"), payload.to_string()).expect("stdout");
+        let script = format!("#!/bin/sh\ncat \"{}/out\"\n", dir.path().display());
+        let client = GhClient::with_program(write_executable_script(dir.path(), "gh", &script));
+        let list = fetch_list(&client, &AtomicBool::new(false)).expect("fetch_list");
+        assert_eq!(list.rows.len(), 1);
+        assert_eq!(list.rows[0].reach(), PullRequestReach::InTestBuild);
+        assert_eq!(list.rows[0].test_build, "2026.12-1");
     }
 }

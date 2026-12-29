@@ -1770,6 +1770,20 @@ enum PullRequestMerge {
   PULL_REQUEST_MERGE_CONFLICT = 3;
 }
 
+// Where a merged pull request can be tried.
+enum PullRequestReach {
+  // Not merged, not known, a repository that reports no test builds, or an older home.
+  PULL_REQUEST_REACH_UNSPECIFIED = 0;
+  // The repository reports test builds, and none has this change yet.
+  PULL_REQUEST_REACH_WAITS_FOR_TEST_BUILD = 1;
+  // A test build with this change was delivered. `test_build` names the first one.
+  PULL_REQUEST_REACH_IN_TEST_BUILD = 2;
+  // A change of Horizon itself that is newer than the version of this home.
+  PULL_REQUEST_REACH_WAITS_FOR_HOME = 3;
+  // This home runs a version with this change.
+  PULL_REQUEST_REACH_ON_HOME = 4;
+}
+
 // Away-device request for the pull requests of the person signed in to `gh` on a home node.
 message PullRequestListRequest {
   string node_id = 1;
@@ -1797,6 +1811,10 @@ message PullRequestRow {
   // The panel of the open agent on this home that linked the pull request first.
   // Empty when it is not known, or from an older home.
   string panel_id = 13;
+  // Where a merged pull request can be tried.
+  PullRequestReach reach = 14;
+  // The number of the first delivered test build with this change. Empty unless `reach` is `IN_TEST_BUILD`.
+  string test_build = 15;
 }
 
 // Home-node or hub reply to a `PullRequestListRequest`.

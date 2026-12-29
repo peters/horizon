@@ -9,7 +9,7 @@ use horizon_sync_protocol::{
     GithubReferenceReply, GithubReferenceRequest, GithubReferenceStatus, GithubReferenceTarget, Hello,
     PROTOCOL_VERSION, Ping, Pong, PullRequestChecks, PullRequestListReply, PullRequestListRequest,
     PullRequestListStatus, PullRequestMerge, PullRequestPictureReply, PullRequestPictureRequest,
-    PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState, SyncEnvelope,
+    PullRequestPictureStatus, PullRequestReach, PullRequestReview, PullRequestRow, PullRequestState, SyncEnvelope,
     decode_and_sanitize_envelope, decode_envelope, encode_envelope, github_reference_error_reply,
     pull_request_list_error_reply, pull_request_picture_error_reply,
 };
@@ -202,6 +202,8 @@ fn answer(request_id: u64) -> PullRequestListReply {
             has_picture: true,
             merge: PullRequestMerge::Conflict as i32,
             panel_id: "panel-7".into(),
+            reach: PullRequestReach::Unspecified as i32,
+            test_build: String::new(),
         }],
         truncated: true,
     }
@@ -565,4 +567,79 @@ fn sync_pull_requests_hub_relays_panel_id_and_clears_invalid_panel_id() {
     assert_eq!(sanitized.rows.len(), 1);
     assert!(sanitized.rows[0].panel_id.is_empty());
     assert_eq!(sanitized.rows[0].number, 7);
+}
+
+#[test]
+fn sync_pull_requests_hub_relays_reach_and_cleans_bad_values() {
+    fn pairs(rows: &[PullRequestRow]) -> Vec<(PullRequestReach, &str)> {
+        rows.iter().map(|r| (r.reach(), r.test_build.as_str())).collect()
+    }
+
+    let fx = Fixture::start(|_| {});
+    let mut home = fx.home();
+    let mut away = fx.away("away");
+    let merged = |number, reach: i32, test_build: &str| PullRequestRow {
+        repository: "example/app".into(),
+        number,
+        state: PullRequestState::Merged as i32,
+        finished_ms: 200,
+        merge: PullRequestMerge::None as i32,
+        reach,
+        test_build: test_build.into(),
+        ..answer(0).rows.remove(0)
+    };
+    let send_rows = |home: &mut ClientWs, away: &mut ClientWs, id, rows| {
+        ask(away, NODE, id);
+        let req = recv_ask(home);
+        let reply = PullRequestListReply {
+            node_id: NODE.into(),
+            request_id: req.request_id,
+            status: PullRequestListStatus::Ok as i32,
+            rows,
+            truncated: false,
+        };
+        send(home, EnvelopePayload::PullRequestListReply(reply));
+        recv_raw_reply(away).rows
+    };
+
+    let relayed = send_rows(
+        &mut home,
+        &mut away,
+        21,
+        vec![
+            merged(1, PullRequestReach::InTestBuild as i32, "1.2.3-rc1"),
+            merged(2, PullRequestReach::OnHome as i32, ""),
+        ],
+    );
+    assert_eq!(
+        pairs(&relayed),
+        [
+            (PullRequestReach::InTestBuild, "1.2.3-rc1"),
+            (PullRequestReach::OnHome, ""),
+        ]
+    );
+
+    let mut open_dirty = answer(0).rows.remove(0);
+    open_dirty.reach = PullRequestReach::OnHome as i32;
+    open_dirty.test_build = "42".into();
+    let cleaned = send_rows(
+        &mut home,
+        &mut away,
+        22,
+        vec![
+            open_dirty,
+            merged(3, PullRequestReach::InTestBuild as i32, "bad build!"),
+            merged(4, PullRequestReach::WaitsForHome as i32, "42"),
+            merged(5, 99, "42"),
+        ],
+    );
+    assert_eq!(
+        pairs(&cleaned),
+        [
+            (PullRequestReach::Unspecified, ""),
+            (PullRequestReach::Unspecified, ""),
+            (PullRequestReach::WaitsForHome, ""),
+            (PullRequestReach::Unspecified, ""),
+        ]
+    );
 }

@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use horizon_sync_protocol::{
     GithubReferenceReply, GithubReferenceRequest, GithubReferenceStatus, MAX_FINISHED_PULL_REQUESTS,
     MAX_OPEN_PULL_REQUESTS, PullRequestChecks, PullRequestListReply, PullRequestListRequest, PullRequestListStatus,
-    PullRequestMerge, PullRequestPictureReply, PullRequestPictureRequest, PullRequestPictureStatus, PullRequestReview,
-    PullRequestRow, PullRequestState, github_reference_error_reply, pull_request_list_error_reply,
+    PullRequestMerge, PullRequestPictureReply, PullRequestPictureRequest, PullRequestPictureStatus, PullRequestReach,
+    PullRequestReview, PullRequestRow, PullRequestState, github_reference_error_reply, pull_request_list_error_reply,
     pull_request_picture_error_reply, sanitize_pull_request_row,
 };
 use serde::Deserialize;
@@ -24,6 +24,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use self::pictures::{PullRequestPictures, has_picture};
+use self::reach::{FinishedRow, HomeRepository, MergeCommit, OwnRepo, apply_reach, list_query};
 use self::references::{GithubReferences, Reference};
 use self::summary::summary_of;
 use crate::current_unix_millis;
@@ -31,6 +32,7 @@ use crate::repo_clone::{DEFAULT_GITHUB_HOST, GhCall, GhClient, GhError, classify
 
 mod panel_links;
 mod pictures;
+mod reach;
 mod references;
 mod summary;
 
@@ -51,19 +53,10 @@ const GH_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// Merged and closed pull requests older than this are left out.
 const FINISHED_WINDOW_MS: u64 = 14 * 24 * 60 * 60 * 1000;
 
-/// The page sizes equal [`MAX_OPEN_PULL_REQUESTS`] and [`MAX_FINISHED_PULL_REQUESTS`].
-const QUERY: &str = "query=query{viewer{\
-    open:pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC})\
-    {pageInfo{hasNextPage}nodes{...pr mergeable mergeStateStatus}}\
-    finished:pullRequests(states:[MERGED,CLOSED],first:100,orderBy:{field:UPDATED_AT,direction:DESC})\
-    {pageInfo{hasNextPage}nodes{...pr}}}}\
-    fragment pr on PullRequest{repository{nameWithOwner}number title headRefName state isDraft reviewDecision \
-    updatedAt closedAt body statusCheckRollup{state}}";
-
 #[derive(Debug, Default, PartialEq)]
-struct PullRequestList {
-    rows: Vec<PullRequestRow>,
-    truncated: bool,
+pub(crate) struct PullRequestList {
+    pub(crate) rows: Vec<PullRequestRow>,
+    pub(crate) truncated: bool,
 }
 
 #[derive(Default)]
@@ -199,13 +192,13 @@ impl PullRequestsNodeService {
     }
 }
 
-fn fetch_list(client: &GhClient, cancel: &AtomicBool) -> Result<PullRequestList, GhError> {
+pub(crate) fn fetch_list(client: &GhClient, cancel: &AtomicBool) -> Result<PullRequestList, GhError> {
     let client = client
         .clone()
         .with_timeout(GH_TIMEOUT)
         .with_max_output_bytes(GH_MAX_OUTPUT_BYTES);
     let output = client.run(
-        &["api", "graphql", "--hostname", DEFAULT_GITHUB_HOST, "-f", QUERY],
+        &["api", "graphql", "--hostname", DEFAULT_GITHUB_HOST, "-f", list_query()],
         cancel,
     )?;
     match serde_json::from_slice(&output.stdout) {
@@ -238,6 +231,8 @@ struct Response {
 #[derive(Deserialize)]
 struct Data {
     viewer: Viewer,
+    #[serde(default)]
+    home: Option<HomeRepository>,
 }
 
 #[derive(Deserialize)]
@@ -276,6 +271,9 @@ struct Node {
     /// The query asks for these two on open pull requests only.
     mergeable: Option<String>,
     merge_state_status: Option<String>,
+    /// The query asks for this on finished pull requests only.
+    #[serde(default)]
+    merge_commit: Option<MergeCommit>,
 }
 
 #[derive(Deserialize)]
@@ -290,15 +288,25 @@ struct Rollup {
 }
 
 fn build_list(response: Response, now_ms: u64) -> PullRequestList {
-    let Viewer { open, finished } = response.data.viewer;
+    build_list_for_repo(response, now_ms, OwnRepo::from_github_url(env!("CARGO_PKG_REPOSITORY")))
+}
+
+fn build_list_for_repo(response: Response, now_ms: u64, own_repo: Option<OwnRepo<'_>>) -> PullRequestList {
+    let Data { viewer, home } = response.data;
+    let Viewer { open, finished } = viewer;
     let oldest_finished = now_ms.saturating_sub(FINISHED_WINDOW_MS);
     let mut truncated = response.errors.is_some_and(|errors| !errors.is_empty()) || open.page_info.has_next_page;
 
-    let mut open_rows = valid_rows(open.nodes, &mut truncated);
+    let mut open_rows: Vec<_> = valid_rows(open.nodes, &mut truncated)
+        .into_iter()
+        .map(|entry| entry.row)
+        .collect();
     open_rows.sort_by_key(|row| Reverse(row.updated_ms));
     open_rows.truncate(MAX_OPEN_PULL_REQUESTS);
 
-    let mut finished_rows = valid_rows(finished.nodes, &mut truncated);
+    let mut finished_entries = valid_rows(finished.nodes, &mut truncated);
+    apply_reach(&mut finished_entries, own_repo, home.as_ref());
+    let mut finished_rows: Vec<_> = finished_entries.into_iter().map(|entry| entry.row).collect();
     // GitHub sorts by update time, and a pull request is never closed after its last update. The next page can hold
     // a row of the time window only if this page ends inside that window.
     truncated |=
@@ -315,9 +323,17 @@ fn build_list(response: Response, now_ms: u64) -> PullRequestList {
 }
 
 /// Converts the nodes in their order, and sets `incomplete` when one is withheld or not valid.
-fn valid_rows(nodes: Vec<Option<Node>>, incomplete: &mut bool) -> Vec<PullRequestRow> {
+fn valid_rows(nodes: Vec<Option<Node>>, incomplete: &mut bool) -> Vec<FinishedRow> {
     let count = nodes.len();
-    let rows: Vec<_> = nodes.into_iter().flatten().filter_map(row_from_node).collect();
+    let rows: Vec<_> = nodes
+        .into_iter()
+        .flatten()
+        .filter_map(|mut node| {
+            let merge_commit = node.merge_commit.take();
+            let row = row_from_node(node)?;
+            Some(FinishedRow { row, merge_commit })
+        })
+        .collect();
     *incomplete |= rows.len() < count;
     rows
 }
@@ -365,6 +381,8 @@ fn row_from_node(node: Node) -> Option<PullRequestRow> {
         has_picture: has_picture(&node.body),
         merge: merge as i32,
         panel_id: String::new(),
+        reach: PullRequestReach::Unspecified as i32,
+        test_build: String::new(),
     };
     sanitize_pull_request_row(&mut row).ok()?;
     Some(row)

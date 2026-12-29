@@ -1,10 +1,11 @@
 use horizon_sync_protocol::{
     CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, EnvelopePayload, MAX_FINISHED_PULL_REQUESTS,
     MAX_FRAME_BYTES, MAX_ID_BYTES, MAX_OPEN_PULL_REQUESTS, MAX_PULL_REQUEST_BRANCH_CHARS, MAX_PULL_REQUEST_ROWS,
-    MAX_PULL_REQUEST_SUMMARY_CHARS, MAX_PULL_REQUEST_TITLE_CHARS, MAX_REPO_NAME_LEN, MAX_REPO_OWNER_LEN,
-    PullRequestChecks, PullRequestListReply, PullRequestListRequest, PullRequestListStatus, PullRequestMerge,
-    PullRequestReview, PullRequestRow, PullRequestState, SyncEnvelope, WireCodecError, decode_and_sanitize_envelope,
-    encode_envelope, has_pull_requests_capability, pull_request_list_error_reply,
+    MAX_PULL_REQUEST_SUMMARY_CHARS, MAX_PULL_REQUEST_TEST_BUILD_BYTES, MAX_PULL_REQUEST_TITLE_CHARS, MAX_REPO_NAME_LEN,
+    MAX_REPO_OWNER_LEN, PullRequestChecks, PullRequestListReply, PullRequestListRequest, PullRequestListStatus,
+    PullRequestMerge, PullRequestReach, PullRequestReview, PullRequestRow, PullRequestState, SyncEnvelope,
+    WireCodecError, decode_and_sanitize_envelope, encode_envelope, has_pull_requests_capability,
+    pull_request_list_error_reply,
 };
 use prost::Message as _;
 
@@ -41,6 +42,16 @@ fn row(state: PullRequestState) -> PullRequestRow {
             _ => PullRequestMerge::None,
         } as i32,
         panel_id: "panel-7".into(),
+        reach: if state == PullRequestState::Merged {
+            PullRequestReach::InTestBuild as i32
+        } else {
+            PullRequestReach::Unspecified as i32
+        },
+        test_build: if state == PullRequestState::Merged {
+            "2026.12-1".into()
+        } else {
+            String::new()
+        },
     }
 }
 
@@ -89,6 +100,8 @@ fn sync_pull_requests_v1_wire_bytes_are_fixed() {
             has_picture: true,
             merge: 0,
             panel_id: String::new(),
+            reach: 0,
+            test_build: String::new(),
         }],
         truncated: true,
     };
@@ -106,8 +119,15 @@ fn sync_pull_requests_v1_wire_bytes_are_fixed() {
     // The same reply with `panel_id` in field 13 of the row: five bytes more.
     reply.rows[0].panel_id = "p-1".into();
     assert_golden(
-        EnvelopePayload::PullRequestListReply(reply),
+        EnvelopePayload::PullRequestListReply(reply.clone()),
         b"\xc2\x07\x2e\x0a\x01n\x10\x09\x18\x01\x22\x23\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x52\x01s\x58\x01\x60\x01\x6a\x03p-1\x28\x01",
+    );
+    // The same reply with `reach` in field 14 and `test_build` in field 15: six bytes more.
+    reply.rows[0].reach = PullRequestReach::InTestBuild as i32;
+    reply.rows[0].test_build = "42".into();
+    assert_golden(
+        EnvelopePayload::PullRequestListReply(reply),
+        b"\xc2\x07\x34\x0a\x01n\x10\x09\x18\x01\x22\x29\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x52\x01s\x58\x01\x60\x01\x6a\x03p-1\x70\x02\x7a\x0242\x28\x01",
     );
 }
 
@@ -263,6 +283,61 @@ fn sync_pull_requests_v1_panel_id_compat_and_sanitization() {
 }
 
 #[test]
+fn sync_pull_requests_v1_reach_compat_and_sanitization() {
+    use PullRequestReach as R;
+    use PullRequestState as S;
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct RowWithoutReach {
+        #[prost(string, tag = "1")]
+        repository: String,
+        #[prost(uint64, tag = "2")]
+        number: u64,
+        #[prost(string, tag = "13")]
+        panel_id: String,
+    }
+    let clean = |state, reach: i32, test_build: &str| {
+        let mut r = row(state);
+        r.reach = reach;
+        r.test_build = test_build.into();
+        roundtrip_reply(reply(vec![r])).expect("keeps row").rows.remove(0)
+    };
+
+    let current = row(S::Merged);
+    let legacy = RowWithoutReach::decode(current.encode_to_vec().as_slice()).expect("old peer skips 14 and 15");
+    assert_eq!(legacy.repository, current.repository);
+    assert_eq!(legacy.number, current.number);
+    assert_eq!(legacy.panel_id, current.panel_id);
+    let from_old = PullRequestRow::decode(legacy.encode_to_vec().as_slice()).expect("new peer decodes old bytes");
+    assert_eq!((from_old.reach(), from_old.test_build.as_str()), (R::Unspecified, ""));
+
+    for unknown in [99, -1] {
+        let r = clean(S::Merged, unknown, "42");
+        assert_eq!((r.reach(), r.test_build.as_str(), r.number), (R::Unspecified, "", 7));
+    }
+    for state in [S::Open, S::Draft, S::Closed] {
+        for reach in [R::WaitsForTestBuild, R::InTestBuild, R::WaitsForHome, R::OnHome] {
+            let r = clean(state, reach as i32, "42");
+            assert_eq!((r.reach(), r.test_build.as_str()), (R::Unspecified, ""));
+        }
+    }
+    for reach in [R::Unspecified, R::WaitsForTestBuild, R::WaitsForHome, R::OnHome] {
+        let r = clean(S::Merged, reach as i32, "42");
+        assert_eq!((r.reach(), r.test_build.as_str()), (reach, ""));
+    }
+    let max_build = "A".repeat(MAX_PULL_REQUEST_TEST_BUILD_BYTES);
+    for valid in ["1", "09AZaz.-", max_build.as_str()] {
+        let r = clean(S::Merged, R::InTestBuild as i32, valid);
+        assert_eq!((r.reach(), r.test_build.as_str()), (R::InTestBuild, valid));
+    }
+    let too_long = "1".repeat(MAX_PULL_REQUEST_TEST_BUILD_BYTES + 1);
+    for bad in ["", "bad id", "a_b", "a/b", "42!", "1\n2", "ø", too_long.as_str()] {
+        let r = clean(S::Merged, R::InTestBuild as i32, bad);
+        assert_eq!((r.reach(), r.test_build.as_str(), r.number), (R::Unspecified, "", 7));
+    }
+}
+
+#[test]
 fn sync_pull_requests_v1_largest_reply_fits_one_frame() {
     assert_eq!(
         MAX_PULL_REQUEST_ROWS,
@@ -277,6 +352,8 @@ fn sync_pull_requests_v1_largest_reply_fits_one_frame() {
         updated_ms: u64::MAX,
         finished_ms: u64::MAX,
         panel_id: "p".repeat(MAX_ID_BYTES),
+        reach: PullRequestReach::InTestBuild as i32,
+        test_build: "9".repeat(MAX_PULL_REQUEST_TEST_BUILD_BYTES),
         ..row(PullRequestState::Merged)
     };
     let full = reply(vec![largest.clone(); MAX_PULL_REQUEST_ROWS]);
