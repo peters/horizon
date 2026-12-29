@@ -4,6 +4,7 @@ mod control;
 mod flow;
 mod frames;
 mod grant;
+pub(crate) mod personal;
 mod socket;
 
 use std::collections::VecDeque;
@@ -41,6 +42,7 @@ pub(super) fn run(access: &mut Access, stopped: &Arc<AtomicBool>) -> io::Result<
     let result = (|| {
         let stdin = io::stdin();
         while !stopped.load(Ordering::Acquire) && start.elapsed() < SESSION_LIMIT {
+            #[cfg(target_os = "linux")]
             access.check()?;
             if worker.is_finished() || picker.exited()? {
                 return Err(io::Error::other("desktop sharing ended"));

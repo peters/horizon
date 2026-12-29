@@ -41,13 +41,16 @@ fn pipe_pair() -> (Writer<UnixStream>, BufReader<UnixStream>) {
     (Writer::new(a, TIMEOUT).unwrap(), BufReader::new(b))
 }
 
-fn receive(reader: &mut impl BufRead) -> String {
+pub(super) fn receive(reader: &mut impl BufRead) -> String {
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     line
 }
 
-fn client(addr: SocketAddr, cert: CertificateDer<'static>) -> BufReader<StreamOwned<ClientConnection, TcpStream>> {
+pub(super) fn client(
+    addr: SocketAddr,
+    cert: CertificateDer<'static>,
+) -> BufReader<StreamOwned<ClientConnection, TcpStream>> {
     let mut roots = RootCertStore::empty();
     roots.add(cert).unwrap();
     let config = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
@@ -62,7 +65,7 @@ fn client(addr: SocketAddr, cert: CertificateDer<'static>) -> BufReader<StreamOw
     BufReader::new(StreamOwned::new(client, sock))
 }
 
-fn send(peer: &mut BufReader<StreamOwned<ClientConnection, TcpStream>>, bytes: &[u8]) {
+pub(super) fn send(peer: &mut BufReader<StreamOwned<ClientConnection, TcpStream>>, bytes: &[u8]) {
     peer.get_mut().write_all(bytes).unwrap();
     peer.get_mut().flush().unwrap();
 }

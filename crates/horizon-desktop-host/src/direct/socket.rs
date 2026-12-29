@@ -1,10 +1,14 @@
-//! A fresh server certificate per grant, verified by the viewer before its proof is sent.
+//! Pinned TLS for direct connections. A temporary grant creates a new identity.
+//! A paired viewer pins the identity approved at enrollment.
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rustls::{ServerConfig, ServerConnection, pki_types::PrivatePkcs8KeyDer};
+use rustls::{
+    ServerConfig, ServerConnection,
+    pki_types::{CertificateDer, PrivatePkcs8KeyDer},
+};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
@@ -52,44 +56,69 @@ pub(super) fn address() -> io::Result<SocketAddrV4> {
     Ok(SocketAddrV4::new(ip, PORT))
 }
 
+pub(super) struct Identity {
+    pub certificate: CertificateDer<'static>,
+    pub key: Zeroizing<Vec<u8>>,
+}
+
+impl Identity {
+    pub fn generate() -> io::Result<Self> {
+        let identity =
+            rcgen::generate_simple_self_signed(vec!["desktop.invalid".to_owned()]).map_err(transport_error)?;
+        Ok(Self {
+            certificate: identity.cert.der().clone(),
+            key: Zeroizing::new(identity.signing_key.serialize_der()),
+        })
+    }
+
+    pub(super) fn server(&self) -> io::Result<Arc<ServerConfig>> {
+        let key = PrivatePkcs8KeyDer::from(self.key.to_vec());
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let mut config = ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(transport_error)?
+            .with_no_client_auth()
+            .with_single_cert(vec![self.certificate.clone()], key.into())
+            .map_err(transport_error)?;
+        config.send_tls13_tickets = 0;
+        config.max_tls13_tickets = 0;
+        Ok(Arc::new(config))
+    }
+}
+
 pub(super) struct Invitation {
     pub listener: TcpListener,
     pub fingerprint: [u8; 32],
     #[cfg(test)]
     pub certificate: rustls::pki_types::CertificateDer<'static>,
     config: Arc<ServerConfig>,
-    proof: [u8; PROOF_SIZE],
+    proof: Option<[u8; PROOF_SIZE]>,
     candidates: Vec<Peer>,
 }
 
 impl Invitation {
     pub fn bind(address: SocketAddrV4, proof: [u8; PROOF_SIZE]) -> io::Result<Self> {
+        let mut server = Self::listen(address, &Identity::generate()?)?;
+        server.proof = Some(proof);
+        Ok(server)
+    }
+
+    pub fn listen(address: SocketAddrV4, identity: &Identity) -> io::Result<Self> {
         let listener = TcpListener::bind(address)?;
         listener.set_nonblocking(true)?;
-        let identity =
-            rcgen::generate_simple_self_signed(vec!["desktop.invalid".to_owned()]).map_err(transport_error)?;
-        let cert = identity.cert.der().clone();
-        #[cfg(test)]
-        let certificate = cert.clone();
-        let fingerprint = Sha256::digest(cert.as_ref()).into();
-        let key = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
-        let provider = rustls::crypto::aws_lc_rs::default_provider();
-        let mut config = ServerConfig::builder_with_provider(Arc::new(provider))
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .map_err(transport_error)?
-            .with_no_client_auth()
-            .with_single_cert(vec![cert], key.into())
-            .map_err(transport_error)?;
-        config.send_tls13_tickets = 0;
         Ok(Self {
             listener,
-            fingerprint,
+            fingerprint: Sha256::digest(identity.certificate.as_ref()).into(),
             #[cfg(test)]
-            certificate,
-            config: Arc::new(config),
-            proof,
+            certificate: identity.certificate.clone(),
+            config: identity.server()?,
+            proof: None,
             candidates: Vec::new(),
         })
+    }
+
+    pub fn reset(&mut self) {
+        self.candidates.clear();
     }
 
     pub fn candidates(&self) -> &[Peer] {
@@ -97,14 +126,30 @@ impl Invitation {
     }
 
     pub fn admit(&mut self, now: Instant) -> io::Result<Option<Peer>> {
+        let expected = self.proof.ok_or(io::ErrorKind::PermissionDenied)?;
+        Ok(self
+            .admit_matching(now, |hash| bool::from(expected.ct_eq(hash)).then_some(()))?
+            .map(|(peer, ())| peer))
+    }
+
+    pub fn admit_matching<T>(
+        &mut self,
+        now: Instant,
+        identify: impl Fn(&[u8; PROOF_SIZE]) -> Option<T>,
+    ) -> io::Result<Option<(Peer, T)>> {
         // One handshake step per candidate. A silent or malformed peer cannot hold
         // the picker, prevent a close or consume the single successful admission.
         let mut i = 0;
         while i < self.candidates.len() {
             let peer = &mut self.candidates[i];
-            match peer.authenticate(&self.proof, now) {
-                Ok(true) => return Ok(Some(self.candidates.swap_remove(i))),
-                Ok(false) => i += 1,
+            match peer.authenticate(now) {
+                Ok(Some(digest)) => {
+                    let peer = self.candidates.swap_remove(i);
+                    if let Some(id) = identify(&digest) {
+                        return Ok(Some((peer, id)));
+                    }
+                }
+                Ok(None) => i += 1,
                 Err(_) => {
                     self.candidates.swap_remove(i);
                 }
@@ -165,24 +210,21 @@ impl Peer {
         })
     }
 
-    fn authenticate(&mut self, digest: &[u8; PROOF_SIZE], now: Instant) -> io::Result<bool> {
+    fn authenticate(&mut self, now: Instant) -> io::Result<Option<[u8; PROOF_SIZE]>> {
         if now >= self.deadline {
             return Err(io::ErrorKind::TimedOut.into());
         }
         self.pump()?;
         if self.tls.is_handshaking() {
-            return Ok(false);
+            return Ok(None);
         }
         self.used += available(self.tls.reader().read(&mut self.proof[self.used..]))?;
         if self.used != PROOF_SIZE {
-            return Ok(false);
+            return Ok(None);
         }
         let received: [u8; PROOF_SIZE] = Sha256::digest(self.proof.as_ref()).into();
         self.proof.fill(0);
-        if !bool::from(digest.ct_eq(&received)) {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        Ok(true)
+        Ok(Some(received))
     }
 
     pub fn pending(&self) -> bool {
