@@ -115,6 +115,16 @@ GNOME 50 on Wayland. Never make or change a profile without the explicit
 request of the owner. See `docs/testing/procedures/unattended-desktop.md`
 in the source checkout.
 
+The owner registers a computer in **Remote Hosts**: select the row, then
+**Allow desktop**. On a home without a window, the owner runs
+`horizon home desktops allow <computer> [--user <name>]` in a terminal and
+answers the question. Give the owner this instruction. Never run the command
+or answer the question for the owner: all devices with **Full access** get
+control of that computer. `horizon home desktops` prints the exact aliases.
+The home and the computer need Linux on the same processor type, and the
+computer needs Tailscale SSH. `horizon home desktops remove <alias>` ends the
+permission.
+
 ### Personal viewer connections
 
 A local desktop controller can pair one viewer at a time. This mode needs

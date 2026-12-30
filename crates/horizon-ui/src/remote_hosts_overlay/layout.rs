@@ -73,7 +73,7 @@ pub(super) fn columns(content_width: f32) -> Columns {
     // Proportional column layout that adapts to overlay width.
     let alias_frac = 0.23;
     let ipv4_frac = 0.13;
-    let tags_frac = 0.31;
+    let tags_frac = 0.26;
     let hostname_frac = 0.12;
     let status_frac = 0.05;
     // last_seen gets the remainder.

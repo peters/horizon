@@ -2,6 +2,7 @@
 
 pub(crate) mod daemon;
 pub(crate) mod desktop;
+pub(crate) mod desktops;
 pub(crate) mod format;
 pub(crate) mod ipc;
 pub(crate) mod join;
@@ -22,6 +23,7 @@ use horizon_core::sync::{DEFAULT_HUB_PORT, SyncDeviceRole};
 use horizon_core::{HorizonHome, SessionStore, StartupChooser, StartupDecision, StartupPromptReason};
 
 use self::daemon::{HomeDaemonExit, HomeDaemonOptions, run_home_daemon};
+use self::desktops::{DesktopsArgs, DesktopsParse, execute_desktops};
 use self::format::{
     format_code_output_with_style, format_devices_output_with_pictures, format_home_summary, format_status_output,
 };
@@ -46,6 +48,9 @@ usage: horizon [--config <path>] home [--no-service] [--port <port>]
        horizon [--config <path>] home revoke <device>
        horizon [--config <path>] home network
        horizon [--config <path>] home network stop
+       horizon [--config <path>] home desktops
+       horizon [--config <path>] home desktops allow <computer> [--user <name>]
+       horizon [--config <path>] home desktops remove <computer>
        horizon [--config <path>] home stop
        horizon [--config <path>] home restart --drain <duration> [--reason <text>]
        horizon [--config <path>] home restart --cancel
@@ -82,6 +87,7 @@ pub(crate) enum HomeCommand {
         target: String,
     },
     Network(NetworkArgs),
+    Desktops(DesktopsArgs),
     Stop,
     Restart(RestartArgs),
     Join(JoinArgs),
@@ -108,6 +114,7 @@ struct HomeArgsParse {
     share_desktop: Option<String>,
     revoke_target: Option<String>,
     network_stop: bool,
+    desktops: DesktopsParse,
     join: JoinParse,
     restart: RestartParse,
 }
@@ -140,6 +147,7 @@ impl HomeArgsParse {
             } else {
                 NetworkArgs::Status
             })),
+            Some("desktops") => self.desktops.finish().map(HomeCommand::Desktops),
             Some("stop") => Ok(HomeCommand::Stop),
             Some("restart") => self.restart.finish().map(HomeCommand::Restart),
             Some("join") => self.join.finish().map(HomeCommand::Join),
@@ -164,11 +172,12 @@ where
             "--help" | "-h" => return Ok(HomeCommand::Help),
             "help" if sub.is_none() => return Ok(HomeCommand::Help),
             "--config" | "-c" => *config_path = Some(PathBuf::from(next_non_flag_value(args, &arg)?)),
-            "run" | "status" | "code" | "devices" | "revoke" | "network" | "stop" | "restart" | "join"
+            "run" | "status" | "code" | "devices" | "revoke" | "network" | "desktops" | "stop" | "restart" | "join"
                 if sub.is_none() =>
             {
                 parsed.subcommand = Some(arg);
             }
+            _ if sub == Some("desktops") => parsed.desktops.argument(arg, args)?,
             "stop" if sub == Some("network") && !parsed.network_stop => parsed.network_stop = true,
             "--no-service" if sub.is_none() => parsed.no_service = true,
             "--port" if sub.is_none() || sub == Some("run") => {
@@ -246,6 +255,7 @@ pub(crate) fn run_home_command(command: &HomeCommand, horizon_home: &HorizonHome
         HomeCommand::Code { view_and_approve } => execute_code(horizon_home, *view_and_approve),
         HomeCommand::Devices => execute_devices(horizon_home),
         HomeCommand::Revoke { target } => execute_revoke(horizon_home, target),
+        HomeCommand::Desktops(args) => execute_desktops(horizon_home, args),
         HomeCommand::Network(args) => execute_network(horizon_home, *args),
         HomeCommand::Stop => execute_stop(horizon_home, config_path),
         HomeCommand::Restart(args) => execute_restart(horizon_home, args),

@@ -532,13 +532,59 @@ The action names the target and a new `desktop-direct-<uuid>` for the
 panel. The device selects this ID, so that a retry cannot open the target
 twice and the device knows which panel to show. The home accepts only a
 target of its own list. The action cannot add a target or change access:
-the operator does this on the home.
+[the operator does this on the home](#allow-and-open-a-computer-on-the-home).
 
 The panel has no conversation owner. The home keeps its keyboard focus.
 A target has one session at a time: refuse a second panel while a session
 is live, and replace a panel whose session ended. The rules for the
 viewer, for control and for the end of the session are the same as in a
 conversation.
+
+### Allow and open a computer on the home
+
+Before this decision the operator wrote the profile and copied the host key
+by hand. That work kept the function from most computers. Thus give the
+operator two equal ways on the home: **Allow desktop** in **Remote Hosts**,
+and `horizon home desktops allow <computer>` for a home without a window.
+No MCP tool and no board action can do this. The operator is the person who
+answers the question. The command thus needs a foreground terminal.
+
+The question names the computer, the user and the audience: all devices with
+**Full access** can see and control the computer, also when it is locked. The
+answer has its own button. Enter must not give the permission, and Escape
+ends the question. The user is the user that signs in to the computer.
+
+Horizon then does these steps on a worker:
+
+1. Find the computer in `tailscale status` by its address. Take the Ed25519
+   host key from the same reply. The coordination server confirms this key.
+   Do not trust a key at first sight and do not read `known_hosts`.
+2. Write an unattended profile and the pin in a folder whose name is not a
+   target ID. No list and no request can use this folder.
+3. Sign in with the options of a real session. The private network must
+   authenticate the home. Check for Linux, the processor type of the home and
+   `gnome-shell`. The check changes nothing on the computer.
+4. Rename the folder to the target ID. When a step fails, delete the folder
+   and give the reason. Never replace a target that exists.
+
+The target ID is the label in lower case. Two computers can get the same ID.
+Refuse the second. Do not make a private key, and do not install Tailscale
+SSH or change its rules. Only a home on Linux can give the permission,
+because only that home has the helper for the target.
+
+**Stop allowing desktop** and `horizon home desktops remove <computer>` delete
+the profile. An open session continues until its panel closes. Keep a target
+that has its own key: the operator made it by hand, and the key can have no
+other copy.
+
+**Open desktop** is on the row of each allowed computer. A computer matches
+by the address of its profile, never by its label. The button brings a live
+session into view. If no session is live, it opens a panel and replaces the
+panels of ended sessions, as for an away device. The panel shows its picture
+when the desktop is ready. The person asked for the picture in this window, so
+**Open here** is not necessary. The overlay offers **Allow desktop** on the
+selected row and on the row below the pointer, because a network can have
+hundreds of computers.
 
 ## Verification
 
@@ -569,6 +615,15 @@ profile, a link and a profile that another account can read must not be in
 the list. Run the `sync_open_desktop` tests. The same request twice must
 give one panel. An unknown target must open nothing, and a live session
 must stay. Do the [desktop list procedure](../testing/procedures/sync-desktop-list.md).
+
+Run the tests in `device::attended::managed::allow`. An allowed computer must
+open until the permission ends. A computer that fails the check must leave no
+folder. A computer without a confirmed key, a name in use and a target with
+its own key must be refused. Run the tests in `remote_hosts_overlay::desktop`
+and `remote_hosts::desktops`. Enter and Escape must not give a permission. A
+second press of **Open desktop** must not start a second session. Run
+`home_desktops_lists_allows_and_removes`. Do the
+[allow desktop procedure](../testing/procedures/allow-desktop.md).
 
 Run `picture_is_committed_before_a_viewer_can_acknowledge_it` with
 [HOST-06](../testing/procedures/attended-desktop.md#66-host-06--check-the-direct-worker).

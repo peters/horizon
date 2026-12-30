@@ -1,4 +1,7 @@
+mod desktops;
 mod launch;
+
+pub(super) use self::desktops::AllowedDesktops;
 mod preferences;
 mod shortcuts;
 #[cfg(test)]
@@ -56,6 +59,8 @@ impl HorizonApp {
                 next_refresh_secs,
                 workspaces: &workspaces,
                 default_workspace: self.template_config.remote_hosts.default_workspace_name(),
+                desktops: self.allowed_desktops.list(),
+                checking_desktop: self.allowed_desktops.checking(),
             },
         );
         self.apply_remote_hosts_overlay_action(ctx, action);
@@ -103,6 +108,12 @@ impl HorizonApp {
             RemoteHostsOverlayAction::RemoveMachine { label } => {
                 self.remove_registered_machine_async(ctx, label);
             }
+            RemoteHostsOverlayAction::OpenDesktop { target, destination } => {
+                self.dismiss_remote_hosts_overlay(ctx);
+                self.open_desktop_here(ctx, &target, &destination);
+            }
+            RemoteHostsOverlayAction::AllowDesktop { host, user } => self.allow_desktop_async(ctx, *host, user),
+            RemoteHostsOverlayAction::RemoveDesktop { target } => self.remove_desktop_async(ctx, target),
             RemoteHostsOverlayAction::SetDefaultWorkspace(name) => {
                 let notice = if self.set_remote_hosts_default_workspace(&name) {
                     format!("Default workspace: {name}")
@@ -141,6 +152,7 @@ impl HorizonApp {
 
     pub(super) fn poll_remote_hosts_refresh(&mut self, ctx: &egui::Context) {
         self.poll_inflight_refresh();
+        self.refresh_allowed_desktops(ctx);
 
         // Auto-refresh while the overlay is open.
         if self.remote_hosts_overlay.is_some() {

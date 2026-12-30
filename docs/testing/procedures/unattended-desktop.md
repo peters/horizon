@@ -51,6 +51,9 @@ target. Delete the profile at the end.
    timeout 25s /usr/bin/python3 -I -B crates/horizon-desktop-host/platform/linux/test_host.py -v
    ```
 
+   Steps 2 to 5 make the profile by hand. To test **Allow desktop**, use
+   [the allow desktop procedure](allow-desktop.md) instead.
+
 2. Make the folder `managed-desktops/lab-1` in the Home directory of
    Horizon. Set mode `0700` on both folders.
 3. Write the file `target` with this text. Set mode `0600`.

@@ -229,7 +229,7 @@ impl HorizonApp {
             remote_hosts_overlay: None,
             remote_hosts_catalog: RemoteHostCatalog::default(),
             remote_hosts_refresh_rx: None,
-            remote_hosts_refresh_in_flight: false, remote_hosts_last_refresh: None,
+            remote_hosts_refresh_in_flight: false, remote_hosts_last_refresh: None, allowed_desktops: super::remote_hosts::AllowedDesktops::default(),
             machine_forwards: super::machine_forwards::MachinePortForwardsController::default(), session_kills: Vec::new(),
             machine_watch: super::machine_watch::MachineWatchController::default(), sync: super::sync::SyncController::default(),
             device_mirror_status: super::device_mirror_status::DeviceMirrorSnapshot::default(), reconnects: super::reconnect::ReconnectWaits::default(), panel_restarts: super::panel_restarts::PanelRestarts::default(), panel_starts: super::panel_starts::PanelStarts::default(),

@@ -2,6 +2,7 @@
 //! picker and the per-host context menu.
 use egui::{Button, CornerRadius, FontId, Popup, PopupKind, Response, RichText, Ui, Vec2};
 
+use super::desktop::DesktopAccess;
 use super::{RemoteConnectMode, WorkspaceChoice, WorkspaceOption};
 use crate::theme;
 
@@ -67,6 +68,10 @@ pub(super) enum RowMenuChoice {
     RemoveMachine,
     /// Store the host as a preset so any workspace can add it later.
     SaveShortcut(RemoteConnectMode),
+    OpenDesktop,
+    /// Ask the person before the desktop of this host is allowed.
+    AllowDesktop,
+    RemoveDesktop,
 }
 
 impl RowMenuChoice {
@@ -98,6 +103,9 @@ impl RowMenuChoice {
             Self::RemoveMachine => "Remove from Machines",
             Self::SaveShortcut(RemoteConnectMode::Ssh) => "Save SSH shortcut",
             Self::SaveShortcut(RemoteConnectMode::Vnc) => "Save VNC shortcut",
+            Self::OpenDesktop => "Open desktop",
+            Self::AllowDesktop => "Allow desktop",
+            Self::RemoveDesktop => "Stop allowing desktop",
         }
     }
 
@@ -111,6 +119,9 @@ impl RowMenuChoice {
             }
             Self::RemoveMachine => "Removes this host from machines.json and stops watching its tmux sessions (Alt+P)",
             Self::SaveShortcut(_) => "Adds a preset; the command palette can then create it in any workspace",
+            Self::OpenDesktop => "Opens the screen of the computer, also when it is locked",
+            Self::AllowDesktop => "Lets your devices with full access open the screen of this computer",
+            Self::RemoveDesktop => "No device can open the screen of this computer after this",
         }
     }
 }
@@ -142,6 +153,7 @@ pub(super) fn render_row_menu(
     row: &Response,
     parts: &[&Response],
     is_registered_machine: bool,
+    desktop: DesktopAccess,
 ) -> Option<RowMenuChoice> {
     let responses = std::iter::once(row).chain(parts.iter().copied());
     let open = if responses.clone().any(Response::secondary_clicked) {
@@ -155,11 +167,15 @@ pub(super) fn render_row_menu(
     show_card_popup(ui, popup, row.layer_id, |ui| {
         let _timing = crate::desktop_profile::menu("remote_host");
         let mut picked = None;
-        for choice in RowMenuChoice::choices(is_registered_machine) {
-            if matches!(
-                choice,
-                RowMenuChoice::OpenTmux(RemoteTmuxPreset::Shell) | RowMenuChoice::SaveShortcut(RemoteConnectMode::Ssh)
-            ) {
+        let choices = RowMenuChoice::choices(is_registered_machine).into_iter();
+        for (index, choice) in choices.chain(desktop.menu_choices().iter().copied()).enumerate() {
+            if index == RowMenuChoice::choices(is_registered_machine).len()
+                || matches!(
+                    choice,
+                    RowMenuChoice::OpenTmux(RemoteTmuxPreset::Shell)
+                        | RowMenuChoice::SaveShortcut(RemoteConnectMode::Ssh)
+                )
+            {
                 ui.separator();
             }
             if ui.button(choice.label()).on_hover_text(choice.hint()).clicked() {

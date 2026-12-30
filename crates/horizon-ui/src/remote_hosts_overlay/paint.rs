@@ -7,6 +7,7 @@ use horizon_core::{
 };
 
 use super::controls::{RowMenuChoice, render_row_menu};
+use super::desktop::{DesktopAccess, button_rect, render_button};
 use super::layout::{Columns, HEADER_ROW_HEIGHT, ROW_HEIGHT};
 use crate::text::single_line_job;
 use crate::theme;
@@ -31,6 +32,7 @@ pub(super) struct HostRowRenderContext<'a> {
     pub(super) is_expanded: bool,
     pub(super) columns: &'a Columns,
     pub(super) now_secs: i64,
+    pub(super) desktop: DesktopAccess,
 }
 
 struct HostRowLayout {
@@ -76,10 +78,15 @@ pub(super) fn render_column_headers(ui: &mut Ui, width: f32, columns: &Columns) 
 
 pub(super) fn render_host_row(ui: &mut Ui, row: &HostRowRenderContext<'_>) -> HostRowInteraction {
     let layout = host_row_layout(ui, row.width, row.columns);
-    let interaction = host_row_interaction(ui, &layout, host_row_id(row.host), row);
+    let mut interaction = host_row_interaction(ui, &layout, host_row_id(row.host), row);
 
     paint_row_background(ui, layout.row, interaction, row.is_selected);
     paint_host_row_contents(ui, &layout, row);
+    let at_row = row.is_selected || ui.rect_contains_pointer(layout.row);
+    if let Some(choice) = render_button(ui, layout.row, host_row_id(row.host), row.desktop, at_row) {
+        interaction.select = true;
+        interaction.menu = Some(choice);
+    }
 
     interaction
 }
@@ -237,6 +244,7 @@ fn host_row_interaction(
         &row_response,
         &[&body_response, &chevron_response],
         row.host.sources.machines_file,
+        row.desktop,
     );
 
     HostRowInteraction {
@@ -300,10 +308,17 @@ fn paint_host_row_contents(ui: &mut Ui, layout: &HostRowLayout, row: &HostRowRen
         alias_color(row.host.status),
     );
 
-    paint_row_columns(&painter, x, y, &mono_sm, row);
+    paint_row_columns(&painter, x, y, &mono_sm, row, button_rect(layout.row).min.x);
 }
 
-fn paint_row_columns(painter: &egui::Painter, x: f32, y: f32, mono_sm: &FontId, row: &HostRowRenderContext<'_>) {
+fn paint_row_columns(
+    painter: &egui::Painter,
+    x: f32,
+    y: f32,
+    mono_sm: &FontId,
+    row: &HostRowRenderContext<'_>,
+    end: f32,
+) {
     let ip = row.host.ips.first().map_or("-", String::as_str);
     painter.text(
         Pos2::new(x + row.columns.ipv4, y),
@@ -344,12 +359,13 @@ fn paint_row_columns(painter: &egui::Painter, x: f32, y: f32, mono_sm: &FontId, 
         .host
         .last_seen_secs
         .map_or_else(|| "-".to_string(), |secs| format_relative_time(secs, row.now_secs));
-    painter.text(
+    render_truncated_text(
+        painter,
         Pos2::new(x + row.columns.last_seen, y),
-        egui::Align2::LEFT_CENTER,
         &last_seen_display,
-        mono_sm.clone(),
+        mono_sm,
         theme::FG_DIM(),
+        end - 6.0,
     );
 }
 

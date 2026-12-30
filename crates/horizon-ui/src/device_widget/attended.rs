@@ -179,6 +179,9 @@ impl DeviceUiState {
         }
         let owner = self.attended.as_ref().map(DirectDesktop::progress);
         let control = device.input == DeviceInput::Accepted && owner.is_some_and(|s| s.control);
+        if owner.is_some_and(|s| s.connected) && std::mem::take(&mut self.open_when_ready) {
+            self.open_here(ui.ctx(), control);
+        }
         match owner_controls(ui, device, interactive, owner, self.local_viewer.is_some()) {
             Some(OwnerAction::Open) => self.open_here(ui.ctx(), control),
             Some(OwnerAction::Close) => self.close_here(),

@@ -13,11 +13,11 @@ use crate::browser::manifest::device::DeviceIdentity;
 use crate::ssh::SshConnection;
 use crate::{Error, Result};
 
-pub(crate) use attended::{AllowedTarget, DirectGrant, allowed_targets};
 pub use attended::{
-    DesktopTarget, DirectDesktop, DirectDesktopHandle, DirectDesktopProgress, LocalDirectDesktop, LocalDirectVideo,
-    ManagedTargetId,
+    AllowDesktopError, DesktopTarget, DirectDesktop, DirectDesktopHandle, DirectDesktopProgress, LocalDirectDesktop,
+    LocalDirectVideo, ManagedTargetId, allow_desktop, disallow_desktop,
 };
+pub(crate) use attended::{AllowedTarget, DirectGrant, allowed_targets};
 #[cfg(target_os = "linux")]
 pub use desktop::DesktopSource;
 pub use frame_slot::{
