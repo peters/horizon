@@ -41,6 +41,7 @@ mod test_egui;
 mod text;
 mod theme;
 mod typeface;
+mod zoomed_text;
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
