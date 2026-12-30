@@ -291,6 +291,7 @@ impl ConversationSubState {
                         last_revision,
                         subscriber_id: 0,
                         stream_epoch,
+                        tail: None,
                     }));
                 }
             }

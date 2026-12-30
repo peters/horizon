@@ -860,6 +860,16 @@ home`) only when `features.conversation_view` is enabled.
   its runs stay undivided. The number of a piece counts in the size of its message,
   so the limit of a message (`MAX_CONVERSATION_MESSAGE_BYTES`) stays the same. A
   subscriber that does not know the number shows more runs, and no other text.
+- **Only the end of a conversation (`SYNC-244`).** `ConversationSubscribe.tail` is untrusted.
+  `max_bytes` and `first_line` can only leave out blocks of the live document that the
+  subscriber can get without the field. A size of `0` gives one block, and a large size gives the
+  complete document. A wrong `first_line` gives this subscriber less or more of the same document,
+  and does not change what another subscriber gets. The window adds no document to the history of
+  the panel. The home answers a page of the live document directly in
+  `handle_history_request`. The page has at most the blocks of the published document and passes
+  the same validation as each other page. A request with a `before_line` after the first block of
+  the subscriber gets `Unavailable`. A picture or file above the start needs a page that went to
+  this subscriber, with the same file at the same position (`SentHistory::has_live`).
 - **Untrusted subscribes held before the first catalog.** Each
   `ConversationSubscribe` from an away device is untrusted input. Before the
   home publishes its first catalog, `handle_conversation_subscribe` holds valid

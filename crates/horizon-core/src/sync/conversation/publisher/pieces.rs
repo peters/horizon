@@ -94,6 +94,54 @@ impl PublishedDocument {
         }
     }
 
+    /// This document without the blocks above `line`.
+    pub(super) fn without_blocks_above(&self, line: u64) -> Self {
+        if self.blocks.iter().all(|block| block.id.line() >= line) {
+            return self.clone();
+        }
+        let in_window = |block: &&Block| block.id.line() >= line;
+        let ConversationDocument {
+            has_conversation_form,
+            blocks,
+            status,
+            queued_previews,
+            revision,
+            agent_sent_files,
+            permission_prompt,
+        } = &*self.document;
+        Self {
+            document: Arc::new(ConversationDocument {
+                has_conversation_form: *has_conversation_form,
+                blocks: blocks.iter().filter(in_window).cloned().collect(),
+                status: status.clone(),
+                queued_previews: queued_previews.clone(),
+                revision: *revision,
+                agent_sent_files: agent_sent_files.clone(),
+                permission_prompt: permission_prompt.clone(),
+            }),
+            runs: Arc::new(self.runs.range(line..).map(|(line, first)| (*line, *first)).collect()),
+        }
+    }
+
+    /// The blocks above `line` for a device that has the blocks from `held` on. Each run in pieces is
+    /// one block again, because a page cannot number the pieces. Such a run has all of its calls also
+    /// when a picture of the run is at `line`, between two of its pieces.
+    pub(super) fn whole_blocks_before(&self, line: u64, held: u64) -> Vec<Block> {
+        let mut blocks: Vec<Block> = Vec::new();
+        for block in self.blocks.iter().take_while(|block| block.id.line() < held) {
+            let first = self.runs.get(&block.id.line()).copied();
+            if first.unwrap_or(block.id.line()) >= line {
+                continue;
+            }
+            let run = first.and_then(|first| blocks.iter_mut().rfind(|run| run.id.line() == first));
+            match (run.map(|run| &mut run.body), &block.body) {
+                (Some(BlockBody::ToolRun(calls)), BlockBody::ToolRun(piece)) => calls.extend_from_slice(piece),
+                _ => blocks.push(block.clone()),
+            }
+        }
+        blocks
+    }
+
     pub(super) fn document(&self) -> &Arc<ConversationDocument> {
         &self.document
     }

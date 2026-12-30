@@ -756,6 +756,13 @@ messages in RAM only with zero SQLite writes.
   therefore replaces the cursor with zero and the home sends a full document.
   A device cannot change this decision. The hub reads the capability from the
   session of the home only. The capability changes no access, role or limit.
+- **Only the end of a conversation (`SYNC-244`).** The hub relays
+  `ConversationSubscribe.tail` without a check of its values, because the two
+  numbers only leave out blocks of a document that the device can get. The hub
+  keeps them with the subscription in RAM (`SubscriptionEntry`), and they go
+  away with it. The hub does not know the first line of the document that it
+  delivered. For such a subscription it therefore stores a cursor of zero, and
+  a home that comes back sends a full document.
 - **Permission prompt notice.** The hub relays the validated
   `ConversationFallback.approval_open` flag from the home to the subscribed
   session. The hub leaves it false for its own fallbacks. The flag has no

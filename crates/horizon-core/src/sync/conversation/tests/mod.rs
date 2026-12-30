@@ -359,6 +359,7 @@ fn home_worker_starts_lazily_on_subscribe_and_stops_on_unsubscribe_close_or_rese
                     last_revision: 0,
                     subscriber_id: 1,
                     stream_epoch: 0,
+                    tail: None,
                 },
                 &panels,
             )
@@ -390,6 +391,7 @@ fn home_worker_starts_lazily_on_subscribe_and_stops_on_unsubscribe_close_or_rese
                     last_revision: 0,
                     subscriber_id: 2,
                     stream_epoch: 0,
+                    tail: None,
                 },
                 &panels,
             )
@@ -728,6 +730,7 @@ fn collect_published_full_wire_bytes(term: &Terminal, now: &mut Instant) -> Vec<
                     last_revision: 0,
                     subscriber_id: 1,
                     stream_epoch: 0,
+                    tail: None,
                 },
                 &panels,
             )
@@ -907,6 +910,7 @@ fn restart_to_not_started_emits_unavailable_fallback_and_resumes_document_when_a
                     last_revision: 0,
                     subscriber_id: 7,
                     stream_epoch: 0,
+                    tail: None,
                 },
                 &[&reg_initial],
             )

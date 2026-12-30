@@ -4,7 +4,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
-use horizon_conversation::{AssetRef, Block, BlockBody, ConversationDocument, DocumentLimits, EmbedKind};
+use horizon_conversation::{AssetRef, Block, BlockBody, ConversationDocument, DocumentLimits, Embed, EmbedKind};
 use horizon_sync_protocol::{find_block_embed_by_index, for_each_block_embed};
 
 use super::super::{MAX_CONVERSATION_REVISION_HISTORY, SubscriberSendState};
@@ -36,6 +36,8 @@ struct SentPosition {
 enum PageOrigin {
     SentFile(EmbedKind),
     PersonPicture,
+    /// The page came from the published live document, which gives the access.
+    LiveTail,
 }
 
 /// A position on an older person block can only request a preview under
@@ -80,19 +82,36 @@ impl SentHistory {
     /// Only call after the entire page passed wire validation. A replacement page
     /// revokes the old positions in its range even if it has no sent files now.
     pub(super) fn record(&mut self, subscriber: u64, before: u64, blocks: &[Block], doc: &ConversationDocument) {
+        let sent: HashSet<_> = doc.agent_sent_files.iter().collect();
+        self.record_positions(subscriber, before, blocks, |block, embed| match &block.body {
+            BlockBody::Agent(_) if sent.contains(&embed.asset) => Some(PageOrigin::SentFile(embed.kind.clone())),
+            BlockBody::Person(_) if embed.kind == EmbedKind::Image => Some(PageOrigin::PersonPicture),
+            _ => None,
+        });
+    }
+
+    /// As [`Self::record`], for a page with blocks of the published live document.
+    pub(super) fn record_live(&mut self, subscriber: u64, before: u64, blocks: &[Block]) {
+        self.record_positions(subscriber, before, blocks, |_, _| Some(PageOrigin::LiveTail));
+    }
+
+    fn record_positions(
+        &mut self,
+        subscriber: u64,
+        before: u64,
+        blocks: &[Block],
+        origin_of: impl Fn(&Block, &Embed) -> Option<PageOrigin>,
+    ) {
         let Some(first) = blocks.first() else {
             return;
         };
         let range = first.id.line()..before;
         self.positions
             .retain(|p| p.subscriber != subscriber || !range.contains(&p.line));
-        let sent: HashSet<_> = doc.agent_sent_files.iter().collect();
         for block in blocks {
             for_each_block_embed(block, |index, embed| {
-                let origin = match &block.body {
-                    BlockBody::Agent(_) if sent.contains(&embed.asset) => PageOrigin::SentFile(embed.kind.clone()),
-                    BlockBody::Person(_) if embed.kind == EmbedKind::Image => PageOrigin::PersonPicture,
-                    _ => return,
+                let Some(origin) = origin_of(block, embed) else {
+                    return;
                 };
                 // One document's embed budget per panel, shared by every subscriber.
                 if self.positions.len() == DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
@@ -107,6 +126,14 @@ impl SentHistory {
                 });
             });
         }
+    }
+
+    /// Whether the subscriber got this position on a page, and the live `block` still has the same
+    /// file there. The device gets no change of a block above its window.
+    fn has_live(&self, subscriber: u64, index: u32, block: &Block) -> bool {
+        let sent = (self.positions.iter())
+            .find(|p| p.subscriber == subscriber && p.line == block.id.line() && p.index == index);
+        find_block_embed_by_index(block, index).is_some_and(|embed| sent.is_some_and(|sent| sent.asset == embed.asset))
     }
 
     fn lookup(&self, subscriber: u64, line: u64, index: u32, doc: &ConversationDocument) -> Option<&PageOrigin> {
@@ -149,6 +176,11 @@ impl SubscriberSendState {
 }
 
 impl PanelConversationState {
+    /// Whether a subscriber can hold pages: rows are above the live tail, or it gets only the end.
+    pub(in super::super) fn has_older_pages(&self) -> bool {
+        self.tail_extent.has_more_above || self.subscribers.values().any(|sub| sub.window.first_line() > 0)
+    }
+
     pub(in super::super) fn clear_history_access(&mut self) {
         self.older_history.clear_sent_files();
         for sub in self.subscribers.values_mut() {
@@ -173,6 +205,14 @@ impl PanelConversationState {
             .or_else(|| self.history.find(revision))?;
         let revision_doc = Arc::clone(revision_doc.document());
         if revision_doc.blocks.first().is_none_or(|first| line >= first.id.line()) {
+            let window = self.subscribers.get(&subscriber).map(|sub| sub.window);
+            if window.is_some_and(|window| line < window.first_line()) {
+                let at = (revision_doc.blocks.binary_search_by_key(&line, |block| block.id.line())).ok()?;
+                let sent = &self.older_history.sent;
+                if !sent.has_live(subscriber, index, &revision_doc.blocks[at]) {
+                    return None;
+                }
+            }
             return Some(EmbedDocument {
                 document: revision_doc,
                 attachment_only: false,
@@ -203,7 +243,7 @@ impl PanelConversationState {
 
 #[cfg(test)]
 mod tests {
-    use horizon_conversation::{BlockId, Embed, Node};
+    use horizon_conversation::{BlockId, Node};
 
     use super::*;
 

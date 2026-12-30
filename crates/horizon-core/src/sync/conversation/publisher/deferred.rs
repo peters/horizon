@@ -123,6 +123,7 @@ mod tests {
             subscriber_id,
             stream_epoch,
             last_revision,
+            tail: None,
         }
     }
 

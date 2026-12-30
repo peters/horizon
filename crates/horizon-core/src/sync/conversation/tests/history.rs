@@ -188,6 +188,7 @@ fn sync_conversation_history_home_serves_older_page_and_enforces_bounds() {
             last_revision: 0,
             subscriber_id: 42,
             stream_epoch: 0,
+            tail: None,
         },
         &[&reg],
     );
@@ -257,6 +258,7 @@ fn sync_conversation_history_short_panel_reports_loaded_rows_with_no_more_above(
             last_revision: 0,
             subscriber_id: 42,
             stream_epoch: 0,
+            tail: None,
         },
         &[&reg],
     );
@@ -362,6 +364,7 @@ fn subscribe(publisher: &mut ConversationPublisher, reg: &SyncPanelRegistration,
             last_revision: 0,
             subscriber_id,
             stream_epoch: 0,
+            tail: None,
         },
         &[reg],
     );
@@ -635,3 +638,4 @@ mod reconnect;
 mod resume;
 mod sent_files;
 mod sent_pictures;
+mod tail;

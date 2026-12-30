@@ -21,7 +21,7 @@ use horizon_sync_protocol::{
 use super::super::document_size::count_block_embeds;
 use super::history::TailHistoryExtent;
 use super::pieces::{PublishedDocument, changed};
-use super::{PanelConversationState, blocks_are_strictly_ascending};
+use super::{PanelConversationState, TailWindow, blocks_are_strictly_ascending};
 
 /// Size of a part, and the limit below which a change goes in one message. One block that is
 /// larger goes alone in a larger part. A piece of a long tool run has calls up to this size too.
@@ -143,6 +143,7 @@ pub(super) struct DeltaFrame<'a> {
     subscriber_id: u64,
     stream_epoch: u64,
     prompt_suggestion: Option<&'a str>,
+    window: TailWindow,
     extent: TailHistoryExtent,
 }
 
@@ -153,13 +154,16 @@ impl<'a> DeltaFrame<'a> {
         subscriber_id: u64,
         state: &'a PanelConversationState,
     ) -> Self {
+        let window = (state.subscribers.get(&subscriber_id)).map_or_else(TailWindow::default, |sub| sub.window);
+        let extent = state.tail_extent;
         Self {
             node_id,
             panel_id,
             subscriber_id,
             stream_epoch: state.stream_epoch,
             prompt_suggestion: state.prompt_suggestion.as_deref(),
-            extent: state.tail_extent,
+            window,
+            extent: (state.current_doc.as_ref()).map_or(extent, |doc| window.extent(extent, doc)),
         }
     }
 
@@ -205,7 +209,7 @@ impl<'a> DeltaFrame<'a> {
         done: usize,
     ) -> Option<Vec<EnvelopePayload>> {
         let between = Between::new(&change.base, new);
-        let BlockDelta { upsert, remove } = changed(&change.base, new);
+        let BlockDelta { upsert, remove } = self.window.changes(changed(&change.base, new));
         let (mut upsert, mut remove) = (upsert.into_iter().peekable(), remove.into_iter().peekable());
         let mut previous = Cow::Borrowed(&*change.base);
         let mut messages = Vec::with_capacity(change.cuts.len() + 1 - done);
@@ -422,7 +426,7 @@ fn line_after_new_files(old: &ConversationDocument, new: &ConversationDocument) 
     last_line(new, &is_new).map_or(0, |line| line + 1)
 }
 
-fn upsert_bytes(block: ConversationBlock) -> usize {
+pub(super) fn upsert_bytes(block: ConversationBlock) -> usize {
     EnvelopePayload::ConversationDelta(ConversationDelta {
         upsert_blocks: vec![block],
         ..ConversationDelta::default()

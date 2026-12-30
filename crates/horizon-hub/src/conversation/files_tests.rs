@@ -128,6 +128,7 @@ fn make_hub_state() -> (tempfile::TempDir, HubState, mio::Poll, mio::Poll) {
             last_revision: 0,
             subscriber_id: 0,
             stream_epoch: 1,
+            tail: None,
         },
         Instant::now(),
     ));

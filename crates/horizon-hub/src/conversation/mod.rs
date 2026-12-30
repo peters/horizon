@@ -22,9 +22,9 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_RESUME_V1, CONVERSATION_CONTROL_RATE_WINDOW_SECS, ConversationDelta, ConversationFallback,
-    ConversationFallbackReason, ConversationFull, ConversationResync, ConversationSubscribe, ConversationUnsubscribe,
-    EnvelopePayload, MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, SyncEnvelope,
-    has_conversation_epoch_capabilities,
+    ConversationFallbackReason, ConversationFull, ConversationResync, ConversationSubscribe, ConversationTail,
+    ConversationUnsubscribe, EnvelopePayload, MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW,
+    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, SyncEnvelope, has_conversation_epoch_capabilities,
 };
 
 use self::outbound::{ConversationOutboundQueue, PanelKey};
@@ -36,7 +36,32 @@ use crate::server::HubState;
 struct SubscriptionEntry {
     stream_epoch: u64,
     last_revision: u64,
+    tail: Option<ConversationTail>,
     needs_home_subscribe: bool,
+}
+
+impl SubscriptionEntry {
+    /// The away device holds this revision. A cursor of a tail is only valid with the first line
+    /// of that tail, which the hub does not read from the document. So the hub keeps no such
+    /// cursor, and the home answers a replay with a new tail.
+    fn advance(&mut self, stream_epoch: u64, last_revision: u64) {
+        (self.stream_epoch, self.last_revision) = if self.tail.is_some() {
+            (0, 0)
+        } else {
+            (stream_epoch, last_revision)
+        };
+    }
+
+    fn subscribe(&self, node_id: &str, panel_id: &str, subscriber_id: u64) -> EnvelopePayload {
+        EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
+            node_id: node_id.to_owned(),
+            panel_id: panel_id.to_owned(),
+            last_revision: self.last_revision,
+            subscriber_id,
+            stream_epoch: self.stream_epoch,
+            tail: self.tail,
+        })
+    }
 }
 
 /// Hub-wide RAM-only per-device conversation limits and deferred node control queue.
@@ -182,8 +207,7 @@ impl ConversationSlotState {
         let delivered = self.outbound.drain_outbound(max, out);
         for (key, epoch, rev) in delivered {
             if let Some(entry) = self.subscriptions.get_mut(&key) {
-                entry.stream_epoch = epoch;
-                entry.last_revision = rev;
+                entry.advance(epoch, rev);
             }
         }
     }
@@ -340,7 +364,7 @@ pub(crate) fn flush_pending_node_control(st: &mut HubState, node_id: &str) {
     files::flush_pending_file_cancels(st, node_id);
 
     // 2. Flush any deferred ConversationSubscribe entries for this node.
-    let mut pending_subs: Vec<(u64, PanelKey, u64, u64)> = Vec::new();
+    let mut pending_subs: Vec<(u64, PanelKey, SubscriptionEntry)> = Vec::new();
     for (&cid, slot) in &st.sessions {
         if slot.node_id.is_some()
             || slot.disconnect.load(Ordering::Acquire)
@@ -350,20 +374,15 @@ pub(crate) fn flush_pending_node_control(st: &mut HubState, node_id: &str) {
         }
         for (key, entry) in &slot.conversation.subscriptions {
             if key.0 == node_id && entry.needs_home_subscribe {
-                pending_subs.push((cid, key.clone(), entry.stream_epoch, entry.last_revision));
+                pending_subs.push((cid, key.clone(), *entry));
             }
         }
     }
-    for (cid, key, stream_epoch, last_revision) in pending_subs {
-        let queued = st.sessions.get_mut(&target_conn).is_some_and(|node_slot| {
-            node_slot.try_push_control(EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
-                node_id: key.0.clone(),
-                panel_id: key.1.clone(),
-                last_revision,
-                subscriber_id: cid,
-                stream_epoch,
-            }))
-        });
+    for (cid, key, entry) in pending_subs {
+        let queued = st
+            .sessions
+            .get_mut(&target_conn)
+            .is_some_and(|node_slot| node_slot.try_push_control(entry.subscribe(&key.0, &key.1, cid)));
         if queued {
             if let Some(slot) = st.sessions.get_mut(&cid)
                 && let Some(entry) = slot.conversation.subscriptions.get_mut(&key)
@@ -485,6 +504,7 @@ pub(crate) fn handle_conversation_subscribe(
             SubscriptionEntry {
                 stream_epoch: sub.stream_epoch,
                 last_revision: sub.last_revision,
+                tail: sub.tail,
                 needs_home_subscribe,
             },
         );
@@ -557,8 +577,7 @@ pub(crate) fn handle_conversation_resync(
     }
     let subscribed = if let Some(slot) = st.sessions.get_mut(&cid) {
         if let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
-            entry.stream_epoch = resync.stream_epoch;
-            entry.last_revision = resync.last_revision;
+            entry.advance(resync.stream_epoch, resync.last_revision);
             slot.conversation.outbound.drop_panel(&key);
             true
         } else {
@@ -708,7 +727,7 @@ pub(crate) fn handle_conversation_fallback(
 }
 
 pub(crate) fn sync_node_conversation_subscriptions(st: &mut HubState, node_id: &str) {
-    let mut active: Vec<(u64, String, u64, u64)> = Vec::new();
+    let mut active: Vec<(u64, String, SubscriptionEntry)> = Vec::new();
     for (&cid, slot) in &st.sessions {
         if slot.node_id.is_some()
             || slot.disconnect.load(Ordering::Acquire)
@@ -718,7 +737,7 @@ pub(crate) fn sync_node_conversation_subscriptions(st: &mut HubState, node_id: &
         }
         for ((nid, pid), entry) in &slot.conversation.subscriptions {
             if nid == node_id {
-                active.push((cid, pid.clone(), entry.stream_epoch, entry.last_revision));
+                active.push((cid, pid.clone(), *entry));
             }
         }
     }
@@ -726,16 +745,11 @@ pub(crate) fn sync_node_conversation_subscriptions(st: &mut HubState, node_id: &
         return;
     }
     if let Some(node_cid) = node_supports_conversation(st, node_id) {
-        for (cid, panel_id, stream_epoch, last_revision) in active {
-            let queued = st.sessions.get_mut(&node_cid).is_some_and(|node_slot| {
-                node_slot.try_push_control(EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
-                    node_id: node_id.to_owned(),
-                    panel_id: panel_id.clone(),
-                    last_revision,
-                    subscriber_id: cid,
-                    stream_epoch,
-                }))
-            });
+        for (cid, panel_id, entry) in active {
+            let queued = st
+                .sessions
+                .get_mut(&node_cid)
+                .is_some_and(|node_slot| node_slot.try_push_control(entry.subscribe(node_id, &panel_id, cid)));
             if let Some(slot) = st.sessions.get_mut(&cid)
                 && let Some(entry) = slot.conversation.subscriptions.get_mut(&(node_id.to_owned(), panel_id))
             {
@@ -743,7 +757,7 @@ pub(crate) fn sync_node_conversation_subscriptions(st: &mut HubState, node_id: &
             }
         }
     } else {
-        for (cid, panel_id, _, _) in active {
+        for (cid, panel_id, _) in active {
             push_fallback_to_client(
                 st,
                 cid,

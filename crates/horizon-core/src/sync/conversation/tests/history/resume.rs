@@ -99,6 +99,7 @@ fn connect(home: &mut ConversationPublisher, reg: &SyncPanelRegistration, subscr
         subscriber_id,
         stream_epoch: cursor.0,
         last_revision: cursor.1,
+        tail: None,
     };
     assert_eq!(home.handle_subscribe(NODE_ID, &request, &[reg]), []);
 }

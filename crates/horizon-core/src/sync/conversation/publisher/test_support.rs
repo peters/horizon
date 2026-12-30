@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::{AgentKind, ConversationDocument};
-use horizon_sync_protocol::{ConversationFallbackReason, ConversationSubscribe, EnvelopePayload};
+use horizon_sync_protocol::{ConversationFallbackReason, ConversationSubscribe, ConversationTail, EnvelopePayload};
 
 use super::{
     ConversationPublisher, MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL, MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER,
@@ -69,6 +69,25 @@ impl ConversationPublisher {
         if let Some(state) = self.panels.get_mut(panel_id) {
             state.prompt_suggestion = Some(text.to_owned());
         }
+    }
+
+    /// The synthetic subscription of this device asked for the end of the conversation.
+    pub(crate) fn set_tail_synthetic(
+        &mut self,
+        panel_id: &str,
+        subscriber_id: u64,
+        cursor: (u64, u64),
+        tail: ConversationTail,
+    ) {
+        let request = ConversationSubscribe {
+            stream_epoch: cursor.0,
+            last_revision: cursor.1,
+            tail: Some(tail),
+            ..ConversationSubscribe::default()
+        };
+        let state = self.panels.get_mut(panel_id).expect("a panel");
+        let subscriber = state.subscribers.get_mut(&subscriber_id).expect("a subscriber");
+        subscriber.window = super::TailWindow::requested(&request);
     }
 
     /// Number of held panels and their estimated size in bytes.
@@ -221,6 +240,7 @@ impl ConversationPublisher {
                 last_revision,
                 subscriber_id,
                 stream_epoch,
+                tail: None,
             };
             self.open_panel(&sub, AgentKind::Claude, 1, |_| true);
         }
