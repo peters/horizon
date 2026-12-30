@@ -115,7 +115,7 @@ fn show_pairing_confirmation(app: &mut HorizonApp, ctx: &Context) {
             ui.set_width(GUIDED_CONTENT_WIDTH - 26.0);
             let name = RichText::new(&draft.manual_address)
                 .monospace()
-                .size(14.0)
+                .size(13.5)
                 .color(theme::FG());
             ui.add(Label::new(name).wrap());
         });
