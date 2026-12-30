@@ -54,6 +54,7 @@ mod machine_watch;
 mod minimap;
 mod navigation_input;
 mod notify;
+mod notify_requests;
 mod panel_chrome;
 mod panel_restarts;
 mod panel_starts;
@@ -295,6 +296,7 @@ pub struct HorizonApp {
     pub(in crate::app) browser_profile_claim: browser_profile_requests::BrowserProfileClaimState,
     pub(in crate::app) browser_route_claim: browser_route_requests::BrowserRouteClaimState,
     pub(in crate::app) sync_sim_claim: sync_sim_requests::SyncSimClaimState,
+    pub(in crate::app) notify_claim: notify_requests::NotifyClaimState,
     canvas_grid_cache: CanvasGridCache,
     canvas_backdrop_cache: canvas_backdrop::BackdropCache,
     frame_stats: FrameStats,

@@ -15,15 +15,16 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-pub use self::notice::{AgentNoticeInput, MAX_WAITING_NOTICES, NOTICE_FRESH_SECS};
+pub use self::notice::{AgentNoticeInput, MAX_WAITING_NOTICES, NOTICE_FRESH_SECS, NoticeReach};
 use self::outbound::hash16;
 pub use self::outbound::{OutboundPush, PushSubject};
+pub(crate) use self::question::clean_text_bounded;
 pub use self::question::{
     MAX_QUESTION_LABEL_CHARS, MAX_RECENT_QUESTIONS, PlainQuestion, QUESTION_ALERT_DELAY_SECS,
     QUESTION_REPEAT_SILENT_SECS, QUESTION_SETTLE_SECS, RecentQuestionAlert, StoredPlainQuestion,
     plain_question_asks_hash,
 };
-use self::question::{clean_question_text, clean_text_bounded, is_recent_question_repeat, record_recent_question};
+use self::question::{clean_question_text, is_recent_question_repeat, record_recent_question};
 pub use self::quiet_hours::QuietHours;
 
 /// Wait after eligibility before sending an alert so quick desktop answers stay silent.

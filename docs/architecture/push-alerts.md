@@ -318,9 +318,39 @@ persistence, `push-target-v1` hub routing, background home runtime
     agent and does not replace an open prompt. A message is not an open prompt:
     it changes no badge count, does not enter `unhandled`, and the home does not
     clear it.
-  - Limits: the home reads only local Claude Code panels. An agent on a remote
-    host gives no such alert. An agent that sends many messages uses the shared
+  - Limits: the home reads only the session log of local Claude Code panels. An
+    agent on a remote host gives no such alert. An agent that sends many messages uses the shared
     hourly cap, and the prompts of other agents then come in a digest.
+- **One tool for all agent programs (`SYNC-246`):** Codex, Agy and other agent
+  programs have no notification tool of their own. The Horizon MCP server gives
+  them `notify_person` with one input, `message`. The reason for one shared tool
+  is that Horizon then needs no reader for the log of each program.
+  - Path: the MCP server writes a private request file for the Horizon window
+    that owns the panel. The coordination worker of that window claims it and
+    deletes the file. A frame checks the caller, keeps the message in memory and
+    gives it to `push_alerts::notice` with the messages of `SYNC-245`. All rules
+    of `SYNC-245` apply. The request ID is the call ID. Three places empty
+    the queue: a frame, the tick of a home without a window, and the wake of a
+    window that is hidden or has no display. The tool must have an answer in each
+    of them, because the home of a person who is away usually has no window.
+  - Caller: only an agent panel on the local board can send. The home takes the
+    name of the panel from its board and not from the request, so an agent
+    cannot write in the name of another panel by accident. A shell panel, a
+    mirror panel and a program outside Horizon get `caller_not_agent_panel`.
+  - Answer: `accepted` means that the home took the message. It does not mean
+    that the person saw it. The home refuses with a code when it knows that no
+    alert can go out: `no_home`, `no_device`, or `person_at_home` after local
+    input in the last `120` seconds. The agent then writes the message in the
+    conversation. `PushAlertRuntime::notice_reach` reads two atomic values, so
+    the answer does not wait for the alert worker.
+  - Text: the tool refuses a message above `240` characters and does not cut it,
+    because the end of a message can hold the action. The home keeps the newest
+    message of each panel in memory.
+  - Limits: Claude Code can use both tools. The description of the tool tells it
+    to use its own tool, because the home cannot know that two messages are the
+    same. The home does not find a secret in a message. The description tells the
+    agent not to send one. The tool has no limit for one agent: the shared
+    `12`/hour cap applies.
 - **Limits:** `MAX_UNHANDLED = 256`, `MAX_SNOOZES = 256`,
   `MAX_PENDING_CLEARS = 256` (coalesced to one pending clear per collapse key
   when the 60/hour clear ceiling is reached), and
@@ -449,5 +479,20 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   - `horizon_ui::app::sync::home_ctrl::agent_notice_alerts::tests` checks the
     labels, the stamp and that a mirror panel gives no message.
   - Run `cargo nextest run --locked -p horizon-core -p horizon-ui -- notice`.
+- One tool for all agent programs (`SYNC-246`):
+  - `horizon_core::browser::manifest::notify::tests` checks the text limits, the
+    addressed host, the caller of an answer, a cancelled request and a full
+    queue.
+  - `horizon_core::push_alerts::notice::tests` checks a missing device and the
+    limit of the local input.
+  - `horizon_ui::mcp::notify_dispatch::tests` checks the refusals before the
+    queue, the answer of the host and a host that does not answer.
+  - `horizon_ui::app::notify_requests::tests` checks each refusal of the host, a
+    busy home, the path to the alert worker of a real home service, no text in
+    `push-alerts.json`, and the wake of the host.
+  - `horizon_ui::app::headless::tests` and
+    `horizon_ui::app::device_request_pump::tests` check the answer of a home
+    without a window and of a host that draws no frame.
+  - Run `cargo nextest run --locked -p horizon-core -p horizon-ui -- notify notice`.
 
 See [the push-alerts test procedure](../testing/procedures/push-alerts.md).

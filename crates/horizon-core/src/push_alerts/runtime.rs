@@ -15,7 +15,7 @@ use horizon_sync_protocol::{
     PushTargetRegister, validate_sync_id,
 };
 
-use super::notice::{AgentNoticeInput, NoticeQueue};
+use super::notice::{AgentNoticeInput, NoticeQueue, NoticeReach};
 use super::relay::{
     DEFAULT_RETRY_AFTER_SECS, DEFAULT_TTL_SECS, DeliveryOutcome, PushTarget, RelayClient, RelayError, build_push_json,
 };
@@ -85,11 +85,24 @@ impl PushStateBroadcaster for Arc<HubHandle> {
     }
 }
 
+/// Values that the UI thread and the worker share without a lock.
+struct SharedSignals {
+    /// Unix seconds, `0` before the first local input.
+    last_local_input_secs: AtomicU64,
+    has_target: AtomicBool,
+}
+
+impl SharedSignals {
+    fn last_local_input_at(&self) -> Option<u64> {
+        Some(self.last_local_input_secs.load(Ordering::Acquire)).filter(|at| *at > 0)
+    }
+}
+
 /// Handle to the dedicated `horizon-push-alerts` background worker thread.
 pub struct PushAlertRuntime {
     prompt_inbox: Arc<Mutex<Option<Vec<PromptInput>>>>,
     notice_inbox: Arc<Mutex<Option<Vec<AgentNoticeInput>>>>,
-    last_local_input_secs: Arc<AtomicU64>,
+    signals: Arc<SharedSignals>,
     shutdown: Arc<AtomicBool>,
     done: Arc<(Mutex<bool>, Condvar)>,
     worker: Option<JoinHandle<()>>,
@@ -114,13 +127,16 @@ impl PushAlertRuntime {
         let engine = RuntimeEngine::load_or_init(store_path, node_id.into(), hub, RelayClient::new())?;
         let prompt_inbox = Arc::new(Mutex::new(None));
         let notice_inbox = Arc::new(Mutex::new(None));
-        let last_local_input_secs = Arc::new(AtomicU64::new(0));
+        let signals = Arc::new(SharedSignals {
+            last_local_input_secs: AtomicU64::new(0),
+            has_target: AtomicBool::new(engine.persisted.target.is_some()),
+        });
         let shutdown = Arc::new(AtomicBool::new(false));
         let done = Arc::new((Mutex::new(false), Condvar::new()));
 
         let worker_inbox = Arc::clone(&prompt_inbox);
         let worker_notices = Arc::clone(&notice_inbox);
-        let worker_input = Arc::clone(&last_local_input_secs);
+        let worker_signals = Arc::clone(&signals);
         let worker_shutdown = Arc::clone(&shutdown);
         let worker_done = Arc::clone(&done);
         let handle = thread::Builder::new()
@@ -131,7 +147,7 @@ impl PushAlertRuntime {
                     &call_rx,
                     &worker_inbox,
                     &worker_notices,
-                    &worker_input,
+                    &worker_signals,
                     &worker_shutdown,
                     &worker_done,
                 );
@@ -140,7 +156,7 @@ impl PushAlertRuntime {
         Ok(Self {
             prompt_inbox,
             notice_inbox,
-            last_local_input_secs,
+            signals,
             shutdown,
             done,
             worker: Some(handle),
@@ -174,8 +190,17 @@ impl PushAlertRuntime {
     /// Passing `0` is ignored so headless homes never falsely suppress alerts.
     pub fn record_local_input(&self, now_unix_secs: u64) {
         if now_unix_secs > 0 {
-            self.last_local_input_secs.fetch_max(now_unix_secs, Ordering::Release);
+            self.signals
+                .last_local_input_secs
+                .fetch_max(now_unix_secs, Ordering::Release);
         }
+    }
+
+    /// Whether a message that an agent sends now can become an alert.
+    #[must_use]
+    pub fn notice_reach(&self, now_unix_secs: u64) -> NoticeReach {
+        let has_target = self.signals.has_target.load(Ordering::Acquire);
+        NoticeReach::at(now_unix_secs, has_target, self.signals.last_local_input_at())
     }
 
     /// Signals the worker to exit and waits up to `timeout` for clean teardown.
@@ -225,7 +250,7 @@ fn run_worker<B: PushStateBroadcaster, T: PushDeliveryTransport, S: PullRequestL
     call_rx: &Receiver<PushTargetCall>,
     prompt_inbox: &Mutex<Option<Vec<PromptInput>>>,
     notice_inbox: &Mutex<Option<Vec<AgentNoticeInput>>>,
-    last_local_input_secs: &AtomicU64,
+    signals: &SharedSignals,
     shutdown: &AtomicBool,
     done: &(Mutex<bool>, Condvar),
 ) {
@@ -249,12 +274,14 @@ fn run_worker<B: PushStateBroadcaster, T: PushDeliveryTransport, S: PullRequestL
             break;
         }
         let prompts = prompt_inbox.lock().unwrap_or_else(PoisonError::into_inner).take();
-        let last_input_raw = last_local_input_secs.load(Ordering::Acquire);
-        let last_local_input_at = (last_input_raw > 0).then_some(last_input_raw);
+        let last_local_input_at = signals.last_local_input_at();
         let now = current_unix_secs();
         let notices = notice_inbox.lock().unwrap_or_else(PoisonError::into_inner).take();
         engine.receive_notices(notices.unwrap_or_default(), now, last_local_input_at);
         engine.step(now, last_local_input_at, prompts, calls, shutdown);
+        signals
+            .has_target
+            .store(engine.persisted.target.is_some(), Ordering::Release);
         if disconnected {
             break;
         }

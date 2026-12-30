@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/push_alerts/**,crates/horizon-core/src/agent_work/agent_notices.rs,crates/horizon-sync-protocol/src/push_target.rs,crates/horizon-hub/src/push_target.rs,crates/horizon-core/src/sync/home.rs,crates/horizon-ui/src/app/sync/home_ctrl.rs"
+applyTo: "crates/horizon-core/src/push_alerts/**,crates/horizon-core/src/agent_work/agent_notices.rs,crates/horizon-core/src/browser/manifest/notify.rs,crates/horizon-ui/src/mcp/notify_dispatch.rs,crates/horizon-ui/src/app/notify_requests.rs,crates/horizon-sync-protocol/src/push_target.rs,crates/horizon-hub/src/push_target.rs,crates/horizon-core/src/sync/home.rs,crates/horizon-ui/src/app/sync/home_ctrl.rs"
 ---
 
 # Trust boundary of away-device push alerts
@@ -20,6 +20,9 @@ transport seals and signs them.
 - **Messages that an agent sends with its own notification tool.** The text is
   untrusted text of an agent, and an agent can send many of them. The session
   log is a file that the agent program writes.
+- **Requests of the `notify_person` tool.** The request file below
+  `<runtime-root>/runtime/notify-requests/` is untrusted. A program of the same
+  user can write one, and can use the actor name of another panel.
 - **Incoming snooze and handling commands from an away device.** Times can be
   far in the future, in the past, or overflow integer arithmetic; prompt IDs
   can be oversized or unknown.
@@ -42,12 +45,15 @@ transport seals and signs them.
    optional subject identifiers (`kind = "question"`, `question_id`,
    `panel_id`) inside the sealed body only. The relay and the push service see
    only the sealed form (`enc` and `ct`), never the question text or labels.
-   Question text is never written to `push-alerts.json`. One tool argument can
-   leave the home: the message of a successful `PushNotification` call, which
-   the agent wrote for the person. It has the same limits as a question
-   (`kind = "notice"` and `panel_id`, sealed body only, `240` characters, not
-   stored in clear text). The store keeps only the call ID. Other tool
-   arguments, transcripts, and file paths never enter the outbound descriptor.
+   Question text is never written to `push-alerts.json`. Two tool
+   arguments can leave the home, because the agent wrote them for the person:
+   the message of a successful `PushNotification` call and the `message` of
+   `notify_person`. They have the same limits as a question (`kind = "notice"`
+   and `panel_id`, sealed body only, `240` characters). The store keeps only the
+   call ID. The text of `notify_person` is also in a private request file
+   (`0600`) until the host claims it, the call times out, or the queue removes a
+   file older than 5 minutes. Other tool arguments, transcripts, and file paths
+   never enter the outbound descriptor.
 2. **Clean bounded strings.** Panel labels, lane titles, and workspace labels
    strip control characters and line breaks, collapse whitespace to ASCII
    spaces, and cap at `MAX_LABEL_CHARS` (`60` characters). Plain-text question
@@ -61,7 +67,9 @@ transport seals and signs them.
    timestamp arithmetic. The call IDs of agent messages (`MAX_SEEN_NOTICES =
    256`) and the messages that wait in memory (`MAX_WAITING_NOTICES = 64`, one
    for each agent) have fixed limits too. A message older than `600` seconds
-   gives no alert, and the `12`/hour cap applies to messages.
+   gives no alert, and the `12`/hour cap applies to messages. The queue of
+   `notify_person` holds at most 32 requests, the host keeps one message for each
+   panel, and a message above `240` characters is refused.
 4. **Never silently drops open prompts.** Delay, input at the home, presence of
    the device that owns the push target, snooze, and the 12/hour alert cap defer
    delivery and keep the prompt in the unhandled queue. Another paired device

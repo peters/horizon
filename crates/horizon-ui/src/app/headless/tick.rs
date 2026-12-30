@@ -224,11 +224,17 @@ impl HorizonApp {
         self.settle_device_reveals_without_frame();
         let machine_activity = self.drain_machine_requests(ctx, Some(manifest_root));
         let profile_activity = self.drain_browser_profile_requests(Some(manifest_root));
+        let notify_activity = self.drain_notify_requests(ctx, Some(manifest_root));
         #[cfg(target_os = "linux")]
         self.drain_cast_requests(ctx, Some(manifest_root));
         let forward_activity = self.poll_machine_forwards(ctx);
 
-        browser_create_activity || device_activity || machine_activity || profile_activity || forward_activity
+        browser_create_activity
+            || device_activity
+            || machine_activity
+            || profile_activity
+            || notify_activity
+            || forward_activity
     }
 
     fn finalize_headless_persistence(

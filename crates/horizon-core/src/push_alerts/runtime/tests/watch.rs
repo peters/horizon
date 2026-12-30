@@ -290,17 +290,15 @@ fn worker_does_not_wait_for_hanging_call_and_shutdown_cancels_it() {
     let (call_tx, call_rx) = mpsc::sync_channel(4);
     let inbox = Arc::new(Mutex::new(None));
     let notices = Mutex::new(None);
-    let input = Arc::new(AtomicU64::new(0));
+    let signals = SharedSignals {
+        last_local_input_secs: AtomicU64::new(0),
+        has_target: AtomicBool::new(false),
+    };
     let stop = Arc::new(AtomicBool::new(false));
     let done = Arc::new((Mutex::new(false), Condvar::new()));
     let worker = {
-        let (inbox, input, stop, done) = (
-            Arc::clone(&inbox),
-            Arc::clone(&input),
-            Arc::clone(&stop),
-            Arc::clone(&done),
-        );
-        thread::spawn(move || run_worker(engine, &call_rx, &inbox, &notices, &input, &stop, &done))
+        let (inbox, stop, done) = (Arc::clone(&inbox), Arc::clone(&stop), Arc::clone(&done));
+        thread::spawn(move || run_worker(engine, &call_rx, &inbox, &notices, &signals, &stop, &done))
     };
 
     started_rx.recv_timeout(Duration::from_secs(2)).expect("started");

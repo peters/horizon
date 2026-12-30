@@ -171,6 +171,9 @@ impl DeviceRequestBridge {
                 .store(installed.app.runtime_is_dirty(), Ordering::Relaxed);
         }
         installed.app.settle_device_reveals_without_frame();
+        installed
+            .app
+            .drain_notify_requests(&installed.ctx, self.root_override.as_deref());
         #[cfg(target_os = "linux")]
         installed
             .app
@@ -474,6 +477,10 @@ fn device_requests_pending(root: Option<&Path>) -> std::io::Result<bool> {
         None => (device::has_pending(host), device::has_pending_browser_screenshot(host)),
     };
     let machine_pending = watch_machine_requests(root);
+    let notify_pending = match root {
+        Some(root) => manifest::notify::has_pending_at(root, host),
+        None => manifest::notify::has_pending_at(&manifest::notify::default_root(), host),
+    };
     #[cfg(target_os = "linux")]
     let cast_pending = match root {
         Some(root) => manifest::cast::has_pending_at(root, host),
@@ -481,11 +488,26 @@ fn device_requests_pending(root: Option<&Path>) -> std::io::Result<bool> {
     };
     #[cfg(not(target_os = "linux"))]
     let cast_pending: std::io::Result<bool> = Ok(false);
-    match (device_pending, screenshot_pending, machine_pending, cast_pending) {
-        (Ok(true), _, _, _) | (_, Ok(true), _, _) | (_, _, Ok(true), _) | (_, _, _, Ok(true)) => Ok(true),
-        (Err(error), _, _, _) | (_, Err(error), _, _) | (_, _, Err(error), _) | (_, _, _, Err(error)) => Err(error),
-        (Ok(false), Ok(false), Ok(false), Ok(false)) => Ok(false),
+    any_pending([
+        device_pending,
+        screenshot_pending,
+        machine_pending,
+        notify_pending,
+        cast_pending,
+    ])
+}
+
+/// A waiting request counts also when another queue cannot be read.
+fn any_pending<const N: usize>(queues: [std::io::Result<bool>; N]) -> std::io::Result<bool> {
+    let mut unreadable = None;
+    for queue in queues {
+        match queue {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(error) => unreadable = unreadable.or(Some(error)),
+        }
     }
+    unreadable.map_or(Ok(false), Err)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -692,6 +714,23 @@ mod tests {
             "post-switch request timed out",
         );
         assert!(matches!(outcome, Some(device::Outcome::Panels { .. })));
+
+        let id = manifest::AgentIdentity::new("horizon:gone", Some(manifest::host_instance()));
+        let input = manifest::notify::NotifyInput { message: "Look".into() };
+        let req = manifest::notify::enqueue_at(root.path(), id, input, Duration::from_secs(30)).expect("enqueue");
+        let mut answer = None;
+        wait_until(
+            || {
+                bridge.poll_on_ui_thread();
+                answer = manifest::notify::take_result_at(root.path(), &req).expect("take result");
+                answer.is_some()
+            },
+            "notify request without a frame timed out",
+        );
+        assert_eq!(
+            answer.and_then(|answer| answer.code).as_deref(),
+            Some("caller_not_agent_panel")
+        );
 
         lock(&bridge.installed)
             .as_mut()
