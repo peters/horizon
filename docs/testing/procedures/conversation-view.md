@@ -349,9 +349,9 @@ that names the design.
      `COLORTERM` unset, no background band), and then type a multi-paragraph
      follow-up draft without pressing `Enter`.
      Result: before `Enter`, the panel stays in Terminal view with zero turns.
-     After `Enter`, select **Conversation**. All three paragraphs appear inside one single person bubble
-     with zero paragraphs split into agent prose, and the follow-up draft stays
-     out of Conversation view.
+     After `Enter`, select **Conversation**. All three paragraphs appear inside
+     one single person bubble with zero paragraphs split into agent prose, and
+     the follow-up draft stays out of Conversation view.
   6. Type a three-paragraph prompt slowly at 30 ms per key in the Horizon
      composer, press `Enter`, then type a draft while Codex works (in the
      Horizon composer and in the Codex Terminal input box).

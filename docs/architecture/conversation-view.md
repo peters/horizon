@@ -6080,9 +6080,10 @@ These checks affect only the text in the document.
 - **What stays behind the Terminal tab.** The **Terminal** tab keeps the raw
   PTY grid, full scrollback across `/clear`, alternate-screen programs
   (`Full-screen app`), start screens before Turn 1 that ask for something or
-  that the reader does not know (`No conversation yet`), startup (`Starting...`), interactive agent menus and unmodeled prompts
-  (**Open terminal view**), and direct editing when the agent's own input box
-  holds foreign text.
+  that the reader does not know (`No conversation yet`), startup
+  (`Starting...`), interactive agent menus and unmodeled prompts (**Open
+  terminal view**), and direct editing when the agent's own input box holds
+  foreign text.
 - **Fallback.** A person can return one panel or all agent panels to Terminal
   view at any time:
   - Clicking **Terminal** in the panel title bar, running
@@ -8411,9 +8412,9 @@ of the row.
 The empty page of a new agent (`CONV-343`) has its proof in
 `crates/horizon-conversation/tests/start_screen.rs`. The normal cases are recorded and
 written start screens of Claude Code, Codex and Agy. The recordings are from Claude Code
-2.1.358 and Codex 0.180.0, also with text and with an open command menu. The boundary cases are a sign-in, an
-error, an option list, a trust question, an open menu, typed text, a banner alone, a cut
-input and a field above the screen.
+2.1.358 and Codex 0.180.0, also with text and with an open command menu. The boundary
+cases are a sign-in, an error, an option list, a trust question, an open menu, typed text,
+a banner alone, a cut input and a field above the screen.
 `a_ready_agent_shows_an_empty_document_until_its_first_message` follows the source from the
 start to the first turn. `a_new_agent_opens_in_conversation_and_takes_its_first_message`
 examines the tab, the text and the bytes of the first message, and
