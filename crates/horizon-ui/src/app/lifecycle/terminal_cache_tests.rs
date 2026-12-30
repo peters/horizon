@@ -578,20 +578,22 @@ fn vertical_overflow_exhaustion_and_sixty_idle_frames_with_short_panels() {
 }
 
 #[test]
-fn scaled_board_crossing_two_second_reload_gate_after_view_toggle_requests_zero_sub_second_repaints() {
+fn scaled_board_crossing_two_second_reload_gate_after_settings_save_requests_zero_sub_second_repaints() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::super::test_support::{end_board_programs, run_app_frame_with_input};
 
-    // `spawn_scaled_idle_board` calls `set_panel_conversation_view`, which
-    // persists `features.conversation_views` via `settings_io.save_config`.
     let (_temp, ctx, mut app, _first_narrow) = spawn_scaled_idle_board();
     assert_eq!(
         app.settings_io.submitted_count(),
-        1,
-        "view toggle during setup queues one settings save"
+        0,
+        "a change of view saves no settings"
     );
+    assert!(app.persist_config_change("features.conversation_auto_save_files", |config| {
+        config.features.conversation_auto_save_files = false;
+    }));
+    assert_eq!(app.settings_io.submitted_count(), 1);
 
     let mut t = ctx.input(|input| input.time) + 1.0;
     let step_frame = |ctx: &egui::Context, app: &mut HorizonApp, t: &mut f64| -> egui::FullOutput {
@@ -638,7 +640,7 @@ fn scaled_board_crossing_two_second_reload_gate_after_view_toggle_requests_zero_
     assert_eq!(
         app.settings_io.submitted_count(),
         1,
-        "own view-toggle save must never trigger a self-reload across the 2 s gate"
+        "an own settings save must never trigger a self-reload across the 2 s gate"
     );
     end_board_programs(&mut app);
 }
