@@ -2569,9 +2569,13 @@ limit of cells of the conversation reader. There is no new field and no capabili
 Limits:
 
 - Codex in a panel of less than 22 columns cuts its title. The home does not know the
-  view there, and the text passes as before. The same is true after the size of the
-  panel changed, until Codex draws the view again. With a real Codex, this time was
-  less than 30 ms, and only a change to a smaller width let a text pass.
+  view there, and the text passes as before.
+- When the width of the panel changes, the title does not fill the first row until Codex
+  draws the view at the new size. A text that comes in this time passes as before, for a
+  smaller and for a larger width. The time depends on Codex and on the load of the home,
+  so there is no upper limit. In one live run with 50 changes of the width, 17 of 1500
+  pastes passed, at most one for each change. They came 1 to 102 ms before Codex had the
+  new size. In the same run, 0 of 1320 pastes passed with Claude Code.
 - When another version of Codex shows the cursor in another row of the view, the text
   passes as before on the ordinary screen.
 - When Codex stops while its view is open and does not show the cursor again, the home
