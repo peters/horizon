@@ -243,7 +243,6 @@ pub(super) fn card(
                 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        // `FG_DIM` on `PANEL_BG` is below 4.5:1 in both themes, so use `FG_SOFT`.
                         ui.label(
                             RichText::new(heading)
                                 .size(11.0)

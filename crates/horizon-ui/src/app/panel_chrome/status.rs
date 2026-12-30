@@ -90,8 +90,7 @@ pub(super) fn paint_attention_status(
             painter.circle_filled(pos2(rect.min.x + dot_r, cy), dot_r, theme::PALETTE_GREEN());
             if show_word {
                 let text_x = rect.min.x + (STATUS_DOT_DIAMETER + STATUS_MARK_LABEL_GAP) * boost;
-                // FG_DIM on PANEL_BG_ALT is below 4.5:1 in both themes (4.15 dark, 3.13 light),
-                // so Done uses FG_SOFT (8.70 dark, 6.03 light).
+                // Done is a state to read, so it uses FG_SOFT and not the de-emphasis tier FG_DIM.
                 painter.text(
                     pos2(text_x, cy),
                     Align2::LEFT_CENTER,

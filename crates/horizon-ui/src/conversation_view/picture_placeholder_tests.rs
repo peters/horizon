@@ -745,7 +745,7 @@ fn placeholder_renders_approved_design_in_both_themes_with_wcag_aa_contrast() {
     for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
         let _guard = with_theme(resolved);
         let metrics = super::metrics_for_test(1.0, resolved);
-        let (fg_soft, fg_dim) = (theme::FG_SOFT(), theme::FG_DIM());
+        let fg_soft = theme::FG_SOFT();
 
         for (name, bg) in [
             ("BG_ELEVATED", theme::BG_ELEVATED()),
@@ -756,10 +756,6 @@ fn placeholder_renders_approved_design_in_both_themes_with_wcag_aa_contrast() {
         ] {
             let soft = theme::contrast_ratio(fg_soft, bg);
             assert!(soft >= 4.5, "{resolved:?} FG_SOFT on {name}: {soft:.2}:1");
-            if resolved == ResolvedTheme::Light {
-                let dim = theme::contrast_ratio(fg_dim, bg);
-                assert!(dim < 4.5, "Light FG_DIM on {name}: {dim:.2}:1");
-            }
         }
 
         let full = ctx

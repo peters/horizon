@@ -45,7 +45,7 @@ const DARK_THEME: ThemePalette = ThemePalette {
     panel_bg_alt: Color32::from_rgb(22, 27, 39),
     fg: Color32::from_rgb(228, 233, 244),
     fg_soft: Color32::from_rgb(174, 185, 205),
-    fg_dim: Color32::from_rgb(112, 125, 150),
+    fg_dim: Color32::from_rgb(122, 136, 164),
     cursor: Color32::from_rgb(178, 200, 255),
     grid_dot: Color32::from_rgba_unmultiplied_const(190, 200, 230, 41),
     accent: Color32::from_rgb(106, 144, 255),
@@ -92,7 +92,7 @@ const LIGHT_THEME: ThemePalette = ThemePalette {
     panel_bg_alt: Color32::from_rgb(240, 236, 228),
     fg: Color32::from_rgb(26, 30, 38),
     fg_soft: Color32::from_rgb(80, 89, 100),
-    fg_dim: Color32::from_rgb(124, 134, 147),
+    fg_dim: Color32::from_rgb(99, 107, 118),
     cursor: Color32::from_rgb(64, 92, 210),
     grid_dot: Color32::from_rgba_unmultiplied_const(120, 105, 80, 56),
     accent: Color32::from_rgb(58, 86, 212),
@@ -453,18 +453,22 @@ fn palette_for(theme: ResolvedTheme) -> &'static ThemePalette {
 pub const ATTENTION_BACKGROUND_ALPHA_DARK: u8 = 150;
 
 /// Quiet secondary text color under the active theme: a step under `FG_SOFT`,
-/// well above `FG_DIM`.
+/// above `FG_DIM`.
 #[must_use]
 pub fn secondary_text_color() -> Color32 {
     secondary_text_color_for(current_theme())
 }
 
-/// Quiet secondary text color under `theme`: a step under `fg_soft`, well
-/// above `fg_dim`.
+/// Quiet secondary text color under `theme`: a step under `fg_soft`, above
+/// `fg_dim`.
 #[must_use]
 pub fn secondary_text_color_for(theme: ResolvedTheme) -> Color32 {
     let palette = palette_for(theme);
-    blend(palette.fg_soft, palette.bg_elevated, 0.14)
+    let step = match theme {
+        ResolvedTheme::Dark => 0.14,
+        ResolvedTheme::Light => 0.05,
+    };
+    blend(palette.fg_soft, palette.bg_elevated, step)
 }
 
 /// Contrast-safe word color for an agent [`Attention`] state under the active theme.
@@ -775,6 +779,40 @@ mod tests {
                 contrast_ratio(color, panel_bg) >= MIN_LIGHT_PALETTE_CONTRAST,
                 "terminal color {color:?} is too close to the light panel background",
             );
+        }
+    }
+
+    #[test]
+    fn every_text_color_is_readable_on_every_surface() {
+        const MIN_TEXT_CONTRAST: f32 = 4.5;
+
+        for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+            let palette = palette_for(resolved);
+            for surface in [
+                palette.bg,
+                palette.bg_elevated,
+                palette.panel_bg,
+                palette.panel_bg_alt,
+                palette.titlebar_bg,
+                palette.toolbar_bg,
+            ] {
+                let steps = [
+                    palette.fg,
+                    palette.fg_soft,
+                    secondary_text_color_for(resolved),
+                    palette.fg_dim,
+                ]
+                .map(|color| contrast_ratio(color, surface));
+                assert!(
+                    steps[3] >= MIN_TEXT_CONTRAST,
+                    "{resolved:?}: the dim text has a contrast of {} on {surface:?}",
+                    steps[3],
+                );
+                assert!(
+                    steps.is_sorted_by(|stronger, weaker| stronger > weaker),
+                    "{resolved:?}: the text colors on {surface:?} are not in order: {steps:?}",
+                );
+            }
         }
     }
 
