@@ -260,9 +260,11 @@ persistence, `push-target-v1` hub routing, background home runtime
     removes the oldest.
   - Only while at least one entry is not ready, `WatchChecker` runs
     `pull_requests_node::fetch_list` on a `gh` worker thread, one call at a
-    time. The first check starts at once after a request or a home start. Then
-    a check runs every `2` minutes while any waiting entry is younger than `3`
-    hours, else every `15` minutes. A failed call logs one line without
+    time. A home start or the first request starts a check at once. A request
+    within `2` minutes after the last check waits for the rest of that time, so
+    that a device cannot make the home ask GitHub more often. Then a check runs
+    every `2` minutes while any waiting entry is younger than `3` hours, else
+    every `15` minutes. A failed call logs one line without
     repository names and waits for the next usual interval. Runtime shutdown
     cancels an active call and does not block the worker.
   - Check results: `Merged` with `IN_TEST_BUILD` becomes ready with text

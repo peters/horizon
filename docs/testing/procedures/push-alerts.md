@@ -175,10 +175,12 @@ restart persistence, and relay error handling.
      the 21st watch removes the oldest, and unwatch removes a matching entry.
    - `push-alerts.json` loads in both directions between old and new versions
      with the same signing identity, and restarts keep the watch list.
-   - Checks run at once after a request or restart, stay idle when empty or all
-     ready, run one call at a time at most once in 2 minutes (then every 15
-     minutes at 3 hours old), keep entries on failure, and cancel on shutdown
-     so the worker does not block.
+   - A check runs at once after a restart or the first request. A request within
+     2 minutes after the last check waits for the rest of that time.
+   - Checks stay idle when the list is empty or all entries are ready, run one
+     call at a time every 2 minutes (every 15 minutes when all waiting entries
+     are 3 hours old), keep entries on failure, and cancel on shutdown so the
+     worker does not block.
    - `IN_TEST_BUILD` and `ON_HOME` become ready with their fixed labels, closed
      without merge and entries older than 14 days leave with no alert, and
      open, waiting, or absent entries stay.
