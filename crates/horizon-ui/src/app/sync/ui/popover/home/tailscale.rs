@@ -27,7 +27,7 @@ pub(super) fn render_tailscale_guidance_card(ui: &mut Ui, home: &HomeUiState, ac
                 ui.spacing_mut().item_spacing.x = 7.0;
                 let (dot_r, _) = ui.allocate_exact_size(Vec2::new(8.0, 14.0), Sense::hover());
                 ui.painter().circle_filled(dot_r.center(), 3.5, amber);
-                ui.add(Label::new(RichText::new(title).size(13.5).strong().color(theme::FG())).wrap());
+                ui.add(Label::new(RichText::new(title).size(14.0).strong().color(theme::FG())).wrap());
             });
 
             ui.add(Label::new(RichText::new(body).size(12.0).color(theme::FG_SOFT())).wrap());

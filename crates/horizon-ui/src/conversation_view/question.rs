@@ -35,7 +35,7 @@ pub fn render_question_card(ui: &mut Ui, question: &Question, ctx: &mut BlockRen
         }
 
         // Title.
-        let title_font = FontId::proportional(13.5 * ctx.metrics.zoom);
+        let title_font = FontId::proportional(14.0 * ctx.metrics.zoom);
         let title_cached = ctx.pool.next_or_layout(ui, || {
             let mut job = egui::text::LayoutJob::single_section(
                 question.title.clone(),

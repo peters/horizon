@@ -354,7 +354,7 @@ impl HorizonApp {
                 ui.label(
                     egui::RichText::new(workspace_name)
                         .color(theme::FG())
-                        .size(13.5)
+                        .size(14.0)
                         .strong(),
                 );
                 ui.label(

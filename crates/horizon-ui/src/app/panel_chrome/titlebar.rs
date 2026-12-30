@@ -19,7 +19,7 @@ use super::status::{paint_attention_status, paint_ssh_status};
 use super::title_slots::TitleSlots;
 use super::warning::warning_color;
 
-pub(in crate::app) const TITLE_FONT_SIZE: f32 = 13.5;
+pub(in crate::app) const TITLE_FONT_SIZE: f32 = 14.0;
 const SESSION_ID_FONT_SIZE: f32 = 10.5;
 const CLOSE_GLYPH_HALF: f32 = 4.5;
 const CLOSE_GLYPH_STROKE: f32 = 1.5;

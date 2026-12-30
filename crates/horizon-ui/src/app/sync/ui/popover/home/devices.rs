@@ -211,7 +211,7 @@ fn render_paired_device_row(ui: &mut Ui, dev: &HomePairedDevice, now_ms: u64, re
             }
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add(Label::new(RichText::new(name).size(13.5).strong().color(theme::FG())).truncate());
+                ui.add(Label::new(RichText::new(name).size(14.0).strong().color(theme::FG())).truncate());
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let (dot_r, _) = ui.allocate_exact_size(Vec2::new(7.0, 12.0), Sense::hover());

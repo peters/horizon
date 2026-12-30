@@ -313,7 +313,7 @@ fn render_discovered_homes_section(
             .show(ui, |ui| {
                 let ed = TextEdit::singleline(&mut app.sync.away.draft.manual_address)
                     .id(Id::unique("sync_a1_manual_addr_input"))
-                    .font(FontId::proportional(13.5))
+                    .font(FontId::proportional(14.0))
                     .frame(Frame::NONE)
                     .hint_text("cloud-node.ts.net, host:8787, or ws://...")
                     .desired_width(f32::INFINITY);
@@ -365,7 +365,7 @@ fn paint_discovered_home_card(ui: &mut Ui, home: &DiscoveredHome, selected: bool
         Pos2::new(text_x, rect.center().y - 8.5),
         Align2::LEFT_CENTER,
         &home.name,
-        FontId::proportional(13.5),
+        FontId::proportional(14.0),
         theme::FG(),
     );
     tp.circle_filled(
@@ -390,7 +390,7 @@ fn render_device_name_field(app: &mut HorizonApp, ui: &mut Ui, is_pairing: bool)
         .show(ui, |ui| {
             let ed = TextEdit::singleline(&mut app.sync.away.draft.device_name)
                 .id(Id::unique("sync_a1_device_name_input"))
-                .font(FontId::proportional(13.5))
+                .font(FontId::proportional(14.0))
                 .frame(Frame::NONE)
                 .desired_width(f32::INFINITY);
             ui.add_enabled(!is_pairing, ed)
@@ -430,7 +430,7 @@ fn render_pair_button_and_hint(app: &HorizonApp, ui: &mut Ui, do_pair: &mut bool
         rect.center(),
         Align2::CENTER_CENTER,
         label_text,
-        FontId::proportional(13.5),
+        FontId::proportional(14.0),
         fg,
     );
     if enabled && resp.clicked() {

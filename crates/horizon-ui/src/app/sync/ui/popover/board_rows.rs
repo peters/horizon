@@ -76,7 +76,7 @@ pub(super) fn board_row(ui: &mut Ui, row: &BoardRow<'_>) -> bool {
         Pos2::new(text_x, rect.center().y - 8.5),
         Align2::LEFT_CENTER,
         row.title,
-        FontId::proportional(13.5),
+        FontId::proportional(14.0),
         theme::FG(),
     );
     let subtitle_x = match row.dot {

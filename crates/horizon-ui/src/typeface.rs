@@ -26,12 +26,25 @@ pub(crate) fn italic_family() -> FontFamily {
     ITALIC_FAMILY.clone()
 }
 
+/// The font data of an Inter face, without hinting.
+///
+/// The auto-hinter moves the horizontal edges of a glyph to whole pixels. From
+/// 12 to 13 points on a screen of 1x, that closes the space between the dot and
+/// the stem of an `i`. The terminal faces keep hinting: their grid needs it, and
+/// their dots stay clear.
+pub(crate) fn interface_face(bytes: &'static [u8]) -> egui::FontData {
+    egui::FontData::from_static(bytes).tweak(egui::FontTweak {
+        hinting: Some(false),
+        ..egui::FontTweak::default()
+    })
+}
+
 /// Add the italic face to `fonts` as a family of its own:
 /// the italic face first, then each face of the proportional family in its order.
 pub(crate) fn register_italic_face(fonts: &mut egui::FontDefinitions) {
     fonts.font_data.insert(
         ITALIC_FACE.to_owned(),
-        egui::FontData::from_static(include_bytes!("../assets/fonts/InterVariable-Italic.ttf")).into(),
+        interface_face(include_bytes!("../assets/fonts/InterVariable-Italic.ttf")).into(),
     );
     let proportional = fonts
         .families
@@ -228,6 +241,70 @@ mod tests {
             regular_picture.min, bold_picture.min,
             "the two weights should be rasterised apart, not share one atlas slot"
         );
+    }
+
+    /// The ink between the dot and the stem of an `i`, as a part of the ink of
+    /// the stem: 0 is a clear space, 1 is a stem without a dot.
+    fn ink_below_the_dot(format: TextFormat) -> f32 {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(configure_fonts());
+        let job = LayoutJob::single_section("i".to_owned(), format);
+        let mut ratio = None;
+        let _ = ctx
+            .run_ui(egui::RawInput::default(), |ui| {
+                let galley = ui.painter().layout_job(job.clone());
+                let picture = galley.rows[0].row.glyphs[0].uv_rect;
+                let rows: Vec<f32> = ui.fonts(|fonts| {
+                    let atlas = fonts.image();
+                    let ink = |x: u16, y: u16| f32::from(atlas[(usize::from(x), usize::from(y))].a()) / 255.0;
+                    (picture.min[1]..picture.max[1])
+                        .map(|y| (picture.min[0]..picture.max[0]).map(|x| ink(x, y)).sum())
+                        .collect()
+                });
+                let inked = |ink: &f32| *ink > 0.25;
+                let top = rows.iter().position(inked).expect("the dot has ink");
+                let bottom = rows.iter().rposition(inked).expect("the stem has ink");
+                let middle = usize::midpoint(top, bottom);
+                let lightest = rows[top + 1..middle].iter().copied().fold(f32::MAX, f32::min);
+                ratio = Some(lightest / rows[middle + 1]);
+            })
+            .discard_textures();
+        ratio.expect("one frame")
+    }
+
+    #[test]
+    fn the_dot_of_an_interface_i_stays_apart_from_its_stem() {
+        for size in [12.5, 13.0, 14.0] {
+            for weight in [Weight::Regular, Weight::Medium, Weight::Semibold] {
+                let ink = ink_below_the_dot(format(&FontId::proportional(size), Color32::WHITE, weight));
+                assert!(
+                    ink < 0.3,
+                    "{weight:?} at {size} points has {ink} of the stem ink below the dot"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_dot_of_a_terminal_i_stays_apart_from_its_stem() {
+        for size in [10.0, 11.5, 13.0, 14.0] {
+            let ink = ink_below_the_dot(TextFormat::simple(FontId::monospace(size), Color32::WHITE));
+            assert!(ink < 0.1, "{size} points has {ink} of the stem ink below the dot");
+        }
+    }
+
+    /// Only the faces of the interface go without hinting.
+    #[test]
+    fn interface_faces_are_not_hinted_and_terminal_faces_are() {
+        let fonts = configure_fonts();
+        for family in [FontFamily::Proportional, italic_family()] {
+            let face = &fonts.families[&family][0];
+            assert_eq!(fonts.font_data[face].tweak.hinting, Some(false), "{face}");
+        }
+        for family in [FontFamily::Monospace, crate::terminal_widget::bold_family()] {
+            let face = &fonts.families[&family][0];
+            assert_eq!(fonts.font_data[face].tweak.hinting, None, "{face}");
+        }
     }
 
     #[test]

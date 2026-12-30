@@ -530,7 +530,7 @@ fn gallery_fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
         "inter".to_owned(),
-        Arc::new(FontData::from_static(include_bytes!(
+        Arc::new(typeface::interface_face(include_bytes!(
             "../assets/fonts/InterVariable.ttf"
         ))),
     );

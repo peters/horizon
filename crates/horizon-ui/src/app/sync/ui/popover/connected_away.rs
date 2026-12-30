@@ -478,7 +478,7 @@ fn paint_use_local_home_card(ui: &mut Ui, highlighted: bool) -> bool {
     let text_width = (GUIDED_CONTENT_WIDTH - 58.0 - 26.0).max(1.0);
     let title_galley = ui
         .painter()
-        .layout(TITLE.to_owned(), FontId::proportional(13.5), theme::FG(), text_width);
+        .layout(TITLE.to_owned(), FontId::proportional(14.0), theme::FG(), text_width);
     let hint_galley = ui.painter().layout(
         HINT.to_owned(),
         FontId::proportional(11.5),

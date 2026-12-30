@@ -154,7 +154,7 @@ impl HorizonApp {
             {
                 self.sync.draft.popover_view = SyncPopoverView::ChooseRole;
             }
-            ui.label(RichText::new("Device Sync").size(13.5).strong().color(theme::FG()));
+            ui.label(RichText::new("Device Sync").size(14.0).strong().color(theme::FG()));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.small_button("Close").clicked() {
                     self.sync.flags[3] = false;

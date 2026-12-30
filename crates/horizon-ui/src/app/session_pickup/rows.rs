@@ -29,7 +29,7 @@ const ROW_OUTLINE: f32 = 1.0;
 /// The width of the ring that says where the keyboard is.
 const FOCUS_RING: f32 = 2.0;
 /// The font size of the title of a row.
-const TITLE_FONT: f32 = 13.5;
+const TITLE_FONT: f32 = 14.0;
 /// The line height of that title.
 const TITLE_LINE_HEIGHT: f32 = 17.0;
 /// The font size of the line under the title.

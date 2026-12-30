@@ -135,8 +135,11 @@ fn parse_args() -> GalleryConfig {
 
 fn configure_gallery_fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
-    let entries: [(&str, &'static [u8]); 4] = [
-        ("inter", include_bytes!("../assets/fonts/InterVariable.ttf")),
+    fonts.font_data.insert(
+        "inter".to_owned(),
+        typeface::interface_face(include_bytes!("../assets/fonts/InterVariable.ttf")).into(),
+    );
+    let entries: [(&str, &'static [u8]); 3] = [
         (
             "jetbrains-mono",
             include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
@@ -1033,7 +1036,7 @@ impl GalleryApp {
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new("Conversation Gallery")
-                            .size(13.5)
+                            .size(14.0)
                             .color(theme::FG()),
                     );
                     ui.separator();
