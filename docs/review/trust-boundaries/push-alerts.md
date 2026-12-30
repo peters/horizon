@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/push_alerts/**,crates/horizon-sync-protocol/src/push_target.rs,crates/horizon-hub/src/push_target.rs,crates/horizon-core/src/sync/home.rs,crates/horizon-ui/src/app/sync/home_ctrl.rs"
+applyTo: "crates/horizon-core/src/push_alerts/**,crates/horizon-core/src/agent_work/agent_notices.rs,crates/horizon-sync-protocol/src/push_target.rs,crates/horizon-hub/src/push_target.rs,crates/horizon-core/src/sync/home.rs,crates/horizon-ui/src/app/sync/home_ctrl.rs"
 ---
 
 # Trust boundary of away-device push alerts
@@ -17,6 +17,9 @@ transport seals and signs them.
   agent controls its terminal title, lane title, and question text. The
   question text is untrusted text of an agent. Strings can contain control
   characters, line breaks, ANSI escapes, markup, or arbitrary length.
+- **Messages that an agent sends with its own notification tool.** The text is
+  untrusted text of an agent, and an agent can send many of them. The session
+  log is a file that the agent program writes.
 - **Incoming snooze and handling commands from an away device.** Times can be
   far in the future, in the past, or overflow integer arithmetic; prompt IDs
   can be oversized or unknown.
@@ -30,7 +33,7 @@ transport seals and signs them.
 
 ## What the code guarantees
 
-1. **No terminal output, tool content, or stored question text.** For
+1. **No terminal output and no stored text of an agent.** For
    permission and form prompts, outbound alert descriptors carry only a cleaned
    single-line panel label, workspace label (when present), short fixed prompt
    category label, collapse hash, badge count, and delivery flags (`sound`,
@@ -39,8 +42,12 @@ transport seals and signs them.
    optional subject identifiers (`kind = "question"`, `question_id`,
    `panel_id`) inside the sealed body only. The relay and the push service see
    only the sealed form (`enc` and `ct`), never the question text or labels.
-   Question text is never written to `push-alerts.json`. Transcripts, tool
-   arguments, and file paths never enter the outbound descriptor.
+   Question text is never written to `push-alerts.json`. One tool argument can
+   leave the home: the message of a successful `PushNotification` call, which
+   the agent wrote for the person. It has the same limits as a question
+   (`kind = "notice"` and `panel_id`, sealed body only, `240` characters, not
+   stored in clear text). The store keeps only the call ID. Other tool
+   arguments, transcripts, and file paths never enter the outbound descriptor.
 2. **Clean bounded strings.** Panel labels, lane titles, and workspace labels
    strip control characters and line breaks, collapse whitespace to ASCII
    spaces, and cap at `MAX_LABEL_CHARS` (`60` characters). Plain-text question
@@ -51,7 +58,10 @@ transport seals and signs them.
    history (`MAX_RECENT_QUESTIONS = 64`), and sliding-window timestamp logs all
    enforce fixed upper bounds (`MAX_UNHANDLED = 256`, `MAX_SNOOZES = 256`,
    `MAX_PENDING_CLEARS = 256`, `MAX_RECENT_QUESTIONS = 64`) and saturating
-   timestamp arithmetic.
+   timestamp arithmetic. The call IDs of agent messages (`MAX_SEEN_NOTICES =
+   256`) and the messages that wait in memory (`MAX_WAITING_NOTICES = 64`, one
+   for each agent) have fixed limits too. A message older than `600` seconds
+   gives no alert, and the `12`/hour cap applies to messages.
 4. **Never silently drops open prompts.** Delay, input at the home, presence of
    the device that owns the push target, snooze, and the 12/hour alert cap defer
    delivery and keep the prompt in the unhandled queue. Another paired device
@@ -122,6 +132,8 @@ transport seals and signs them.
   and cleared list reconcile on the next connected session.
 - **Truthfulness of agent-set titles.** An agent may set a misleading title up
   to `60` characters.
+- **Truthfulness of a message.** An agent can send a misleading message. The
+  alert names the agent panel, and a message never answers a prompt.
 - **Silence for a person at another device.** Only the owner device and
   input at the home hold an alert. A person who reads the question on another
   away device also gets the alert.

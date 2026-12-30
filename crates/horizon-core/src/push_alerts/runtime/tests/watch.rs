@@ -126,7 +126,9 @@ fn tick(engine: &mut TestEngine, now: u64) {
     engine.step(now, None, None, Vec::new(), &AtomicBool::new(false));
 }
 
-fn register_with_key(quiet_hours: Option<WireQuietHours>) -> (PushTargetRegister, EphemeralPrivateKey, [u8; 32]) {
+pub(super) fn register_with_key(
+    quiet_hours: Option<WireQuietHours>,
+) -> (PushTargetRegister, EphemeralPrivateKey, [u8; 32]) {
     let priv_key = EphemeralPrivateKey::generate(&X25519, &SystemRandom::new()).expect("x25519");
     let pub_key: [u8; 32] = priv_key
         .compute_public_key()
@@ -139,7 +141,11 @@ fn register_with_key(quiet_hours: Option<WireQuietHours>) -> (PushTargetRegister
     (reg, priv_key, pub_key)
 }
 
-fn open_sealed(priv_key: EphemeralPrivateKey, pub_key: &[u8; 32], envelope: &serde_json::Value) -> SealedPushBody {
+pub(super) fn open_sealed(
+    priv_key: EphemeralPrivateKey,
+    pub_key: &[u8; 32],
+    envelope: &serde_json::Value,
+) -> SealedPushBody {
     let enc: [u8; 32] = URL_SAFE_NO_PAD
         .decode(envelope["enc"].as_str().expect("enc"))
         .expect("enc")
@@ -283,6 +289,7 @@ fn worker_does_not_wait_for_hanging_call_and_shutdown_cancels_it() {
 
     let (call_tx, call_rx) = mpsc::sync_channel(4);
     let inbox = Arc::new(Mutex::new(None));
+    let notices = Mutex::new(None);
     let input = Arc::new(AtomicU64::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let done = Arc::new((Mutex::new(false), Condvar::new()));
@@ -293,7 +300,7 @@ fn worker_does_not_wait_for_hanging_call_and_shutdown_cancels_it() {
             Arc::clone(&stop),
             Arc::clone(&done),
         );
-        thread::spawn(move || run_worker(engine, &call_rx, &inbox, &input, &stop, &done))
+        thread::spawn(move || run_worker(engine, &call_rx, &inbox, &notices, &input, &stop, &done))
     };
 
     started_rx.recv_timeout(Duration::from_secs(2)).expect("started");

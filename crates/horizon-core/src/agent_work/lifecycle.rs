@@ -11,6 +11,7 @@ use crate::panel::current_unix_millis;
 use crate::runtime_state::{AgentSessionCatalog, LiveClaudePanelProbe};
 use crate::{Board, PanelId, PanelKind};
 
+use super::agent_notices::AgentNotice;
 use super::agent_pictures::AgentSentPicture;
 use super::brief::AgentBrief;
 use super::pr_links::SessionLinkedPullRequests;
@@ -70,6 +71,8 @@ pub struct ResolvedSessionFacts {
     pub sent_pictures: HashMap<String, Arc<SentPictures>>,
     /// The pictures that the agent sent to the person, for [`crate::conversation_assets::SentPictureKeeper`].
     pub agent_pictures: HashMap<String, Arc<Vec<AgentSentPicture>>>,
+    /// The newest messages that the agent sent to the person with its own notification tool.
+    pub agent_notices: HashMap<String, Arc<Vec<AgentNotice>>>,
 }
 
 /// Worker-side cache of transcript and session-store Git metadata keyed by file
@@ -256,6 +259,7 @@ impl SessionFactsCache {
             prompt_details: HashMap::with_capacity(targets.len()),
             sent_pictures: HashMap::new(),
             agent_pictures: HashMap::new(),
+            agent_notices: HashMap::new(),
         };
         for target in targets {
             let sid = observed_target_session_id(target, &reconciled);
@@ -303,6 +307,11 @@ impl SessionFactsCache {
                 resolved
                     .agent_pictures
                     .insert(target.local_id.clone(), scanned.agent_pictures);
+            }
+            if !scanned.agent_notices.is_empty() {
+                resolved
+                    .agent_notices
+                    .insert(target.local_id.clone(), scanned.agent_notices);
             }
         }
         resolved
@@ -364,6 +373,9 @@ impl SessionFactsCache {
             scanned.sent_pictures = scanned.sent_pictures.or(from_store.sent_pictures);
             if scanned.agent_pictures.is_empty() {
                 scanned.agent_pictures = from_store.agent_pictures;
+            }
+            if scanned.agent_notices.is_empty() {
+                scanned.agent_notices = from_store.agent_notices;
             }
         }
         scanned

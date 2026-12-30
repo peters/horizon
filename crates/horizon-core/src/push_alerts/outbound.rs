@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 pub enum PushSubject {
     Question { question_id: String, panel_id: String },
     Ready { repository: String, number: u64 },
+    Notice { panel_id: String },
 }
 
 /// Sanitized outbound push descriptor ready for sealing by the relay transport.

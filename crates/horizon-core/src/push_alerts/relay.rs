@@ -85,6 +85,10 @@ impl SealedPushBody {
                 self.repository = Some(repository.clone());
                 self.number = Some(*number);
             }
+            Some(PushSubject::Notice { panel_id }) => {
+                self.kind = Some("notice".to_owned());
+                self.panel_id = Some(panel_id.clone());
+            }
             None => {}
         }
     }

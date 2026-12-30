@@ -1,7 +1,9 @@
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use horizon_core::AttentionBoard;
-use horizon_core::agent_work::{AgentBrief, AgentContextUse, PromptDetail};
+use horizon_core::agent_work::{AgentBrief, AgentContextUse, AgentNotice, PromptDetail};
 
 use super::super::panel_chrome::context_readouts;
 use super::AttentionState;
@@ -26,6 +28,10 @@ impl AttentionState {
         } else {
             self.prompt_details.insert(panel.to_owned(), detail);
         }
+    }
+
+    pub(in crate::app) fn set_agent_notices(&mut self, notices: HashMap<String, Arc<Vec<AgentNotice>>>) {
+        self.agent_notices = notices;
     }
 
     pub(in crate::app) fn board_mut_for_test(&mut self) -> &mut AttentionBoard {

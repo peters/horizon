@@ -1,6 +1,7 @@
 //! Durable away-device push alert scheduler with presence suppression, snooze,
 //! rate-limited digest bundling, and separate silent clear/badge updates.
 
+mod notice;
 mod outbound;
 mod question;
 mod quiet_hours;
@@ -14,6 +15,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub use self::notice::{AgentNoticeInput, MAX_WAITING_NOTICES, NOTICE_FRESH_SECS};
 use self::outbound::hash16;
 pub use self::outbound::{OutboundPush, PushSubject};
 pub use self::question::{

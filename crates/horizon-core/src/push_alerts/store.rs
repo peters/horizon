@@ -15,6 +15,7 @@ use super::{MAX_UNHANDLED, PushAlertSnapshot};
 
 pub const MAX_PENDING_DELIVERIES: usize = 256;
 pub const MAX_SEEN_COMMANDS: usize = 256;
+pub const MAX_SEEN_NOTICES: usize = 256;
 
 static SAVE_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -42,6 +43,9 @@ pub struct PersistedPushState {
     pub seen_command_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub watched_pull_requests: Vec<WatchedPullRequest>,
+    /// The call IDs of the agent messages that the home accepted. The text is never stored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen_notice_ids: Vec<String>,
 }
 
 impl PersistedPushState {
@@ -65,6 +69,7 @@ impl PersistedPushState {
             handled_open_prompt_ids: Vec::new(),
             seen_command_ids: Vec::new(),
             watched_pull_requests: Vec::new(),
+            seen_notice_ids: Vec::new(),
         })
     }
 
@@ -92,6 +97,18 @@ impl PersistedPushState {
             self.seen_command_ids.remove(0);
         }
         self.seen_command_ids.push(request_id.to_owned());
+        true
+    }
+
+    /// Records the call ID of an agent message; returns `false` if the home already accepted it.
+    pub fn record_notice_id(&mut self, call_id: &str) -> bool {
+        if self.seen_notice_ids.iter().any(|id| id == call_id) {
+            return false;
+        }
+        if self.seen_notice_ids.len() >= MAX_SEEN_NOTICES {
+            self.seen_notice_ids.remove(0);
+        }
+        self.seen_notice_ids.push(call_id.to_owned());
         true
     }
 
