@@ -1,7 +1,6 @@
 use super::*;
 use crate::config::ConversationPtyWidthMode;
 use crate::config_store::ConfigStore;
-use crate::panel::PanelView;
 
 #[derive(Clone, Copy, Debug)]
 enum StoredSetting {
@@ -23,9 +22,6 @@ fn v1_through_v17_migration_table_sets_fixed_at_v18_for_absent_follow_panel_and_
             };
             base.features.conversation_view = version >= 17 && matches!(stored, StoredSetting::FollowPanel);
             base.features.sidebar_accordion = true;
-            base.features
-                .conversation_views
-                .insert(PanelKind::Claude, PanelView::Terminal);
             Config::save(&path, &base).expect("save baseline store");
 
             {
@@ -33,23 +29,23 @@ fn v1_through_v17_migration_table_sets_fixed_at_v18_for_absent_follow_panel_and_
                 let features_json = match stored {
                     StoredSetting::Absent => {
                         if version == 17 {
-                            r#"{"sidebar_accordion":true,"conversation_view":false,"conversation_views":{"claude":"terminal"}}"#
+                            r#"{"sidebar_accordion":true,"conversation_view":false}"#
                         } else {
-                            r#"{"sidebar_accordion":true,"conversation_views":{"claude":"terminal"}}"#
+                            r#"{"sidebar_accordion":true}"#
                         }
                     }
                     StoredSetting::FollowPanel => {
                         if version == 17 {
-                            r#"{"sidebar_accordion":true,"conversation_view":false,"conversation_pty_width":"follow_panel","conversation_views":{"claude":"terminal"}}"#
+                            r#"{"sidebar_accordion":true,"conversation_view":false,"conversation_pty_width":"follow_panel"}"#
                         } else {
-                            r#"{"sidebar_accordion":true,"conversation_pty_width":"follow_panel","conversation_views":{"claude":"terminal"}}"#
+                            r#"{"sidebar_accordion":true,"conversation_pty_width":"follow_panel"}"#
                         }
                     }
                     StoredSetting::Fixed => {
                         if version == 17 {
-                            r#"{"sidebar_accordion":true,"conversation_view":false,"conversation_pty_width":"fixed","conversation_views":{"claude":"terminal"}}"#
+                            r#"{"sidebar_accordion":true,"conversation_view":false,"conversation_pty_width":"fixed"}"#
                         } else {
-                            r#"{"sidebar_accordion":true,"conversation_pty_width":"fixed","conversation_views":{"claude":"terminal"}}"#
+                            r#"{"sidebar_accordion":true,"conversation_pty_width":"fixed"}"#
                         }
                     }
                 };
@@ -73,11 +69,6 @@ fn v1_through_v17_migration_table_sets_fixed_at_v18_for_absent_follow_panel_and_
             assert!(
                 upgraded.features.sidebar_accordion,
                 "sibling features must stay untouched (version={version} stored={stored:?})"
-            );
-            assert_eq!(
-                upgraded.features.conversation_views.get(&PanelKind::Claude).copied(),
-                Some(PanelView::Terminal),
-                "conversation_views must stay untouched (version={version} stored={stored:?})"
             );
             if version == 17 {
                 assert!(

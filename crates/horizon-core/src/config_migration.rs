@@ -239,8 +239,7 @@ fn matches_default_v15_codex(preset: &PresetConfig, default: &PresetConfig) -> b
 /// Earlier builds wrote the old default `conversation_view: false` whenever the
 /// store was saved, so a stored `false` below v17 cannot be told apart from the
 /// old default. After this one-time migration, an explicit `false` saved at v17
-/// or above stays `false` across reloads and restarts. Per-kind view choices in
-/// `features.conversation_views` stay untouched.
+/// or above stays `false` across reloads and restarts.
 fn migrate_v16_to_v17(config: &mut Config) {
     config.features.conversation_view = true;
 }

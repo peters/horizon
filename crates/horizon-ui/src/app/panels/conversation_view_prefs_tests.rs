@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, FullOutput, Key, Modifiers, PointerButton, Pos2, Rect};
 use horizon_core::{
-    Config, ConversationFallback, Panel, PanelContent, PanelId, PanelKind, PanelOptions, PanelView, RuntimeState,
+    ConversationFallback, Panel, PanelContent, PanelId, PanelKind, PanelOptions, PanelView, RuntimeState,
     StartupDecision, Terminal,
 };
 
@@ -13,11 +13,6 @@ use crate::app::HorizonApp;
 use crate::command_registry::CommandId;
 
 const VIEWPORT: [f32; 2] = [1280.0, 820.0];
-
-const SYNTHETIC_CLAUDE_TRANSCRIPT: &[u8] = b"\
-\x1b[38;2;228;233;244m\xe2\x9d\xaf Check the harbour tide table offset in tide-core.\r\n\
-\r\n\
-\xe2\x8f\xba The Oslo tide table shifts by one hour on 25 October.\r\n";
 
 fn frame(ctx: &egui::Context, app: &mut HorizonApp, events: Vec<Event>) -> FullOutput {
     let mut input = raw_input(VIEWPORT, None);
@@ -274,8 +269,12 @@ fn switching_view_keeps_terminal_size_and_writes_nothing_to_pty() {
     );
 }
 
+fn view_of(app: &HorizonApp, id: PanelId) -> PanelView {
+    app.board.panel(id).expect("panel").effective_view(true)
+}
+
 #[test]
-fn switching_view_remembers_choice_per_kind_for_new_panels_without_changing_existing_panels() {
+fn a_new_agent_panel_opens_in_conversation_after_another_panel_goes_to_terminal() {
     let mut config = fixture_config();
     config.features.conversation_view = true;
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
@@ -285,96 +284,30 @@ fn switching_view_remembers_choice_per_kind_for_new_panels_without_changing_exis
         },
     );
 
-    // Two Claude panels open in Conversation; programmatic default writes nothing.
-    let claude_a = create_new_panel(&mut app, PanelKind::Claude);
-    let claude_b = create_new_panel(&mut app, PanelKind::Claude);
-    assert_eq!(
-        app.board.panel(claude_a).expect("a").effective_view(true),
-        PanelView::Conversation
-    );
-    assert_eq!(
-        app.board.panel(claude_b).expect("b").effective_view(true),
-        PanelView::Conversation
-    );
-    assert!(app.template_config.features.conversation_views.is_empty());
-
-    // Switch panel B to Terminal via the command palette.
-    app.board.focus(claude_b);
+    let by_command = create_new_panel(&mut app, PanelKind::Claude);
+    let by_tab = create_new_panel(&mut app, PanelKind::Claude);
+    app.board.focus(by_command);
     app.execute_command(&ctx, &CommandId::ToggleConversationView);
-    app.wait_for_settings_io();
+    app.set_panel_conversation_view(&ctx, by_tab, PanelView::Terminal);
+    assert_eq!(view_of(&app, by_command), PanelView::Terminal);
+    assert_eq!(view_of(&app, by_tab), PanelView::Terminal);
 
-    // Panel B switched; panel A stayed in Conversation.
-    assert_eq!(
-        app.board.panel(claude_a).expect("a").effective_view(true),
-        PanelView::Conversation
-    );
-    assert_eq!(
-        app.board.panel(claude_b).expect("b").effective_view(true),
-        PanelView::Terminal
-    );
-    assert_eq!(
-        app.template_config
-            .features
-            .conversation_views
-            .get(&PanelKind::Claude)
-            .copied(),
-        Some(PanelView::Terminal)
-    );
-    let stored = Config::read(&app.config_path)
-        .expect("read settings store")
-        .expect("settings store written");
-    assert_eq!(
-        stored.features.conversation_views.get(&PanelKind::Claude).copied(),
-        Some(PanelView::Terminal)
-    );
-    assert_eq!(stored.features.conversation_views.len(), 1);
+    let new_claude = create_new_panel(&mut app, PanelKind::Claude);
+    let new_codex = create_new_panel(&mut app, PanelKind::Codex);
+    let new_shell = create_new_panel(&mut app, PanelKind::Shell);
+    assert_eq!(view_of(&app, new_claude), PanelView::Conversation);
+    assert_eq!(view_of(&app, new_codex), PanelView::Conversation);
+    assert_eq!(view_of(&app, new_shell), PanelView::Terminal);
 
-    // A NEW Claude panel opens in Terminal; a NEW Codex panel opens in Conversation; Shell has no entry.
-    let claude_c = create_new_panel(&mut app, PanelKind::Claude);
-    let codex_d = create_new_panel(&mut app, PanelKind::Codex);
-    let shell_e = create_new_panel(&mut app, PanelKind::Shell);
-    assert_eq!(
-        app.board.panel(claude_c).expect("c").effective_view(true),
-        PanelView::Terminal
-    );
-    assert_eq!(
-        app.board.panel(codex_d).expect("d").effective_view(true),
-        PanelView::Conversation
-    );
-    assert_eq!(
-        app.board.panel(shell_e).expect("e").effective_view(true),
-        PanelView::Terminal
-    );
-    assert!(
-        !app.template_config
-            .features
-            .conversation_views
-            .contains_key(&PanelKind::Shell)
-    );
-
-    // Switch panel B back to Conversation -> panel C stays Terminal, new Claude panel F opens in Conversation.
-    app.board.focus(claude_b);
-    app.execute_command(&ctx, &CommandId::ToggleConversationView);
-    app.wait_for_settings_io();
-    assert_eq!(
-        app.board.panel(claude_b).expect("b").effective_view(true),
-        PanelView::Conversation
-    );
-    assert_eq!(
-        app.board.panel(claude_c).expect("c").effective_view(true),
-        PanelView::Terminal
-    );
-    let claude_f = create_new_panel(&mut app, PanelKind::Claude);
-    assert_eq!(
-        app.board.panel(claude_f).expect("f").effective_view(true),
-        PanelView::Conversation
-    );
+    // The new panels leave the choice of the existing panels alone.
+    assert_eq!(view_of(&app, by_command), PanelView::Terminal);
+    assert_eq!(view_of(&app, by_tab), PanelView::Terminal);
 
     end_board_programs(&mut app);
 }
 
 #[test]
-fn restart_preserves_per_panel_views_and_per_kind_choices() {
+fn restart_preserves_per_panel_views_and_new_panels_open_in_conversation() {
     let mut config = fixture_config();
     config.features.conversation_view = true;
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
@@ -383,7 +316,6 @@ fn restart_preserves_per_panel_views_and_per_kind_choices() {
             runtime_state: Box::new(RuntimeState::default()),
         },
     );
-    let config_path = app.config_path.clone();
 
     let claude_a = create_new_panel(&mut app, PanelKind::Claude);
     let claude_b = create_new_panel(&mut app, PanelKind::Claude);
@@ -392,7 +324,6 @@ fn restart_preserves_per_panel_views_and_per_kind_choices() {
 
     app.board.focus(claude_b);
     app.execute_command(&ctx, &CommandId::ToggleConversationView);
-    app.wait_for_settings_io();
 
     let runtime_snapshot = RuntimeState::from_board(
         &app.board,
@@ -401,115 +332,59 @@ fn restart_preserves_per_panel_views_and_per_kind_choices() {
     );
     end_board_programs(&mut app);
 
-    // Restart: reload settings from the same settings.sqlite and restore RuntimeState.
-    let reloaded_config = Config::load(Some(&config_path)).expect("reload config after restart");
-    assert_eq!(
-        reloaded_config
-            .features
-            .conversation_views
-            .get(&PanelKind::Claude)
-            .copied(),
-        Some(PanelView::Terminal)
-    );
     let (_temp2, _ctx2, mut restarted) = test_app_with_config_and_startup(
-        &reloaded_config,
+        &config,
         StartupDecision::Ephemeral {
             runtime_state: Box::new(runtime_snapshot),
         },
     );
-
-    let restored_a = restarted
-        .board
-        .panels
-        .iter()
-        .find(|p| p.local_id == a_local_id)
-        .expect("restored panel A");
-    let restored_b = restarted
-        .board
-        .panels
-        .iter()
-        .find(|p| p.local_id == b_local_id)
-        .expect("restored panel B");
-    assert_eq!(restored_a.effective_view(true), PanelView::Conversation);
-    assert_eq!(restored_b.effective_view(true), PanelView::Terminal);
+    let restored_view = |local_id: &str| {
+        restarted
+            .board
+            .panels
+            .iter()
+            .find(|panel| panel.local_id == local_id)
+            .expect("restored panel")
+            .effective_view(true)
+    };
+    assert_eq!(restored_view(&a_local_id), PanelView::Conversation);
+    assert_eq!(restored_view(&b_local_id), PanelView::Terminal);
 
     let new_claude = create_new_panel(&mut restarted, PanelKind::Claude);
-    let new_codex = create_new_panel(&mut restarted, PanelKind::Codex);
-    assert_eq!(
-        restarted
-            .board
-            .panel(new_claude)
-            .expect("new claude")
-            .effective_view(true),
-        PanelView::Terminal
-    );
-    assert_eq!(
-        restarted
-            .board
-            .panel(new_codex)
-            .expect("new codex")
-            .effective_view(true),
-        PanelView::Conversation
-    );
+    assert_eq!(view_of(&restarted, new_claude), PanelView::Conversation);
 
     end_board_programs(&mut restarted);
 }
 
 #[test]
-fn flag_off_keeps_remembered_views_unread_and_untouched() {
+fn flag_off_keeps_new_agent_panels_in_terminal_and_ignores_the_view_command() {
     let mut config = fixture_config();
     config.features.conversation_view = false;
-    config
-        .features
-        .remember_conversation_view(PanelKind::Claude, PanelView::Terminal);
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
         &config,
         StartupDecision::Ephemeral {
             runtime_state: Box::new(RuntimeState::default()),
         },
     );
-    Config::save(&app.config_path, &config).expect("seed settings store");
 
     let panel_id = create_new_panel(&mut app, PanelKind::Claude);
-    assert_eq!(
-        app.board.panel(panel_id).expect("panel").view_override(),
-        None,
-        "flag off must not read remembered per-kind choices"
-    );
-    assert_eq!(
-        app.board.panel(panel_id).expect("panel").effective_view(false),
-        PanelView::Terminal
-    );
-
-    // Command does nothing while flag is off.
     app.board.focus(panel_id);
     app.execute_command(&ctx, &CommandId::ToggleConversationView);
-    app.wait_for_settings_io();
+    let panel = app.board.panel(panel_id).expect("panel");
+    assert_eq!(panel.view_override(), None);
+    assert_eq!(panel.effective_view(false), PanelView::Terminal);
 
-    let stored = Config::read(&app.config_path)
-        .expect("read settings store")
-        .expect("settings store exists");
-    assert_eq!(
-        stored.features.conversation_views.get(&PanelKind::Claude).copied(),
-        Some(PanelView::Terminal),
-        "flag off must leave remembered choices untouched in the settings store"
-    );
-
-    // Turning the flag back on uses the untouched remembered choice for new panels.
     let mut next_cfg = app.template_config.clone();
     next_cfg.features.conversation_view = true;
     app.apply_runtime_config(&next_cfg);
     let new_claude = create_new_panel(&mut app, PanelKind::Claude);
-    assert_eq!(
-        app.board.panel(new_claude).expect("new claude").effective_view(true),
-        PanelView::Terminal
-    );
+    assert_eq!(view_of(&app, new_claude), PanelView::Conversation);
 
     end_board_programs(&mut app);
 }
 
 #[test]
-fn fallback_and_programmatic_default_never_write_remembered_view() {
+fn fallback_never_changes_the_chosen_view_of_a_panel() {
     let mut config = fixture_config();
     config.features.conversation_view = true;
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
@@ -518,9 +393,8 @@ fn fallback_and_programmatic_default_never_write_remembered_view() {
             runtime_state: Box::new(RuntimeState::default()),
         },
     );
-    Config::save(&app.config_path, &config).expect("seed settings store");
 
-    // 1. NoConversationForm fallback never writes a remembered choice.
+    // 1. NoConversationForm fallback.
     let no_form_id = add_static_panel(&mut app, PanelKind::Claude, b"plain output without markers\r\n");
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -539,7 +413,7 @@ fn fallback_and_programmatic_default_never_write_remembered_view() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    // 2. AlternateScreen fallback never writes a remembered choice.
+    // 2. AlternateScreen fallback.
     let ws = app.board.active_workspace.expect("workspace");
     let (alt_term, alt_handle) = Terminal::spawn_synced_mirror(40, 120, 2000);
     let mut mirror_state = horizon_core::sync::SyncPanelMirrorState::new("home", "alt-pref");
@@ -562,17 +436,9 @@ fn fallback_and_programmatic_default_never_write_remembered_view() {
         Some(ConversationFallback::AlternateScreen)
     );
 
-    // 3. Normal conversation panel (programmatic default) never writes a remembered choice.
-    let _normal_id = add_static_panel(&mut app, PanelKind::Claude, SYNTHETIC_CLAUDE_TRANSCRIPT);
-    let _ = frame(&ctx, &mut app, Vec::new());
-    app.wait_for_settings_io();
-
-    assert!(
-        app.template_config.features.conversation_views.is_empty(),
-        "fallbacks and programmatic defaults must never write remembered views"
-    );
-    let stored = Config::read(&app.config_path)
-        .expect("read settings store")
-        .expect("settings store exists");
-    assert!(stored.features.conversation_views.is_empty());
+    for id in [no_form_id, alt_id] {
+        let panel = app.board.panel(id).expect("panel");
+        assert_eq!(panel.view_override(), None);
+        assert_eq!(panel.effective_view(true), PanelView::Conversation);
+    }
 }

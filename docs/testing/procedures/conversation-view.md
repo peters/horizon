@@ -96,20 +96,19 @@ that names the design.
   Terminal. Result: the first Claude Code panel stays in Conversation and the
   second shows Terminal. Restart the candidate. Result: the first Claude Code
   panel restores in Conversation and the second restores in Terminal. Open a new
-  Claude Code panel and a new Codex panel. Result: the new Claude Code panel
-  opens in Terminal and the new Codex panel opens in Conversation.
+  Claude Code panel and a new Codex panel. Result: the two new panels open in
+  Conversation, and the second Claude Code panel stays in Terminal.
 - **CV-04** Set the flag to off and restart. Result: no panel has a view
   control. Each panel shows the terminal. **Toggle conversation view** is not in
   the command palette or **Settings > Shortcuts**, and a key bound earlier
   reaches the focused panel as before. Set the flag back to on and open a new
-  Claude Code panel. Result: the stored per-kind choice stayed unchanged and the
-  new Claude Code panel opens in Terminal.
+  Claude Code panel. Result: the new Claude Code panel opens in Conversation.
 - **CV-05** Open a fresh agent panel with zero turns, and also start a
   full-screen program from the agent (for example its file viewer) that the
   reader does not know. Result: the panel shows the terminal, the **Terminal**
   tab highlights as active, one quiet inline reason appears beside it in the
-  panel head, the tooltip on both tabs gives the full reason, and the stored
-  view of that agent kind does not change.
+  panel head, the tooltip on both tabs gives the full reason, and the panel
+  returns to Conversation when the full-screen program stops.
 
 - **CV-144** Use an isolated desktop with a local agent panel and a synthetic transcript.
   1. Start a recording at 60 frames per second with the tabs and panel body in view.

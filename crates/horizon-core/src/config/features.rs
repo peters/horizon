@@ -1,10 +1,6 @@
 //! The `features` section of the settings: switches for optional behavior.
 
-use std::collections::BTreeMap;
-
-use serde::{Deserialize, Deserializer, Serialize};
-
-use crate::panel::{PanelKind, PanelView};
+use serde::{Deserialize, Serialize};
 
 /// How an agent panel sizes its PTY when `features.conversation_view` is on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -51,15 +47,6 @@ pub struct FeaturesConfig {
     /// PTY sizing policy for agent panels when [`Self::conversation_view`] is enabled.
     #[serde(default)]
     pub conversation_pty_width: ConversationPtyWidthMode,
-    /// Remembered view for each agent kind that has a conversation reader.
-    /// Absent entries default to [`PanelView::Conversation`] when
-    /// [`Self::conversation_view`] is enabled.
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        deserialize_with = "deserialize_conversation_views"
-    )]
-    pub conversation_views: BTreeMap<PanelKind, PanelView>,
 }
 
 impl Default for FeaturesConfig {
@@ -79,48 +66,8 @@ impl Default for FeaturesConfig {
             conversation_auto_save_files: true,
             zoom_text_boost: true,
             conversation_pty_width: ConversationPtyWidthMode::default(),
-            conversation_views: BTreeMap::new(),
         }
     }
-}
-
-impl FeaturesConfig {
-    /// Remembered view for a new panel of `kind`, or `None` when
-    /// `conversation_view` is off, `kind` has no conversation reader, or no
-    /// choice has been recorded yet (absent defaults to Conversation).
-    #[must_use]
-    pub fn initial_panel_view(&self, kind: PanelKind) -> Option<PanelView> {
-        if !self.conversation_view || kind.conversation_agent_kind().is_none() {
-            return None;
-        }
-        self.conversation_views.get(&kind).copied()
-    }
-
-    /// Record a person's chosen view for `kind` in the per-kind preferences.
-    ///
-    /// Returns `true` when the stored map changed. Kinds without a
-    /// conversation reader and non-agent panels are ignored and never stored.
-    pub fn remember_conversation_view(&mut self, kind: PanelKind, view: PanelView) -> bool {
-        if kind.conversation_agent_kind().is_none() {
-            return false;
-        }
-        if self.conversation_views.get(&kind).copied() == Some(view) {
-            return false;
-        }
-        self.conversation_views.insert(kind, view);
-        true
-    }
-}
-
-fn deserialize_conversation_views<'de, D>(deserializer: D) -> Result<BTreeMap<PanelKind, PanelView>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let raw = BTreeMap::<PanelKind, PanelView>::deserialize(deserializer)?;
-    Ok(raw
-        .into_iter()
-        .filter(|(kind, _)| kind.conversation_agent_kind().is_some())
-        .collect())
 }
 
 const fn default_true() -> bool {
