@@ -375,7 +375,7 @@ impl HorizonApp {
         }
         if self.template_config.features.conversation_view
             && panel.effective_view(true) == horizon_core::PanelView::Conversation
-            && panel.conversation().current().is_some()
+            && (panel.conversation().current()).is_some_and(|doc| doc.has_conversation_form)
         {
             return None;
         }

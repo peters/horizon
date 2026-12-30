@@ -24,6 +24,7 @@ use super::paging::worker_state::{
 };
 use super::screen_read::ScreenRead;
 use super::sent_cards::SentCards;
+use super::start_page::note_start_screen;
 use super::why_summaries::WhySummaries;
 use crate::panel::PanelId;
 
@@ -794,7 +795,15 @@ fn build_tail_document(
     let built = (caches.sent_cards).add(panel_id, extracted.sent_pictures.as_deref(), built);
     let (model_info, session_start) = read_model_and_session_start(agent_kind, lines);
     let interrupt_marker = extract_interrupt_marker(agent_kind, lines);
-    let controls = extract_agent_controls(agent_kind, lines, extracted.screen_start());
+    let screen = (lines, extracted.screen_start());
+    let mut controls = extract_agent_controls(agent_kind, screen.0, screen.1);
+    note_start_screen(
+        &mut controls,
+        caches.last_controls.get(&panel_id),
+        &built,
+        agent_kind,
+        screen,
+    );
     let model_changed = caches.last_models.get(&panel_id).is_none_or(|prev| prev != &model_info);
     let interrupt_changed = caches
         .last_interrupts

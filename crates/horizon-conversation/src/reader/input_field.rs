@@ -15,6 +15,7 @@ use crate::reader::common::{is_border, strip_left, trim_right, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::line_format::TailCard;
 use crate::reader::prompt_suggestion::{extract_dim_prompt_suggestion, is_all_dim_suggestion_span};
+use crate::reader::start_screen::StartScreen;
 
 /// Observed state of the agent's own terminal input field.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -82,6 +83,8 @@ pub struct AgentControls {
     /// Untrusted dim prompt suggestion visible inside an empty input box on
     /// the current screen, if any. Never auto-submitted.
     pub prompt_suggestion: Option<String>,
+    /// Set by the caller, because it applies only to a document without a conversation form.
+    pub start_screen: StartScreen,
 }
 
 /// Observe the agent's own terminal input field at the tail of `input`.
@@ -134,6 +137,7 @@ pub fn extract_agent_controls(kind: AgentKind, input: &TerminalLines, screen_sta
         input_field,
         mode_label,
         prompt_suggestion,
+        start_screen: StartScreen::Other,
     }
 }
 

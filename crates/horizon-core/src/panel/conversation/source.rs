@@ -106,14 +106,14 @@ pub struct ConversationSource {
     agent_kind: Option<AgentKind>,
     alternate_screen: bool,
     continuity_epoch: u64,
-    process_life: AgentProcessLife,
+    pub(super) process_life: AgentProcessLife,
     pub(super) scroll_tracker: ConversationScrollTracker,
     current_doc: Option<Arc<ConversationDocument>>,
     why_summary: Option<Arc<WhySummary>>,
     model_info: Option<ModelInfo>,
     last_known_model_info: Option<ModelInfo>,
     interrupt_marker: Option<InterruptMarker>,
-    controls: AgentControls,
+    pub(super) controls: AgentControls,
     pub(super) screen_read: Option<ScreenRead>,
     last_submitted_terminal: Option<u64>,
     last_submitted_generation: Option<u64>,
@@ -681,8 +681,8 @@ impl ConversationSource {
         }
         match &self.current_doc {
             None => Some(ConversationFallback::NotBuiltYet),
-            Some(doc) if !doc.has_conversation_form => Some(ConversationFallback::NoConversationForm),
-            Some(_) => None,
+            Some(doc) if doc.has_conversation_form || self.shows_start_page() => None,
+            Some(_) => Some(ConversationFallback::NoConversationForm),
         }
     }
 

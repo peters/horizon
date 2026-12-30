@@ -103,7 +103,8 @@ that names the design.
   the command palette or **Settings > Shortcuts**, and a key bound earlier
   reaches the focused panel as before. Set the flag back to on and open a new
   Claude Code panel. Result: the new Claude Code panel opens in Conversation.
-- **CV-05** Open a fresh agent panel with zero turns, and also start a
+- **CV-05** Open a fresh Claude Code panel in a folder that it does not trust,
+  so that it shows its trust question. Also start a
   full-screen program from the agent (for example its file viewer) that the
   reader does not know. Result: the panel shows the terminal, the **Terminal**
   tab highlights as active, one quiet inline reason appears beside it in the
@@ -333,7 +334,8 @@ that names the design.
      home in `/home/demo/tide-pool`. Open a new Codex panel with Horizon's
      default launch (`--approve-for-me` and `--no-alt-screen`) under
      `TERM=xterm-256color`.
-     Result: the panel stays in Terminal view with `No conversation yet`.
+     Result: the panel shows **No messages** in Conversation view (`CONV-343`).
+     Select **Terminal** before the next step.
   3. Type `/status` slowly at 30 ms per key as the first input, then press
      `Enter`, then press `Esc` and clear the input box.
      Result: the slash popup and the `Session status` overlay keep the panel
@@ -341,14 +343,13 @@ that names the design.
   4. Type a three-paragraph prompt slowly at 30 ms per key in Terminal view,
      then press `Enter`.
      Result: before `Enter`, the panel stays in Terminal view and all keys stay
-     in the Codex input box. After `Enter`, the panel switches to Conversation
-     view and shows one person bubble with all three paragraphs and zero footer
-     text.
+     in the Codex input box. After `Enter`, select **Conversation**. It shows
+     one person bubble with all three paragraphs and zero footer text.
   5. Repeat step 4 with Codex launched in 16-color mode (`TERM=xterm`,
      `COLORTERM` unset, no background band), and then type a multi-paragraph
      follow-up draft without pressing `Enter`.
      Result: before `Enter`, the panel stays in Terminal view with zero turns.
-     After `Enter`, all three paragraphs appear inside one single person bubble
+     After `Enter`, select **Conversation**. All three paragraphs appear inside one single person bubble
      with zero paragraphs split into agent prose, and the follow-up draft stays
      out of Conversation view.
   6. Type a three-paragraph prompt slowly at 30 ms per key in the Horizon
@@ -366,7 +367,8 @@ that names the design.
   9. Open a new Codex panel as in step 2. Do not type a prompt. Press
      `Shift+Tab` one time and wait until Codex shows the line
      `Model changed to` with the new model.
-     Result: the panel stays in Terminal view with `No conversation yet`.
+     Result: the panel shows **No messages** in Conversation view. The line
+     `Model changed to` is not there.
   10. Send one short prompt and wait for the reply.
       Result: the panel changes to Conversation view. The first item is the
       prompt. The line `Model changed to` is not in Conversation view.
@@ -746,7 +748,7 @@ that names the design.
      codex --no-alt-screen -c 'developer_instructions="Reply only with Ready. Do not use tools or open links."'
      ```
 
-     Result: The panel shows **Terminal** and **No conversation yet**.
+     Result: The panel shows **Conversation** and **No messages**.
   3. In **Terminal**, type this prompt.
 
      ```text
@@ -4930,6 +4932,30 @@ board for the run before and the run after.
   4. Do steps 2 and 3 again with the row
      `✗ You did not approve codex to run echo first`.
      Result: the result is the same.
+
+- **CV-343** Check the empty page of a new agent (`CONV-343`).
+  1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -E 'binary(start_screen) + test(start_page)'`.
+     Result: all tests pass.
+  2. On an isolated desktop, make a stand-in `claude` program. It prints a
+     banner, waits for 2 seconds, and draws an empty field `❯` between two
+     lines. It shows each key in the field. After Enter it shows the message as
+     a row that starts with `❯`, a reply that starts with `●`, and an empty
+     field.
+  3. Open a new Claude Code panel that runs the program.
+     Result: the terminal shows the banner. Then **Conversation** is the
+     active tab, and the panel shows **No messages** and
+     **Send a message to Claude.** in the middle, above the composer.
+  4. Make the panel small, then large.
+     Result: the text stays in the middle and does not cover the composer. A
+     panel without room for a line does not show that line.
+  5. Type a message in the composer and press Enter.
+     Result: the panel does not show the terminal at any time. The message and
+     the reply replace the empty page.
+  6. Open one more panel with a program that shows `1. Yes, proceed` and
+     `2. No, exit` below `Do you trust the files in this folder?`.
+     Result: **Terminal** is the active tab with `No conversation yet`.
+  7. Do step 3 again with the light theme.
+     Result: the two lines are easy to read.
 
 - **CV-341** Check the buttons for a long Codex command (`CONV-341`).
   1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -E 'test(option_rows) + test(cut_options) + test(command_longer_than_a_row)'`.

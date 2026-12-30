@@ -105,9 +105,10 @@ real-agent rounds exposed on Claude Code and Codex.
 7. Open one agent panel for the target kind in `tide-pool` and wait for the
    start screen.
 
-   Result: The **Terminal** tab highlights with the quiet inline reason
-   `No conversation yet`, and no start-screen notice leaks into Conversation
-   view.
+   Result: For Claude Code, Codex and Agy, the panel shows **No messages** in
+   Conversation view (`CONV-343`). For the other agents, the **Terminal** tab
+   highlights with the quiet inline reason `No conversation yet`. No
+   start-screen notice leaks into Conversation view.
 
 ## 6. Tasks
 

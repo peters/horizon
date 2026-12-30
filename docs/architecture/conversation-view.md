@@ -91,6 +91,30 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   the panel head (`No conversation yet`, `Full-screen app`, or `Starting…`), and
   the tooltip on both tabs gives the full reason. No text is lost, and the stored
   view choice does not change.
+- A new agent that is ready for its first message is the exception
+  (`CONV-343`). The panel stays in Conversation and shows **No messages** and
+  **Send a message to Claude.** above the composer, with the name of the
+  agent. Reason: Conversation is the default view, and the terminal of a new
+  agent asks for nothing that the composer cannot do. A document without a
+  conversation proves nothing, because a sign-in, a trust question, an error
+  and an unknown program have none either. Thus the reader needs a positive
+  proof on the current screen: the known input field is there, it is empty or
+  has only a dim hint, few rows are below it, no row above it is an option or
+  has the words of a sign-in or an error, and the input of the reader is not
+  cut at its start. The worker thread finds the proof, only while the document
+  has no conversation.
+  - The first message stands in the field of the agent before the program
+    takes it. If the field was empty in the read before, the page stays while
+    the field holds text. Without this rule the panel shows the terminal for a
+    moment on each first message. Text that was there from the start gives no
+    page.
+  - The document keeps `has_conversation_form = false`, so an open page is not
+    a result for the attention board, and the home sends the same fallback to
+    an away device as before.
+  - Limits: the rule applies to Claude Code, Codex and Agy. Grok draws its
+    start on the full screen, and the reader knows no input field of OpenCode,
+    KiloCode and Pi. An away desktop still shows the terminal of its home for
+    an agent without a message.
 - When a live panel waits for its first conversation document, keep the
   terminal visible. Give the reader 350 ms to finish before adding a
   notice beside the tabs. This avoids a flash on fast openings and leaves
@@ -6055,8 +6079,8 @@ These checks affect only the text in the document.
     so false Working and false Idle cases stay closed.
 - **What stays behind the Terminal tab.** The **Terminal** tab keeps the raw
   PTY grid, full scrollback across `/clear`, alternate-screen programs
-  (`Full-screen app`), start screens before Turn 1 (`No conversation yet`),
-  startup (`Starting...`), interactive agent menus and unmodeled prompts
+  (`Full-screen app`), start screens before Turn 1 that ask for something or
+  that the reader does not know (`No conversation yet`), startup (`Starting...`), interactive agent menus and unmodeled prompts
   (**Open terminal view**), and direct editing when the agent's own input box
   holds foreign text.
 - **Fallback.** A person can return one panel or all agent panels to Terminal
@@ -8383,6 +8407,16 @@ empty field and the take back in the form with lines.
 holds the key on **Cancel**, and
 `clear_context_button_never_takes_the_space_of_the_other_controls` examines each width
 of the row.
+
+The empty page of a new agent (`CONV-343`) has its proof in
+`crates/horizon-conversation/tests/start_screen.rs`. The normal cases are recorded and
+written start screens of Claude Code, Codex and Agy. The boundary cases are a sign-in, an
+error, an option list, a trust question, an open menu, typed text, a banner alone, a cut
+input and a field above the screen.
+`a_ready_agent_shows_an_empty_document_until_its_first_message` follows the source from the
+start to the first turn. `a_new_agent_opens_in_conversation_and_takes_its_first_message`
+examines the tab, the text and the bytes of the first message, and
+`the_page_stays_inside_a_small_panel` examines small panels. `CV-343` is the procedure.
 
 ## Rollout
 

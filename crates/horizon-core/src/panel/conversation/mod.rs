@@ -33,6 +33,7 @@ mod screen_read;
 mod scroll_tracker;
 mod sent_cards;
 mod source;
+mod start_page;
 pub mod stop_guard;
 pub mod stop_recovery;
 pub(crate) mod take_back;
