@@ -22,6 +22,11 @@ transport seals and signs them.
   can be oversized or unknown.
 - **What a client says about its own identity.** A registration can hold any
   relay device ID. It does not tell the home which away device sent it.
+- **Pull request titles from GitHub.** A pull request title comes from GitHub
+  and is untrusted text. It can contain control characters, line breaks, or
+  excess length.
+- **Pull request watch requests from an away device.** A device can send
+  malformed repository names, zero numbers, or rapid watch and unwatch bursts.
 
 ## What the code guarantees
 
@@ -100,6 +105,15 @@ transport seals and signs them.
     mutating state, drops stale sealed deliveries when the registered target
     changes or clears, and skips prompt reconciliation during startup and
     in-flight ledger reads so durable unhandled prompts survive restarts.
+11. **Bounded pull request watch checks and private names.** The home accepts at
+    most `20` watched pull requests (`MAX_WATCHED_PULL_REQUESTS`) with validated
+    `owner/repo` names and non-zero numbers. A device can make the home ask
+    GitHub at most one time in `2` minutes, with one `gh` call at a time off the
+    worker thread. Failed checks log one static reason line with no repository
+    names. Repository names and pull request titles go only to paired away
+    devices of this home in `PushAlertState` and inside the sealed alert body
+    (with titles sanitized to one line of at most `60` characters), never in
+    plaintext relay fields or logs.
 
 ## What the code does not guarantee
 
