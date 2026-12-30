@@ -39,6 +39,7 @@ pub mod picture;
 pub mod place;
 mod process;
 mod process_group;
+mod program_path;
 pub mod push_alerts;
 pub mod recent_folders;
 pub mod remote_browser_credential;
@@ -164,6 +165,7 @@ pub use place::{
     attaches_a_tmux_session, extract_managed_tmux_session, kill_command, moves_to_machine, next_session, place_command,
     reconnect_delay, remote_tmux_command, session_command, session_prefix,
 };
+pub use program_path::installed_program;
 pub use remote_hosts::{
     RemoteHost, RemoteHostCatalog, RemoteHostConnectionHistoryEntry, RemoteHostConnectionSummary, RemoteHostSources,
     RemoteHostStatus, discover_remote_hosts, discover_remote_hosts_for_home, summarize_remote_host_connections,

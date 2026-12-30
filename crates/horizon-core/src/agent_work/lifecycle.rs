@@ -8,6 +8,7 @@ use horizon_conversation::SentPictures;
 
 use crate::horizon_home::HorizonHome;
 use crate::panel::current_unix_millis;
+use crate::program_path::installed_program;
 use crate::runtime_state::{AgentSessionCatalog, LiveClaudePanelProbe};
 use crate::{Board, PanelId, PanelKind};
 
@@ -696,7 +697,7 @@ impl WorkLaunch<'_> {
         if !plugin.join(integration.required_file()).is_file() {
             return None;
         }
-        let executable = std::env::current_exe().ok()?;
+        let executable = installed_program().ok()?;
         let executable = executable.to_str()?;
         let root = home.root().to_str()?;
         let plugin = plugin.to_str()?;

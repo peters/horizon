@@ -35,6 +35,7 @@ use horizon_pty_tap::frames;
 use sha2::{Digest, Sha256};
 use socket2::{Domain, SockAddr, Socket, Type};
 
+use crate::program_path::installed_program;
 use crate::util::spawn_stand_in;
 use crate::{HorizonHome, HorizonHomeError};
 
@@ -222,7 +223,7 @@ pub fn serve() -> Result<(), HolderError> {
 ///
 /// Returns why the holder cannot start or does not answer.
 pub fn start(home: &HorizonHome, launch: &Launch) -> Result<Hello, HolderError> {
-    let exe = std::env::current_exe()?;
+    let exe = installed_program()?;
     start_with(&exe, Placement::current(), home, launch)
 }
 

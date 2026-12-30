@@ -20,7 +20,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use horizon_core::sync::{DEFAULT_HUB_PORT, SyncDeviceRole};
-use horizon_core::{HorizonHome, SessionStore, StartupChooser, StartupDecision, StartupPromptReason};
+use horizon_core::{
+    HorizonHome, SessionStore, StartupChooser, StartupDecision, StartupPromptReason, installed_program,
+};
 
 use self::daemon::{HomeDaemonExit, HomeDaemonOptions, run_home_daemon};
 use self::desktops::{DesktopsArgs, DesktopsParse, execute_desktops};
@@ -342,22 +344,10 @@ fn execute_run(horizon_home: &HorizonHome, config_path: &Path, options: HomeDaem
 /// unit or a `LaunchAgent` keeps the home, and a new build at the same path
 /// starts. Returns only when the start fails.
 fn restart_in_place() -> String {
-    let program = restart_program();
+    let program = installed_program().unwrap_or_else(|_| PathBuf::from("horizon"));
     let args = desktop::restart_args(std::env::args_os().skip(1));
     let error = Command::new(&program).args(args).exec();
     format!("could not restart Horizon home with {}: {error}", program.display())
-}
-
-/// The path of this program. Linux names a replaced program `<path> (deleted)`;
-/// the new build is at `<path>`.
-fn restart_program() -> PathBuf {
-    let program = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("horizon"));
-    if !program.exists()
-        && let Some(path) = program.to_str().and_then(|path| path.strip_suffix(" (deleted)"))
-    {
-        return PathBuf::from(path);
-    }
-    program
 }
 
 fn execute_status(horizon_home: &HorizonHome) -> Result<(), String> {
