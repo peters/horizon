@@ -46,11 +46,15 @@ This procedure proves that the small text of the interface is easy to read: each
 
 2. Do the setup again with the candidate executable. Take the same screenshot.
 
-   Result: The evidence records the candidate text at the same positions.
+   Result: The evidence records the candidate text of the same areas.
 
 3. Enlarge the two screenshots by a factor of 5. Compare the words that have an `i` at 12.5 and 13 points.
 
-   Result: In the candidate, each `i` has a dot with a darker row below it. Each word starts and ends at the same position as in the baseline.
+   Result: In the candidate, each `i` has a dot with a darker row below it. Each of these words starts and ends at the same position as in the baseline.
+
+4. Compare the title of the panel head.
+
+   Result: The candidate title has a size of 14 points and is about 4% wider than the baseline title of 13.5 points. A long title can end with an ellipsis a little sooner.
 
 ### 5.2 IT-02: Make sure that the terminal text does not change
 
@@ -71,7 +75,8 @@ This procedure proves that the small text of the interface is easy to read: each
 ## 6. Pass criteria
 
 - Each `i` and `j` at 12.5 and 13 points has a visible dot in the two themes.
-- No text of the interface changes its position or width.
+- Text at 12.5 and 13 points keeps its position and width.
+- Panel titles have a size of 14 points and are about 4% wider than in a baseline that has titles of 13.5 points.
 - The terminal text does not change.
 
 ## 7. Cleanup
