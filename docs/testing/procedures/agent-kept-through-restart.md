@@ -28,6 +28,8 @@ Prove these results:
 5. A `horizon home` that runs as a systemd user service keeps the program and
    its PID through `systemctl --user restart`, and its panel attaches again.
    `horizon home stop` ends the program.
+6. A panel that starts after an update of the program file, and before the
+   restart of Horizon, runs in a holder and gets a hook path that works.
 
 ## 2. Applicability
 
@@ -357,6 +359,49 @@ port that no other home uses. The commands use the account `agent`, the folder
 
 9. Delete `~/hz`.
 
+### 6.7 K7 — A panel starts between an update and the restart
+
+Do this task on Linux with the fixture of section 5. Start the fixture with a
+copy of the candidate, because the task replaces that file.
+
+1. Copy the candidate and start the fixture with
+   `--horizon /var/tmp/hz-kept-bin/horizon`:
+
+   ```bash
+   mkdir -p /var/tmp/hz-kept-bin
+   cp target/debug/horizon /var/tmp/hz-kept-bin/horizon
+   ```
+
+2. Replace the program file while Horizon runs:
+
+   ```bash
+   cp target/debug/horizon /var/tmp/hz-kept-bin/horizon.new
+   mv /var/tmp/hz-kept-bin/horizon.new /var/tmp/hz-kept-bin/horizon
+   APP=$(pgrep -u "$(id -u)" -fo '^/var/tmp/hz-kept-bin/horizon')
+   readlink "/proc/$APP/exe"
+   ```
+
+   Result: The path ends with ` (deleted)`.
+
+3. Open the menu of the `Kept Agent` panel and click **Restart**. Read the new
+   `HELD_PID` in the panel.
+4. Read the parent and the hook path of the new program:
+
+   ```bash
+   AGENT=<HELD_PID>
+   ps -o args= -p "$(ps -o ppid= -p "$AGENT" | tr -d ' ')"
+   HOOK=$(tr '\0' '\n' <"/proc/$AGENT/environ" | sed -n 's/^HORIZON_WORK_EXECUTABLE=//p')
+   echo "$HOOK"
+   echo '{}' | "$HOOK" --agent-work-hook; echo "exit $?"
+   ```
+
+   Result: The parent is `/var/tmp/hz-kept-bin/horizon --panel-holder`. The hook
+   path is `/var/tmp/hz-kept-bin/horizon`, without ` (deleted)`. The exit code is
+   not 127. The panel does not show `This program runs in this window and ends
+   with Horizon`.
+
+5. Close the panel, stop the fixture and delete `/var/tmp/hz-kept-bin`.
+
 ## 7. Pass criteria
 
 - K1 proves that the program of a local agent panel is a child of a holder.
@@ -368,6 +413,8 @@ port that no other home uses. The commands use the account `agent`, the folder
   service, a holder scope outside the control group of the service, a link of
   the new home to the holder that stays for more than the client write bound,
   and no program after `horizon home stop`.
+- K7 proves that a panel that starts after an update and before the restart has
+  a holder and a hook path that names the new program file.
 - No holder of the task is left after cleanup.
 
 ## 8. Cleanup

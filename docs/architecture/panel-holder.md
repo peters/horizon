@@ -40,6 +40,8 @@ control group. A service manager ends a service by its control group:
 2. A user manager that refuses the scope, or a computer with no `systemd-run`,
    starts the holder in the control group of Horizon, with one warning in the
    log. That holder works, and a stop or restart of the service ends it.
+   A start after an update and before the restart uses the new program file, see
+   [the ADR](replaced-program.md).
 3. The unit of Horizon keeps `KillMode=control-group`. Every other process that
    Horizon starts, such as a shell, a browser or a helper, still ends with the
    service. `KillMode=process` would also keep those processes after each restart
@@ -254,7 +256,7 @@ is `runtime/agent-plugins/<encoded host>` in the Horizon home.
 | `HORIZON_BROWSER_ACTOR` | Each agent | It names the panel, and it does not change. |
 | `HORIZON_WORK_ROOT`, `HORIZON_WORK_PANEL`, `HORIZON_WORK_OWNER`, `HORIZON_WORK_KIND` | Claude and pi, when the panel continues its work | They name the home, the panel and the owner in the work ledger of the home. They do not change, and an attach writes no new owner. |
 | `HORIZON_WORK_SESSION` | Codex | It names the login shell of the panel, which the holder keeps. It does not change. See [the ADR](codex-hook-owner.md). |
-| `HORIZON_WORK_EXECUTABLE` | The same panels | The path of the program file of Horizon. It is correct while that file is on the disk. |
+| `HORIZON_WORK_EXECUTABLE` | The same panels | The path of the installed program file of Horizon, also when an update replaced the file before the start. See [the ADR](replaced-program.md). |
 | `HORIZON_EXECUTABLE`, and `HORIZON_BROWSER_MCP_EXECUTABLE` of Grok | Each agent | On Linux it is `/proc/<pid>/exe` of the Horizon that ended, which names no file. On macOS it is the path of the program file. |
 | `-c mcp_servers.horizon-browser.command=...` | Codex | The same value as `HORIZON_EXECUTABLE`. The tool server that Codex started continues. Codex cannot start it again on Linux. |
 | `command` in `<host folder>/claude-code/.mcp.json` | Claude | The next Horizon writes the file again with its own program, so Claude can start its tool server again. |
