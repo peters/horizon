@@ -79,6 +79,7 @@ fn browser_catalog(slot: Arc<FrameSlot>) -> SyncNodeCatalog {
         panels: vec![reg],
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     }
 }
 

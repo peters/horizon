@@ -925,6 +925,7 @@ mod tests {
                 last_seen_ms: 1,
                 pending_restart: None,
                 health: None,
+                desktops: Vec::new(),
             }],
             workspaces: Vec::new(),
             panels: Vec::new(),

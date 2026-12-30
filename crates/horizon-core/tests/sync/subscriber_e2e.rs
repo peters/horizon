@@ -320,6 +320,7 @@ fn publish_prompt_catalog(pub_h: &SyncPublisher, term: &Terminal, prompt: SyncAc
         panels: vec![pn],
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     });
 }
 
@@ -521,6 +522,7 @@ fn single_pairing_token_runs_publisher_and_subscriber_and_surfaces_connection_er
         panels: vec![pn],
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     });
     wait_until("publisher online and mirrored in board summary", || {
         pub_h.is_online()

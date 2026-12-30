@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use horizon_sync_protocol::{MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, validate_sync_id};
 
 use super::{
-    SyncActivePrompt, SyncBrowserHandle, SyncBrowserPanelMeta, SyncDeviceHandle, SyncDevicePanelMeta,
-    SyncMachineSummary, SyncPanelKind, SyncPanelSummary, SyncPendingRestart, SyncTerminalHandle, SyncWorkspaceSummary,
+    SyncActivePrompt, SyncBrowserHandle, SyncBrowserPanelMeta, SyncDesktopTarget, SyncDeviceHandle,
+    SyncDevicePanelMeta, SyncMachineSummary, SyncPanelKind, SyncPanelSummary, SyncPendingRestart, SyncTerminalHandle,
+    SyncWorkspaceSummary,
 };
 use crate::conversation_assets::PanelConversationAssetSource;
 use crate::{DirectDesktopHandle, TitlePermission};
@@ -143,6 +144,8 @@ pub struct SyncNodeCatalog {
     pub machines: Vec<SyncMachineSummary>,
     /// The planned restart that this home announced, for its away devices.
     pub pending_restart: Option<SyncPendingRestart>,
+    /// The computers that this home can open as managed desktops.
+    pub desktops: Vec<SyncDesktopTarget>,
 }
 
 /// Only a negotiated direct desktop can occupy its reserved ID. It cannot have any media handles.

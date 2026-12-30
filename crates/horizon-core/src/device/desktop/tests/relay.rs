@@ -50,6 +50,7 @@ fn sync_viewer_requests_first_frame_and_releases_capture() {
         panels: vec![source.registration("screen", "ws", "Screen")],
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     });
     let mut viewer = SyncSubscriber::start(SyncSubscriberConfig::new(
         &url,

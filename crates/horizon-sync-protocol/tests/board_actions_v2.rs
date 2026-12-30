@@ -60,6 +60,7 @@ fn machine_summary_has_no_ssh_secret_fields_and_roundtrips_with_sanitization() {
         agent_models: Vec::new(),
         pending_restart: None,
         health: None,
+        desktops: Vec::new(),
     };
     let EnvelopePayload::NodePublish(clean) = roundtrip(EnvelopePayload::NodePublish(publish)).expect("publish") else {
         panic!("expected NodePublish");
@@ -127,6 +128,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
         agent_models: Vec::new(),
         pending_restart: None,
         health: None,
+        desktops: Vec::new(),
     }))
     .expect_err("too many machines");
     assert!(matches!(
@@ -155,6 +157,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
         agent_models: Vec::new(),
         pending_restart: None,
         health: None,
+        desktops: Vec::new(),
     }))
     .expect_err("duplicate machine");
     assert!(matches!(
@@ -177,6 +180,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
             agent_models: Vec::new(),
             pending_restart: None,
             health: None,
+            desktops: Vec::new(),
         }))
         .is_err()
     );
@@ -204,6 +208,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
             agent_models: Vec::new(),
             pending_restart: None,
             health: None,
+            desktops: Vec::new(),
         }))
         .is_err()
     );
@@ -531,6 +536,7 @@ fn workspace_summary_layout_preset_golden_roundtrip_and_unknown_enum_sanitizatio
             agent_models: Vec::new(),
             pending_restart: None,
             health: None,
+            desktops: Vec::new(),
         }))
         .expect("publish with layout") else {
             panic!("expected NodePublish");
@@ -555,6 +561,7 @@ fn workspace_summary_layout_preset_golden_roundtrip_and_unknown_enum_sanitizatio
             agent_models: Vec::new(),
             pending_restart: None,
             health: None,
+            desktops: Vec::new(),
         }))
         .expect("unknown layout enum should sanitize") else {
             panic!("expected NodePublish");
@@ -625,7 +632,7 @@ fn arrange_workspace_action_golden_wire_validation_and_unknown_oneof_rejection()
 
     // Old-peer compatibility: an unknown BoardAction oneof field decodes to `action: None`
     // and is cleanly rejected by `decode_and_sanitize_envelope`.
-    // Encode a ClientInput whose BoardAction (field 10) carries an unknown oneof field 15 (0x7A, len 2, "ok").
+    // Encode a ClientInput whose BoardAction (field 10) carries an unknown oneof field 31 (0xFA 0x01, len 2, "ok").
     let mut raw_client_input = ClientInput {
         device_id: "away-1".into(),
         input_seq: 9,
@@ -637,8 +644,8 @@ fn arrange_workspace_action_golden_wire_validation_and_unknown_oneof_rejection()
         ..ClientInput::default()
     }
     .encode_to_vec();
-    // ClientInput field 10 (board_action), length-delimited: tag = (10 << 3) | 2 = 0x52, len = 4, body = [0x7A, 0x02, b'o', b'k'].
-    raw_client_input.extend_from_slice(&[0x52, 0x04, 0x7A, 0x02, b'o', b'k']);
+    // ClientInput field 10 (board_action), length-delimited: tag = (10 << 3) | 2 = 0x52, len = 5, body = [0xFA, 0x01, 0x02, b'o', b'k'].
+    raw_client_input.extend_from_slice(&[0x52, 0x05, 0xFA, 0x01, 0x02, b'o', b'k']);
     // Wrap inside SyncEnvelope field 20 (client_input): tag = (20 << 3) | 2 = 0xA2, 0x01.
     let mut raw_env = vec![0xA2, 0x01];
     prost::encoding::encode_varint(raw_client_input.len() as u64, &mut raw_env);
@@ -753,6 +760,7 @@ fn machine_summary_activity_timestamps_roundtrip_clamp_future_and_old_peer_compa
         agent_models: Vec::new(),
         pending_restart: None,
         health: None,
+        desktops: Vec::new(),
     }))
     .expect("node publish") else {
         panic!("expected NodePublish");

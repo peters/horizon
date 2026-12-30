@@ -224,6 +224,7 @@ fn device_publish(node_id: &str, panels: Vec<PanelSummary>) -> NodePublish {
         agent_models: Vec::new(),
         pending_restart: None,
         health: None,
+        desktops: Vec::new(),
     }
 }
 

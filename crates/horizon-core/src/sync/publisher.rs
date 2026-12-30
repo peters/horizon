@@ -20,8 +20,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, FolderListRequest, InputOutcome,
-    InputStatus, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_SYNC_TOTAL_PANELS,
+    Attention, ClientInput, ClientInputPayload, DesktopTarget, DeviceRole, EnvelopePayload, FolderListRequest,
+    InputOutcome, InputStatus, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_SYNC_TOTAL_PANELS,
     MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary, NodePublish, PanelFileChunk, PanelFileChunkAck,
     PanelFileDiscard, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, Pong, Welcome, WorkspaceSummary,
     clamp_machine_timestamp_ms, conversation_files_usable_on_connection, conversation_history_usable_on_connection,
@@ -90,13 +90,15 @@ impl PanelTrack {
     }
 }
 
-/// What the last summary publish held: workspaces, panels, machines and the agent model catalog generation.
+/// What the last summary publish held: workspaces, panels, machines, the agent model catalog generation, the planned
+/// restart and the desktops.
 type PublishSignature = (
     Vec<WorkspaceSummary>,
     Vec<PanelSummary>,
     Vec<MachineSummary>,
     u64,
     Option<PendingRestart>,
+    Vec<DesktopTarget>,
 );
 
 #[derive(Default)]
@@ -437,13 +439,14 @@ impl SessionCtx<'_> {
             machines.clone(),
             models.generation,
             cat.pending_restart.clone(),
+            cat.desktops.clone(),
         );
         if self.rt.last_sig.as_ref() != Some(&next_sig) {
             let mut msg = NodePublish::default();
             (msg.node_id, msg.catalog_rev) = (self.cfg.node_id.clone(), self.rt.catalog_rev.unwrap_or(0));
             (msg.workspaces, msg.panels, msg.machines) = (workspaces, panel_summaries, machines);
             msg.agent_models = models.catalogs.to_vec();
-            msg.pending_restart.clone_from(&cat.pending_restart);
+            (msg.pending_restart, msg.desktops) = (cat.pending_restart.clone(), cat.desktops.clone());
             msg.health = self.slot.home_health.snapshot();
             for catalog in &mut msg.agent_models {
                 catalog.node_id.clone_from(&self.cfg.node_id);
@@ -1012,6 +1015,7 @@ mod tests {
             panels: vec![reg],
             machines: Vec::new(),
             pending_restart: None,
+            desktops: Vec::new(),
         }
     }
 

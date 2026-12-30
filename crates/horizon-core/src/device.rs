@@ -13,7 +13,7 @@ use crate::browser::manifest::device::DeviceIdentity;
 use crate::ssh::SshConnection;
 use crate::{Error, Result};
 
-pub(crate) use attended::DirectGrant;
+pub(crate) use attended::{AllowedTarget, DirectGrant, allowed_targets};
 pub use attended::{
     DesktopTarget, DirectDesktop, DirectDesktopHandle, DirectDesktopProgress, LocalDirectDesktop, LocalDirectVideo,
     ManagedTargetId,

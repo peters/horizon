@@ -5058,6 +5058,28 @@ about one item: a repository and a number, a commit ID or a workflow run.
 file, a release or a settings page has no lookup. A device shows its address.
 Horizon desktop does not use this capability yet.
 
+### 56. Allowed desktops of a home (`SYNC-243`)
+
+A person at an away device can open a computer that the home can reach, but the
+device cannot know which computers exist. A list that the person writes on each
+device is not correct for long.
+
+**Decision.** The home publishes its allowed targets with its catalog, and an
+away device opens one with `BoardAction.open_desktop`.
+[Managed desktop from an away device](native-desktop.md#managed-desktop-from-an-away-device)
+gives the rules for access and sessions.
+
+- `NodePublish.desktops` and `NodeSummary.desktops` are additive and need no
+  capability. An older hub or home gives an empty list, and a device shows
+  nothing and sends no action.
+- The hub keeps the list in RAM, as it does home health, because the reach is
+  true only while the home is online. A change gives one `BoardSummary`.
+- The list is a part of the catalog fingerprint. An unchanged list sends no
+  catalog.
+
+**Limits.** The reach is up to one minute old. It is a display hint and does
+not stop an attempt.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -6603,6 +6625,22 @@ Run `cargo nextest run -p horizon-hub -p horizon-core -p horizon-ui -- sync`,
   JPEG device panel clears `next_frame_due_in` to `None`; unsupported control
   characters in `DeviceInputCommand::Text` are skipped while `\r\n` collapses to
   a single Return keysym.
+
+### Allowed desktops of a home (`SYNC-243`)
+
+Run `cargo nextest run -p horizon-sync-protocol --test desktop_targets_v2`,
+`cargo nextest run -p horizon-hub --test home_health_relay`,
+`cargo nextest run -p horizon-core -- allowed` and
+`cargo nextest run -p horizon-ui -- sync_open_desktop sync_desktop_list`. Follow
+[the desktop list procedure](../testing/procedures/sync-desktop-list.md).
+
+- Normal case: `hub_relays_a_changed_desktop_list_from_ram_and_drops_it_with_the_home`
+  sends a list and a changed list to an away device.
+  `sync_open_desktop_opens_an_allowed_computer_once_and_keeps_the_focus` gets
+  one panel for two equal requests.
+- Failure and boundary cases: an invalid ID, a second equal ID, a list that is
+  too long, a target that is not in the list, a live session and an offline
+  home.
 
 ### OpenH264 quality, encode budget idle expiration, and away mirror ergonomics
 

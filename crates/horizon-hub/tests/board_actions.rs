@@ -139,6 +139,7 @@ fn sample_node_publish_with_machine() -> NodePublish {
         agent_models: Vec::new(),
         pending_restart: None,
         health: None,
+        desktops: Vec::new(),
     }
 }
 
@@ -275,6 +276,7 @@ fn publish_machines(ws_home: &mut ClientWs, catalog_rev: u64, machines: Vec<Mach
             agent_models: Vec::new(),
             pending_restart: None,
             health: None,
+            desktops: Vec::new(),
         }),
     );
 }

@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use horizon_hub::{HubConfig, HubStore, build_bearer_ws_request, start_hub, unix_now_ms, ws_transport_config};
 use horizon_sync_protocol::{
-    BoardSummary, DeviceRole, EnvelopePayload, Hello, HomeHealth, NodeHealth, NodePublish, PROTOCOL_VERSION, Ping,
-    Pong, RetentionPolicy, SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
+    BoardSummary, DesktopReach, DesktopTarget, DeviceRole, EnvelopePayload, Hello, HomeHealth, NodeHealth, NodePublish,
+    PROTOCOL_VERSION, Ping, Pong, RetentionPolicy, SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope,
+    encode_envelope,
 };
 use tungstenite::client::client_with_config;
 use tungstenite::{Message, WebSocket};
@@ -452,4 +453,54 @@ fn unchanged_catalog_republish_after_reconnect_broadcasts_initial_node_health() 
             .any(|n| n.node_id == "node-a" && n.online && n.health == Some(h_restarted))
     });
     assert_eq!(reconnected_board.workspaces.len(), 1);
+}
+
+#[test]
+fn hub_relays_a_changed_desktop_list_from_ram_and_drops_it_with_the_home() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");
+    let now = unix_now_ms();
+    let (tok_home, tok_away) = hub.with_store(|s| {
+        (
+            s.issue_device("dev-home", "Home", DeviceRole::Full, "node-a", now)
+                .expect("issue home")
+                .bearer_token,
+            s.issue_device("dev-away", "Away", DeviceRole::Full, "", now)
+                .expect("issue away")
+                .bearer_token,
+        )
+    });
+    let mut home = connect_peer(hub.local_addr(), &tok_home, "dev-home", DeviceRole::Full, "node-a");
+    let mut away = connect_peer(hub.local_addr(), &tok_away, "dev-away", DeviceRole::Full, "");
+    let workshop = |reach: DesktopReach| DesktopTarget {
+        target_id: "workshop".into(),
+        reach: reach as i32,
+        ..Default::default()
+    };
+    let publish = |rev: u64, desktops: Vec<DesktopTarget>| {
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "node-a".into(),
+            catalog_rev: rev,
+            desktops,
+            ..Default::default()
+        })
+    };
+    let shows = |b: &BoardSummary, expected: &[DesktopTarget]| b.nodes.iter().any(|n| n.desktops == expected);
+
+    for (rev, reach) in [(1, DesktopReach::Online), (2, DesktopReach::Offline)] {
+        send_payload(&mut home, publish(rev, vec![workshop(reach)]));
+        recv_board(&mut away, |b| shows(b, &[workshop(reach)]));
+    }
+    let stored = hub.with_store(|s| s.board_summary()).expect("stored board");
+    assert!(stored.nodes.iter().all(|n| n.desktops.is_empty()));
+
+    send_payload(&mut home, publish(3, Vec::new()));
+    recv_board(&mut away, |b| b.nodes.iter().any(|n| n.online && n.desktops.is_empty()));
+
+    send_payload(&mut home, publish(4, vec![workshop(DesktopReach::Online)]));
+    recv_board(&mut away, |b| shows(b, &[workshop(DesktopReach::Online)]));
+    drop(home);
+    recv_board(&mut away, |b| {
+        b.nodes.iter().any(|n| !n.online && n.desktops.is_empty())
+    });
 }

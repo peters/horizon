@@ -472,19 +472,19 @@ struct TailscalePeer {
     tailscale_ips: Vec<String>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct TailscaleNode {
-    label: String,
-    target_host: String,
-    status: RemoteHostStatus,
-    last_seen_secs: Option<i64>,
-    os: Option<String>,
-    hostname: Option<String>,
-    tags: Vec<String>,
-    ips: Vec<String>,
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct TailscaleNode {
+    pub(crate) label: String,
+    pub(crate) target_host: String,
+    pub(crate) status: RemoteHostStatus,
+    pub(crate) last_seen_secs: Option<i64>,
+    pub(crate) os: Option<String>,
+    pub(crate) hostname: Option<String>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) ips: Vec<String>,
 }
 
-fn discover_tailscale_nodes() -> Result<Vec<TailscaleNode>> {
+pub(crate) fn discover_tailscale_nodes() -> Result<Vec<TailscaleNode>> {
     let output = match Command::new("tailscale").args(["status", "--json"]).output() {
         Ok(output) => output,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

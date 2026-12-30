@@ -45,9 +45,10 @@ pub(crate) fn handle_ping(st: &mut HubState, cid: u64, owned: Option<&str>, ping
     }
 }
 
-/// Remove cached RAM-only health for `node_id` on disconnect, replacement, or revocation.
+/// Remove cached RAM-only health and desktops for `node_id` on disconnect, replacement, or revocation.
 pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
     st.node_health.remove(node_id);
+    st.node_desktops.remove(node_id);
 }
 
 /// Collect sorted RAM-only health snapshots for all currently online active nodes.
@@ -66,15 +67,14 @@ pub(crate) fn collect_pong_node_health(st: &HubState) -> Vec<NodeHealth> {
     out
 }
 
-/// Load `BoardSummary` from SQLite and enrich online nodes with their latest RAM-only health.
+/// Load `BoardSummary` from SQLite and enrich online nodes with their latest RAM-only health and desktops.
 pub(crate) fn board_summary_with_health(st: &HubState) -> Option<BoardSummary> {
     let mut summary = st.store.board_summary().ok()?;
     for node in &mut summary.nodes {
-        node.health = if node.online && st.active_node_conn.contains_key(&node.node_id) {
-            st.node_health.get(&node.node_id).copied()
-        } else {
-            None
-        };
+        if node.online && st.active_node_conn.contains_key(&node.node_id) {
+            node.health = st.node_health.get(&node.node_id).copied();
+            node.desktops = st.node_desktops.get(&node.node_id).cloned().unwrap_or_default();
+        }
     }
     Some(summary)
 }

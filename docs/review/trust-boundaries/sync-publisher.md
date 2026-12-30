@@ -68,6 +68,13 @@ input.
   to a frame that is not complete. A byte counts one time, when
   `WsPoll::read` takes it from the socket. An error or the end of the connection
   does not count.
+- **An away device can open only a desktop that the operator allowed (`SYNC-243`).**
+  `allowed_targets` reads the profiles with the ownership, mode and link checks
+  of a connection. A worker reads them each minute, and the home publishes only
+  the local ID and the reach. `exec_open_desktop` accepts a target of the last
+  list, and the connection reads the profile again. Thus a deleted profile
+  refuses the session at once. The action has no field for a route, cannot add a
+  target and cannot replace a live session.
 - **Home health runs off the UI thread with zero process scans (`SYNC-208`).**
   `HomeHealthSampler` (`crates/horizon-core/src/sync/home_health.rs` and
   `crates/horizon-core/src/sync/home_health/sampler.rs`) runs on the

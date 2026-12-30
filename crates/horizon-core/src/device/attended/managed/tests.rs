@@ -241,3 +241,31 @@ fn managed_target_rejects_untrusted_directories() {
         assert!(fixture.command(false).is_ok());
     }
 }
+
+#[test]
+fn the_list_of_allowed_targets_has_only_those_that_a_control_request_can_open() {
+    let fixture = Fixture::new();
+    let names = || -> Vec<_> {
+        allowed_targets(&fixture.home)
+            .into_iter()
+            .map(|target| (target.id.as_str().to_owned(), target.host))
+            .collect()
+    };
+    let listed = vec![("lab-42".to_owned(), "desktop.example".to_owned())];
+    assert_eq!(names(), listed);
+
+    let base = fixture.home.root().join(TARGETS);
+    fs::create_dir(base.join("empty")).unwrap();
+    fs::create_dir(base.join("Not a name")).unwrap();
+    fs::write(base.join("a-file"), PROFILE).unwrap();
+    symlink(&fixture.dir, base.join("linked")).unwrap();
+    assert_eq!(names(), listed);
+
+    let profile = fixture.dir.join("target");
+    fs::write(&profile, PROFILE.replace("access control", "access view")).unwrap();
+    assert!(names().is_empty(), "a view target cannot be controlled from a list");
+    fs::write(&profile, PROFILE).unwrap();
+    mode(&profile, 0o644);
+    assert!(names().is_empty(), "another account can read the profile");
+    assert!(allowed_targets(&HorizonHome::from_root(base.join("missing"))).is_empty());
+}

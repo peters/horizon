@@ -116,6 +116,7 @@ fn sync_conversation_pictures_end_to_end_home_to_away_and_capability_fallback() 
         panels: vec![reg],
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     };
     publisher.set_catalog(catalog);
 
@@ -411,6 +412,7 @@ fn start_away_upload_picture_fixture(spawn: fn(&std::path::Path) -> Terminal) ->
         ],
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     });
 
     let mut sub_cfg = SyncSubscriberConfig::new(

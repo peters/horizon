@@ -23,6 +23,7 @@ use crate::conversation::{
     sanitize_conversation_picture_cancel, sanitize_conversation_picture_chunk, sanitize_conversation_picture_request,
     sanitize_conversation_resync, sanitize_conversation_subscribe, sanitize_conversation_unsubscribe,
 };
+use crate::desktop_targets::sanitize_desktop_targets;
 use crate::device::{
     sanitize_device_action, sanitize_device_frame, sanitize_device_frame_ack, sanitize_device_panel_meta,
     sanitize_device_watch, sanitize_device_watch_demand,
@@ -286,6 +287,7 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
             sanitize_agent_model_catalogs(&mut m.agent_models, Some(m.node_id.as_str()))?;
             sanitize_pending_restart(&mut m.pending_restart);
             m.health = sanitize_home_health(m.health.take(), current_unix_ms());
+            sanitize_desktop_targets(&mut m.desktops, current_unix_ms())?;
             EnvelopePayload::NodePublish(m)
         }
         EnvelopePayload::SetSubscription(m) => {
@@ -520,8 +522,10 @@ fn sanitize_board_summary(mut summary: BoardSummary) -> VResult<BoardSummary> {
         node.display_name = fallback_label(&node.display_name, &node.node_id);
         sanitize_pending_restart(&mut node.pending_restart);
         node.health = if node.online {
+            sanitize_desktop_targets(&mut node.desktops, now_ms)?;
             sanitize_home_health(node.health.take(), now_ms)
         } else {
+            node.desktops.clear();
             None
         };
     }

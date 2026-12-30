@@ -27,7 +27,7 @@ impl ManagedTargetId {
     /// # Errors
     /// Rejects names outside the ASCII pattern `[a-z0-9][a-z0-9_-]{0,47}`.
     pub fn parse(value: &str) -> crate::Result<Self> {
-        if value.len() > 48 || !value.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) || !valid_name(value) {
+        if !horizon_sync_protocol::is_desktop_target_id(value) {
             return Err(crate::Error::Config("Invalid managed desktop target ID".into()));
         }
         Ok(Self(value.to_owned()))
@@ -104,6 +104,33 @@ impl<'a> Destination<'a> {
             profile,
         })
     }
+}
+
+/// One computer that the operator allowed, with the host of its route. The host stays in this process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AllowedTarget {
+    pub id: ManagedTargetId,
+    pub host: String,
+}
+
+/// Every target that a control request could open, in name order. A target with a wrong owner, mode or text is not
+/// allowed, so it is not in the list. This reads files: call it from a worker.
+pub(crate) fn allowed_targets(home: &HorizonHome) -> Vec<AllowedTarget> {
+    let Ok(entries) = home.root().join(TARGETS).read_dir() else {
+        return Vec::new();
+    };
+    let mut targets: Vec<_> = entries
+        .filter_map(|entry| {
+            let id = ManagedTargetId::parse(entry.ok()?.file_name().to_str()?).ok()?;
+            command_for(home, &id, true).ok()?;
+            let text = read_text(&private_directory(home, &id).ok()?.join("target")).ok()?;
+            let host = Destination::parse(&text, true)?.host.to_owned();
+            Some(AllowedTarget { id, host })
+        })
+        .collect();
+    targets.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    targets.truncate(horizon_sync_protocol::MAX_DESKTOP_TARGETS);
+    targets
 }
 
 fn private_directory(home: &HorizonHome, id: &ManagedTargetId) -> io::Result<PathBuf> {

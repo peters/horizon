@@ -86,6 +86,7 @@ fn browser_catalog(slot: Arc<FrameSlot>, received: Arc<Mutex<Vec<SyncBrowserActi
         panels: vec![reg],
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     }
 }
 

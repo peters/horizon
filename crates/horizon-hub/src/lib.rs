@@ -20,6 +20,7 @@ mod folder_list;
 mod frame_relay;
 mod home_settings;
 mod network_share;
+mod node_desktops;
 mod node_health;
 mod paired_devices;
 mod panel_file;

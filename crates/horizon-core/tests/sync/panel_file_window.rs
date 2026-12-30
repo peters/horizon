@@ -114,6 +114,7 @@ pub(super) fn start_home_pub(
         }],
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     });
     assert!(wait_until(Duration::from_secs(5), || publisher.is_online()));
     publisher

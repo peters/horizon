@@ -533,6 +533,18 @@ snapshots and still accepts the `Pong`. It deduplicates entries by `node_id`
 and keeps at most `MAX_SYNC_NODES` (`32`) entries. Older peers ignore the
 additive fields, and the numbers give no authority.
 
+## Allowed desktops of a node (`SYNC-243`)
+
+`DesktopTarget` carries the local ID of a target, its reach, a last contact
+and the ID of the panel with a live session. It has no field for a host, a
+user, a port or a key. `sanitize_desktop_targets` refuses a message with an
+invalid target ID, an invalid panel ID, two equal target IDs or more than
+`MAX_DESKTOP_TARGETS` (`64`) entries. An unknown reach becomes unspecified. The
+home sends at most that number, so a large folder cannot stop its catalog.
+`OpenDesktopAction` needs a target ID of 1 to 48 lowercase characters and an
+exact `desktop-direct-<uuid>` panel ID. A message with other values is refused.
+The list gives no authority: the home compares the request with its own files.
+
 ## Panel file transfer
 
 The capability `panel-file-transfer-v1` adds an upload chunk, its reply and a panel folder preview request. Each message identifies one node, panel and request. The decoder bounds each chunk at 256 KiB. The home verifies the total length, the sequence and the media signature. A successful final upload reply carries the saved path. Error replies carry an outcome and an empty path.

@@ -96,6 +96,7 @@ fn setup_live_fixture() -> LiveFolderListFixture {
         panels: Vec::new(),
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     });
     assert!(wait_until(Duration::from_secs(3), || publisher.is_online()));
 

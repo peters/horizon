@@ -2,7 +2,7 @@
 use super::{HorizonApp, HostCaller, Outcome, device};
 use horizon_core::{
     DesktopTarget, DeviceInput, DevicePanelState, ManagedTargetId, PanelId, PanelKind, PanelOptions, SshConnection,
-    browser_actor,
+    WorkspaceId, browser_actor,
 };
 
 impl HorizonApp {
@@ -28,6 +28,38 @@ impl HorizonApp {
         for viewer in viewers {
             self.close_panel(viewer);
         }
+    }
+
+    /// Opens a desktop that no agent asked for. The home keeps its keyboard focus.
+    pub(in crate::app) fn start_desktop_viewer(
+        &mut self,
+        ctx: &egui::Context,
+        options: PanelOptions,
+        workspace: WorkspaceId,
+    ) -> horizon_core::Result<PanelId> {
+        let focused = self.board.focused;
+        let id = self.board.create_panel(options, workspace)?;
+        if let Some(focused) = focused {
+            self.board.focus(focused);
+        }
+        self.start_device_viewer(ctx, id, None, true);
+        Ok(id)
+    }
+
+    pub(super) fn start_device_viewer(&mut self, ctx: &egui::Context, id: PanelId, owner: Option<&str>, desktop: bool) {
+        let state = self.panel_render_caches.device_ui_state.entry(id).or_default();
+        state.owner = owner.map(str::to_owned);
+        if desktop {
+            state.local_video = Some(horizon_core::LocalDirectVideo::new(
+                self.session_store.home(),
+                self.template_config.sync.device_mirror,
+            ));
+        }
+        if let Some(device) = self.board.panel(id).and_then(horizon_core::Panel::device) {
+            state.reconnect(ctx, device);
+        }
+        self.mark_runtime_dirty();
+        ctx.request_repaint();
     }
 }
 
