@@ -35,7 +35,7 @@ use super::{
     SyncPublisher, SyncPublisherConfig, SyncRetentionPolicy,
 };
 use crate::push_alerts::runtime::PushAlertRuntime;
-use crate::push_alerts::{AgentNoticeInput, PromptInput};
+use crate::push_alerts::{AgentNoticeInput, NoticeReach, PromptInput};
 use crate::{Config, Error as CoreError};
 
 pub const HOME_DB_FILENAME: &str = "sync-home.sqlite";
@@ -344,6 +344,15 @@ impl SyncHomeService {
         if self.push_alerts.sync_notices(notices()) {
             self.agent_notice_stamp.store(stamp, Ordering::Release);
         }
+    }
+
+    /// Whether a message that an agent sends now can become an alert on an away device.
+    #[must_use]
+    pub fn notice_reach(&self, now_unix_secs: u64) -> NoticeReach {
+        if self.stopped {
+            return NoticeReach::NoDevice;
+        }
+        self.push_alerts.notice_reach(now_unix_secs)
     }
 
     /// Records the latest local keyboard or pointer input timestamp (Unix seconds).

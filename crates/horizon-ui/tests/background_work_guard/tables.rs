@@ -930,8 +930,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 219;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 363;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 221;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 365;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1686,6 +1686,18 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "impl Notifications / fn poll",
         1,
         "desktop notification group-delay repaint scheduling",
+    ),
+    (
+        "crates/horizon-ui/src/app/notify_requests.rs",
+        "impl HorizonApp / fn apply_notify_request",
+        1,
+        "single MCP notify_person request deadline",
+    ),
+    (
+        "crates/horizon-ui/src/app/notify_requests.rs",
+        "impl NotifyClaimState / fn keep",
+        1,
+        "age limit of the kept notify_person messages; starts no work",
     ),
     (
         "crates/horizon-ui/src/app/panel_chrome/view_toggle/opening.rs",

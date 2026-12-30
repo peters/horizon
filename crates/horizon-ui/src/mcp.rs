@@ -1,16 +1,18 @@
 //! Horizon's stdio MCP server: composes `browserctl_mcp::HorizonBrowserMcp`
 //! (all `browser_*` tools) with Horizon's native `device_panel`, Apple TV
-//! `cast`, remote SSH/tmux `machine`, sync, and project testing tools.
+//! `cast`, remote SSH/tmux `machine`, sync, `notify_person`, and project testing tools.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod notify_dispatch;
 mod route_dispatch;
 mod sync_sim_dispatch;
 mod test_dispatch;
 use horizon_core::browser::manifest::testing::{AppInput, AppReport, Capabilities, CheckInput};
 pub(crate) use test_dispatch::parse_app;
 
+use horizon_core::browser::manifest::notify::{NotifyInput, NotifyOutcome};
 use horizon_core::browser::manifest::route::{RouteOperation, RouteOutcome};
 use horizon_core::browser::manifest::sync_sim::{SimulatedLinkOperation, SimulatedLinkOutcome};
 use horizon_core::browser::manifest::{
@@ -222,6 +224,22 @@ impl HorizonMcpServer {
         Parameters(input): Parameters<SimulatedLinkOperation>,
     ) -> Result<Json<SimulatedLinkOutcome>, String> {
         sync_sim_dispatch::dispatch_sync_simulated_link_for_at(
+            None,
+            &self.caller,
+            input,
+            HOST_REQUEST_TIMEOUT,
+            HOST_RESPONSE_HEADROOM,
+        )
+        .await
+        .map(Json)
+    }
+
+    #[tool(
+        name = "notify_person",
+        description = "Send the person one short message as an alert on their paired phone or tablet. Use it when the person must act soon and is probably not watching this panel (for example: approve a login on the phone, a code that expires, a decision that blocks the work), or when a long task that the person waits for has ended. Do not use it for progress reports, for a question or permission prompt that you open anyway (Horizon sends its own alert for those), or more than one time for the same event. If your own program has a tool that sends notifications to the person (for example PushNotification in Claude Code), use that tool and not this one. message: plain text in at most 240 characters, in the language of the person, that says what to do or what ended; line breaks become spaces. The text can show on a locked screen: never include a password, code, token or other secret. accepted true means that the home took the message, not that the person saw it: quiet hours and a shared limit of 12 alerts an hour can hold it, and only the newest held message of each panel goes out. Write the same information in the conversation too. When accepted is false, code is one of: empty_message, message_too_long, caller_not_agent_panel, no_home (this Horizon is not a Device Sync home), no_device (no paired device receives alerts), person_at_home (the person used this computer in the last 2 minutes), host_unavailable, host_timeout, host_shutdown, wrong_host, request_expired; do not retry, write the message in the conversation."
+    )]
+    async fn notify_person(&self, Parameters(input): Parameters<NotifyInput>) -> Result<Json<NotifyOutcome>, String> {
+        notify_dispatch::dispatch_notify_person_for_at(
             None,
             &self.caller,
             input,
@@ -761,6 +779,7 @@ mod tests {
         "cast",
         "device_panel",
         "machine",
+        "notify_person",
         "sync_simulated_link",
         "test_capabilities",
     ];
@@ -832,7 +851,7 @@ mod tests {
                 "device_panel" => device_skill,
                 "cast" => cast_skill,
                 "machine" => machines_skill,
-                "sync_simulated_link" => sync_skill,
+                "sync_simulated_link" | "notify_person" => sync_skill,
                 "test_capabilities" | "app_test" => mobile_skill,
                 _ => browser_skill,
             };
@@ -856,6 +875,7 @@ mod tests {
                 "cast",
                 "device_panel",
                 "machine",
+                "notify_person",
                 "sync_simulated_link",
                 "test_capabilities"
             ]

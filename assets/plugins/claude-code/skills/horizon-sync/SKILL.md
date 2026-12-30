@@ -9,7 +9,8 @@ description: >-
   operating system of a home up to date, connect devices over Tailscale,
   pair an away device from a
   shell (horizon home join), generate or revoke pairing codes, or fix Device Sync
-  discovery and Tailscale ACL issues. Works with
+  discovery and Tailscale ACL issues, or send the person a short alert on a paired
+  device (notify_person). Works with
   horizon-machines for cloud VM creation and Tailscale joining, verifies release checksums
   before installing Horizon, never prints secrets, and always confirms paid cloud resources
   or destructive actions first.
@@ -1993,6 +1994,16 @@ When a local agent panel waits in `NeedsYou` with an active prompt, the home pub
 ## Predictive typing
 
 On an away desktop over slow links (typing echo p50 or hub round-trip time of 40 ms or higher), the person can turn on **Predict typing** in the Device Sync popover (`sync.predictive_echo`, default `false`, saved in `settings.sqlite`). Mirrored terminal panels then draw printable typed characters at once with a theme accent underline and remove each underline when the home echoes that character. After Enter, Tab, Escape, any control or modifier key, a paste, a cursor move, or a focus change, the first character stays hidden until the home echoes it, so password prompts and other no-echo input never appear. Predictions are off in full-screen programs (alternate screen), when the cursor is hidden, or on view-only devices.
+
+## Messages to the person
+
+A coding agent in a local agent panel of a home can send the person one short alert on a paired away device that receives alerts, with the MCP tool `notify_person`. It works for Codex, Agy and each other agent program with the Horizon MCP server.
+
+- **When:** the person must act soon and probably does not look at the panel, or a long task that the person waits for has ended. Send one message for one event. Do not send progress. A question or a permission prompt gets its own alert from Horizon, so do not send a message for it.
+- **Claude Code** has its own `PushNotification` tool, and the home sends an alert for that too. Use only one of the two.
+- **Input:** `message`, plain text of at most 240 characters in the language of the person. Say what to do or what ended. Never include a password, a code, a token or another secret: a locked screen can show the text.
+- **Answer:** `accepted: true` means that the home took the message, not that the person saw it. Quiet hours and the shared limit of 12 alerts an hour can hold it, and then only the newest message of each panel goes out. Always write the same information in the conversation.
+- **Refusals** (`accepted: false` with `code`): `no_home` (this Horizon is not a home), `no_device` (no paired device receives alerts), `person_at_home` (local input in the last 2 minutes), `caller_not_agent_panel` (a shell, a mirrored panel or a program outside Horizon), `empty_message`, `message_too_long`, `host_unavailable`, `host_timeout`, `host_shutdown`, `wrong_host`, `request_expired`. Do not send the message again. Write it in the conversation.
 
 ## Simulate network
 

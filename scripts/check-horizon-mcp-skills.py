@@ -119,7 +119,7 @@ def check():
                 skill = 'horizon-machines'
             elif name in ('browser_profile', 'browser_route'):
                 skill = 'horizon-browser'
-            elif name == 'sync_simulated_link':
+            elif name in ('sync_simulated_link', 'notify_person'):
                 skill = 'horizon-sync'
             elif name in ('test_capabilities', 'app_test'):
                 skill = 'horizon-mobile'

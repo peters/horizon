@@ -25,6 +25,33 @@ pub struct AgentNoticeInput {
     pub sent_at: u64,
 }
 
+/// Whether a message that an agent sends now can become an alert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeReach {
+    Ready,
+    /// No away device registered for alerts.
+    NoDevice,
+    /// The person used the home a short time ago, so the home sends no alert.
+    PersonAtHome,
+}
+
+/// Whether local input is so recent that the person is at the home.
+fn person_at_home(now: u64, last_local_input_at: Option<u64>) -> bool {
+    last_local_input_at.is_some_and(|at| now.saturating_sub(at) < LOCAL_PRESENCE_SECS)
+}
+
+impl NoticeReach {
+    pub(super) fn at(now: u64, has_target: bool, last_local_input_at: Option<u64>) -> Self {
+        if !has_target {
+            Self::NoDevice
+        } else if person_at_home(now, last_local_input_at) {
+            Self::PersonAtHome
+        } else {
+            Self::Ready
+        }
+    }
+}
+
 /// The newest message of each agent that no alert carries yet.
 #[derive(Debug, Default)]
 pub(super) struct NoticeQueue {
@@ -36,9 +63,8 @@ impl NoticeQueue {
     ///
     /// The person at the home sees the notice of the agent program there, so recent local input drops the message.
     pub(super) fn accept(&mut self, mut input: AgentNoticeInput, now: u64, last_local_input_at: Option<u64>) {
-        let at_home = last_local_input_at.is_some_and(|at| now.saturating_sub(at) < LOCAL_PRESENCE_SECS);
         input.text = clean_question_text(&input.text);
-        if at_home || input.text.is_empty() {
+        if person_at_home(now, last_local_input_at) || input.text.is_empty() {
             return;
         }
         if let Some(index) = self.waiting.iter().position(|other| other.panel_id == input.panel_id) {
@@ -109,5 +135,19 @@ impl PushAlertScheduler {
             digest_count: 1,
             subject: Some(PushSubject::Notice { panel_id }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notice_reach_needs_a_device_and_no_recent_local_input() {
+        assert_eq!(NoticeReach::at(1_000, false, None), NoticeReach::NoDevice);
+        assert_eq!(NoticeReach::at(1_000, true, None), NoticeReach::Ready);
+        let edge = 1_000 - LOCAL_PRESENCE_SECS;
+        assert_eq!(NoticeReach::at(1_000, true, Some(edge)), NoticeReach::Ready);
+        assert_eq!(NoticeReach::at(1_000, true, Some(edge + 1)), NoticeReach::PersonAtHome);
     }
 }

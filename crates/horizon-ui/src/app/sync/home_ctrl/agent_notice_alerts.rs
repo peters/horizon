@@ -2,53 +2,71 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex};
 
 use horizon_core::Panel;
 use horizon_core::agent_work::AgentNotice;
 use horizon_core::push_alerts::AgentNoticeInput;
+use horizon_core::sync::SyncHomeService;
 
 use crate::app::HorizonApp;
+use crate::app::sync::SyncController;
+
+impl SyncController {
+    /// The home that sends the messages of the local agents, while this Horizon is a home.
+    pub(in crate::app) fn home_for_notices(&self) -> Option<&Arc<Mutex<SyncHomeService>>> {
+        self.home_service.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn set_test_mirror(&mut self, panel: horizon_core::PanelId) {
+        self.origins.insert(panel, ("other-home".into(), "Other".into(), true));
+    }
+}
 
 impl HorizonApp {
-    /// The local agent panels that sent a message. An agent whose program ended after its message still counts.
-    fn panels_with_notices(&self) -> impl Iterator<Item = (&Panel, &[AgentNotice])> {
+    /// The messages of the local agent panels: from the tool of the agent program and from `notify_person`. An agent
+    /// whose program ended after its message still counts.
+    fn local_agent_notices(&self) -> impl Iterator<Item = (&Panel, &AgentNotice)> {
         self.board
             .panels
             .iter()
             .filter(|panel| panel.kind.is_agent() && !self.sync.is_mirror_panel(panel.id))
-            .filter_map(|panel| Some((panel, self.attention.agent_notices(&panel.local_id)?)))
+            .flat_map(|panel| {
+                let read = self.attention.agent_notices(&panel.local_id).unwrap_or_default();
+                let sent = self.notify_claim.message(panel);
+                read.iter().chain(sent).map(move |notice| (panel, notice))
+            })
     }
 
     /// `0` while no agent has a message.
     pub(in crate::app) fn agent_notice_stamp(&self) -> u64 {
-        let mut notices = self.panels_with_notices().peekable();
+        let mut notices = self.local_agent_notices().peekable();
         if notices.peek().is_none() {
             return 0;
         }
         let mut hasher = DefaultHasher::new();
-        for (panel, sent) in notices {
+        for (panel, notice) in notices {
             panel.local_id.hash(&mut hasher);
-            for notice in sent {
-                notice.call.hash(&mut hasher);
-            }
+            notice.call.hash(&mut hasher);
         }
         hasher.finish().max(1)
     }
 
     pub(in crate::app) fn collect_agent_notices(&self) -> Vec<AgentNoticeInput> {
-        let mut inputs = Vec::new();
-        for (panel, sent) in self.panels_with_notices() {
-            let (panel_label, workspace_label) = self.alert_labels(panel);
-            inputs.extend(sent.iter().map(|notice| AgentNoticeInput {
-                call_id: notice.call.clone(),
-                panel_id: panel.local_id.clone(),
-                panel_label: panel_label.clone(),
-                workspace_label: workspace_label.clone(),
-                text: notice.text.clone(),
-                sent_at: notice.sent_at,
-            }));
-        }
-        inputs
+        self.local_agent_notices()
+            .map(|(panel, notice)| {
+                let (panel_label, workspace_label) = self.alert_labels(panel);
+                AgentNoticeInput {
+                    call_id: notice.call.clone(),
+                    panel_id: panel.local_id.clone(),
+                    panel_label,
+                    workspace_label,
+                    text: notice.text.clone(),
+                    sent_at: notice.sent_at,
+                }
+            })
+            .collect()
     }
 }
 
@@ -101,9 +119,7 @@ mod tests {
         assert_eq!(inputs[0].workspace_label.as_deref(), Some("example/board"));
         assert_ne!(publish(&mut app, vec![notice("t1"), notice("t2")]), first);
 
-        app.sync
-            .origins
-            .insert(pid, ("other-home".into(), "Other".into(), true));
+        app.sync.set_test_mirror(pid);
         assert_eq!((app.agent_notice_stamp(), app.collect_agent_notices().len()), (0, 0));
     }
 }

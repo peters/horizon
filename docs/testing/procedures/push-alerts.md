@@ -227,10 +227,42 @@ restart persistence, and relay error handling.
    Result: The away device shows the text and the name of the agent in a few
    seconds.
 
+### 5.8 PA-08: Check the `notify_person` tool (`SYNC-246`)
+
+1. Run the tests of the tool.
+
+   ```sh
+   cargo nextest run --locked -p horizon-core -p horizon-ui -- notify notice
+   ```
+
+   Result: All tests pass:
+   - The tool refuses an empty message and a message above 240 characters.
+   - A shell panel, a mirror panel, a program outside Horizon, a Horizon that is
+     not a home, a home without a registered device, and recent local input each
+     get a refusal with a code.
+   - An accepted message goes to the alert worker one time, with the name of its
+     panel. `push-alerts.json` has the request ID and not the text.
+   - A request in the queue wakes the host. A hidden window and a home without a
+     window also answer it.
+
+2. Start a private home without a window (`horizon home run`) and without a
+   registered away device. In it, start a Codex panel and an Agy panel. Ask each
+   agent to send a short message with `notify_person`.
+
+   Result: Each agent finds the tool and gets `accepted` `false` with the code
+   `no_device`.
+
+3. On a home with a registered away device, ask a Codex agent and an Agy agent to
+   send a short message with `notify_person`. Do not touch the keyboard of the
+   home for 2 minutes before this step.
+
+   Result: Each agent gets `accepted` `true`. The away device shows the text and
+   the name of the agent in a few seconds.
+
 ## 6. Pass criteria
 
 - Tasks `PA-01`, `PA-02`, `PA-03`, `PA-04`, `PA-05`, `PA-06`, and step 1 of
-  `PA-07` exit with status `0`.
+  `PA-07` and `PA-08` exit with status `0`.
 - `<horizon_root>/push-alerts.json` uses mode `0600` on Unix, keeps
   unhandled prompts across reload, and stores no plain-text question text.
 - Outbound pushes stay off until an away device sends `PushTargetRegister`.

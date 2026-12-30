@@ -580,6 +580,7 @@ mod tests {
         self,
         live_host::{LiveHostResolution, resolve_at},
         machine::{self, MachineOperation},
+        notify,
     };
     use horizon_core::sync::SyncAttention;
     use horizon_core::window_wake::{self, Answer, KEEP_RUNNING_OFF};
@@ -888,6 +889,25 @@ mod tests {
         );
     }
 
+    fn assert_notify_person_answered(runner: &mut HeadlessHomeRunner, manifest_root: &Path, agent: &str) {
+        let actor = horizon_core::browser_actor(agent);
+        let identity = manifest::AgentIdentity::new(&actor, Some(manifest::host_instance()));
+        let input = notify::NotifyInput { message: "Look".into() };
+        let req = notify::enqueue_at(manifest_root, identity, input, Duration::from_secs(5)).expect("enqueue notify");
+        let mut outcome = None;
+        wait_until(Duration::from_secs(5), "notify request was not answered", || {
+            let _ = runner.step_tick();
+            outcome = notify::take_result_at(manifest_root, &req).expect("take notify result");
+            outcome.is_some()
+        });
+        let code = outcome.and_then(|outcome| outcome.code);
+        assert_eq!(
+            code.as_deref(),
+            Some("no_home"),
+            "this runner starts no Device Sync home"
+        );
+    }
+
     #[test]
     fn headless_ticks_track_agent_attention_and_process_machine_mcp_requests() {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -956,6 +976,7 @@ mod tests {
         );
 
         assert_machine_set_applied(&mut runner, &manifest_root);
+        assert_notify_person_answered(&mut runner, &manifest_root, &agent_local);
         runner.shutdown();
     }
 
