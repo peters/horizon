@@ -23,6 +23,7 @@ macro_rules! screen {
 mod clear_command;
 mod codex_rows;
 mod enter_list;
+mod marked_text;
 mod one_character;
 mod permission;
 mod placeholder;

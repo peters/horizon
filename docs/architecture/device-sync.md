@@ -2346,7 +2346,7 @@ person who presses a character and then Enter as two keys, while a prompt is ope
 gets the refusal one time. An older Terminal view without the mark gets it for a
 line in a field that already had other text. A pause of more than 60 seconds in a
 line has the same result. Escape, arrows, Tab (not Shift+Tab), Enter without a
-message and Terminal-view input (`SYNC-167`) stay direct input. The home cannot see a
+message and Terminal-view input with the mark (`SYNC-167`) stay direct input. The home cannot see a
 prompt that the agent did not paint yet. The waiting Codex notice is not an
 open question, so messages continue to pass there. A peer that does not mark
 its Terminal-view input gets the refusal of Shift+Tab there too. It can use
@@ -2400,7 +2400,7 @@ desktop sets it on each chunk of such input through
 `Terminal::write_input` leave it clear. The home skips the composer guard
 for marked raw bytes and writes them as direct terminal input, as it does
 for typed characters. A marked paste does not pair a later Enter with a
-composer paste. The protocol clears the mark on other payloads. The mark
+composer paste, and a marked Enter always passes. The protocol clears the mark on other payloads. The mark
 gives no authority: role checks, the outbox lifetime and the other input
 checks stay the same. An older client, an older hub or the phone app sends
 no mark, so the home keeps the byte classification for their input. An
@@ -2418,6 +2418,64 @@ cover the away desktop. `direct_terminal_input_v2` covers the wire, the
 cleared mark on other payloads and older peers.
 [CV-147](../testing/procedures/conversation-view.md#67-away-devices) is the
 procedure on two desktops.
+
+**The Enter without a mark behind a marked paste (`SYNC-172`).** An away device
+can send a text with the mark and then its Enter without the mark, as two inputs.
+On a slow link the Enter comes seconds after the text. In that time the agent can
+open a permission prompt. The Enter then selected the marked option and approved a
+command that no person saw. The Enter of an unmarked message had a check for this
+condition, but a marked paste started no message.
+
+Decision: the mark is for one input. It says that a person sees the terminal. An
+Enter without it says only that the text before it must go. The home remembers a
+marked paste for its panel and device, with the question that was open at that
+time. When the next input of this device in this panel is an unmarked Enter less
+than 60 seconds later, the home reads the live screen directly before the write.
+`panel_input/message_guard/marked_text.rs` has these rules:
+
+- The home refuses the Enter when a permission prompt is open, also a prompt that
+  it cannot read or that was open before the text. No text is the answer to a
+  permission prompt.
+- The home refuses the Enter when a question is open that was not open at the
+  text. The same question passes, because the text can be its own answer. The text
+  field of Agy hides its question, so it is the same question when one was open at
+  the text.
+- Claude Code shows `dialog waiting` in its detailed view when a dialog is open
+  below it. The home refuses the Enter there.
+- All other screens pass: no prompt, an overlay, a full-screen program and a
+  screen that the home cannot read. A sign-in code goes into an overlay.
+- A refused Enter ends the pair and writes no byte. The next Enter is a key.
+- Each other input of the device in the panel ends the pair. Input of another
+  device or of the home does not end it: it does not make the late Enter an answer.
+- An Enter with the mark is a key that a person pressed at the terminal. It passes.
+
+The refusal has the outcome `Refused` and the reasons that a message already gets.
+There is no new field and no capability. The check runs on the publisher worker
+thread. It reads the screen one time at the start of a marked paste and one time at
+its Enter. This rule causes no read for other keys and for panels without an agent.
+
+Limits: the text itself goes to the terminal without a check, so an open prompt can
+receive it. The home cannot see a prompt that the agent did not paint yet. A menu
+that is only in the scrollback counts as an overlay, and the Enter passes there. The
+detailed view of Codex says nothing about a prompt below it, so the Enter passes. A
+menu of Claude Code or Codex that the reader does not know counts as a new question,
+and the Enter is refused one time. When a person leaves a marked paste unsent and
+then sends an Enter without the mark as a key, the home checks it too.
+
+Verification: the tests are in `message_guard/tests/marked_text.rs` and use synthetic
+screens of the three agents.
+`sync_late_enter_of_marked_text_never_answers_a_permission`,
+`sync_late_enter_of_marked_text_never_answers_a_question_that_opened_after_it` and
+`sync_late_enter_of_marked_text_stops_at_a_view_above_a_dialog` show the refusals.
+`sync_late_enter_of_marked_text_passes_where_it_answers_no_new_prompt` and
+`sync_marked_enter_behind_marked_text_answers_the_prompt` show the inputs that pass.
+`sync_late_enter_of_marked_text_in_more_than_one_input` sends the paste in parts.
+`sync_second_enter_behind_a_refused_one_is_a_key`,
+`sync_enter_of_marked_text_is_checked_for_sixty_seconds`,
+`sync_other_input_of_the_device_ends_the_pair_of_marked_text_and_enter` and
+`sync_two_devices_on_one_panel_keep_their_own_marked_text` are the boundaries.
+Step 16 of [CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is the
+procedure.
 
 #### Decisions on a live screen (`SYNC-28`, `CONV-130`)
 

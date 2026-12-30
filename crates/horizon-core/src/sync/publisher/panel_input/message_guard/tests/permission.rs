@@ -5,7 +5,7 @@ use crate::panel::conversation::permission_decision::{
     PERMISSION_PROMPT_OUT_OF_VIEW,
 };
 
-const CODEX_COMMAND: &str = screen!("terminal/codex-perm-command-open");
+pub(super) const CODEX_COMMAND: &str = screen!("terminal/codex-perm-command-open");
 const AGY_AMEND: &str = screen!("agy-1-6-2-command-amend");
 const CODEX_BUSY: &str = screen!("terminal/codex-streaming-busy");
 
@@ -29,8 +29,9 @@ pub(super) const CLAUDE_TRANSCRIPT_VIEW: &str = concat!(
     "────────────────────────────────────────\n",
     "  dialog waiting · Showing detailed transcript · ctrl+o to toggle\n"
 );
-const CODEX_TRANSCRIPT_VIEW: &str = "\x1b[?1049h/ T R A N S C R I P T /\n\n• Running make tide\n";
-const CLAUDE_CUT_MENU: &str = " Do you want to proceed?\n ❯ 1. Yes\n ↑ 12 more lines\n tab to amend · esc to cancel\n";
+pub(super) const CODEX_TRANSCRIPT_VIEW: &str = "\x1b[?1049h/ T R A N S C R I P T /\n\n• Running make tide\n";
+pub(super) const CLAUDE_CUT_MENU: &str =
+    " Do you want to proceed?\n ❯ 1. Yes\n ↑ 12 more lines\n tab to amend · esc to cancel\n";
 const CLAUDE_MENU: &str = concat!(
     "⏺ Bash(make tide)\n  ⎿  Waiting…\n\n",
     "────────────────────────────────────────\n",

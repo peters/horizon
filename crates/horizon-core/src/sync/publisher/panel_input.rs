@@ -22,12 +22,12 @@ use horizon_sync_protocol::{
 use self::delayed_enter::{DelayedEnter, LIST_FULL_DETAIL};
 use self::message_guard::Reply;
 use super::{SessionCtx, send_payload};
-use crate::sync::device::dispatch_device_action;
 use crate::sync::{SyncActivePrompt, SyncInboundBoardAction, SyncPanelRegistration, split_prompt_submit_bytes};
 
 mod delayed_enter;
 pub(super) mod home_hold;
 mod message_guard;
+mod panel_action;
 mod permission_guard;
 mod placeholder;
 mod plain_question;
@@ -812,14 +812,19 @@ pub(super) fn evaluate_panel_input(
     pending_submit: bool,
     now: Instant,
 ) -> PanelInputEvaluation {
-    if let Some(oc) = evaluate_non_terminal_input(inp, panel, now_ms) {
-        return PanelInputEvaluation::bare(oc);
+    if let Some(outcome) = panel_action::dispatch(inp, panel, now_ms) {
+        return PanelInputEvaluation::bare(outcome);
     }
     let term = panel.and_then(|p| p.terminal.as_ref());
     let prompt = panel.and_then(SyncPanelRegistration::current_prompt);
     let pid = prompt.map(|p| p.prompt_id.as_str());
     let live = term.is_some_and(crate::SyncTerminalHandle::is_live);
     let mut oc = evaluate_node_input(DeviceRole::Full, inp, now_ms, live, pid);
+    if oc == InputOutcome::Delivered
+        && let Some(detail) = message_guard::marked_text::refusal(inp, panel, term, held_inputs, now)
+    {
+        return PanelInputEvaluation::refused(detail);
+    }
     if oc == InputOutcome::Delivered
         && let (Some(ClientInputPayload::PromptAction(action)), Some(permission), Some(terminal)) =
             (&inp.payload, panel.and_then(|p| p.title_permission.as_ref()), term)
@@ -901,35 +906,6 @@ pub(super) fn evaluate_panel_input(
     PanelInputEvaluation {
         delayed_submit,
         ..PanelInputEvaluation::bare(oc)
-    }
-}
-
-fn evaluate_non_terminal_input(
-    inp: &ClientInput,
-    panel: Option<&SyncPanelRegistration>,
-    now_ms: u64,
-) -> Option<InputOutcome> {
-    match &inp.payload {
-        Some(ClientInputPayload::BrowserAction(action)) => {
-            let browser = panel.and_then(|p| p.browser.as_ref());
-            let live = browser.is_some_and(crate::sync::SyncBrowserHandle::is_live);
-            let mut oc = evaluate_node_input(DeviceRole::Full, inp, now_ms, live, None);
-            if oc == InputOutcome::Delivered && !browser.is_some_and(|b| b.dispatch_action(action)) {
-                oc = InputOutcome::TargetMissing;
-            }
-            Some(oc)
-        }
-        Some(ClientInputPayload::DeviceAction(action)) => {
-            let oc = evaluate_node_input(DeviceRole::Full, inp, now_ms, true, None);
-            Some(if oc == InputOutcome::Delivered {
-                panel
-                    .and_then(|p| p.device.as_ref())
-                    .map_or(InputOutcome::TargetMissing, |d| dispatch_device_action(d, action))
-            } else {
-                oc
-            })
-        }
-        _ => None,
     }
 }
 

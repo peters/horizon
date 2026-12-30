@@ -7,7 +7,8 @@
 //! field that already holds text, because the agent would read both as one message. Shift+Tab must not reach an
 //! open permission prompt, because Claude Code reads it as a yes to the file and to all later edits. Escape and Ctrl+C
 //! must not reach an agent that clears its context, because the command would then stand in its field. One character
-//! alone can be a key of a prompt, so it always passes, and the Enter behind it gets what a message would get.
+//! alone can be a key of a prompt, so it always passes, and the Enter behind it gets what a message would get. Terminal-view
+//! input passes too, but an Enter without the mark of its text does not reach a prompt that opened (`marked_text.rs`).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -35,6 +36,7 @@ const CLEARS_CONTEXT: &str = "the agent clears its context, so a stop has no eff
 /// The key that goes from the own-answer row of a multi-select question to its Submit row.
 pub(super) const SUBMIT_ROW_KEY: &[u8] = b"\t";
 
+pub(super) mod marked_text;
 mod one_character;
 
 type SenderKey = (String, String);
@@ -112,6 +114,8 @@ pub(super) struct OpenMessages {
     entered: HashMap<String, Instant>,
     /// When the Enter of the last clear command went to each panel.
     cleared: HashMap<String, Instant>,
+    /// The Terminal-view pastes that wait for their Enter.
+    marked: marked_text::MarkedTexts,
 }
 
 /// One input as a part of a composer message.
