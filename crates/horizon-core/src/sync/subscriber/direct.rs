@@ -152,6 +152,10 @@ fn finish(mem: &mut SubscriberMem, key: &PanelKey, send_close: bool, wakes: &mut
     if let Phase::Viewing(viewer) = grant.phase {
         viewer.close();
     }
+    // A lost Home connection opens the desktop again after a reconnect. Each other end is final.
+    if mem.direct.enabled && mem.direct.desired.contains_key(key) {
+        mirrors::end_view(mem, key);
+    }
     mirrors::clear(mem, key, wakes);
 }
 
@@ -228,11 +232,8 @@ fn outbound(mem: &mut SubscriberMem, now: Instant) -> (Vec<Request>, Wakes) {
             .collect::<Vec<_>>();
         let full = mem.granted_role == Some(DeviceRole::Full);
         for key in wanted {
-            if let Some(meta) = current(mem, &key)
-                && let Some(req) = mem.direct.open(key, meta, full, now)
-            {
-                commands.push(req);
-            }
+            let Some(meta) = current(mem, &key) else { continue };
+            commands.extend(mem.direct.open(key, meta, full, now));
         }
     }
     (commands, wakes)
@@ -338,9 +339,12 @@ pub(super) fn reply(shared: &SharedSub, reply: &Reply, video_rt: &BrowserVideoRu
             _ => false,
         }
     {
+        let wakes = mirrors::set_viewers(&mut mem, &key, &reply.viewer_names);
+        drop(mem);
+        notify(wakes);
         return true;
     }
-    let mut wakes = Vec::new();
+    let mut wakes = mirrors::set_viewers(&mut mem, &key, &reply.viewer_names);
     finish(&mut mem, &key, !terminal, &mut wakes);
     drop(mem);
     notify(wakes);

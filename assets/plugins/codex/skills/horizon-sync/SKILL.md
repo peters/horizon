@@ -631,10 +631,14 @@ checks paired access. Pictures and input go directly between the viewer and
 the helper over TLS. Never open a port, change a policy or try an older
 helper or VNC to work around a refusal.
 
-Only one viewer can connect at a time. On a graphical Home select
-**Open here** to see the picture. **Close here** or hiding the local
-panel releases the local slot. On a paired phone or away desktop, open
-the linked panel in the conversation.
+Several devices can show the desktop at the same time, at most eight. On a
+graphical Home select **Open here** to see the picture. **Close here** or
+hiding the local panel ends only the local picture. On a paired phone, open
+the linked panel in the conversation. On an away desktop, select **Open
+here** in the panel. A visible panel there does not open the picture by
+itself, because the slowest viewer sets the picture rate for all viewers.
+The panel shows the names of the other connected devices. An older helper
+permits only one viewer. Ask the owner to update it.
 **Stop sharing** ends the share for everyone. Inspection cannot start
 a viewer. A connected owner panel alone does not prove a live picture.
 
@@ -653,11 +657,13 @@ cached image as evidence that a share is live. See DESK-05 in
 
 ### Direct desktop connection grants
 
-`direct-desktop-v1` is a Sync protocol capability. The hub grants one
-viewer access to one direct panel. It cannot relay pictures or input
+`direct-desktop-v1` is a Sync protocol capability. Each grant gives one
+viewer access to one direct panel. The hub cannot relay pictures or input
 for that panel. Support for the grant alone does not start a listener
 or make an existing desktop direct. Never change network access,
 forward a Home token or try a relay when a direct connection fails.
+`direct-desktop-viewers-v1` lets the hub tell each device the names of the
+other devices that have the desktop open.
 See DESK-06 in `docs/testing/procedures/native-desktop.md`.
 
 ### Attended desktop worker
@@ -1843,7 +1849,7 @@ work around a failed connection.
 
 Open the Device panel and keep it visible. The hub grants the
 connection. Pictures and input go directly between the away desktop
-and the helper. Only one viewer can use that grant. **View & approve**
+and the helper. Several devices can view at the same time. **View & approve**
 permits only a view. With **Full access** and a control grant, select
 **Interact** after the first image. Click the image to type.
 

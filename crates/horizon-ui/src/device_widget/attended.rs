@@ -43,10 +43,7 @@ fn owner_controls(
                 if ui.add_enabled(interactive, egui::Button::new("Close here")).clicked() {
                     action = Some(OwnerAction::Close);
                 }
-            } else if ui
-                .add_enabled(interactive && !owner.granted, egui::Button::new("Open here"))
-                .clicked()
-            {
+            } else if ui.add_enabled(interactive, egui::Button::new("Open here")).clicked() {
                 action = Some(OwnerAction::Open);
             }
         }
@@ -108,7 +105,7 @@ impl DeviceUiState {
             return;
         };
         let progress = owner.progress();
-        if !progress.connected || progress.granted {
+        if !progress.connected {
             return;
         }
         self.local_view_failed = false;
@@ -188,6 +185,10 @@ impl DeviceUiState {
             Some(OwnerAction::Stop) => self.disconnect(),
             None => {}
         }
+        let others = self.attended.as_ref().map(DirectDesktop::viewers).unwrap_or_default();
+        if !others.is_empty() {
+            ui.label(format!("Connected: {}", others.join(", ")));
+        }
         self.upload_local(ui.ctx());
         match &self.status {
             Status::Connecting => {
@@ -204,9 +205,7 @@ impl DeviceUiState {
                 ui.label("Sharing stopped. Request a new session to connect again.");
             }
             Status::Connected if self.local_viewer.is_none() => {
-                ui.label(if owner.is_some_and(|s| s.granted) {
-                    "The direct connection is reserved for another viewer."
-                } else if self.local_view_failed {
+                ui.label(if self.local_view_failed {
                     "Could not open this desktop here. Check the private connection and try again."
                 } else {
                     "Ready to share. Open here or use a paired device."

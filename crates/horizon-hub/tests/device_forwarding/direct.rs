@@ -46,6 +46,7 @@ fn sync_direct_desktop_authenticates_the_viewer_and_closes_on_live_revoke() {
         operation: Operation::Open as i32,
         proof_sha256: vec![4; 32],
         control: false,
+        viewer_name: String::new(),
     };
     send_payload(&mut viewer, EnvelopePayload::DirectDesktopRequest(req.clone()));
     let sent = next_request(&mut publisher, Operation::Open);
@@ -59,6 +60,8 @@ fn sync_direct_desktop_authenticates_the_viewer_and_closes_on_live_revoke() {
         ipv4: "100.64.0.2".into(),
         certificate_sha256: vec![12; 32],
         control: false,
+        viewer_names: Vec::new(),
+        home_views: false,
     };
     send_payload(&mut publisher, EnvelopePayload::DirectDesktopReply(ready.clone()));
     let answer = recv_until(&mut viewer, WAIT, |p| {
@@ -71,12 +74,10 @@ fn sync_direct_desktop_authenticates_the_viewer_and_closes_on_live_revoke() {
             ..ready
         }))
     );
+    // A second device gets a grant of its own beside the first one.
     send_payload(&mut other, EnvelopePayload::DirectDesktopRequest(req));
-    let denied = recv_until(&mut other, WAIT, |p| {
-        matches!(p, EnvelopePayload::DirectDesktopReply(_))
-    });
-    assert!(matches!(denied, Some(EnvelopePayload::DirectDesktopReply(r))
-        if r.outcome() == Outcome::Unavailable && r.ipv4.is_empty()));
+    let second = next_request(&mut publisher, Operation::Open);
+    assert_ne!(second.request_id, sent.request_id);
     assert!(hub.revoke_device("viewer").expect("revoke viewer"));
     let end = next_request(&mut publisher, Operation::Close);
     assert_eq!(end.request_id, sent.request_id);

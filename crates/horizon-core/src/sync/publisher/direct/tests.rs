@@ -100,6 +100,7 @@ fn request(operation: Operation) -> Request {
             Vec::new()
         },
         control: operation == Operation::Open,
+        viewer_name: "Laptop".into(),
     }
 }
 
@@ -182,7 +183,7 @@ fn sync_direct_desktop_reconnect_cannot_deliver_abandoned_offer_or_reuse_closed_
     helper.expect("CLOSE 2");
     assert!(!grants.dispatch(&open, &published, &slot, &wake));
     assert!(!grants.dispatch(&request(Operation::Renew), &published, &slot, &wake));
-    assert!(!helper.desktop.progress().granted);
+    assert!(helper.desktop.viewers().is_empty());
     helper.stop();
 }
 
@@ -213,5 +214,47 @@ fn sync_direct_desktop_only_current_published_approval_can_issue_or_keep_grants(
     helper.expect("CLOSE 1");
     open.request_id += 1;
     assert!(!grants.dispatch(&open, &published, &slot, &wake));
+    helper.stop();
+}
+
+#[test]
+fn sync_direct_desktop_several_devices_hold_a_grant_for_one_panel_and_the_home_knows_their_names() {
+    let mut helper = Helper::approved();
+    let catalog = helper.catalog();
+    let published = [catalog.panels[0].summary.clone()];
+    let slot = PublisherSlot::default();
+    *slot.catalog_lock() = Some(catalog);
+    let (tx, rx) = mpsc::channel();
+    let wake: SyncWakeFn = Arc::new(move || {
+        tx.send(()).unwrap();
+    });
+    let mut grants = Grants::default();
+    grants.welcome(&[
+        CAPABILITY_DIRECT_DESKTOP_V1.into(),
+        CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1.into(),
+    ]);
+    for (id, name) in [(1, "Laptop"), (2, "Phone")] {
+        let open = Request {
+            request_id: 46 + id,
+            viewer_name: name.into(),
+            ..request(Operation::Open)
+        };
+        assert!(grants.dispatch(&open, &published, &slot, &wake));
+        helper.expect(&format!("OPEN {id} control {}", "07".repeat(32)));
+        helper.write(&format!("OFFER {id} 100.64.0.2 control {}", "10".repeat(32)));
+        rx.recv_timeout(WAIT).unwrap();
+        let replies = grants.replies("node", &slot);
+        assert_eq!(replies.len(), 1);
+        assert_eq!((replies[0].request_id, replies[0].home_views), (46 + id, false));
+    }
+    assert_eq!(helper.desktop.viewers(), ["Laptop", "Phone"]);
+    // An older helper refuses the second viewer. The first one continues.
+    helper.write("CLOSED 2");
+    rx.recv_timeout(WAIT).unwrap();
+    let replies = grants.replies("node", &slot);
+    assert_eq!((replies[0].request_id, replies[0].outcome()), (48, Outcome::Closed));
+    assert!(grants.dispatch(&request(Operation::Renew), &published, &slot, &wake));
+    helper.expect("RENEW 1");
+    assert_eq!(helper.desktop.viewers(), ["Laptop"]);
     helper.stop();
 }

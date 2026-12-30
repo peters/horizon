@@ -72,6 +72,9 @@ impl SyncSubscriber {
         let key = (node_id.to_string(), panel_id.to_string());
         let target = key.clone();
         let direct = is_direct_desktop_id(panel_id);
+        if direct {
+            handle.mark_direct();
+        }
         let sh = Arc::clone(&self.0);
         let source = handle.downgrade();
         handle.set_action_sink(Some(Arc::new(move |action| {
@@ -145,6 +148,25 @@ pub(super) fn clear(mem: &mut SubscriberMem, key: &PanelKey, wakes: &mut Wakes) 
             wakes.push(handle);
         }
     }
+}
+
+pub(super) fn end_view(mem: &mut SubscriberMem, key: &PanelKey) {
+    if let Some(slot) = mem.device_mirrors.get_mut(key) {
+        for handle in live_device_handles(slot) {
+            handle.end_direct_view();
+        }
+    }
+}
+
+/// The mirrors that show another list of devices now.
+pub(super) fn set_viewers(mem: &mut SubscriberMem, key: &PanelKey, names: &[String]) -> Wakes {
+    let mut handles = mem
+        .device_mirrors
+        .get_mut(key)
+        .map(live_device_handles)
+        .unwrap_or_default();
+    handles.retain(|handle| handle.set_direct_viewers(names));
+    handles
 }
 
 fn send_action(shared: &SharedSub, key: &PanelKey, source: &WeakDeviceMirrorHandle, action: &DeviceAction) -> bool {

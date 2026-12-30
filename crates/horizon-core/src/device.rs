@@ -17,7 +17,7 @@ pub use attended::{
     AllowDesktopError, DesktopTarget, DirectDesktop, DirectDesktopHandle, DirectDesktopProgress, LocalDirectDesktop,
     LocalDirectVideo, ManagedTargetId, allow_desktop, disallow_desktop,
 };
-pub(crate) use attended::{AllowedTarget, DirectGrant, allowed_targets};
+pub(crate) use attended::{AllowedTarget, DirectGrant, DirectWatcher, allowed_targets};
 #[cfg(target_os = "linux")]
 pub use desktop::DesktopSource;
 pub use frame_slot::{
@@ -25,8 +25,9 @@ pub use frame_slot::{
     DeviceLiveFn, DeviceSessionBridge,
 };
 pub(crate) use frame_slot::{load_packed_dims, store_packed_dims};
+pub use horizon_sync_protocol::MAX_DIRECT_DESKTOP_VIEWERS;
 pub(crate) use sync_mirror::WeakDeviceMirrorHandle;
-pub use sync_mirror::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
+pub use sync_mirror::{DirectView, SyncDeviceActionSink, SyncDeviceMirrorHandle};
 
 /// An explicit local VNC endpoint; connecting and rendering belong to the UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -12,8 +12,8 @@ owner: peters
 
 ## 1. Purpose
 
-Check SYNC-217. A visible Device can receive pictures directly from
-the helper. Only a viewer with a current grant and an explicit choice
+Check SYNC-217. After **Open here**, a visible Device can receive
+pictures directly from the helper. Only a viewer with a current grant and an explicit choice
 can send input. A disconnect clears the picture and control.
 
 ## 2. Applicability
@@ -39,7 +39,7 @@ codes, input, network addresses, proofs or certificate digests.
 - Use a test helper that the away desktop can reach through the
   tailnet on TCP port 33589. Use the existing approved route.
 - Use an authorized synthetic display with a test document and
-  a visible clock. Use only one viewer at a time.
+  a visible clock. Use one viewer at a time, except in VIEW-04.
 - Use a separate ordinary Device for the baseline.
 
 ## 5. Setup
@@ -70,25 +70,35 @@ codes, input, network addresses, proofs or certificate digests.
 
 1. Request an authorized direct desktop from the test conversation.
    Use [HOST-03](attended-desktop.md) or [PANEL-03](managed-desktop-panel.md).
-2. Open the panel on the away desktop with **View & approve**.
+2. Show the panel on the away desktop with **View & approve**.
+   Wait for 5 seconds.
+
+   Result: The panel shows **Open here** and no picture.
+
+3. Select **Open here**.
 
    Result: The clock changes in the panel. **Interact** stays unavailable.
 
-3. Keep the panel visible for 15 seconds.
+4. Keep the panel visible for 15 seconds.
 
    Result: The picture continues past the first 12-second grant.
 
-4. Make the panel smaller.
-5. Select **Fit active workspace**.
+5. Make the panel smaller.
+6. Select **Fit active workspace**.
 
    Result: The entire image fits the panel. No old picture appears.
 
-6. Show a different panel in full screen.
-7. Return to the desktop panel.
+7. Show a different panel in full screen.
+8. Return to the desktop panel.
 
-   Result: A new visible watch needs a fresh image. Control stays off.
+   Result: The panel shows **Open here** and no picture.
 
-8. Move the test panel out of view.
+9. Select **Open here**. Then select **Close here**.
+
+   Result: A fresh image appears with control off. After **Close here**,
+   the picture disappears and the panel shows **Open here**.
+
+10. Move the test panel out of view.
 
 ### 6.2 VIEW-02 — Check input and loss of permission
 
@@ -96,7 +106,7 @@ codes, input, network addresses, proofs or certificate digests.
 > change data in any application that has focus.
 
 1. Start a fresh share with a control grant on the test helper.
-2. Open the panel with **Full access**.
+2. Select **Open here** in the panel with **Full access**.
 
    Result: The first image appears with control off.
 
@@ -109,7 +119,7 @@ codes, input, network addresses, proofs or certificate digests.
 
 6. Stop the share on the helper.
 
-   Result: The image disappears. The panel shows **Disconnected**.
+   Result: The image disappears. The panel shows **Open here**.
    The viewer cannot send input.
 
 7. Start the away desktop again with the same private profile.
@@ -135,6 +145,43 @@ codes, input, network addresses, proofs or certificate digests.
    If the socket stops during renewal, the final reply clears the
    pending close for that request only. The direct path creates no
    input record.
+
+### 6.4 VIEW-04 — View from several devices at the same time
+
+Use two paired viewers. Name them `Viewer A` and `Viewer B`. Use a hub
+with `direct-desktop-viewers-v1` and a helper of the candidate.
+
+1. Select **Open here** on Viewer A. Wait for the picture.
+2. Select **Open here** on Viewer B.
+
+   Result: The clock changes on both viewers. Viewer A can have a short
+   stop. After a maximum of 5 seconds, Viewer A shows
+   `Also connected: Viewer B` and Viewer B shows
+   `Also connected: Viewer A`. The panel on the home shows both names.
+
+3. Wait for 15 seconds. Do not touch the viewers.
+
+   Result: The clock continues on both viewers.
+
+4. Select **Open here** in the panel on the home.
+
+   Result: The home also shows the picture. Both viewers add the name of
+   the home to their list.
+
+5. Select **Close here** on Viewer A.
+
+   Result: The picture on Viewer B continues. After a maximum of
+   5 seconds, the name of Viewer A disappears from Viewer B.
+
+6. Stop the network of Viewer B for 15 seconds.
+
+   Result: The picture on the home continues.
+
+7. Do steps 1 and 2 again with an older helper that permits one viewer.
+
+   Result: Viewer B says that the connection was refused while Viewer A
+   had the desktop open, and that an older desktop helper accepts only one
+   device. The picture on Viewer A continues.
 
 ## 7. Pass criteria
 

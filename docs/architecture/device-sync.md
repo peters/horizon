@@ -501,8 +501,8 @@ rules. The home never selects it automatically.
 
 #### Direct desktop activation (SYNC-216)
 
-A conversation can stay open on a headless Home. It must not consume
-the one viewer slot. For each `desktop` or `managed_desktop` request,
+A conversation can stay open on a headless Home. It must not start
+a viewer. For each `desktop` or `managed_desktop` request,
 create a temporary Device with ID `desktop-direct-<uuid>`. Use a fresh
 canonical lower-case UUID. Publish the conversation owner on the same
 node. Keep the existing Device metadata. Publish this Device only with
@@ -601,7 +601,8 @@ the input queue or the store.
    in `proof_sha256` (5). Keep the proof on the viewer.
    Set `control` (6) only to request permission for input.
    The hub permits eight Open attempts per device in 12 seconds.
-2. The hub checks the active publisher and permits one viewer per panel.
+2. The hub checks the active publisher. It permits eight viewers per panel
+   and one grant per panel for each viewer connection.
    Control requires **Full access**, `desktop_control` and a panel
    that permits input. The publisher must also check its local grant.
    The hub assigns a unique request ID for the publisher. It restores
@@ -621,7 +622,7 @@ the input queue or the store.
    `100.100.100.0/24` and `100.115.92.0/23`.
    Check the certificate digest before sending the proof through TLS.
    The target checks the proof before it sends pixels or accepts input.
-   Accept one connection only. Never send the proof or a Home token
+   Accept one connection for each proof. Never send the proof or a Home token
    through the grant messages.
 5. The viewer sends `Renew` (2) every 3 seconds. Keep the same
    target and request ID. Wait for `Renewed` (2) before the next
@@ -634,6 +635,35 @@ the input queue or the store.
    `Unavailable` (3) end the request. Only `Open` has a proof digest.
    Only `Open` and `Ready` can have the control flag. Do not send
    unspecified operations or outcomes (0).
+
+Several devices can view one desktop at the same time. A new viewer never
+ends the grant of another viewer. Each device shows who else is connected,
+because a person must know who can see and use the computer. Both the hub
+and the receiver of a name must negotiate `direct-desktop-viewers-v1`. The
+hub omits it when `direct-desktop-v1` is absent. Each build that names it
+accepts a `Welcome` with more than 32 capabilities, also a publisher.
+A peer without this capability receives none of these fields.
+
+- The hub puts the names of the other devices with a grant in
+  `viewer_names` (8) of `Ready`, `Renewed` and `Unavailable`. Each renewal
+  replaces the list, so it is at most a few seconds old. The name is the
+  display name from the pairing. Only the hub sets it, and it ignores a
+  name from a publisher.
+- The hub puts the name of the viewer in `viewer_name` (7) of the `Open`
+  that it sends to the publisher. The panel of the owner then shows who is
+  connected. The hub ignores a name from the viewer.
+- The publisher sets `home_views` (9) in `Ready` or `Renewed` while a person
+  has the desktop open on the Home. The hub clears this field and adds the
+  name of the Home to `viewer_names`.
+- Show at most eight names. A name of a device shows a grant. It does not
+  prove that the person looks at the picture.
+
+An older helper permits one viewer and refuses the second. The hub also
+refuses a ninth viewer, too many `Open` requests and an `Open` for a full
+queue. A refusal contains the names of the connected devices but no reason.
+With eight names, the panel says that the desktop accepts no more devices.
+With fewer names, it tells the person to try again, and gives an older
+helper as a possible cause. Update the helper to permit several viewers.
 
 End the grant when a connection closes or changes, a device loses access,
 the panel closes or the source loses its permission. Ignore late replies.
@@ -945,7 +975,15 @@ path. The subscriber separates these targets before it prepares a
 through the hub. An ordinary Device in the same workspace keeps its
 usual transport.
 
-Start a request only for a visible panel with a registered mirror.
+Start a request only after **Open here** in a visible panel with
+a registered mirror. The slowest viewer sets the picture rate for all
+viewers, and a picture that nobody looks at uses data. Thus a visible
+panel alone sends no request. **Close here** or a hidden panel ends the
+choice. A refusal, a lost grant or a missing
+panel also ends it, and the panel shows **Open here** again. After
+a lost Home connection, an open view starts again with a fresh grant.
+This rule applies to the away desktop. It cannot stop an older version
+that opens each visible panel.
 Require `direct-desktop-v1` on the current connection and a live board
 that lists the online publisher and the connected Device. Use the
 direct desktop grant in SYNC-215.
@@ -5247,9 +5285,20 @@ takes an answer.
 Run [DESK-07](../testing/procedures/native-desktop.md) and the
 `sync_direct_desktop_` tests in `horizon-core` and `horizon-ui`.
 A new share must stay idle until a viewer opens it. A second viewer
-must fail while the first holds the grant. After a publisher reconnect,
+must get a grant of its own while the first one continues. After a publisher reconnect,
 an old reply must not start or renew a connection. A hub without the
 capability must receive no direct registration or desktop bytes.
+
+For several viewers (SYNC-215), each device must get the names of the other
+devices, and the end of one grant must not touch another grant. Refer to
+`sync_direct_desktop_several_devices_view_at_the_same_time_and_see_who_is_connected`
+and
+`sync_direct_desktop_several_devices_hold_a_grant_for_one_panel_and_the_home_knows_their_names`.
+A viewer without the capability gets no name, and a ninth viewer gets
+`Unavailable`. Refer to
+`sync_direct_desktop_an_older_device_gets_no_names_and_the_number_of_viewers_has_a_limit`.
+Each renewal must replace the names. Refer to
+`sync_direct_desktop_names_the_other_viewers_and_each_renewal_replaces_them`.
 
 ### Classified mirror input
 
@@ -6675,6 +6724,13 @@ The loopback tests use a new certificate for each connection. A wrong
 fingerprint must stop the connection before the viewer sends its proof.
 For a matching fingerprint, the viewer must show the test picture and
 send button presses and releases in order, even during fast motion.
+
+A visible panel must send no request before **Open here**. A hidden
+panel must not open again by itself. Refer to
+`sync_direct_desktop_visible_panel_opens_only_after_a_request` and
+`synced_direct_desktop_offers_open_here_before_it_takes_the_viewer_slot`.
+A refusal must end the choice, and a lost Home connection must keep it.
+Refer to `sync_direct_desktop_view_ends_on_a_refusal_and_survives_only_a_lost_home`.
 
 ### Device relay wakeups, shared framebuffer dims, JPEG pacing, and VNC input translation
 

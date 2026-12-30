@@ -4,11 +4,15 @@ use std::sync::Arc;
 use appctl_vnc::{InputEvent, InputState, SCROLL_NOTCH_POINTS};
 use egui::{ColorImage, Context, Label, RichText, TextureOptions, Ui, vec2};
 use horizon_core::sync::SyncDeviceRole;
-use horizon_core::{DevicePanelState, SyncDeviceMirrorHandle};
+use horizon_core::{DevicePanelState, DirectView, SyncDeviceMirrorHandle};
 
 use super::keys::{self, button_bit};
 use super::{DeviceUiState, visible_image};
 use crate::theme;
+
+mod direct_view;
+
+use direct_view::direct_view_text;
 
 const MAX_SCROLL_NOTCHES_PER_FRAME: i32 = 8;
 const MIRROR_MOVE_DEDUP_PX: f32 = 0.5;
@@ -44,11 +48,13 @@ impl DeviceUiState {
         let body = ui.available_rect_before_wrap();
         let Some(texture) = self.texture.as_ref() else {
             self.release_mirror_input(mirror);
+            let view = mirror.direct_view();
             let msg = match (desktop.is_some(), meta.connected) {
-                (true, false) => "The screen is hidden and control is off.",
-                (true, true) => "Waiting for a fresh desktop image…",
-                (false, true) => "Waiting for device frames from home…",
-                (false, false) => "The remote device desktop is not connected.",
+                (true, _) if view != DirectView::Relayed => direct_view_text(view, &mirror.direct_viewers()),
+                (true, false) => "The screen is hidden and control is off.".into(),
+                (true, true) => "Waiting for a fresh desktop image…".into(),
+                (false, true) => "Waiting for device frames from home…".into(),
+                (false, false) => "The remote device desktop is not connected.".into(),
             };
             ui.label(RichText::new(msg).color(theme::FG_SOFT()));
             return;
@@ -138,6 +144,9 @@ impl DeviceUiState {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.add(Label::new(RichText::new(title).size(15.0).strong()).truncate());
+                if matches!(mirror.direct_view(), DirectView::Closed | DirectView::Ended) {
+                    return;
+                }
                 let (dot_color, status_text) = if meta.connected {
                     (theme::PALETTE_GREEN(), "Connected")
                 } else {
@@ -157,6 +166,7 @@ impl DeviceUiState {
                     );
                 }
             });
+            self.direct_view_row(ui, mirror, interactive);
             if !mirror.is_desktop_stream() || self.texture.is_some() {
                 self.mirror_interact_row(ui, meta, mirror, interactive);
             }

@@ -160,3 +160,58 @@ fn synced_desktop_texture_requires_a_connected_source_and_a_fresh_frame() {
         })
         .discard_textures();
 }
+
+#[test]
+fn synced_direct_desktop_offers_open_here_before_it_connects() {
+    const DIRECT: &str = "desktop-direct-11111111-1111-4111-8111-111111111111";
+    let tmp = tempfile::tempdir().expect("private store");
+    let mut sub = SyncSubscriber::start(SyncSubscriberConfig::new(
+        "ws://127.0.0.1:9/sync",
+        SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef"),
+        tmp.path().join("direct.sqlite"),
+        "away",
+        "Away",
+        SyncDeviceRole::Full,
+    ))
+    .expect("subscriber");
+    let (device, mirror) = DevicePanelState::synced_mirror(None, SyncDeviceRole::Full);
+    sub.register_device_mirror("home", DIRECT, &mirror);
+    let ctx = Context::default();
+    let mut state = DeviceUiState::default();
+    let mut frame = |events: Vec<egui::Event>| {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(640.0, 480.0))),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run_ui(raw, |ui| state.show(ui, &device, true)).discard_textures();
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.visual_bounding_rect().center())),
+                _ => None,
+            })
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    let click = |pos: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+    };
+    frame(Vec::new());
+    let closed = frame(Vec::new());
+    assert!(closed.contains_key(direct_view_text(DirectView::Closed, &[]).as_ref()));
+    assert!(!closed.contains_key("Disconnected"));
+    frame(click(closed["Open here"]));
+    assert_eq!(mirror.direct_view(), DirectView::Open);
+    let opening = frame(Vec::new());
+    assert!(opening.contains_key(direct_view_text(DirectView::Open, &[]).as_ref()));
+    frame(click(opening["Close here"]));
+    assert_eq!(mirror.direct_view(), DirectView::Closed);
+    assert!(sub.shutdown(Duration::from_secs(2)));
+}

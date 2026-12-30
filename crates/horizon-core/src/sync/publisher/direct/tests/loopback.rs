@@ -6,12 +6,15 @@ use horizon_hub::{HubConfig, HubHandle, build_bearer_ws_request, start_hub, unix
 use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_FILES_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_VIDEO_V1,
     CAPABILITY_GITHUB_REFERENCES_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, Hello, MAX_CAPABILITIES,
-    PROTOCOL_VERSION, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
+    MAX_WELCOME_CAPABILITIES, PROTOCOL_VERSION, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
 };
 use tungstenite::client::client_with_config;
 use tungstenite::{Message, WebSocket};
 
-use super::{CAPABILITY_DIRECT_DESKTOP_V1, EnvelopePayload, Helper, Operation, Outcome, PANEL, WAIT, request};
+use super::{
+    CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1, EnvelopePayload, Helper, Operation, Outcome,
+    PANEL, WAIT, request,
+};
 use crate::sync::device_video::VideoCapabilities;
 use crate::sync::{
     DeviceMirrorVideoCodec, SyncPublisher, SyncPublisherConfig, connect_node_ws, node_hello_capabilities,
@@ -52,9 +55,10 @@ fn sync_direct_desktop_negotiates_full_publisher_within_capability_limits() {
     assert!(hello.len() <= MAX_CAPABILITIES);
     assert!(hello.iter().any(|c| c == CAPABILITY_GITHUB_REFERENCES_V1));
     let (_socket, welcome) = connect_node_ws(&config, "", video).unwrap();
-    assert!(welcome.capabilities.len() <= MAX_CAPABILITIES);
+    assert!(welcome.capabilities.len() <= MAX_WELCOME_CAPABILITIES);
     for token in [
         CAPABILITY_DIRECT_DESKTOP_V1,
+        CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1,
         CAPABILITY_CONVERSATION_FILES_V1,
         CAPABILITY_PANEL_FILE_TRANSFER_V1,
         CAPABILITY_DEVICE_VIDEO_V1,
@@ -132,7 +136,7 @@ fn sync_direct_desktop_hub_revocation_reaches_approved_managed_helper() {
     });
     assert!(hub.revoke_device("viewer").unwrap());
     helper.expect("CLOSE 1");
-    assert!(!helper.desktop.progress().granted);
+    assert!(helper.desktop.viewers().is_empty());
     assert!(publisher.shutdown(std::time::Duration::from_secs(2)));
     helper.stop();
     hub.stop();

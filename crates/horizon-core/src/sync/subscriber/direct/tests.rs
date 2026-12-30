@@ -5,6 +5,7 @@ use horizon_sync_protocol::{
 
 use super::super::{SyncSubscriber, connection};
 use super::*;
+use crate::DirectView;
 
 const PANEL: &str = "desktop-direct-0aef348b-2395-4513-bab8-c987123456ef";
 
@@ -333,6 +334,8 @@ fn sync_direct_desktop_subscriber_rejects_escalation_or_bad_pin_before_dial() {
             ipv4: "100.64.0.2".into(),
             certificate_sha256: pin,
             control,
+            viewer_names: Vec::new(),
+            home_views: false,
         };
         assert!(reply(&f.sub.0, &msg, &BrowserVideoRuntime::default()));
         f.single(Operation::Close, Instant::now());
@@ -363,4 +366,76 @@ fn sync_direct_desktop_subscriber_removal_or_revoked_approval_drops_input_and_pi
         assert!(!f.frame(open.request_id));
         f.single(Operation::Close, Instant::now());
     }
+}
+
+#[test]
+fn sync_direct_desktop_view_ends_on_a_refusal_and_survives_only_a_lost_home() {
+    let f = Fixture::new(DeviceRole::Full);
+    assert_eq!(f.mirror.direct_view(), DirectView::Closed);
+    f.mirror.open_direct_view();
+    let first = f.single(Operation::Open, Instant::now());
+    connection::on_session_disconnected(&f.sub.0);
+    assert_eq!(f.mirror.direct_view(), DirectView::Open);
+    {
+        let mut m = f.sub.0.lock();
+        m.core.0 = true;
+        m.direct.connected(&[CAPABILITY_DIRECT_DESKTOP_V1.into()]);
+        m.note_live_board();
+    }
+    let second = f.single(Operation::Open, Instant::now());
+    assert!(second.request_id > first.request_id);
+    f.reply(second.request_id, Outcome::Unavailable);
+    assert_eq!(f.mirror.direct_view(), DirectView::Ended);
+
+    // The person gives the desktop back. This is not a failure, and a new request can follow.
+    f.sub.set_device_watches(Vec::new());
+    f.mirror.open_direct_view();
+    f.sub.set_device_watches(vec![watch(PANEL)]);
+    let third = f.single(Operation::Open, Instant::now());
+    f.mirror.close_direct_view();
+    f.sub.set_device_watches(Vec::new());
+    assert_eq!(f.single(Operation::Close, Instant::now()).request_id, third.request_id);
+    assert_eq!(f.mirror.direct_view(), DirectView::Closed);
+
+    let (_, relayed) = crate::DevicePanelState::synced_mirror(None, DeviceRole::Full);
+    f.sub.register_device_mirror("node", "vnc", &relayed);
+    relayed.open_direct_view();
+    assert_eq!(relayed.direct_view(), DirectView::Relayed);
+}
+
+#[test]
+fn sync_direct_desktop_names_the_other_viewers_and_each_renewal_replaces_them() {
+    let f = Fixture::new(DeviceRole::Full);
+    let tell = |id, outcome: Outcome, names: &[&str]| {
+        let msg = Reply {
+            node_id: "node".into(),
+            panel_id: PANEL.into(),
+            request_id: id,
+            outcome: outcome as i32,
+            viewer_names: names.iter().map(|&name| name.into()).collect(),
+            ..Default::default()
+        };
+        assert!(reply(&f.sub.0, &msg, &BrowserVideoRuntime::default()));
+    };
+    f.mirror.open_direct_view();
+    let start = Instant::now();
+    let open = f.single(Operation::Open, start);
+    f.attach(open.request_id);
+    for (round, names) in [(1, &["Laptop", "Phone"][..]), (2, &["Phone"]), (3, &[])] {
+        f.single(Operation::Renew, start + DIRECT_DESKTOP_RENEW_INTERVAL * round);
+        tell(open.request_id, Outcome::Renewed, names);
+        assert_eq!(f.mirror.direct_viewers(), names);
+        assert_eq!(f.mirror.direct_view(), DirectView::Open);
+    }
+    tell(open.request_id, Outcome::Closed, &[]);
+    assert_eq!(f.mirror.direct_view(), DirectView::Ended);
+
+    // An older helper has room for one device. The person sees which device has it.
+    f.sub.set_device_watches(Vec::new());
+    f.mirror.open_direct_view();
+    f.sub.set_device_watches(vec![watch(PANEL)]);
+    let refused = f.single(Operation::Open, Instant::now());
+    tell(refused.request_id, Outcome::Unavailable, &["Laptop"]);
+    assert_eq!(f.mirror.direct_view(), DirectView::Ended);
+    assert_eq!(f.mirror.direct_viewers(), ["Laptop"]);
 }

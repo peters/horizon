@@ -1,4 +1,5 @@
-//! Pinned TLS for direct connections. A temporary grant creates a new identity.
+//! Pinned TLS for direct connections. Temporary grants that wait at the same time share
+//! one new identity. The proof of a connection selects its grant.
 //! A paired viewer pins the identity approved at enrollment.
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
@@ -10,7 +11,6 @@ use rustls::{
     pki_types::{CertificateDer, PrivatePkcs8KeyDer},
 };
 use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 const PORT: u16 = 33589;
@@ -96,17 +96,10 @@ pub(super) struct Invitation {
     #[cfg(test)]
     pub certificate: rustls::pki_types::CertificateDer<'static>,
     config: Arc<ServerConfig>,
-    proof: Option<[u8; PROOF_SIZE]>,
     candidates: Vec<Peer>,
 }
 
 impl Invitation {
-    pub fn bind(address: SocketAddrV4, proof: [u8; PROOF_SIZE]) -> io::Result<Self> {
-        let mut server = Self::listen(address, &Identity::generate()?)?;
-        server.proof = Some(proof);
-        Ok(server)
-    }
-
     pub fn listen(address: SocketAddrV4, identity: &Identity) -> io::Result<Self> {
         let listener = TcpListener::bind(address)?;
         listener.set_nonblocking(true)?;
@@ -116,7 +109,6 @@ impl Invitation {
             #[cfg(test)]
             certificate: identity.certificate.clone(),
             config: identity.server()?,
-            proof: None,
             candidates: Vec::new(),
         })
     }
@@ -127,13 +119,6 @@ impl Invitation {
 
     pub fn candidates(&self) -> &[Peer] {
         &self.candidates
-    }
-
-    pub fn admit(&mut self, now: Instant) -> io::Result<Option<Peer>> {
-        let expected = self.proof.ok_or(io::ErrorKind::PermissionDenied)?;
-        Ok(self
-            .admit_matching(now, |hash| bool::from(expected.ct_eq(hash)).then_some(()))?
-            .map(|(peer, ())| peer))
     }
 
     pub fn admit_matching<T>(

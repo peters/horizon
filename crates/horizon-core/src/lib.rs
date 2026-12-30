@@ -98,8 +98,9 @@ pub use device::DesktopSource;
 pub use device::{
     AllowDesktopError, DesktopTarget, DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInput,
     DeviceInputCommand, DeviceInputDispatcher, DeviceLiveFn, DevicePanelState, DeviceSessionBridge, DeviceViewTarget,
-    DirectDesktop, DirectDesktopHandle, DirectDesktopProgress, LocalDirectDesktop, LocalDirectVideo, ManagedTargetId,
-    SyncDeviceActionSink, SyncDeviceMirrorHandle, allow_desktop, disallow_desktop,
+    DirectDesktop, DirectDesktopHandle, DirectDesktopProgress, DirectView, LocalDirectDesktop, LocalDirectVideo,
+    MAX_DIRECT_DESKTOP_VIEWERS, ManagedTargetId, SyncDeviceActionSink, SyncDeviceMirrorHandle, allow_desktop,
+    disallow_desktop,
 };
 pub use error::{Error, Result};
 pub use folder_id::{folder_identity, lexical_folder_identity, same_folder};

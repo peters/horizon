@@ -16,7 +16,7 @@ use egui::{
     Vec2,
 };
 use horizon_core::sync::{SyncDeviceRole, SyncMode};
-use horizon_core::{Config, PanelId, SyncConfig};
+use horizon_core::{Config, DevicePanelState, DirectView, Panel, PanelId, SyncConfig};
 use zeroize::Zeroizing;
 
 pub(super) use self::popover::{PairingQrCache, SyncPopoverView};
@@ -529,6 +529,7 @@ impl HorizonApp {
                     });
                 }
             }
+            let open_here = opens_device_here(panel, drawn);
             if drawn {
                 *fresh = false;
                 if let Some(panel) = self.board.panel(*id) {
@@ -561,7 +562,7 @@ impl HorizonApp {
                             preferred_format: horizon_core::sync::SyncBrowserFrameFormat::Jpeg as i32,
                             key_frame_epoch: 0,
                         });
-                    } else if is_device_mirror {
+                    } else if is_device_mirror && open_here {
                         let focused = self.board.focused == Some(*id) || full;
                         let (w, h) = quantized_watch_size(root_rect.or(det_rect), watch_scale, 3_840, 2_160);
                         next_dev.push(horizon_core::sync::SyncDeviceWatchTarget {
@@ -591,6 +592,18 @@ impl HorizonApp {
             }
         }
     }
+}
+
+/// A direct desktop opens only after a request on this device, and it closes when its panel goes out of view.
+/// Every other device follows its panel.
+fn opens_device_here(panel: Option<&Panel>, drawn: bool) -> bool {
+    let Some(mirror) = panel.and_then(Panel::device).and_then(DevicePanelState::sync_mirror) else {
+        return true;
+    };
+    if !drawn {
+        mirror.close_direct_view();
+    }
+    matches!(mirror.direct_view(), DirectView::Relayed | DirectView::Open)
 }
 
 fn apply_sync_subscriptions(
@@ -683,7 +696,7 @@ mod tests {
     use horizon_core::sync::{
         SyncDevicePanelMeta, SyncDeviceRole, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
     };
-    use horizon_core::{DevicePanelState, Panel, PanelContent, PanelId, PanelKind};
+    use horizon_core::{PanelContent, PanelKind};
 
     use super::*;
     use crate::app::test_support::test_app;
@@ -813,5 +826,51 @@ mod tests {
             ),
             (2_560, 1_440)
         );
+    }
+
+    #[test]
+    fn sync_direct_desktop_visible_panel_opens_only_after_a_request() {
+        const DIRECT: &str = "desktop-direct-11111111-1111-4111-8111-111111111111";
+        let (tmp, mut app) = test_app();
+        let sub = SyncSubscriber::start(SyncSubscriberConfig::new(
+            "ws://127.0.0.1:9/sync",
+            SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef"),
+            tmp.path().join("direct-watch.db"),
+            "away-direct",
+            "Away",
+            SyncDeviceRole::Full,
+        ))
+        .expect("sub");
+        let (device, mirror) = DevicePanelState::synced_mirror(None, SyncDeviceRole::Full);
+        sub.register_device_mirror("home", DIRECT, &mirror);
+        app.sync.pub_sub.1 = Some(sub);
+        let ws_id = app.board.create_workspace_at("Lab", [0.0, 0.0]);
+        let id = PanelId(9_003);
+        app.board.panels.push(Panel::from_content(
+            id,
+            ws_id,
+            PanelKind::Device,
+            PanelContent::Device(device),
+        ));
+        app.board.workspace_mut(ws_id).expect("ws").add_panel(id);
+        app.sync
+            .panels
+            .insert(("home".into(), DIRECT.into()), (id, false, None));
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400.0, 300.0));
+        app.panel_screen_rects.insert(id, rect);
+        app.board.focus(id);
+
+        app.sync_visible_and_paged_mirrors();
+        assert!(app.sync.device_watches.is_empty());
+        mirror.open_direct_view();
+        app.sync_visible_and_paged_mirrors();
+        assert_eq!(app.sync.device_watches.len(), 1);
+
+        app.panel_screen_rects.clear();
+        app.sync_visible_and_paged_mirrors();
+        assert!(app.sync.device_watches.is_empty());
+        app.panel_screen_rects.insert(id, rect);
+        app.sync_visible_and_paged_mirrors();
+        assert!(app.sync.device_watches.is_empty());
     }
 }

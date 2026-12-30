@@ -16,12 +16,28 @@ use crate::sync::SyncDeviceHandle;
 /// Callback forwarding validated [`DeviceAction`] commands into `SyncSubscriber`'s bounded outbox.
 pub type SyncDeviceActionSink = Arc<dyn Fn(DeviceAction) -> bool + Send + Sync>;
 
+/// What the person asked for on this device. The slowest viewer sets the picture rate for all
+/// viewers of a direct desktop, so a mirror that is only visible must not open it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DirectView {
+    /// The panel has no direct connection of its own.
+    #[default]
+    Relayed,
+    Closed,
+    Open,
+    /// The connection was refused or ended. Only a new request opens it again.
+    Ended,
+}
+
 struct SyncDeviceMirrorInner {
     frame_slot: Arc<DeviceFrameSlot>,
     role: DeviceRole,
     meta: Mutex<Option<DevicePanelMeta>>,
     desktop_stream: AtomicBool,
     interactive_enabled: AtomicBool,
+    direct_view: Mutex<DirectView>,
+    /// The other devices that have the desktop open, as the Home reported them last.
+    direct_viewers: Mutex<Vec<String>>,
     action_sink: Mutex<Option<SyncDeviceActionSink>>,
     dirty: AtomicBool,
 }
@@ -66,6 +82,8 @@ impl SyncDeviceMirrorHandle {
             meta: Mutex::new(initial_meta),
             desktop_stream: AtomicBool::new(false),
             interactive_enabled: AtomicBool::new(false),
+            direct_view: Mutex::default(),
+            direct_viewers: Mutex::default(),
             action_sink: Mutex::new(None),
             dirty: AtomicBool::new(true),
         }))
@@ -99,6 +117,63 @@ impl SyncDeviceMirrorHandle {
     pub(crate) fn bind_desktop_stream(&self, meta: DevicePanelMeta) {
         self.0.desktop_stream.store(true, Ordering::Release);
         self.replace_meta(meta, true);
+    }
+
+    #[must_use]
+    pub fn direct_view(&self) -> DirectView {
+        *self.0.direct_view.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn change_direct_view(&self, change: impl FnOnce(DirectView) -> DirectView) {
+        let mut view = self.0.direct_view.lock().unwrap_or_else(PoisonError::into_inner);
+        *view = change(*view);
+    }
+
+    /// A second registration keeps the choice of the person.
+    pub(crate) fn mark_direct(&self) {
+        self.change_direct_view(|view| match view {
+            DirectView::Relayed => DirectView::Closed,
+            other => other,
+        });
+    }
+
+    /// Ask for the picture of a direct desktop on this device. Has no effect on another panel.
+    pub fn open_direct_view(&self) {
+        self.change_direct_view(|view| match view {
+            DirectView::Relayed => DirectView::Relayed,
+            _ => DirectView::Open,
+        });
+    }
+
+    /// End the picture on this device. The other devices keep theirs.
+    pub fn close_direct_view(&self) {
+        self.change_direct_view(|view| match view {
+            DirectView::Open => DirectView::Closed,
+            other => other,
+        });
+        self.set_direct_viewers(&[]);
+    }
+
+    pub(crate) fn end_direct_view(&self) {
+        self.change_direct_view(|view| match view {
+            DirectView::Open => DirectView::Ended,
+            other => other,
+        });
+    }
+
+    #[must_use]
+    pub fn direct_viewers(&self) -> Vec<String> {
+        let names = self.0.direct_viewers.lock().unwrap_or_else(PoisonError::into_inner);
+        names.clone()
+    }
+
+    pub(crate) fn set_direct_viewers(&self, names: &[String]) -> bool {
+        let mut current = self.0.direct_viewers.lock().unwrap_or_else(PoisonError::into_inner);
+        let changed = *current != names;
+        if changed {
+            *current = names.to_vec();
+        }
+        changed
     }
 
     #[must_use]

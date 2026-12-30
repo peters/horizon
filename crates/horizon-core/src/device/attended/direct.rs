@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread;
 use std::time::Instant;
 
-use horizon_sync_protocol::{DIRECT_DESKTOP_LEASE, DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply};
+use horizon_sync_protocol::{
+    DIRECT_DESKTOP_LEASE, DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply, MAX_DIRECT_DESKTOP_VIEWERS,
+};
 
 use super::{DesktopTarget, DeviceEventWaker, Failure, Profile, transport};
 
@@ -18,12 +20,19 @@ pub struct DirectDesktop(Arc<Session>);
 #[derive(Clone)]
 pub struct DirectDesktopHandle(Weak<Session>);
 
-/// A grant means the helper offered a connection. It does not prove that the viewer connected.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DirectDesktopProgress {
     pub connected: bool,
     pub control: bool,
-    pub granted: bool,
+}
+
+/// Who holds a grant. Several can hold one at the same time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DirectWatcher {
+    /// The panel of the owner.
+    Here,
+    /// A device of Sync. An older hub gives no name.
+    Device(String),
 }
 
 impl DirectDesktop {
@@ -63,6 +72,20 @@ impl DirectDesktop {
         self.0.progress()
     }
 
+    /// Names of the other devices that have this desktop open. A grant means that the helper
+    /// offered a connection. It does not prove that the device connected.
+    #[must_use]
+    pub fn viewers(&self) -> Vec<String> {
+        let state = self.0.lock();
+        let live = state.grants.iter().filter(|grant| grant.live());
+        live.filter_map(|grant| match &grant.watcher {
+            DirectWatcher::Here => None,
+            DirectWatcher::Device(name) if name.is_empty() => Some("Another device".to_owned()),
+            DirectWatcher::Device(name) => Some(name.clone()),
+        })
+        .collect()
+    }
+
     #[must_use]
     pub fn handle(&self) -> DirectDesktopHandle {
         DirectDesktopHandle(Arc::downgrade(&self.0))
@@ -92,18 +115,31 @@ struct State {
     stopped: bool,
     error: Option<Failure>,
     last_id: u64,
-    closing: Option<u64>,
-    grant: Option<Grant>,
+    closing: Vec<u64>,
+    grants: Vec<Grant>,
+}
+
+impl State {
+    fn grant(&mut self, id: u64) -> Option<&mut Grant> {
+        self.grants.iter_mut().find(|grant| grant.id == id)
+    }
 }
 
 // At most one command and one reply can wait. A close takes precedence over a new open.
 struct Grant {
     id: u64,
+    watcher: DirectWatcher,
     control: bool,
     deadline: Instant,
     phase: Phase,
     reply: Option<Reply>,
     wake: DeviceEventWaker,
+}
+
+impl Grant {
+    fn live(&self) -> bool {
+        self.deadline > Instant::now() && matches!(self.phase, Phase::Active | Phase::Renew | Phase::Renewing(_))
+    }
 }
 
 enum Phase {
@@ -134,9 +170,6 @@ impl Session {
         DirectDesktopProgress {
             connected: state.ready,
             control: self.control && state.ready,
-            granted: state.grant.as_ref().is_some_and(|g| {
-                g.deadline > Instant::now() && matches!(g.phase, Phase::Active | Phase::Renew | Phase::Renewing(_))
-            }),
         }
     }
 
@@ -156,10 +189,10 @@ impl Session {
         state.stopped = true;
         state.ready = false;
         state.error = error;
-        let old = state.grant.take();
+        let old = std::mem::take(&mut state.grants);
         drop(state);
         self.signal();
-        if let Some(grant) = old {
+        for grant in old {
             (grant.wake)();
         }
         (self.wake)();
@@ -167,11 +200,12 @@ impl Session {
 
     fn release(&self, id: u64) {
         let mut state = self.lock();
-        let Some(grant) = state.grant.take_if(|grant| grant.id == id) else {
+        let Some(index) = state.grants.iter().position(|grant| grant.id == id) else {
             return;
         };
+        let grant = state.grants.remove(index);
         if !matches!(grant.phase, Phase::Open(_) | Phase::Ended) {
-            state.closing = Some(id);
+            state.closing.push(id);
         }
         drop(state);
         self.signal();
@@ -185,16 +219,34 @@ impl DirectDesktopHandle {
         self.0.upgrade().map(|session| session.progress())
     }
 
-    pub(crate) fn open(&self, proof: &[u8], control: bool, wake: DeviceEventWaker) -> Option<DirectGrant> {
+    /// The panel of the owner shows the desktop now.
+    pub(crate) fn watched_here(&self) -> bool {
+        self.0.upgrade().is_some_and(|session| {
+            let state = session.lock();
+            state
+                .grants
+                .iter()
+                .any(|g| g.watcher == DirectWatcher::Here && g.live())
+        })
+    }
+
+    pub(crate) fn open(
+        &self,
+        proof: &[u8],
+        control: bool,
+        watcher: DirectWatcher,
+        wake: DeviceEventWaker,
+    ) -> Option<DirectGrant> {
         let session = self.0.upgrade()?;
         let mut state = session.lock();
-        if !state.ready || state.grant.is_some() || (control && !session.control) {
+        if !state.ready || state.grants.len() >= MAX_DIRECT_DESKTOP_VIEWERS || (control && !session.control) {
             return None;
         }
         // The hub can reuse IDs after a restart. Late SSH records must never match a new grant.
         let id = state.last_id.checked_add(1)?;
-        state.grant = Some(Grant {
+        state.grants.push(Grant {
             id,
+            watcher,
             control,
             wake,
             deadline: Instant::now() + DIRECT_DESKTOP_LEASE,
@@ -221,7 +273,7 @@ impl DirectGrant {
 
     pub(crate) fn renew(&self) -> bool {
         let mut state = self.session.lock();
-        let Some(grant) = state.grant.as_mut().filter(|g| g.id == self.id) else {
+        let Some(grant) = state.grant(self.id) else {
             return false;
         };
         if !matches!(grant.phase, Phase::Active) || grant.reply.is_some() || grant.deadline <= Instant::now() {
@@ -235,11 +287,7 @@ impl DirectGrant {
 
     pub(crate) fn take_reply(&self) -> Option<Reply> {
         let mut state = self.session.lock();
-        if let Some(grant) = state
-            .grant
-            .as_mut()
-            .filter(|g| g.id == self.id && g.deadline > Instant::now())
-        {
+        if let Some(grant) = state.grant(self.id).filter(|g| g.deadline > Instant::now()) {
             return grant.reply.take();
         }
         Some(Reply {

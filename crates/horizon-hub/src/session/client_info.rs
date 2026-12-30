@@ -11,14 +11,15 @@ use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_FILES_V1, CAPABILITY_CONVERSATION_HISTORY_V1, CAPABILITY_CONVERSATION_PICTURES_V1,
     CAPABILITY_CONVERSATION_RESUME_V1, CAPABILITY_CONVERSATION_V1, CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1,
     CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1, CAPABILITY_DEVICE_VIDEO_V1,
-    CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_GITHUB_REFERENCES_V1,
-    CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_INPUT_SUBMIT_V1, CAPABILITY_NETWORK_SHARE_V1,
-    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PAIRED_DEVICES_V1, CAPABILITY_PANEL_FILE_DISCARD_V1,
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
-    CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1,
-    CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, CLIENT_INFO_UNKNOWN,
-    DeviceRole, Hello, MAX_CAPABILITIES, MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES, MAX_WELCOME_CAPABILITIES,
-    has_conversation_files_capabilities, sanitize_client_info_for_log,
+    CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1, CAPABILITY_FOLDER_LIST_V1,
+    CAPABILITY_GITHUB_REFERENCES_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_INPUT_SUBMIT_V1,
+    CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PAIRED_DEVICES_V1,
+    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
+    CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+    CAPABILITY_PANEL_RESTART_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1,
+    CAPABILITY_REPO_CLONE_V1, CLIENT_INFO_UNKNOWN, DeviceRole, Hello, MAX_CAPABILITIES, MAX_CLIENT_SOFTWARE_BYTES,
+    MAX_CLIENT_VERSION_BYTES, MAX_WELCOME_CAPABILITIES, has_conversation_files_capabilities,
+    sanitize_client_info_for_log,
 };
 
 use super::SessionSlot;
@@ -95,12 +96,21 @@ pub(super) fn negotiate_capabilities(
     if peer_caps.contains(CAPABILITY_GITHUB_REFERENCES_V1) && caps.len() < welcome_limit {
         caps.push(CAPABILITY_GITHUB_REFERENCES_V1.into());
     }
+    // Each build that names this capability accepts the longer list, also a publisher.
+    if peer_caps.contains(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1)
+        && caps.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_V1)
+        && caps.len() < MAX_WELCOME_CAPABILITIES
+    {
+        caps.push(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1.into());
+    }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(override_caps) = welcome_override {
         caps = override_caps.to_vec();
     }
-    if !caps.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_V1) {
-        peer_caps.remove(CAPABILITY_DIRECT_DESKTOP_V1);
+    for name in [CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1] {
+        if !caps.iter().any(|c| c == name) {
+            peer_caps.remove(name);
+        }
     }
     (caps, peer_caps)
 }
@@ -259,6 +269,17 @@ mod tests {
         assert!(with_room.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_V1));
         assert!(peer.contains(CAPABILITY_DIRECT_DESKTOP_V1));
 
+        // A publisher does not name the paired device list. Its list is full, and it still gets the names.
+        let mut publisher = direct.clone();
+        publisher
+            .capabilities
+            .retain(|c| c != CAPABILITY_INPUT_STATUS_RECONCILE_V1);
+        publisher.capabilities.push(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1.into());
+        let (full, peer) = negotiate_capabilities(&hub_node, &publisher, "store-1", Some("node"), None);
+        assert_eq!(full.len(), MAX_CAPABILITIES + 1);
+        assert!(peer.contains(CAPABILITY_DIRECT_DESKTOP_V1));
+        assert!(peer.contains(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
+
         // Each build that names the paired device list accepts a longer `Welcome`, so nothing gives way there.
         direct.capabilities.push(CAPABILITY_PAIRED_DEVICES_V1.into());
         let (longer, peer) = negotiate_capabilities(&hub_node, &direct, "store-1", None, None);
@@ -267,5 +288,16 @@ mod tests {
         for name in [CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_GITHUB_REFERENCES_V1] {
             assert!(longer.iter().any(|c| c == name), "{name}");
         }
+        assert!(!longer.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
+
+        direct.capabilities.push(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1.into());
+        let (longest, peer) = negotiate_capabilities(&hub_node, &direct, "store-1", None, None);
+        assert!(longest.len() <= MAX_WELCOME_CAPABILITIES);
+        assert!(longest.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
+        assert!(peer.contains(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
+        direct.capabilities.retain(|c| c != CAPABILITY_DIRECT_DESKTOP_V1);
+        let (without_base, peer) = negotiate_capabilities(&hub_node, &direct, "store-1", None, None);
+        assert!(!without_base.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
+        assert!(!peer.contains(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
     }
 }

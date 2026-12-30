@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 const MAX_FLIGHT: usize = 4;
 const STALL: Duration = Duration::from_secs(4);
+/// Other viewers of the same capture do not wait longer than this for a slow one.
+const BEHIND: Duration = Duration::from_millis(600);
 const SLOW: Duration = Duration::from_millis(180);
 const FAST: Duration = Duration::from_millis(90);
 /// Delay above the best reply of the route that shows a queue, and that shows none.
@@ -79,6 +81,19 @@ impl Flow {
         }
     }
 
+    pub fn requested(&self) -> u32 {
+        self.requested
+    }
+
+    /// The rate that this route can carry now.
+    pub fn active(&self) -> u32 {
+        self.active
+    }
+
+    pub fn behind(&self, now: Instant) -> bool {
+        self.waits_longer_than(BEHIND, now)
+    }
+
     pub fn may_send(&self) -> bool {
         self.outstanding.len() < MAX_FLIGHT
     }
@@ -88,9 +103,13 @@ impl Flow {
     }
 
     pub fn stalled(&self, now: Instant) -> bool {
+        self.waits_longer_than(STALL, now)
+    }
+
+    fn waits_longer_than(&self, limit: Duration, now: Instant) -> bool {
         self.outstanding
             .front()
-            .is_some_and(|(_, sent)| now.saturating_duration_since(*sent) >= STALL)
+            .is_some_and(|(_, sent)| now.saturating_duration_since(*sent) >= limit)
     }
 
     /// At most one report each period, and none before the first reply or in a pause.
