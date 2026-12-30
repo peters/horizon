@@ -29,7 +29,7 @@ You need the `ssh` program and a login that works for the host.
 
 ### Open the screen of a host
 
-In **Desktop** mode, the button at the end of the row tells what Enter or a click does.
+In **Desktop** mode, the button at the end of the row tells what Enter or a click on the selected row does.
 
 | Button | Function |
 |---|---|

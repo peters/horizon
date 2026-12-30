@@ -593,7 +593,7 @@ hundreds of computers.
 
 The overlay has two modes: **SSH** and **Desktop**. **Desktop** replaces the
 VNC mode, because VNC needs a server on the computer and does not open a
-locked screen. In this mode, Enter or a click on a row does the same as the
+locked screen. In this mode, Enter or a click on the selected row does the same as the
 button of the row:
 
 - **Open desktop** for an allowed computer.
