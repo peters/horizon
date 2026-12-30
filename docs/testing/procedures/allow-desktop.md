@@ -143,10 +143,12 @@ ALLOW-02 and ALLOW-05.
 
    Result: The command tells that the devices can open the desktop.
 
-4. Run `horizon home desktops`. Then run `horizon home desktops remove lab`.
+4. Run `horizon home desktops`. Then run `horizon home desktops remove lab`
+   two times.
 
-   Result: The list shows `lab` and its state, without an address. After the
-   removal, the list has no computer.
+   Result: The list shows `lab` and its state, without an address. The second
+   removal tells that no allowed computer has this name. The list then has no
+   computer.
 
 ## 7. Pass criteria
 

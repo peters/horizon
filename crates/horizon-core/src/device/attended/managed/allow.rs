@@ -38,6 +38,8 @@ pub enum AllowDesktopError {
     OtherSystem,
     #[error("the computer has no GNOME desktop")]
     NoDesktop,
+    #[error("no allowed computer has this name")]
+    NotAllowed,
     #[error("this access has its own key, so remove its folder by hand")]
     OwnKey,
     #[error("the settings folder of this home cannot be changed")]
@@ -114,9 +116,12 @@ fn allow(
 /// Ends the permission of [`allow_desktop`]. An open session continues until its panel closes.
 ///
 /// # Errors
-/// Keeps a target that has its own key, because the key can have no other copy.
+/// Refuses a name without a target. Keeps a target that has its own key, because the key can have no other copy.
 pub fn disallow_desktop(home: &HorizonHome, id: &ManagedTargetId) -> Result<(), AllowDesktopError> {
-    let dir = private_directory(home, id.as_str())?;
+    let dir = private_directory(home, id.as_str()).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => AllowDesktopError::NotAllowed,
+        _ => error.into(),
+    })?;
     for entry in dir.read_dir()? {
         if !FILES
             .iter()
@@ -125,9 +130,12 @@ pub fn disallow_desktop(home: &HorizonHome, id: &ManagedTargetId) -> Result<(), 
             return Err(AllowDesktopError::OwnKey);
         }
     }
-    // Without its first file the target is not allowed, also when a later step fails.
+    // Without its first file the target is not allowed, also when a later step fails. A second try then does the rest.
     for name in FILES {
-        fs::remove_file(dir.join(name))?;
+        match fs::remove_file(dir.join(name)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
     }
     Ok(fs::remove_dir(dir)?)
 }

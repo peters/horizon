@@ -81,7 +81,25 @@ fn an_allowed_computer_opens_until_the_permission_ends() {
         disallow_desktop(&fixture.home, &id).unwrap();
         assert!(!is_allowed(&fixture.home, &id));
         assert!(fixture.folders().is_empty());
+        assert_eq!(disallow_desktop(&fixture.home, &id), Err(AllowDesktopError::NotAllowed));
     }
+}
+
+#[test]
+fn a_name_without_a_target_is_not_a_storage_failure() {
+    let fixture = Fixture::new();
+    let id = ManagedTargetId::parse("office").unwrap();
+    assert_eq!(disallow_desktop(&fixture.home, &id), Err(AllowDesktopError::NotAllowed));
+}
+
+#[test]
+fn a_second_removal_ends_one_that_stopped_halfway() {
+    let fixture = Fixture::new();
+    let dir = fixture.home.root().join(TARGETS).join("workshop");
+    DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
+    fs::write(dir.join("known_hosts"), "").unwrap();
+    disallow_desktop(&fixture.home, &ManagedTargetId::parse("workshop").unwrap()).unwrap();
+    assert!(!dir.exists());
 }
 
 #[test]

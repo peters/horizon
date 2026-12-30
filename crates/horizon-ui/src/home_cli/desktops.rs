@@ -60,7 +60,8 @@ pub(crate) fn execute_desktops(home: &HorizonHome, args: &DesktopsArgs) -> Resul
         }
         DesktopsArgs::Allow { computer, user } => allow(home, computer, user.as_deref()),
         DesktopsArgs::Remove { name } => {
-            let id = ManagedTargetId::parse(name).map_err(|_| format!("no allowed computer has the name '{name}'"))?;
+            let id =
+                ManagedTargetId::parse(name).map_err(|_| horizon_core::AllowDesktopError::NotAllowed.to_string())?;
             horizon_core::disallow_desktop(home, &id).map_err(|error| error.to_string())?;
             println!("No device can open the desktop of {name} now.");
             Ok(())
