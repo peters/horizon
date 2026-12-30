@@ -1,5 +1,5 @@
 use egui::Context;
-use horizon_core::{ConversationTextSize, PanelId, PanelKind, PanelView};
+use horizon_core::{ConversationTextSize, PanelId, PanelView};
 
 use crate::app::HorizonApp;
 use crate::app::shortcuts::shortcut_pressed;
@@ -229,22 +229,18 @@ impl HorizonApp {
         if !self.template_config.features.conversation_view {
             return;
         }
-        let Some(kind) = self
-            .board
-            .panel_mut(panel_id)
-            .and_then(|panel| panel.set_view(view).then_some(panel.kind))
-        else {
+        let changed = self.board.panel_mut(panel_id).is_some_and(|panel| panel.set_view(view));
+        if !changed {
             if view == PanelView::Conversation {
                 self.reopen_composer_in_fallback(ctx, panel_id);
             }
             return;
-        };
+        }
         self.sync_composer_focus_for_view(ctx, panel_id, view);
         if view == PanelView::Terminal {
             self.panel_render_caches.conversation_image_caches.remove(&panel_id);
         }
         self.mark_runtime_dirty();
-        self.remember_conversation_view_for_kind(kind, view);
         ctx.request_repaint();
     }
 
@@ -295,11 +291,7 @@ impl HorizonApp {
         let Some(panel_id) = self.board.focused else {
             return;
         };
-        let Some((kind, next_view)) = self
-            .board
-            .panel_mut(panel_id)
-            .and_then(|panel| panel.toggle_view(true).map(|view| (panel.kind, view)))
-        else {
+        let Some(next_view) = self.board.panel_mut(panel_id).and_then(|panel| panel.toggle_view(true)) else {
             return;
         };
         self.sync_composer_focus_for_view(ctx, panel_id, next_view);
@@ -307,19 +299,6 @@ impl HorizonApp {
             self.panel_render_caches.conversation_image_caches.remove(&panel_id);
         }
         self.mark_runtime_dirty();
-        self.remember_conversation_view_for_kind(kind, next_view);
         ctx.request_repaint();
-    }
-
-    fn remember_conversation_view_for_kind(&mut self, kind: PanelKind, view: PanelView) {
-        if !self.template_config.features.conversation_view || kind.conversation_agent_kind().is_none() {
-            return;
-        }
-        if self.template_config.features.conversation_views.get(&kind).copied() == Some(view) {
-            return;
-        }
-        let _ = self.persist_config_change("features.conversation_views", |config| {
-            let _ = config.features.remember_conversation_view(kind, view);
-        });
     }
 }

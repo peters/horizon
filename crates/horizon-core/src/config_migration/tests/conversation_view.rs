@@ -1,9 +1,8 @@
 use super::*;
 use crate::config_store::ConfigStore;
-use crate::panel::PanelView;
 
 #[test]
-fn v16_to_v17_enables_conversation_view_once_and_preserves_conversation_views_map() {
+fn v16_to_v17_enables_conversation_view_once() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("config.yaml");
 
@@ -12,12 +11,6 @@ fn v16_to_v17_enables_conversation_view_once_and_preserves_conversation_views_ma
         ..Config::default()
     };
     v16.features.conversation_view = false;
-    v16.features
-        .conversation_views
-        .insert(PanelKind::Claude, PanelView::Terminal);
-    v16.features
-        .conversation_views
-        .insert(PanelKind::Codex, PanelView::Conversation);
     Config::save(&path, &v16).expect("save v16 store");
 
     let upgraded = Config::load(Some(&path)).expect("load and migrate v16 store");
@@ -26,10 +19,6 @@ fn v16_to_v17_enables_conversation_view_once_and_preserves_conversation_views_ma
         upgraded.features.conversation_view,
         "v16 store with old default false must migrate to true"
     );
-    assert_eq!(
-        upgraded.features.conversation_views, v16.features.conversation_views,
-        "per-kind conversation_views map must stay untouched"
-    );
 
     let persisted = ConfigStore::resolve(&path)
         .load()
@@ -37,10 +26,6 @@ fn v16_to_v17_enables_conversation_view_once_and_preserves_conversation_views_ma
         .expect("persisted store");
     assert_eq!(persisted.config.version, CURRENT_CONFIG_VERSION);
     assert!(persisted.config.features.conversation_view);
-    assert_eq!(
-        persisted.config.features.conversation_views,
-        v16.features.conversation_views
-    );
 
     // Turning the setting off after the migration must persist and stay false across reloads.
     let mut opted_out = upgraded;
@@ -52,10 +37,6 @@ fn v16_to_v17_enables_conversation_view_once_and_preserves_conversation_views_ma
     assert!(
         !first_reload.features.conversation_view,
         "explicit false saved at v17 must survive reload"
-    );
-    assert_eq!(
-        first_reload.features.conversation_views,
-        v16.features.conversation_views
     );
 
     let second_reload = Config::load(Some(&path)).expect("second reload after explicit false");

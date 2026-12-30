@@ -67,16 +67,17 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   The current choice starts in view. A wheel step over the menu scrolls
   its contents even where the menu extends outside the panel.
   The board stays in place.
-- When a person changes the view of an agent panel, that choice also becomes the
-  remembered view for that agent kind in the settings store (one entry for each
-  agent kind; an absent entry means Conversation).
-- A new agent panel of a kind opens in the remembered view of that kind.
-  Existing panels do not change when another panel of the same kind is switched.
-- With `features.conversation_view` off, Horizon reads and shows none of these
-  views, and the remembered choices stay stored unchanged.
-- A fallback (alternate screen or no conversation form) never changes a
-  remembered choice, and a programmatic default never writes one.
-- Agent kinds without a reader and non-agent panels have no entry.
+- A new agent panel always opens in Conversation while
+  `features.conversation_view` is on. A change of view applies only to that
+  panel. It does not change another panel or the view of a new panel.
+  Reason: one look at the terminal of one panel must not make each later panel
+  of the same agent kind open in Terminal.
+- Earlier builds kept a view for each agent kind in
+  `features.conversation_views`. Horizon does not read that key, and the next
+  write of the settings removes it. Limit: to open all agent panels in Terminal,
+  set `features.conversation_view` to off.
+- A fallback (alternate screen or no conversation form) never changes the
+  chosen view of a panel.
 - The terminal continues to run in the two views. A change of view does not
   change the size of the terminal and sends nothing to the agent.
 - A change of view in the focused panel is not a change of focus for the
@@ -6028,7 +6029,6 @@ These checks affect only the text in the document.
   A person who had turned Conversation view off on purpose before this version
   must turn it off once more in **Settings > Agents**; after that, the explicit
   `false` saved at version 17 stays `false` across reloads and restarts.
-  Per-kind choices in `features.conversation_views` stay untouched.
   An older Horizon binary reading a version 17 store under schema version 1
   skips higher config-version migrations and reads the stored value as is.
 - **Conditions required and state on 2026-12-09.**
@@ -6052,23 +6052,17 @@ These checks affect only the text in the document.
   startup (`Starting...`), interactive agent menus and unmodeled prompts
   (**Open terminal view**), and direct editing when the agent's own input box
   holds foreign text.
-- **Fallback.** A person can return one panel or all new panels of an agent
-  kind to Terminal view at any time:
+- **Fallback.** A person can return one panel or all agent panels to Terminal
+  view at any time:
   - Clicking **Terminal** in the panel title bar, running
     **Toggle conversation view** from the command palette, or pressing a
     user-bound shortcut from **Settings > Shortcuts** switches that panel to
     Terminal view immediately and keeps that choice in runtime state across
     restarts.
-  - That switch also records `PanelView::Terminal` for that agent kind in
-    `features.conversation_views` (`BTreeMap<PanelKind, PanelView>` in
-    `~/.horizon/settings.sqlite`, defined in
-    `crates/horizon-core/src/config/features.rs`). Each new panel of that kind
-    then opens in Terminal view while existing panels keep their own views.
-    Automatic fallbacks never write to `features.conversation_views`, and
-    non-agent kinds are filtered out.
+  - That switch does not change the view of new panels. Until 2026-12-30 it
+    did, for each new panel of the same agent kind.
   - Setting `features.conversation_view` to `false` in `settings.sqlite`
-    disables Conversation view for every agent panel and leaves stored
-    `features.conversation_views` entries unread and untouched.
+    disables Conversation view for every agent panel.
 - **Consequences.** New agent panels open directly in Conversation view with
   one click to Terminal view, and every away device with `conversation-v1`
   receives structured blocks by default.

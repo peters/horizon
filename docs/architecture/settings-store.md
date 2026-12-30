@@ -152,9 +152,9 @@ whenever the store was saved. A person who had turned the view off on purpose
 before version 17 must turn it off once more; an explicit `false` saved at
 version 17 or above stays `false` across reloads and restarts. An older Horizon
 build that reads a version 17 store under schema version 1 skips higher
-config-version migrations and reads the stored value as is. Per-kind view
-choices live in `features.conversation_views` and stay untouched by the
-migration and while `features.conversation_view` is `false`.
+config-version migrations and reads the stored value as is. Horizon ignores the
+key `features.conversation_views` of an earlier build, and the next write of the
+section removes it.
 
 `features.conversation_pty_width` (default `fixed`, config version 18) controls
 whether an agent panel that entered Conversation view keeps a PTY of at least
