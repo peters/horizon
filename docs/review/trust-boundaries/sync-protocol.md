@@ -791,6 +791,14 @@ decodes `WireCodecError::EmptyEnvelope`. Read
 `docs/review/trust-boundaries/sync-pull-requests.md` for the guarantees and
 the limits.
 
+## End of a conversation (`SYNC-244`)
+
+`ConversationSubscribe.tail` (field `6`) is a `ConversationTail` message with
+`max_bytes` (field `1`) and `first_line` (field `2`). It is additive and has no
+capability. Each value of the two numbers is valid, and the home bounds the
+result by its own document. An older hub removes the field and an older home
+ignores it, and the device then gets the complete live document.
+
 ## Conversation resume (`conversation-resume-v1`)
 
 Protocol version `2` adds capability `conversation-resume-v1` with no new

@@ -539,3 +539,31 @@ All tests must pass. Then do this check with a home, an away desktop with
     Do a to d with Claude Code too, with `Ctrl+O`. Before you do a, type `Fig` in the
     input field on the home. Do not submit it.
     Result: `Fig` is still in the input field after a.
+
+### CONVO-SYNC-11: Only the end of a conversation (`SYNC-244`)
+
+1. Run the automated tests.
+
+   ```bash
+   cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- sync_tail_ sync_subscribe_with_a_tail
+   ```
+
+   Result: all tests pass.
+2. Use a home and an away device on two computers. The away device must send
+   `ConversationSubscribe.tail`. The away desktop of this repository does not send
+   it, so use a test client. On the home, open an agent panel with 300 turns or
+   more. Subscribe with `max_bytes = 16384`, and one more time without `tail`.
+   Result: the first document has blocks of 16 KiB at most and `has_more_above =
+   true`. Its last block, status and queued messages are the same as in the
+   complete document.
+3. While the agent writes an answer, send `ConversationHistoryRequest` with
+   `before_line` set to the first line of the document. Do this again with the first
+   line of each page, until `has_more_above` is `false`.
+   Result: each page comes, and the pages and the document together have each
+   block one time. The answer of the agent continues to come as
+   `ConversationDelta`.
+4. Stop the client, let the agent write one more answer and connect again. Send
+   the last epoch and revision, and the first line of the document.
+   Result: the client gets a `ConversationDelta` with the new text only. After a
+   restart of the home, the client gets a new `ConversationFull` of 16 KiB at
+   most.

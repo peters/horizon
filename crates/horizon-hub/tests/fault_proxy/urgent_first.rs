@@ -70,6 +70,7 @@ impl SlowLink {
             last_revision: 0,
             subscriber_id: 0,
             stream_epoch: 0,
+            tail: None,
         };
         send_payload(&mut self.viewer, EnvelopePayload::ConversationSubscribe(subscribe));
         let Some(EnvelopePayload::ConversationSubscribe(asked)) =

@@ -7,8 +7,8 @@ use horizon_hub::{HubConfig, HubHandle, build_bearer_ws_request, start_hub, unix
 use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_RESUME_V1, CAPABILITY_CONVERSATION_V1, ConversationBlock,
     ConversationBlockKind, ConversationDelta, ConversationFallbackReason, ConversationFull, ConversationInline,
-    ConversationNode, ConversationNodeKind, ConversationResync, ConversationSubscribe, ConversationUnsubscribe,
-    DeviceRole, EnvelopePayload, Hello, MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW,
+    ConversationNode, ConversationNodeKind, ConversationResync, ConversationSubscribe, ConversationTail,
+    ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello, MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW,
     MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, NodePublish,
     PROTOCOL_VERSION, PanelKind, PanelSummary, Ping, SyncEnvelope, Welcome, WorkspaceSummary,
     decode_and_sanitize_envelope, encode_envelope, has_conversation_epoch_capabilities,
@@ -221,6 +221,7 @@ fn subscribe_panel(away_ws: &mut ClientWs, home_ws: &mut ClientWs, node_id: &str
             last_revision: 0,
             subscriber_id: 0,
             stream_epoch: 0,
+            tail: None,
         }),
     );
     let sub = wait_for(home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
@@ -380,6 +381,7 @@ fn hub_isolates_old_home_without_capability_and_enforces_direction() {
             last_revision: 0,
             subscriber_id: 0,
             stream_epoch: 0,
+            tail: None,
         }),
     );
 
@@ -449,8 +451,7 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
             node_id: "node-home".into(),
             panel_id: "panel-1".into(),
             last_revision: 0,
-            subscriber_id: 0,
-            stream_epoch: 0,
+            ..ConversationSubscribe::default()
         }),
     );
     let sub = wait_for(&mut home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
@@ -1013,6 +1014,7 @@ fn hub_enforces_subscription_and_rate_limits_per_device_across_sessions() {
             last_revision: 0,
             subscriber_id: 0,
             stream_epoch: 0,
+            tail: None,
         }),
     );
     ping_pong_barrier(&mut a2, 1, |_| {});
@@ -1121,6 +1123,84 @@ fn hub_stores_and_replays_stream_epoch_with_last_revision_on_home_reconnect() {
     assert_eq!(replayed.last_revision, 40);
 }
 
+/// The hub relays the request for only the end of a conversation (SYNC-244). It does not know the first
+/// line of the document that the device got, so a home that comes back gets no cursor and sends a new
+/// end.
+#[test]
+fn sync_tail_request_reaches_the_home_and_a_returned_home_without_a_cursor() {
+    let dir = tempdir().expect("tempdir");
+    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("start hub");
+    let tok_home = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
+    let tok_away = issue_tok(&hub, "dev-away", "Away", DeviceRole::ViewAndApprove, "");
+    let connect_home = || {
+        let mut caps = convo_caps();
+        caps.push(CAPABILITY_CONVERSATION_RESUME_V1.into());
+        connect_peer(
+            hub.local_addr(),
+            &tok_home,
+            "dev-home",
+            "node-home",
+            DeviceRole::Full,
+            caps,
+        )
+        .0
+    };
+    let request_at = |home: &mut ClientWs| {
+        wait_for(home, EVENT_WAIT_TIMEOUT, |p| match p {
+            EnvelopePayload::ConversationSubscribe(s) => Some(s),
+            _ => None,
+        })
+        .expect("home receives the subscribe")
+    };
+    let mut home = connect_home();
+    publish_agent_panel(&mut home, "node-home", "panel-1", 1);
+    let (mut away, _) = connect_peer(
+        hub.local_addr(),
+        &tok_away,
+        "dev-away",
+        "",
+        DeviceRole::ViewAndApprove,
+        convo_caps(),
+    );
+    wait_for(&mut away, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(()),
+        _ => None,
+    })
+    .expect("board summary");
+
+    let tail = ConversationTail {
+        max_bytes: 16_384,
+        first_line: 512,
+    };
+    send_env(
+        &mut away,
+        EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            last_revision: 40,
+            subscriber_id: 0,
+            stream_epoch: 7,
+            tail: Some(tail),
+        }),
+    );
+    let request = request_at(&mut home);
+    assert_eq!((request.stream_epoch, request.last_revision), (7, 40));
+    assert_eq!(request.tail, Some(tail));
+
+    let mut full = sample_full("node-home", "panel-1", request.subscriber_id, 41);
+    full.stream_epoch = 7;
+    send_env(&mut home, EnvelopePayload::ConversationFull(full));
+    wait_for(&mut away, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationFull(f) => Some(f),
+        _ => None,
+    })
+    .expect("away receives the end");
+    drop(home);
+    let replayed = request_at(&mut connect_home());
+    assert_eq!((replayed.stream_epoch, replayed.last_revision), (0, 0));
+    assert_eq!(replayed.tail.map(|tail| tail.max_bytes), Some(16_384));
+}
+
 /// `conversation-resume-v1` in `Welcome` says that a cursor always gets an answer. A home without the
 /// capability sends nothing for a current cursor, so the hub asks that home for a full.
 #[test]
@@ -1171,6 +1251,7 @@ fn sync_resume_cursor_reaches_only_a_home_that_answers_each_cursor() {
             last_revision: 40,
             subscriber_id: 0,
             stream_epoch: 7,
+            tail: None,
         };
         send_env(away, EnvelopePayload::ConversationSubscribe(request));
     };
@@ -1246,6 +1327,7 @@ fn verify_v1_only_home_is_isolated(dir: &std::path::Path) {
             last_revision: 0,
             subscriber_id: 0,
             stream_epoch: 0,
+            tail: None,
         }),
     );
     let fb = wait_for(&mut away_new, EVENT_WAIT_TIMEOUT, |p| match p {
@@ -1297,6 +1379,7 @@ fn verify_v1_only_away_is_isolated(dir: &std::path::Path) {
             last_revision: 0,
             subscriber_id: 0,
             stream_epoch: 0,
+            tail: None,
         }),
     );
     // Drain away_v1 first so the hub is guaranteed to have processed its subscribe before checking home_new.

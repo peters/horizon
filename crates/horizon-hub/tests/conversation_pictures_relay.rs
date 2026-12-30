@@ -213,6 +213,7 @@ fn subscribe_panel(away_ws: &mut ClientWs, node_ws: &mut ClientWs, panel_id: &st
             last_revision: 0,
             subscriber_id: 0,
             stream_epoch: 0,
+            tail: None,
         }),
     );
     let sub = wait_for(node_ws, |p| match p {
@@ -264,6 +265,7 @@ fn hub_relays_conversation_picture_chunks_and_rewrites_request_id() {
             last_revision: 0,
             subscriber_id: 0,
             stream_epoch: 0,
+            tail: None,
         }),
     );
     let _sub_at_node = wait_for(&mut node_ws, |p| match p {
@@ -380,6 +382,7 @@ fn hub_enforces_conversation_picture_limits_direction_capabilities_and_cancel() 
             last_revision: 0,
             subscriber_id: 0,
             stream_epoch: 0,
+            tail: None,
         }),
     );
     let _ = wait_for(&mut old_node_ws, |p| match p {

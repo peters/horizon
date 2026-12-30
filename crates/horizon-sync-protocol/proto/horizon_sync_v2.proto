@@ -1491,6 +1491,17 @@ message ConversationSubscribe {
   uint64 last_revision = 3;
   uint64 subscriber_id = 4;
   uint64 stream_epoch = 5;
+  // Absent: the away device wants the complete live tail.
+  ConversationTail tail = 6;
+}
+
+// The away device wants only the end of the live tail. It gets the older blocks as history pages.
+// A peer that does not know this message sends the complete live tail, which is also correct.
+message ConversationTail {
+  // Size limit for the blocks of a full document and of a history page. The home always sends at least one block.
+  uint32 max_bytes = 1;
+  // With a cursor: line of the first block of the live tail that the away device holds. Older pages do not count.
+  uint64 first_line = 2;
 }
 
 // Away-device (or hub on disconnect/revoke) cancellation of a panel conversation subscription.

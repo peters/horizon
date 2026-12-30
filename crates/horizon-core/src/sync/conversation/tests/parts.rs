@@ -1,6 +1,7 @@
 //! A large change goes to a device in parts (SYNC-203). Each document that the device shows between
 //! two parts must be correct by itself.
 
+mod tail;
 mod tool_runs;
 
 use horizon_conversation::{AssetRef, Embed, EmbedKind};

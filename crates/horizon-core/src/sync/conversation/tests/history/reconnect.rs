@@ -46,6 +46,7 @@ fn resume_request(base: &ConversationFull) -> ConversationSubscribe {
         subscriber_id: 43,
         stream_epoch: base.stream_epoch,
         last_revision: base.revision,
+        tail: None,
     }
 }
 

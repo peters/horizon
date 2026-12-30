@@ -18,7 +18,7 @@ use super::super::pictures::without_guesses;
 use super::parts::DeltaFrame;
 use super::pieces::changed;
 use super::resume::ServedPages;
-use super::{ConversationPublisher, PanelConversationState};
+use super::{ConversationPublisher, PanelConversationState, TailWindow};
 use crate::panel::conversation::{
     AgentProcessLife, CONVERSATION_MIN_BUILD_INTERVAL, ConversationScrollTracker, ConversationSource,
     ConversationWorker, GridSnapshot, PageRequestStatus, RepaintHook, TrackerTransition,
@@ -88,6 +88,17 @@ struct PendingHistoryRequest {
     request_id: u64,
     stream_epoch: u64,
     before_line: u64,
+}
+
+impl From<&ConversationHistoryRequest> for PendingHistoryRequest {
+    fn from(req: &ConversationHistoryRequest) -> Self {
+        Self {
+            subscriber_id: req.subscriber_id,
+            request_id: req.request_id,
+            stream_epoch: req.stream_epoch,
+            before_line: req.before_line,
+        }
+    }
 }
 
 /// How the history source follows the snapshots of the publisher's tracker.
@@ -226,12 +237,7 @@ impl PanelHistoryState {
         req: &ConversationHistoryRequest,
         expected_epoch: u64,
     ) -> Option<EnvelopePayload> {
-        let pending = PendingHistoryRequest {
-            subscriber_id: req.subscriber_id,
-            request_id: req.request_id,
-            stream_epoch: req.stream_epoch,
-            before_line: req.before_line,
-        };
+        let pending = PendingHistoryRequest::from(req);
         if req.stream_epoch != expected_epoch {
             return Some(outcome_page(
                 &req.node_id,
@@ -342,11 +348,7 @@ impl PanelHistoryState {
             } else {
                 match slice_loaded_page(source, node_id, panel_id, *req, &mut self.sent) {
                     LoadedPage::Ready(payloads) => {
-                        if !self.sent.is_empty() {
-                            self.served = ServedPages::WithAssets;
-                        } else if matches!(self.served, ServedPages::None) {
-                            self.served = ServedPages::Text;
-                        }
+                        note_served(&mut self.served, &self.sent);
                         data_out.extend(payloads);
                         return false;
                     }
@@ -384,6 +386,14 @@ impl PanelHistoryState {
     }
 }
 
+fn note_served(served: &mut ServedPages, sent: &sent::SentHistory) {
+    if !sent.is_empty() {
+        *served = ServedPages::WithAssets;
+    } else if matches!(served, ServedPages::None) {
+        *served = ServedPages::Text;
+    }
+}
+
 /// Answer the pending history requests of one panel from the publisher's own line space.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn step_older_history(
@@ -397,6 +407,7 @@ pub(super) fn step_older_history(
     data_out: &mut Vec<EnvelopePayload>,
     next_wake: &mut Option<Instant>,
 ) {
+    state.answer_waiting_tail_pages(node_id, pid, data_out);
     state.older_history.step(
         node_id,
         pid,
@@ -551,6 +562,71 @@ fn slice_loaded_page(
     }
 }
 
+impl PanelConversationState {
+    /// The page above `req.before_line` for a subscriber that gets only the end of the live tail,
+    /// when the live tail has that page. The published document has these blocks, so the page needs
+    /// no history worker. `None` when the page is above the live tail.
+    fn page_from_live_tail(
+        &mut self,
+        node_id: &str,
+        panel_id: &str,
+        req: PendingHistoryRequest,
+    ) -> Option<Vec<EnvelopePayload>> {
+        let window = self.subscribers.get(&req.subscriber_id)?.window;
+        let doc = self.current_doc.as_ref()?;
+        let first_line = doc.blocks.first()?.id.line();
+        if window.first_line() == 0 || req.before_line <= first_line {
+            return None;
+        }
+        let refused = |outcome| Some(vec![outcome_page(node_id, panel_id, req, outcome)]);
+        // The page must end at a block that the subscriber has, or it would repeat blocks.
+        if window.first_block_line(doc).is_none_or(|first| req.before_line > first) {
+            return refused(ConversationHistoryOutcome::Unavailable);
+        }
+        let blocks = doc.whole_blocks_before(req.before_line, window.first_line());
+        let page = &blocks[window.page_start(&blocks)..];
+        let Some(page_line) = page.first().map(|block| block.id.line()) else {
+            return refused(ConversationHistoryOutcome::Unavailable);
+        };
+        let extent = TailWindow::starting_at(page_line).extent(self.tail_extent, doc);
+        let page_rows = u32::try_from(req.before_line - page_line).unwrap_or(u32::MAX);
+        let Ok(chunks) = conversation_history_page_chunks_from_blocks(
+            node_id,
+            panel_id,
+            req.subscriber_id,
+            req.request_id,
+            req.stream_epoch,
+            req.before_line,
+            page,
+            extent.has_more_above,
+            extent.unloaded_older_rows,
+            page_rows,
+        ) else {
+            return refused(ConversationHistoryOutcome::Unavailable);
+        };
+        let history = &mut self.older_history;
+        history.sent.record_live(req.subscriber_id, req.before_line, page);
+        note_served(&mut history.served, &history.sent);
+        Some(
+            chunks
+                .into_iter()
+                .map(EnvelopePayload::ConversationHistoryPage)
+                .collect(),
+        )
+    }
+
+    /// Answer the requests that came before the panel had a document.
+    fn answer_waiting_tail_pages(&mut self, node_id: &str, panel_id: &str, data_out: &mut Vec<EnvelopePayload>) {
+        let waiting: Vec<PendingHistoryRequest> = self.older_history.pending.values().copied().collect();
+        for req in waiting {
+            if let Some(page) = self.page_from_live_tail(node_id, panel_id, req) {
+                self.older_history.pending.remove(&req.subscriber_id);
+                data_out.extend(page);
+            }
+        }
+    }
+}
+
 impl ConversationPublisher {
     pub(crate) fn handle_history_request(
         &mut self,
@@ -585,6 +661,12 @@ impl ConversationPublisher {
                     ConversationHistoryOutcome::Unavailable,
                 ),
             )];
+        }
+        if req.stream_epoch == state.stream_epoch
+            && let Some(page) = state.page_from_live_tail(node_id, &req.panel_id, PendingHistoryRequest::from(req))
+        {
+            state.older_history.pending.remove(&req.subscriber_id);
+            return page;
         }
         state
             .older_history
@@ -639,7 +721,8 @@ pub(super) fn build_delta(
     if base_rev == doc.revision {
         return (!force_reply).then(Vec::new);
     }
-    if base_rev > doc.revision || !super::blocks_are_strictly_ascending(doc) {
+    let window = (state.subscribers.get(&subscriber_id)).map_or_else(TailWindow::default, |sub| sub.window);
+    if window.needs_full(doc) || base_rev > doc.revision || !super::blocks_are_strictly_ascending(doc) {
         return None;
     }
     if state.history.newest_in_parts(base_rev).is_none() {
@@ -648,6 +731,11 @@ pub(super) fn build_delta(
         let frame = DeltaFrame::new(node_id, panel_id, subscriber_id, state);
         let whole = frame.whole(&base_doc, doc, &diff)?;
         let cuts = frame.cuts(&base_doc, doc, &diff, &whole);
+        let whole = if window.first_line() > 0 {
+            frame.whole(&base_doc, doc, &window.changes(diff))?
+        } else {
+            whole
+        };
         if cuts.is_empty() || !state.commit_in_parts(base_doc, cuts) {
             return Some(vec![EnvelopePayload::ConversationDelta(whole)]);
         }
@@ -660,9 +748,12 @@ pub(super) fn build_full_payloads(
     node_id: &str,
     panel_id: &str,
     subscriber_id: u64,
-    state: &PanelConversationState,
+    state: &mut PanelConversationState,
 ) -> Option<Vec<EnvelopePayload>> {
-    let doc = state.current_doc.as_ref()?;
+    let whole = state.current_doc.as_ref()?;
+    let window =
+        (state.subscribers.get_mut(&subscriber_id)).map_or_else(TailWindow::default, |sub| sub.window_for_full(whole));
+    let doc = &whole.without_blocks_above(window.first_line());
     let mut chunks = conversation_full_chunks_with_prompt_suggestion(
         node_id,
         panel_id,
@@ -673,6 +764,6 @@ pub(super) fn build_full_payloads(
         state.prompt_suggestion.as_deref(),
     )
     .ok()?;
-    state.tail_extent.stamp_full_chunks(&mut chunks);
+    window.extent(state.tail_extent, whole).stamp_full_chunks(&mut chunks);
     Some(chunks.into_iter().map(EnvelopePayload::ConversationFull).collect())
 }

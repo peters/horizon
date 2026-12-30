@@ -11,10 +11,10 @@ use horizon_sync_protocol::{
     ConversationFallbackReason, ConversationFull, ConversationFullReassembler, ConversationInline,
     ConversationListItem, ConversationNode, ConversationNodeKind, ConversationQuestion, ConversationQuestionOption,
     ConversationQuestionReviewAnswer, ConversationQuestionTab, ConversationResync, ConversationRunNumbers,
-    ConversationStatusLine, ConversationSubscribe, ConversationTableCell, ConversationTableRow, ConversationTokenClass,
-    ConversationToolCall, ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello, MAX_CONVERSATION_FULL_BYTES,
-    MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES, MAX_FRAME_BYTES, PROTOCOL_VERSION,
-    ProtocolValidationError, SyncEnvelope, Welcome, WireCodecError, conversation_block_from_model,
+    ConversationStatusLine, ConversationSubscribe, ConversationTableCell, ConversationTableRow, ConversationTail,
+    ConversationTokenClass, ConversationToolCall, ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello,
+    MAX_CONVERSATION_FULL_BYTES, MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES, MAX_FRAME_BYTES,
+    PROTOCOL_VERSION, ProtocolValidationError, SyncEnvelope, Welcome, WireCodecError, conversation_block_from_model,
     conversation_block_to_model, conversation_delta_from_diff, conversation_delta_with_prompt_suggestion,
     conversation_full_chunks_from_document, conversation_full_chunks_with_prompt_suggestion,
     conversation_usable_on_connection, decode_and_sanitize_envelope, decode_envelope, encode_envelope,
@@ -264,6 +264,7 @@ fn conversation_messages_roundtrip_and_convert_losslessly() {
         last_revision: 4,
         subscriber_id: 9,
         stream_epoch: 42,
+        tail: None,
     };
     assert_eq!(
         roundtrip(EnvelopePayload::ConversationSubscribe(sub.clone())).payload,
@@ -396,6 +397,34 @@ fn golden_full_payload() -> EnvelopePayload {
     })
 }
 
+/// An older peer skips the request for only the end of a conversation (SYNC-244), and the rest of the
+/// message stays the same.
+#[test]
+fn sync_subscribe_with_a_tail_only_adds_a_field_at_the_end() {
+    let complete = ConversationSubscribe {
+        node_id: "n1".into(),
+        panel_id: "p1".into(),
+        last_revision: 5,
+        subscriber_id: 2,
+        stream_epoch: 7,
+        tail: None,
+    };
+    let with_tail = ConversationSubscribe {
+        tail: Some(ConversationTail {
+            max_bytes: 16_384,
+            first_line: 3,
+        }),
+        ..complete.clone()
+    };
+    assert_eq!(
+        roundtrip(EnvelopePayload::ConversationSubscribe(with_tail.clone())).payload,
+        Some(EnvelopePayload::ConversationSubscribe(with_tail.clone()))
+    );
+    let (old, new) = (complete.encode_to_vec(), with_tail.encode_to_vec());
+    let field = new.strip_prefix(old.as_slice()).expect("the older fields come first");
+    assert_eq!(field, [0x32, 0x06, 0x08, 0x80, 0x80, 0x01, 0x10, 0x03]);
+}
+
 #[test]
 fn conversation_messages_match_golden_bytes() {
     assert_golden(
@@ -406,6 +435,7 @@ fn conversation_messages_match_golden_bytes() {
             last_revision: 5,
             subscriber_id: 2,
             stream_epoch: 7,
+            tail: None,
         }),
         &[
             0xd2, 0x05, 0x0e, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x18, 0x05, 0x20, 0x02, 0x28, 0x07,

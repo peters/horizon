@@ -5080,6 +5080,73 @@ gives the rules for access and sessions.
 **Limits.** The reach is up to one minute old. It is a display hint and does
 not stop an attempt.
 
+### 57. The end of a conversation comes first (`SYNC-244`)
+
+The first message of a conversation is the complete live document: up to 2,000 lines, and
+often more than 100 KiB. On a slow link, a person waits for text that is far above the
+screen. A device that shows some conversations at the same time waits for all of them.
+
+**Decision.** An away device can name a size in `ConversationSubscribe.tail`. The home then
+sends the newest blocks up to that size, and the device loads older blocks as history pages
+when the person scrolls to them.
+
+- The device selects the size, because only the device knows its screen and its link.
+- The home always sends at least the last block, also when that block is larger. A document
+  without a block would look like an empty conversation.
+- The first line of that document is the start for this device. Each later message leaves
+  out the blocks above it. If the start moved with the text, each change would remove blocks
+  that the person can see.
+- The revisions, the history of the panel and the parts of a large change are the same for
+  all devices. The home cuts a change into parts first and then leaves out the blocks. Thus a
+  device with a tail adds no document to the history, and a message can be empty.
+- The left out rows count as older rows, so the device shows and loads them as it does rows
+  above the live document (decision 18).
+- The home makes these pages from the published document. It has the blocks already, and a
+  history worker would read the terminal again. The answer comes at once. A page has blocks up
+  to the same size, and at least one block.
+- A tool run in pieces (decision 52) is one block on a page, because a page has no numbers. So
+  the start is never in such a run. The device starts below the run. When no block is below the
+  run, it gets all of the run.
+
+**When the start changes.** A lost message keeps the start, because the device can hold pages
+directly above it. The start is new in these cases:
+
+- The device comes back with a cursor that the home cannot use. If the start stayed, the device
+  would wait for all text that came in the meantime.
+- The stream epoch is new.
+- The document has no block after the start.
+
+A device that holds pages above an old start can then have a gap between the pages and the
+document. It shows this gap, as it does after a long absence without a tail.
+
+**Hub.** The hub relays the field and keeps it with the subscription in RAM. A cursor of a tail
+is correct only with its first line, and the hub does not read that line from the document. So
+the hub sends a returned home the size and a cursor of zero.
+
+**Pictures and files.** A block above the start did not go to the device in a document. A
+request for its picture or file gets an answer only after a page with that block went to this
+device, and only while the block still has the same file. A change of a block above the start
+does not go to the device.
+
+**Older peers.** The field is additive and needs no capability. An older hub removes it, and an
+older home ignores it. In the two cases the device gets the complete live document, which is a
+correct answer. Such a home or hub never gets a cursor of a tail with a valid stream epoch,
+because each connection of a home to a hub starts new epochs.
+
+**Limits.**
+
+- A tool run that is the last block goes in full, and can be larger than the size.
+- A page above the live document has its usual size.
+- The size counts the blocks, not the fields around them.
+- The away desktop of this repository does not send the field. It shows the complete document.
+
+These alternatives were examined:
+
+- *Send the end first and the remaining blocks after it, without a request.* The person sees the
+  end as soon, but the link still carries each document, and a second conversation waits.
+- *A fixed size in the home.* An older device would get less than it can show, and a wide screen
+  needs more than a small one.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -6641,6 +6708,33 @@ Run `cargo nextest run -p horizon-sync-protocol --test desktop_targets_v2`,
 - Failure and boundary cases: an invalid ID, a second equal ID, a list that is
   too long, a target that is not in the list, a live session and an offline
   home.
+
+### The end of a conversation comes first (`SYNC-244`)
+
+Run `cargo nextest run -p horizon-core --lib -- sync_tail_`,
+`cargo nextest run -p horizon-hub --test conversation_relay -- sync_tail_` and
+`cargo nextest run -p horizon-sync-protocol --test conversation_v1 -- sync_subscribe_with_a_tail`. Then
+follow [`CONVO-SYNC-11`](../testing/procedures/sync-conversation.md).
+
+- Normal case: `sync_tail_first_visit_gets_the_newest_blocks_and_the_same_end` gets 4 KiB of a
+  document of 100 KiB, with the same end as the complete document.
+- Changes: `sync_tail_follows_each_change_like_the_end_of_the_complete_document` changes texts and
+  tool runs at random, in parts and without parts. After each message, the device has the blocks
+  of a device with the complete document from the start on.
+- Older blocks: `sync_tail_pages_give_all_older_blocks_one_time` has a real terminal. It loads each
+  page up to the start of the session, and each row is there one time.
+  `sync_tail_page_has_a_long_run_as_one_block` loads a run that is in pieces.
+  `sync_tail_of_each_size_has_all_or_nothing_of_a_run_with_a_picture` does this for each size, with a
+  picture between two pieces.
+- Return: `sync_tail_continues_from_its_cursor_and_first_line` gets one small change.
+  `sync_tail_starts_at_a_new_line_after_a_return_without_a_base_and_keeps_it_after_a_lost_message`
+  and `sync_tail_gets_a_new_document_when_no_block_is_left_or_the_epoch_ends` examine each start.
+- Boundary cases: `sync_tail_that_fits_is_the_complete_document`,
+  `sync_tail_has_at_least_one_block_and_never_a_part_of_a_run` and
+  `sync_tail_refuses_a_page_that_has_blocks_of_the_tail`.
+- Access: `sync_tail_opens_a_left_out_picture_only_after_its_page` refuses a picture before its page
+  and opens it after the page.
+- Hub: `sync_tail_request_reaches_the_home_and_a_returned_home_without_a_cursor`.
 
 ### OpenH264 quality, encode budget idle expiration, and away mirror ergonomics
 

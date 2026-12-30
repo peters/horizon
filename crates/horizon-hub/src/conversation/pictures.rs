@@ -824,6 +824,7 @@ mod tests {
                 last_revision: 0,
                 subscriber_id: 0,
                 stream_epoch: 1,
+                tail: None,
             },
             Instant::now(),
         ));

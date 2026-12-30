@@ -297,6 +297,7 @@ impl Home {
                 last_revision,
                 subscriber_id,
                 stream_epoch,
+                tail: None,
             },
             &regs,
         );

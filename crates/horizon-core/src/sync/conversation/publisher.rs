@@ -7,6 +7,7 @@ mod pictures;
 mod pieces;
 mod resume;
 mod revisions;
+mod tail;
 #[cfg(test)]
 mod test_support;
 
@@ -32,6 +33,7 @@ use self::parts::DividedChange;
 use self::pictures::PictureStampInput;
 use self::pieces::PublishedDocument;
 use self::revisions::RevisionHistory;
+use self::tail::TailWindow;
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
 use super::files::{ConversationFilePolicy, ConversationFileService};
@@ -89,6 +91,7 @@ struct SubscriberSendState {
     force_reply: bool,
     resume_base: Option<(u64, u64)>,
     last_sent_at: Option<Instant>,
+    window: TailWindow,
 }
 
 struct PanelConversationState {
@@ -182,6 +185,7 @@ impl PanelConversationState {
             sub.needs_full = true;
             sub.force_reply = false;
             sub.resume_base = None;
+            sub.window.restart();
         }
     }
 
@@ -221,7 +225,7 @@ impl PanelConversationState {
         doc.set_revision(next_revision);
         debug_assert!(next_revision > self.published_revision);
         self.published_revision = next_revision;
-        if !self.tail_extent.has_more_above {
+        if !self.has_older_pages() {
             self.clear_history_access();
         }
         self.history.push(doc.clone());
@@ -525,6 +529,7 @@ impl ConversationPublisher {
                     needs_full: resume_base.is_none(),
                     resume_base,
                     last_sent_at: prev_sent_at,
+                    window: TailWindow::requested(sub),
                     ..SubscriberSendState::default()
                 },
             );
