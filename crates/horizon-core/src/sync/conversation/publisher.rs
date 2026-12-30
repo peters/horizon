@@ -132,6 +132,7 @@ struct PanelConversationState {
     /// the guesses that were found, and its long tool runs are in pieces.
     source_doc: Option<Arc<ConversationDocument>>,
     prompt_suggestion: Option<String>,
+    start_page: bool,
     history: RevisionHistory,
     reply_tx: Sender<BuildOutcome>,
     reply_rx: Receiver<BuildOutcome>,
@@ -162,6 +163,7 @@ impl PanelConversationState {
             current_doc: None,
             source_doc: None,
             prompt_suggestion: None,
+            start_page: false,
             history: RevisionHistory::default(),
             reply_tx,
             reply_rx,
@@ -329,6 +331,7 @@ impl PanelConversationState {
         while let Ok(outcome) = self.reply_rx.try_recv() {
             if outcome.request_seq >= self.last_applied_seq {
                 self.last_applied_seq = outcome.request_seq;
+                self.start_page = outcome.controls.start_screen.is_open();
                 let suggestion =
                     history::effective_prompt_suggestion(&outcome.document, outcome.controls.prompt_suggestion);
                 self.record_source_document(
@@ -802,7 +805,7 @@ fn emit_panel_document(
     data_out: &mut Vec<EnvelopePayload>,
     next_wake: &mut Option<Instant>,
 ) {
-    if let Some(fallback) = SentFallback::for_document(doc) {
+    if let Some(fallback) = SentFallback::for_document(doc, state.start_page) {
         emit_fallback_to_all(node_id, pid, state, fallback, now, fallbacks_out, next_wake);
         return;
     }

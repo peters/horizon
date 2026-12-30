@@ -258,6 +258,7 @@ fn push_fallback_to_client(
                 reason: reason as i32,
                 stream_epoch: 0,
                 approval_open: false,
+                start_page: false,
             },
             guaranteed,
         );

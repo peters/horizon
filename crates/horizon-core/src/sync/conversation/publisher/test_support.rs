@@ -71,6 +71,13 @@ impl ConversationPublisher {
         }
     }
 
+    /// The next synthetic documents come from a screen that is (not) ready for a first message.
+    pub(crate) fn set_start_page_synthetic(&mut self, panel_id: &str, ready: bool) {
+        if let Some(state) = self.panels.get_mut(panel_id) {
+            state.start_page = ready;
+        }
+    }
+
     /// The synthetic subscription of this device asked for the end of the conversation.
     pub(crate) fn set_tail_synthetic(
         &mut self,

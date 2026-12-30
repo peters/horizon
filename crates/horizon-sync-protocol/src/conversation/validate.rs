@@ -167,7 +167,8 @@ pub fn sanitize_conversation_resync(msg: ConversationResync) -> VResult<Conversa
 
 /// # Errors
 /// Returns [`ProtocolValidationError`] for invalid panel identifiers, an unknown or unspecified
-/// reason, or an open approval with a reason other than `Unavailable`.
+/// reason, an open approval with a reason other than `Unavailable`, or a start page with a reason other than
+/// `NoConversationForm`.
 pub fn sanitize_conversation_fallback(msg: ConversationFallback) -> VResult<ConversationFallback> {
     validate_panel_ids(&msg.node_id, &msg.panel_id, "conversation_fallback")?;
     let reason = ConversationFallbackReason::try_from(msg.reason).unwrap_or(ConversationFallbackReason::Unspecified);
@@ -178,6 +179,10 @@ pub fn sanitize_conversation_fallback(msg: ConversationFallback) -> VResult<Conv
     ensure(
         !msg.approval_open || reason == ConversationFallbackReason::Unavailable,
         VErr::InvalidPayload("conversation_fallback.approval_open"),
+    )?;
+    ensure(
+        !msg.start_page || reason == ConversationFallbackReason::NoConversationForm,
+        VErr::InvalidPayload("conversation_fallback.start_page"),
     )?;
     Ok(msg)
 }

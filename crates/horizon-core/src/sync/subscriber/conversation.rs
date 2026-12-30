@@ -987,6 +987,7 @@ mod tests {
             reason: ConversationFallbackReason::AlternateScreen as i32,
             stream_epoch: 0,
             approval_open: false,
+            start_page: false,
         });
         assert_eq!(
             st.states.get(&key).map(RemoteConversationState::buffered_chunks),
@@ -1006,6 +1007,7 @@ mod tests {
             reason: ConversationFallbackReason::Unavailable as i32,
             stream_epoch: 0,
             approval_open: true,
+            start_page: false,
         };
         st.apply_fallback(&approval);
         assert_eq!(

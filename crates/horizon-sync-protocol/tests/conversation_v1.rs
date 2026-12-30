@@ -308,6 +308,7 @@ fn conversation_messages_roundtrip_and_convert_losslessly() {
             reason: reason as i32,
             stream_epoch: 42,
             approval_open: false,
+            start_page: false,
         };
         assert_eq!(
             roundtrip(EnvelopePayload::ConversationFallback(fb.clone())).payload,
@@ -507,6 +508,7 @@ fn conversation_messages_match_golden_bytes() {
             reason: ConversationFallbackReason::AlternateScreen as i32,
             stream_epoch: 7,
             approval_open: false,
+            start_page: false,
         }),
         &[
             0xfa, 0x05, 0x0c, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x02, 0x28, 0x07,
@@ -978,6 +980,7 @@ fn conversation_limits_deltas_fallback_and_styles() {
             reason: ConversationFallbackReason::Unspecified as i32,
             stream_epoch: 0,
             approval_open: false,
+            start_page: false,
         }),
         "fallback unspecified reason",
     );

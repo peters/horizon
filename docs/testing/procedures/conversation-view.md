@@ -4961,6 +4961,9 @@ board for the run before and the run after.
      Result: **Terminal** is the active tab with `No conversation yet`.
   7. Do step 3 again with the light theme.
      Result: the two lines are easy to read.
+  8. Do steps 3, 5 and 6 with panels of a home. Look at them on an away
+     desktop with the role **Full access** (`SYNC-246`).
+     Result: the away desktop shows the same views as the home.
 
 - **CV-341** Check the buttons for a long Codex command (`CONV-341`).
   1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -E 'test(option_rows) + test(cut_options) + test(command_longer_than_a_row)'`.

@@ -1,4 +1,4 @@
-//! The optional `approval_open` flag of `ConversationFallback`, in both peer directions.
+//! The optional `approval_open` and `start_page` flags of `ConversationFallback`, in both peer directions.
 
 use horizon_sync_protocol::{
     ConversationFallback, ConversationFallbackReason, EnvelopePayload, SyncEnvelope, decode_and_sanitize_envelope,
@@ -29,6 +29,7 @@ fn fallback(reason: ConversationFallbackReason, approval_open: bool) -> Conversa
         reason: reason as i32,
         stream_epoch: 3,
         approval_open,
+        start_page: false,
     }
 }
 
@@ -92,4 +93,36 @@ fn new_client_reads_the_fallback_of_an_older_home_without_the_flag() {
     let decoded = ConversationFallback::decode(legacy.encode_to_vec().as_slice()).expect("decode");
     assert_eq!(decoded, fallback(ConversationFallbackReason::Unavailable, false));
     assert_eq!(sanitized(decoded.clone()), Ok(decoded));
+}
+
+fn start_page(reason: ConversationFallbackReason) -> ConversationFallback {
+    ConversationFallback {
+        start_page: true,
+        ..fallback(reason, false)
+    }
+}
+
+#[test]
+fn start_page_flag_goes_only_with_the_reason_without_a_conversation_form() {
+    let sent = start_page(ConversationFallbackReason::NoConversationForm);
+    assert_eq!(sanitized(sent.clone()), Ok(sent));
+    for reason in [
+        ConversationFallbackReason::AlternateScreen,
+        ConversationFallbackReason::NotAnAgent,
+        ConversationFallbackReason::AgentExited,
+        ConversationFallbackReason::PanelClosed,
+        ConversationFallbackReason::Unavailable,
+    ] {
+        let err = sanitized(start_page(reason)).expect_err("flag with another reason must fail");
+        assert!(err.contains("conversation_fallback.start_page"), "{reason:?}: {err}");
+    }
+}
+
+#[test]
+fn older_client_reads_a_start_page_as_a_screen_without_a_conversation() {
+    let bytes = start_page(ConversationFallbackReason::NoConversationForm).encode_to_vec();
+    let legacy = LegacyConversationFallback::decode(bytes.as_slice()).expect("legacy decode");
+    assert_eq!(legacy.reason, ConversationFallbackReason::NoConversationForm as i32);
+    let decoded = ConversationFallback::decode(legacy.encode_to_vec().as_slice()).expect("decode");
+    assert!(!decoded.start_page);
 }

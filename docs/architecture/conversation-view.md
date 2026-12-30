@@ -109,12 +109,14 @@ key binding; you can bind a key in **Settings > Shortcuts**.
     moment on each first message. Text that was there from the start gives no
     page.
   - The document keeps `has_conversation_form = false`, so an open page is not
-    a result for the attention board, and the home sends the same fallback to
-    an away device as before.
+    a result for the attention board.
+  - An away desktop shows the same page (`SYNC-246`). The home sends the proof
+    as a flag of the fallback, because the away device has no terminal text
+    that the reader can use.
   - Limits: the rule applies to Claude Code, Codex and Agy. Grok draws its
     start on the full screen, and the reader knows no input field of OpenCode,
-    KiloCode and Pi. An away desktop still shows the terminal of its home for
-    an agent without a message.
+    KiloCode and Pi. An away desktop with a home from before `SYNC-246` shows
+    the terminal of that home.
 - When a live panel waits for its first conversation document, keep the
   terminal visible. Give the reader 350 ms to finish before adding a
   notice beside the tabs. This avoids a flash on fast openings and leaves
@@ -8452,7 +8454,10 @@ a banner alone, a cut input and a field above the screen.
 `a_ready_agent_shows_an_empty_document_until_its_first_message` follows the source from the
 start to the first turn. `a_new_agent_opens_in_conversation_and_takes_its_first_message`
 examines the tab, the text and the bytes of the first message, and
-`the_page_stays_inside_a_small_panel` examines small panels. `CV-343` is the procedure.
+`the_page_stays_inside_a_small_panel` examines small panels.
+`sync_away_a_new_agent_shows_the_empty_page_until_a_sign_in_or_the_first_turn` examines an
+away desktop with a real hub: the page, a sign-in, the page again and the first turn.
+`CV-343` is the procedure.
 
 ## Rollout
 
