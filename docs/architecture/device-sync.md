@@ -2505,9 +2505,10 @@ Decision: the home refuses a text only when the live screen is certainly this vi
   that row.
 
 The words of the footer of Codex are not in the rule. An earlier form of the rule
-compared them, and it did not know one footer: while the person goes through the prompts
+compared them, and it did not know two footers. While the person goes through the prompts
 in a wide panel, the last row starts with `Browsing transcript`. The text then passed,
-and its Enter took the conversation back to an earlier prompt. A list of words lets the
+and its Enter took the conversation back to an earlier prompt. After a copy in the view,
+a notice takes the place of the footer, and the text passed there too. A list of words lets the
 text pass on each footer that it does not have, and the user then loses a part of the
 conversation. A cursor that is hidden for another reason is rare, and it costs only a
 refused text. An input field that the home can read is also not in the rule. The view
@@ -2550,8 +2551,19 @@ the result is `NotSubmitted`.
 The home reads the exact rows of the live screen for Codex, and for Claude Code when the
 alternate screen is open. The scrollback is not in these rows. When the view closes on
 the ordinary screen, Codex clears the screen and draws its input field again, so a text
-passes. A title that stays above an input field, a shell or a notice does not count,
-because the cursor is there. The read is one more short lock of the terminal, on a worker thread, with the
+passes. If the title stays in the first row after the view closed, the cursor decides:
+
+| Below the old title | Cursor shown | Cursor hidden |
+| --- | --- | --- |
+| Input field, agent ready or at work | The text and its Enter pass. | `Refused`, "nothing was typed; close the view". |
+| Permission menu | `Refused`, "choose a permission option above or press Esc to cancel". | The same reason. |
+| Question form | `Refused`, "this question card does not accept typed text". | The same reason. |
+| Shell or notice after Codex ended | The text and its Enter pass. | `Refused`, "nothing was typed; close the view". |
+
+A paste with the mark of `SYNC-167` has no reason of a menu. It passes with a cursor and
+gets the reason of the view without one. Keys pass in each case. The refusal has no
+timer: it ends when Codex shows the cursor or when the title leaves the first row. Codex
+shows the cursor in its input field also while it works. The read is one more short lock of the terminal, on a worker thread, with the
 limit of cells of the conversation reader. There is no new field and no capability.
 
 Limits:
@@ -2585,7 +2597,10 @@ the same text goes out after the view closed. `sync_keys_always_reach_the_view`,
 view at 32 to 200 columns.
 `sync_text_passes_after_the_view_of_codex_closed_on_the_ordinary_screen` shows a clear
 screen, a view that is only in the scrollback, and a title that stays above the input
-field or above a shell. `sync_box_in_the_view_is_not_the_input_field` shows a message box
+field or above a shell.
+`sync_old_title_of_codex_holds_a_text_back_only_without_a_cursor` and
+`sync_menu_below_an_old_title_of_codex_keeps_its_own_reason` show the table for an old
+title. `sync_box_in_the_view_is_not_the_input_field` shows a message box
 in the text of the view. `sync_view_gets_no_own_answer` and `sync_submitted_message_in_the_view_goes_back_untyped`
 show the other paths. The tests in `panel/conversation/transcript_view.rs` cover the
 rows of Codex at different widths with known and unknown footers, and the cursor in each

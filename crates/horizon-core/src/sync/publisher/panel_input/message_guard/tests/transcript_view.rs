@@ -2,8 +2,8 @@
 use horizon_conversation::AgentKind;
 use horizon_conversation::reader::input_field::AgentInputField;
 
-use super::marked_text::from_device;
-use super::permission::{CLAUDE_TRANSCRIPT_VIEW, CODEX_TRANSCRIPT_VIEW};
+use super::marked_text::{PERMISSION, from_device};
+use super::permission::{CLAUDE_TRANSCRIPT_VIEW, CODEX_COMMAND, CODEX_TRANSCRIPT_VIEW};
 use super::submit::message;
 use super::*;
 use crate::panel::conversation::permission_decision::LiveAgentScreen;
@@ -380,19 +380,75 @@ fn sync_text_passes_after_the_view_of_codex_closed_on_the_ordinary_screen() {
                 // The title is still the first row, and the field or a shell is below the older rows.
                 Closed::RowsStay | Closed::ProgramEnded => {
                     let below = match closed {
-                        Closed::RowsStay => field.replace('\n', "\r\n"),
+                        Closed::RowsStay => field.clone(),
                         _ => format!("{SHOW_CURSOR}user@host:~$ "),
                     };
-                    home.terminal
-                        .feed_test_bytes(format!("\x1b[54;1H\x1b[J{below}").as_bytes());
-                    home.terminal.sync_handle().output_wake.bump_generation();
-                    let rows = home.terminal.last_lines_text(60);
-                    assert!(rows.contains("T R A N S C R I P T"), "{rows}");
+                    show_below_old_title(&home, 54, &below);
                 }
             }
             assert_eq!(home.input(&raw(PASTE, marked)), Ok(()), "{closed:?} {marked}");
             assert_eq!(home.input(&raw(b"\r", marked)), Ok(()));
             assert_eq!(home.writes(), [PASTE, b"\r"].concat());
+        }
+    }
+}
+
+/// The view closed, but its title stays in the first row of the ordinary screen.
+fn show_below_old_title(home: &Home, row: usize, below: &str) {
+    let below = below.trim_end_matches('\n').replace('\n', "\r\n");
+    home.terminal
+        .feed_test_bytes(format!("\x1b[{row};1H\x1b[J{below}").as_bytes());
+    home.terminal.sync_handle().output_wake.bump_generation();
+    let rows = home.terminal.last_lines_text(60);
+    assert!(rows.starts_with("/ T R A N S C R I P T"), "{rows}");
+}
+
+/// Below an old title, the cursor decides. Without a cursor the home cannot know that the view closed.
+#[test]
+fn sync_old_title_of_codex_holds_a_text_back_only_without_a_cursor() {
+    let view = codex_view_on_ordinary_screen((60, 200), CODEX_KEYS);
+    let field = CODEX_FIELD.replace("DRAFT", "");
+    let works = format!("• Working (10s • esc to interrupt)\n\n{field}");
+    for below in [works.as_str(), &field, "user@host:~$ "] {
+        for marked in [false, true] {
+            let mut home = Home::new(PanelKind::Codex, &view);
+            show_below_old_title(&home, 3, below);
+            assert_eq!(home.input(&raw(PASTE, marked)), refused(NOT_TYPED), "{below}");
+            assert_eq!(home.input(&raw(b"\r", marked)), refused(NOT_TYPED));
+            assert_eq!(home.input(&raw(b"\x03", marked)), Ok(()), "keys pass");
+            assert_eq!(home.writes(), b"\x03");
+
+            show_below_old_title(&home, 3, &format!("{below}{SHOW_CURSOR}"));
+            assert_eq!(home.input(&raw(PASTE, marked)), Ok(()), "{below}");
+            assert_eq!(home.input(&raw(b"\r", marked)), Ok(()));
+            assert_eq!(home.writes(), [b"\x03", PASTE, b"\r"].concat());
+        }
+    }
+}
+
+/// A menu below an old title keeps its own reason. The option keys of the menu are keys.
+#[test]
+fn sync_menu_below_an_old_title_of_codex_keeps_its_own_reason() {
+    let view = codex_view_on_ordinary_screen((60, 200), CODEX_KEYS);
+    let permission = CODEX_COMMAND.replace("\\x1b", "\x1b");
+    for (menu, reason) in [(permission.as_str(), PERMISSION), (CODEX_FORM, CHOOSE)] {
+        for cursor in ["", SHOW_CURSOR] {
+            let rows: Vec<_> = menu.trim_end().lines().collect();
+            let menu = format!("{}{cursor}", rows[rows.len().saturating_sub(40)..].join("\n"));
+            let mut home = Home::new(PanelKind::Codex, &view);
+            show_below_old_title(&home, 3, &menu);
+            assert_eq!(home.send(PASTE), refused(reason), "{cursor:?}: {menu}");
+            assert_eq!(home.send(b"\r"), refused(reason));
+            assert_eq!(home.writes(), b"");
+
+            // A text with the mark passes as terminal input when the home knows that the view closed.
+            let mut home = Home::new(PanelKind::Codex, &view);
+            show_below_old_title(&home, 3, &menu);
+            let is_view = cursor.is_empty();
+            let passes = if is_view { refused(NOT_TYPED) } else { Ok(()) };
+            assert_eq!(home.input(&raw(PASTE, true)), passes, "{cursor:?}: {menu}");
+            assert_eq!(home.writes(), if is_view { b"" } else { PASTE });
+            assert_eq!(home.input(&raw(b"1", true)), Ok(()), "keys pass");
         }
     }
 }
