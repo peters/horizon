@@ -268,9 +268,10 @@ Use the synthetic tests. They do not need a display grant.
    The first picture and the first picture after a pause contain
    SPS, PPS and IDR. Check that the encoder test ran without a skip.
    A missing encoder gives a raw image at the same size.
-   Check the test that changes the rate from 1 to 60 to 5 frames per second.
-   Each rate must match the encoder input caps. Each new sequence must
-   start with a key frame of at most 524288 bytes.
+   Check the test that uses the rates 5, 30, 60 and 5 frames per second.
+   The encoder input caps must be 30, 30, 60 and 60. Only the first
+   picture and the change to 60 start a new sequence. Each new sequence
+   must start with a key frame of at most 524288 bytes.
 
 2. On macOS, run the build and test commands in the
    [adapter procedure](../../../crates/horizon-desktop-host/platform/macos/VERIFY.md).
@@ -309,6 +310,8 @@ input. They need no display access or change to the network policy.
    Four pictures fill the window. A late acknowledgment reduces the
    rate. A prompt acknowledgment permits recovery. A stopped reader
    loses its grant.
+   Check `rate_returns_to_the_request_after_a_short_dip_of_the_route`.
+   The rate returns to 30 after a two second interruption.
 4. Check `direct_endpoint_excludes_tunnel_service_and_other_interfaces`.
    A service address and a LAN address must fail the address check.
    Run HOST-05 again. Check the JPEG-only test on each platform.

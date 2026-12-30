@@ -1,13 +1,17 @@
 """Optional GStreamer encoders for an approved desktop. Embedded before host.py."""
 
 MAX_ACCESS_UNIT = 512 * 1024
-# Limit the GOP to one second at the selected rate. Do not buffer lookahead or B frames.
+# The encoder divides its bit rate by the frame rate in the caps. A lower rate must not
+# give larger pictures: a slow route would then get slower at each reduction.
+BUDGET_RATE = 30
+# Limit the GOP to 30 pictures. Do not buffer lookahead or B frames.
 VIDEO_ENCODERS = (
-    ("nvh264enc", "NV12", "bitrate=4000 rc-mode=cbr gop-size={gop} bframes=0 rc-lookahead=0 zerolatency=true"),
-    ("vah264enc", "NV12", "bitrate=4000 rate-control=cbr key-int-max={gop} b-frames=0"),
-    ("vah264lpenc", "NV12", "bitrate=4000 rate-control=cbr key-int-max={gop} b-frames=0"),
+    ("nvh264enc", "NV12", "bitrate=4000 vbv-buffer-size=600 rc-mode=cbr gop-size=30 "
+     "bframes=0 rc-lookahead=0 zerolatency=true"),
+    ("vah264enc", "NV12", "bitrate=4000 rate-control=cbr key-int-max=30 b-frames=0"),
+    ("vah264lpenc", "NV12", "bitrate=4000 rate-control=cbr key-int-max=30 b-frames=0"),
     ("openh264enc", "I420", "bitrate=4000000 max-bitrate=5000000 rate-control=bitrate "
-     "gop-size={gop} usage-type=screen complexity=low enable-frame-skip=false"),
+     "gop-size=30 usage-type=screen complexity=low enable-frame-skip=false"),
 )
 
 
@@ -34,7 +38,8 @@ class VideoEncoder:
 
     def __init__(self):
         self.pipeline = self.source = self.sink = None
-        self.size = self.rate = None
+        self.size = None
+        self.rate = 0
         self.candidates = iter(VIDEO_ENCODERS)
 
     def close(self):
@@ -42,9 +47,8 @@ class VideoEncoder:
             self.pipeline.set_state(Gst.State.NULL)
             self.pipeline = self.source = self.sink = None
 
-    def start(self, factory, layout, settings, rate):
+    def start(self, factory, layout, settings):
         w, h = self.size
-        settings = settings.format(gop=min(rate, 30))
         self.pipeline = Gst.parse_launch(
             "appsrc name=raw format=time is-live=true max-buffers=1 ! "
             f"videoconvert ! video/x-raw,format={layout} ! {factory} {settings} ! "
@@ -52,14 +56,15 @@ class VideoEncoder:
             "appsink name=encoded sync=false async=false max-buffers=1 drop=false enable-last-sample=false")
         self.source = self.pipeline.get_by_name("raw")
         self.source.set_property("caps", Gst.Caps.from_string(
-            f"video/x-raw,format=RGBA,width={w},height={h},framerate={rate}/1,pixel-aspect-ratio=1/1"))
+            f"video/x-raw,format=RGBA,width={w},height={h},framerate={self.rate}/1,pixel-aspect-ratio=1/1"))
         self.sink = self.pipeline.get_by_name("encoded")
         require(self.pipeline.set_state(Gst.State.PLAYING) != Gst.StateChangeReturn.FAILURE)
 
     def encode(self, buffer, size, rate, active):
-        # The encoder assigns its bit budget from the caps. Rebuild before
-        # the next picture so its rate and reference chain change together.
-        if self.size != size or self.rate != rate:
+        # Keep the picture budget and the reference chain at each lower rate. Only a
+        # higher rate than the caps needs a new encoder.
+        rate = max(rate, BUDGET_RATE)
+        if self.size != size or rate > self.rate:
             self.close()
             self.size, self.rate = size, rate
             self.candidates = iter(VIDEO_ENCODERS)
@@ -72,7 +77,7 @@ class VideoEncoder:
                         return None
                     if not Gst.ElementFactory.find(choice[0]):
                         continue
-                    self.start(*choice, rate)
+                    self.start(*choice)
                 require(self.source.push_buffer(buffer) == Gst.FlowReturn.OK)
                 deadline = time.monotonic() + (1 if first else .25)
                 while active():

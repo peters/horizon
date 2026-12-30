@@ -736,26 +736,29 @@ class CaptureTest(unittest.TestCase):
         with patch.object(host, "VIDEO_ENCODERS", choices):
             self.video_session(b"H264")
 
-    def test_optional_rate_change_restarts_with_matching_caps_and_keyframe(self):
+    def test_optional_lower_rate_keeps_the_picture_budget_and_the_sequence(self):
         if not all(host.Gst.ElementFactory.find(f) for f in ("openh264enc", "h264parse")):
             self.skipTest("requires the optional OpenH264 and H.264 parser plugins")
         choices = tuple(item for item in host.VIDEO_ENCODERS if item[0] == "openh264enc")
         with patch.object(host, "VIDEO_ENCODERS", choices):
             encoder = host.VideoEncoder()
             try:
-                for index, rate in enumerate((1, 60, 5)):
+                steps = ((5, 30, True), (30, 30, False), (60, 60, True), (5, 60, False))
+                for index, (rate, budget, restarted) in enumerate(steps):
                     buffer = host.Gst.Buffer.new_allocate(None, 320 * 180 * 4, None)
                     buffer.memset(0, 100 + index * 10, buffer.get_size())
                     buffer.pts = index * host.Gst.SECOND
                     buffer.duration = host.Gst.SECOND // rate
+                    previous = encoder.pipeline
                     picture = encoder.encode(buffer, (320, 180), rate, lambda: True)
                     self.assertIsNotNone(picture)
-                    self.assertTrue(host.complete_picture(picture, first=True))
+                    self.assertEqual(encoder.pipeline is not previous, restarted)
+                    self.assertTrue(host.complete_picture(picture, first=restarted))
                     self.assertTrue(0 < len(picture) <= host.MAX_ACCESS_UNIT)
                     caps = encoder.source.get_property("caps").get_structure(0)
                     ok, numerator, denominator = caps.get_fraction("framerate")
                     self.assertTrue(ok)
-                    self.assertEqual((numerator, denominator), (rate, 1))
+                    self.assertEqual((numerator, denominator), (budget, 1))
             finally:
                 encoder.close()
 

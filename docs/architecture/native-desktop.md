@@ -195,11 +195,16 @@ a pixel buffer that does not conform to `Sendable`.
 Request 4 Mbit/s and no reordered frames. This value
 does not limit the rate of the connection.
 
-On Linux, set the frame rate in the encoder input caps. Start a new
-sequence on a rate change. The encoder uses the rate to set the bit
-budget of each picture. Limit the group to one second or 30 pictures,
-whichever is shorter. After each start or resume, require parameter sets
-and an IDR picture.
+On Linux, the encoder divides its bit rate by the frame rate in its
+input caps. The result is the bit budget of each picture. Set the caps
+to the selected rate, but not lower than 30. Start a new sequence only
+if the rate becomes higher than the caps or the size changes. A lower
+rate keeps the encoder and the budget. If the budget increases when the
+rate falls, a slow route gets slower at each reduction, and the rate stays
+at its minimum. Limit the group to 30 pictures. Limit
+the buffer of the NVIDIA encoder to 600 kbit. Its default gives a key
+picture of about 250 kB, which stops a mobile route. After each start or
+resume, require parameter sets and an IDR picture.
 Send one Annex B access unit per record. Limit it to 512 KiB.
 Discard obsolete raw samples before compression. Never discard a
 reference picture and continue the same compressed sequence.
@@ -265,10 +270,15 @@ A picture starts with `H264 WIDTH HEIGHT LENGTH SEQ` or
 Use the limits in [Encode a picture at the source](#encode-a-picture-at-the-source).
 SEQ starts at 1 and increases by one, also across pauses. Send `ack SEQ`
 after each decode, in order. Limit the window to four pictures. Stop
-after four seconds without the oldest acknowledgment. Reduce the source
-rate when a reply takes 180 ms or more. Increase the rate up to the
-request when replies take less than 90 ms. Wait at least 500 ms between
-adjustments. Never skip a dependent video picture.
+after four seconds without the oldest acknowledgment. Keep the shortest
+reply time of the last five to ten seconds, at most 250 ms. It shows the
+length of the route, also after a change to another network. Reduce
+the source rate when a reply takes 140 ms longer, and at least 180 ms.
+Increase the rate up to the request when a reply takes less than 60 ms
+longer, or less than 90 ms. Fixed limits alone keep a distant viewer at
+the lowest rate. Wait at least 500 ms between adjustments. Never skip a
+dependent video picture. The rate must return to the request after a
+short interruption of the route.
 
 Use the same bounded pointer, scroll, key and text commands as for the
 local adapter. Input needs a control grant and an acknowledged picture
@@ -533,6 +543,16 @@ Run [HOST-05](../testing/procedures/attended-desktop.md#65-host-05--check-encodi
 A fresh decoder must get a complete first picture after resume.
 With no encoder, the same sample must produce a raw frame at the same
 size. A malformed length must fail before the viewer gets a picture.
+Run `test_optional_lower_rate_keeps_the_picture_budget_and_the_sequence`.
+Only a rate above the caps can start a new sequence.
+
+Run `rate_returns_to_the_request_after_a_short_dip_of_the_route`. The rate
+falls during the interruption and returns to 30, also with a route of
+250 ms. Run `rate_returns_to_the_request_after_the_route_becomes_longer`.
+A change from 20 ms to 200 ms must not keep the rate low. Run
+`rate_stays_low_on_a_route_that_cannot_carry_the_request` and
+`slow_viewer_has_a_bounded_window_and_rate_recovers_below_the_request`.
+A route that is slow from the first picture must reduce the rate.
 
 Run [DESK-07](../testing/procedures/native-desktop.md) and
 `sync_direct_desktop_requires_exact_profile_and_permission`.
