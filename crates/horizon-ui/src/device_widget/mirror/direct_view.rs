@@ -55,3 +55,15 @@ impl DeviceUiState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn synced_direct_desktop_names_the_device_that_shows_it() {
+        let named = direct_view_text(&DirectView::Ended(Some("Office laptop".into())));
+        assert_eq!(named, "Open on Office laptop. Only one device can show it at a time.");
+        assert_ne!(named, direct_view_text(&DirectView::Ended(None)));
+    }
+}

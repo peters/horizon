@@ -16,7 +16,7 @@ use egui::{
     Vec2,
 };
 use horizon_core::sync::{SyncDeviceRole, SyncMode};
-use horizon_core::{Config, PanelId, SyncConfig};
+use horizon_core::{Config, DevicePanelState, DirectView, Panel, PanelId, SyncConfig};
 use zeroize::Zeroizing;
 
 pub(super) use self::popover::{PairingQrCache, SyncPopoverView};
@@ -529,21 +529,7 @@ impl HorizonApp {
                     });
                 }
             }
-            let direct = panel
-                .and_then(horizon_core::Panel::device)
-                .and_then(horizon_core::DevicePanelState::sync_mirror)
-                .filter(|mirror| mirror.direct_view() != horizon_core::DirectView::Relayed);
-            if let Some(mirror) = direct
-                && !drawn
-            {
-                mirror.close_direct_view();
-            }
-            let open_here = direct.is_none_or(|mirror| {
-                matches!(
-                    mirror.direct_view(),
-                    horizon_core::DirectView::Open | horizon_core::DirectView::TakeOver
-                )
-            });
+            let open_here = opens_device_here(panel, drawn);
             if drawn {
                 *fresh = false;
                 if let Some(panel) = self.board.panel(*id) {
@@ -606,6 +592,21 @@ impl HorizonApp {
             }
         }
     }
+}
+
+/// A direct desktop opens only after a request on this device, and it closes when its panel goes out of view.
+/// Every other device follows its panel.
+fn opens_device_here(panel: Option<&Panel>, drawn: bool) -> bool {
+    let Some(mirror) = panel.and_then(Panel::device).and_then(DevicePanelState::sync_mirror) else {
+        return true;
+    };
+    if !drawn {
+        mirror.close_direct_view();
+    }
+    matches!(
+        mirror.direct_view(),
+        DirectView::Relayed | DirectView::Open | DirectView::TakeOver
+    )
 }
 
 fn apply_sync_subscriptions(
@@ -698,7 +699,7 @@ mod tests {
     use horizon_core::sync::{
         SyncDevicePanelMeta, SyncDeviceRole, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
     };
-    use horizon_core::{DevicePanelState, Panel, PanelContent, PanelId, PanelKind};
+    use horizon_core::{PanelContent, PanelKind};
 
     use super::*;
     use crate::app::test_support::test_app;
