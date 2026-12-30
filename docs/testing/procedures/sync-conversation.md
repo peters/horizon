@@ -349,10 +349,10 @@ All tests must pass. Check these results.
 6. An older home that omits field `16` / `15` leaves `prompt_suggestion` as
    `None`, and an older away client ignores the additive fields.
 
-### CONVO-SYNC-10: Messages and own answers against the live home screen (`SYNC-172`, `SYNC-190`)
+### CONVO-SYNC-10: Messages and own answers against the live home screen (`SYNC-172`, `SYNC-190`, `SYNC-220`)
 
 ```bash
-cargo nextest run -p horizon-core -- message_guard question_answer
+cargo nextest run -p horizon-core -- message_guard question_answer transcript_view
 cargo nextest run -p horizon-ui -- mirrored_question
 ```
 
@@ -481,3 +481,44 @@ All tests must pass. Then do this check with a home, an away desktop with
        then the Enter 4 seconds later.
        Result: the agent receives the message one time.
     Do a and c to e with Claude Code and with Agy too.
+17. Use Codex, and an away device with **Full access**. The panel on the home must
+    have 80 columns or more, unless a step gives another width. Wait until the agent is
+    idle and its input field is empty.
+    a. On the home, press `Ctrl+T` in the terminal of the agent. The detailed
+       transcript view opens. On the away device, send the message `Fig`.
+       Result: the view does not change. The away device says that the terminal shows
+       the detailed view and that nothing was typed. `Fig` is in the composer again.
+    b. On the home, press `q`. Send the message again.
+       Result: the agent receives `Fig` one time.
+    c. Open the view again. In the Terminal view of the away device, press `Up`,
+       `PageUp`, `PageDown` and then `q`.
+       Result: the view scrolls and then closes. The away device shows no reason.
+    d. Open the view again. In the Terminal view of the away device, paste a text of
+       two lines and press `Enter`.
+       Result: the view does not change. After you close it, the input field of the
+       agent is empty.
+    e. Ask the agent to write the words of the title row, `/ T R A N S C R I P T`, in
+       its reply. Close the view, and send a message.
+       Result: the agent receives the message one time.
+    f. On the home, start `less` with a text file in a panel without an agent. In the
+       Terminal view of the away device, paste `/word` and press `Enter`.
+       Result: `less` searches for `word`.
+    g. Do a and b again while the agent works, after you scroll the view up with
+       `PageUp`, and in a panel of about 45 columns. Change the width of the panel one
+       time while the view is open, and wait until the agent draws it again.
+       Result: the same as in a and b.
+    h. Do a and b with a Codex panel that starts with `--no-alt-screen`, and with one
+       that starts without this option. The default Codex presets of Horizon have it.
+       Result: the same as in a and b.
+    i. CAUTION: when the home does not refuse the text in this step, the Enter takes the
+       conversation back to an earlier prompt. Use a conversation without work that you
+       need.
+       Send two short messages to Codex and wait for the replies. On the home, press
+       `Ctrl+T` and then `Esc`. The last row starts with `Browsing`. On the away device,
+       send the message `Fig`. Do this in a panel of about 120, 80 and 45 columns.
+       Result: the same as in a. The conversation keeps all its messages.
+    j. On the home, press `Ctrl+T` and then `F3`, and type `note`. On the away device,
+       send the message `Fig`.
+       Result: the same as in a. The search text is still `note`.
+    Do a to e and g with Claude Code too. Its view opens and closes with `Ctrl+O`. In
+    step e, use the words `Showing detailed transcript`.

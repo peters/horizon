@@ -14,6 +14,7 @@ use horizon_conversation::{AgentKind, ConversationDocument, PermissionPrompt, Pe
 use super::command_menu::CommandMenu;
 use super::free_field::shows_free_field;
 use super::live_menu::{menu_is_above_screen, state_on_live_screen};
+use super::transcript_view;
 use super::waiting_dialog::dialog_waits_below_view;
 use super::{AgentProcessLife, ConversationScrollTracker, PanelAgentState, active_permission, derive_agent_state};
 use crate::{PanelKind, SyncTerminalHandle};
@@ -64,6 +65,8 @@ pub(crate) struct LiveAgentScreen {
     pub(super) field_is_free: bool,
     /// The program says that a dialog waits below the view on the screen.
     dialog_waits_below_view: bool,
+    /// The detailed transcript view covers the input field and takes no text (SYNC-220).
+    pub(crate) shows_transcript_view: bool,
     pub(crate) command_menu: CommandMenu,
     /// The message field below the open prompt has the keyboard.
     draft_has_keys: bool,
@@ -77,19 +80,33 @@ impl LiveAgentScreen {
     pub(super) fn of_program(kind: AgentKind, terminal: &SyncTerminalHandle, life: AgentProcessLife) -> Self {
         let snapshot = terminal.extract_conversation_snapshot(&mut ConversationScrollTracker::default());
         let is_alternate_screen = snapshot.is_alternate_screen();
-        let (document, field, field_is_free, dialog_waits, command_menu, is_above) = if is_alternate_screen {
+        let (document, field, field_is_free, dialog_waits, shows_view, command_menu, is_above) = if is_alternate_screen
+        {
             let field = AgentInputField::Unavailable;
-            (None, field, false, false, CommandMenu::default(), false)
+            // The snapshot has no rows of this screen.
+            let shows_view = shows_view_on_live_rows(kind, terminal);
+            (None, field, false, false, shows_view, CommandMenu::default(), false)
         } else {
             let extracted = snapshot.into_terminal_lines_with_hrows();
             let screen_start = extracted.line_start_hrows.partition_point(Option::is_some);
             let field = extract_agent_controls(kind, &extracted.lines, screen_start).input_field;
             let is_free = shows_free_field(kind, &extracted.lines, screen_start, &field);
             let dialog_waits = dialog_waits_below_view(kind, &extracted.lines, screen_start);
+            let shows_view = transcript_view::is_on_screen(kind, &extracted.lines, screen_start)
+                || (kind == AgentKind::Codex && shows_view_on_live_rows(kind, terminal));
             let command_menu = CommandMenu::read(kind, &extracted.lines, screen_start);
             let document = horizon_conversation::document::build(kind, &extracted.lines, None);
             let is_above = menu_is_above_screen(&document, &extracted.lines, screen_start);
-            (Some(document), field, is_free, dialog_waits, command_menu, is_above)
+            let document = Some(document);
+            (
+                document,
+                field,
+                is_free,
+                dialog_waits,
+                shows_view,
+                command_menu,
+                is_above,
+            )
         };
         let state = state_on_live_screen(
             derive_agent_state(document.as_ref(), life, is_alternate_screen),
@@ -99,12 +116,19 @@ impl LiveAgentScreen {
             .as_ref()
             .and_then(|document| document.permission_prompt.as_ref());
         let draft_has_keys = prompt.is_some_and(|prompt| draft_has_the_keys(kind, prompt, &field));
+        // A box in the rows of the view is not the input field, which the view covers.
+        let field = if shows_view {
+            AgentInputField::Unavailable
+        } else {
+            field
+        };
         Self {
             document,
             state,
             field,
-            field_is_free,
+            field_is_free: field_is_free && !shows_view,
             dialog_waits_below_view: dialog_waits,
+            shows_transcript_view: shows_view,
             command_menu,
             draft_has_keys,
         }
@@ -144,6 +168,11 @@ impl LiveAgentScreen {
             _ => PERMISSION_PROMPT_OUT_OF_VIEW,
         }
     }
+}
+
+fn shows_view_on_live_rows(kind: AgentKind, terminal: &SyncTerminalHandle) -> bool {
+    let screen = terminal.live_screen_rows();
+    screen.is_some_and(|screen| transcript_view::is_on_live_rows(kind, &screen))
 }
 
 /// Whether the message field of Claude Code is open below the menu of `prompt`. The field then has the keyboard.

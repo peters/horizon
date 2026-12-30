@@ -37,6 +37,7 @@ pub mod stop_guard;
 pub mod stop_recovery;
 pub(crate) mod take_back;
 mod text_size;
+mod transcript_view;
 mod waiting_dialog;
 mod why_summaries;
 mod worker;

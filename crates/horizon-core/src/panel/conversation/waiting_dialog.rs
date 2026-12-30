@@ -6,7 +6,7 @@ use horizon_conversation::reader::TerminalLines;
 use super::free_field::is_rule;
 
 /// Claude Code starts the row below its transcript view with these words while a dialog waits.
-const DIALOG_WAITS: &str = "  dialog waiting · ";
+pub(super) const DIALOG_WAITS: &str = "  dialog waiting · ";
 
 /// A narrow panel cuts that row and can put the end of this word on the next row.
 const LAST_WORD: &str = "verbose";
@@ -15,13 +15,19 @@ const LAST_WORD: &str = "verbose";
 /// say if a dialog is open. Other text below the row means that the row can be old.
 pub(super) fn dialog_waits_below_view(kind: AgentKind, lines: &TerminalLines, screen_start: usize) -> bool {
     let screen = lines.lines.get(screen_start..).unwrap_or_default();
-    let Some(rule) = screen.iter().rposition(|line| is_rule(&line.text)) else {
-        return false;
-    };
-    let mut below = screen[rule + 1..].iter().map(|line| line.text.as_str());
     kind == AgentKind::Claude
-        && below.next().is_some_and(|row| row.starts_with(DIALOG_WAITS))
-        && below.all(|row| LAST_WORD.ends_with(row.trim()))
+        && row_below_view(screen.iter().map(|line| line.text.as_str())).is_some_and(|row| row.starts_with(DIALOG_WAITS))
+}
+
+/// The row below the last horizontal line of `screen`, where Claude Code names its transcript view. `None`: other
+/// text is below that row.
+pub(super) fn row_below_view<'a>(
+    screen: impl DoubleEndedIterator<Item = &'a str> + ExactSizeIterator + Clone,
+) -> Option<&'a str> {
+    let rule = screen.clone().rposition(is_rule)?;
+    let mut below = screen.skip(rule + 1);
+    let row = below.next()?;
+    below.all(|row| LAST_WORD.ends_with(row.trim())).then_some(row)
 }
 
 #[cfg(test)]

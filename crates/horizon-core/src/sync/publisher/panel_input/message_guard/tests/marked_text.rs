@@ -1,7 +1,7 @@
 //! An Enter without the mark of the Terminal view behind a paste that has it (SYNC-167, SYNC-172).
 use horizon_sync_protocol::OpenWaitingQuestions;
 
-use super::permission::{CLAUDE_CUT_MENU, CLAUDE_TRANSCRIPT_VIEW, CODEX_COMMAND, CODEX_TRANSCRIPT_VIEW};
+use super::permission::{CLAUDE_CUT_MENU, CLAUDE_TRANSCRIPT_VIEW, CODEX_COMMAND};
 use super::*;
 use crate::panel::conversation::permission_decision::PROMPT_OUT_OF_VIEW;
 
@@ -9,7 +9,7 @@ const CLAUDE_QUESTION: &str = screen!("claude-2-1-355-tabs-open");
 const CLAUDE_NEXT_QUESTION: &str = screen!("claude-2-1-355-tabs-second");
 const CLAUDE_OVERLAY: &str = screen!("terminal/claude-status-overlay");
 const CODEX_OWN_ROW: &str = screen!("codex-0-179-0-form-other-empty");
-const PERMISSION: &str = "choose a permission option above or press Esc to cancel";
+pub(super) const PERMISSION: &str = "choose a permission option above or press Esc to cancel";
 const UNKNOWN_PROMPT: &str = "unrecognized prompt; switch to Terminal view to respond";
 const CODEX_UNKNOWN: &str = "\x1b[2m• \x1b[0mAll done.\n\n  Delete the parcel? [y/N]\n";
 const AGY_UNKNOWN: &str = "> Deploy change\n● Waiting for approval.\nProceed with deployment?\nesc to cancel\n";
@@ -17,7 +17,7 @@ const AGY_UNKNOWN: &str = "> Deploy change\n● Waiting for approval.\nProceed w
 /// The slow link brings the Enter this much later than its text.
 const LATE: Duration = Duration::from_secs(4);
 
-fn from_device(device: &str, input: ClientInput) -> ClientInput {
+pub(super) fn from_device(device: &str, input: ClientInput) -> ClientInput {
     ClientInput {
         device_id: device.into(),
         ..input
@@ -91,7 +91,6 @@ fn sync_late_enter_of_marked_text_stops_at_a_view_above_a_dialog() {
 
 #[test]
 fn sync_late_enter_of_marked_text_passes_where_it_answers_no_new_prompt() {
-    let no_dialog = CLAUDE_TRANSCRIPT_VIEW.replace("dialog waiting · ", "");
     let overlay = CLAUDE_OVERLAY.replace("\\x20", " ");
     let overlay = &overlay[overlay.rfind("/status").expect("the fixture opens /status")..];
     for (kind, before, after) in [
@@ -113,8 +112,7 @@ fn sync_late_enter_of_marked_text_passes_where_it_answers_no_new_prompt() {
         // A sign-in code goes into an overlay.
         (PanelKind::Claude, overlay, overlay),
         // The home cannot read what a full-screen program shows.
-        (PanelKind::Codex, CODEX_FIELD, CODEX_TRANSCRIPT_VIEW),
-        (PanelKind::Claude, CLAUDE_FIELD, &no_dialog),
+        (PanelKind::Codex, CODEX_FIELD, "\x1b[?1049h  notes.txt\n\n  1 row\n"),
         // A panel without an agent.
         (PanelKind::Shell, IDLE, CODEX_COMMAND),
     ] {

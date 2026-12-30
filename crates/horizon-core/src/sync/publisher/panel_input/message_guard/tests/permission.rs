@@ -1,4 +1,5 @@
 //! **Allow** and **Deny** of a hook prompt against the live screen of the home (SYNC-28).
+use super::transcript_view::claude_view_with_box;
 use super::*;
 use crate::panel::conversation::permission_decision::{
     LiveAgentScreen, PERMISSION_BELOW_DRAFT, PERMISSION_NEEDS_TERMINAL, PERMISSION_NOT_SHOWN, PERMISSION_PROMPT_CLOSED,
@@ -29,7 +30,14 @@ pub(super) const CLAUDE_TRANSCRIPT_VIEW: &str = concat!(
     "────────────────────────────────────────\n",
     "  dialog waiting · Showing detailed transcript · ctrl+o to toggle\n"
 );
-pub(super) const CODEX_TRANSCRIPT_VIEW: &str = "\x1b[?1049h/ T R A N S C R I P T /\n\n• Running make tide\n";
+/// The slashes go to the end of a panel of 200 columns.
+pub(super) const CODEX_TRANSCRIPT_VIEW: &str = concat!(
+    "\x1b[?1049h/ T R A N S C R I P T",
+    " / / / / / / / / / / / / / / / / / / / / / / / / / / / / / /",
+    " / / / / / / / / / / / / / / / / / / / / / / / / / / / / / /",
+    " / / / / / / / / / / / / / / / / / / / / / / / / / / / / /\n\n",
+    "• Running make tide\n"
+);
 pub(super) const CLAUDE_CUT_MENU: &str =
     " Do you want to proceed?\n ❯ 1. Yes\n ↑ 12 more lines\n tab to amend · esc to cancel\n";
 const CLAUDE_MENU: &str = concat!(
@@ -157,8 +165,10 @@ fn sync_decision_never_answers_a_menu_that_is_only_in_the_scrollback() {
 /// The words "no longer open" let a device put the notice away, so they need proof.
 #[test]
 fn sync_decision_never_says_closed_while_another_view_covers_the_prompt() {
+    let view_with_box = claude_view_with_box("");
     for (kind, open, cover) in [
         (PanelKind::Claude, CLAUDE_COMMAND, CLAUDE_TRANSCRIPT_VIEW),
+        (PanelKind::Claude, CLAUDE_COMMAND, view_with_box.as_str()),
         (PanelKind::Claude, CLAUDE_COMMAND, CLAUDE_CUT_MENU),
         (PanelKind::Claude, CLAUDE_COMMAND, IDLE),
         (PanelKind::Codex, CODEX_COMMAND, CODEX_TRANSCRIPT_VIEW),

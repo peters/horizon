@@ -49,7 +49,7 @@ use self::line_marks::LineMarks;
 pub use self::line_marks::{LineMarkJump, LineMarkStep};
 pub use self::mirror::{MirrorInputKind, SyncMirrorHandle, SyncMirrorInputSink};
 pub(crate) use self::mirror::{MirrorStateStamp, MirrorUpdate, MirrorUpdateOutcome, WeakMirrorHandle};
-pub(crate) use self::prompt_look::{PromptLook, PromptScreen};
+pub(crate) use self::prompt_look::{PromptLook, PromptScreen, ScreenRows};
 pub(crate) use self::replay::ReplayStart;
 use self::replay::{ReplayRestoreState, drain_replay_events};
 use self::resize::PtyResizes;

@@ -293,6 +293,7 @@ fn a_prompt_of_an_agent_that_ended_is_closed() {
         field: AgentInputField::Unavailable,
         field_is_free: false,
         dialog_waits_below_view: false,
+        shows_transcript_view: false,
         command_menu: CommandMenu::default(),
         draft_has_keys: false,
     };
