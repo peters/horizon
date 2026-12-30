@@ -313,7 +313,7 @@ pub(super) fn synced_away_claude_panel_via(route: impl FnOnce(String) -> String)
         assert!(Instant::now() < connect_deadline, "subscriber never connected");
         std::thread::sleep(Duration::from_millis(15));
     }
-    let away_fp = away_app.template_config.sync.fingerprint();
+    let away_fp = away_app.template_config.sync_runtime_fingerprint();
     away_app.sync.set_test_subscriber_with_fp(sub, away_fp);
 
     let away_panel_id = pump_until_remote_bg_doc(&home_ctx, &mut home_app, &away_ctx, &mut away_app);

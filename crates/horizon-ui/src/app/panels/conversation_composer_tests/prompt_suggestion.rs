@@ -437,7 +437,7 @@ fn start_synced_suggestion_fixture() -> SyncedSuggestionFixture {
         assert!(Instant::now() < connect_deadline, "subscriber never connected");
         std::thread::sleep(Duration::from_millis(15));
     }
-    let away_fp = away_app.template_config.sync.fingerprint();
+    let away_fp = away_app.template_config.sync_runtime_fingerprint();
     away_app.sync.set_test_subscriber_with_fp(sub, away_fp);
 
     let deadline = Instant::now() + Duration::from_secs(10);

@@ -1,4 +1,5 @@
 mod compact;
+mod conversation_setting;
 mod paired_devices;
 mod terminal_links;
 

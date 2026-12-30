@@ -5212,7 +5212,7 @@ board for the run before and the run after.
      Result: Conversation shows the tool call and `done`. No picture card and
      no empty space is between them.
   3. If an away device is available, open the same conversation there.
-     Result: the away device also shows no picture card.
+     Result: the away device also shows no picture card and no empty space.
   4. Put a generic picture at `/tmp/not-here/remote.png` and send a new message
      to the agent.
      Result: if the folder is one that the panel can read, the picture shows

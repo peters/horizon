@@ -398,7 +398,7 @@ impl HorizonApp {
                 self.enter_awaiting_home(ctx, home_id.clone());
                 self.sync.cursors.2 = None;
                 (self.sync.flags[2], self.sync.flags[3], self.sync.cfg_gen.1) =
-                    (true, false, Some(next.sync.fingerprint()));
+                    (true, false, Some(next.sync_runtime_fingerprint()));
                 (self.template_config, self.sync.draft) = (next.clone(), SyncDraft::from_config(&next));
                 self.settings_io.save_config(self.config_path.clone(), next);
                 let op = CtrlOp::SaveHomeToken(self.sync.cfg_gen.2, self.sync.cfg_gen.0.clone(), home_id, token);
@@ -458,7 +458,8 @@ impl HorizonApp {
         self.ensure_sync_root();
         self.reset_away_session_state();
         self.sync.cfg_gen.2 = self.sync.cfg_gen.2.wrapping_add(1);
-        (self.sync.flags[1], self.sync.flags[2], self.sync.cfg_gen.1) = (false, false, Some(next.sync.fingerprint()));
+        (self.sync.flags[1], self.sync.flags[2], self.sync.cfg_gen.1) =
+            (false, false, Some(next.sync_runtime_fingerprint()));
         (self.template_config, self.sync.draft) = (next.clone(), SyncDraft::from_config(&next));
         self.settings_io.save_config(self.config_path.clone(), next.clone());
         let (old, root) = (
@@ -505,7 +506,7 @@ impl HorizonApp {
         if let Some(active) = next.sync.active_home_mut() {
             active.name = name;
         }
-        (self.sync.cfg_gen.1, self.template_config) = (Some(next.sync.fingerprint()), next.clone());
+        (self.sync.cfg_gen.1, self.template_config) = (Some(next.sync_runtime_fingerprint()), next.clone());
         self.settings_io.save_config(self.config_path.clone(), next);
     }
 }

@@ -210,7 +210,7 @@ fn away_and_advanced_popovers_display_live_home_health_and_omit_when_older_or_of
         .expect("upsert home");
     app.template_config.sync.active_home_id = Some("cloud-node".into());
     app.sync
-        .set_test_subscriber_with_fp(sub, app.template_config.sync.fingerprint());
+        .set_test_subscriber_with_fp(sub, app.template_config.sync_runtime_fingerprint());
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while app

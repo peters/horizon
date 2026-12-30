@@ -192,6 +192,17 @@ impl Default for SyncConfig {
     }
 }
 
+impl super::Config {
+    /// Changes when a running sync client or home must start again to use the settings.
+    /// A connection declares its conversation support one time, in its first message.
+    #[must_use]
+    pub fn sync_runtime_fingerprint(&self) -> u64 {
+        let mut h = DefaultHasher::new();
+        (self.sync.fingerprint(), self.features.conversation_view).hash(&mut h);
+        h.finish()
+    }
+}
+
 impl SyncConfig {
     #[must_use]
     pub fn is_default(&self) -> bool {

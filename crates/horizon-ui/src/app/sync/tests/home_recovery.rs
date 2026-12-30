@@ -862,3 +862,39 @@ fn tailscale_guidance_back_to_previous_home_rolls_back_away_config() {
 
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
 }
+
+#[test]
+fn a_change_of_the_conversation_setting_starts_the_home_again_one_time() {
+    let ctx = Context::default();
+    let (_tmp, mut app) = test_app();
+    app.template_config.sync.guided_setup = true;
+    app.template_config.sync.mode = SyncMode::Home;
+    app.template_config.features.conversation_view = false;
+    app.sync.home.start_overrides = HomeStartOverrides {
+        port: 0,
+        tailnet_ips: Some(vec![simulated_tailnet_ip()]),
+        device_name: Some("cloud-node".into()),
+        dns_name: None,
+        ..HomeStartOverrides::default()
+    };
+    wait_app_cond(&ctx, &mut app, "home without conversations", |a| {
+        a.sync.home_service.is_some() && a.sync.is_online()
+    });
+    let first = app.sync.cfg_gen.2;
+
+    app.template_config.features.conversation_view = true;
+    let _ = app.poll_sync(&ctx, false);
+    assert!(
+        app.sync.home.is_starting(),
+        "the home must start again to send conversations"
+    );
+    wait_app_cond(&ctx, &mut app, "home with conversations", |a| {
+        a.sync.home_service.is_some() && !a.sync.home.is_starting() && a.sync.is_online()
+    });
+    for _ in 0..3 {
+        let _ = app.poll_sync(&ctx, false);
+    }
+    assert_eq!(app.sync.cfg_gen.2, first.wrapping_add(1), "one change is one start");
+
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+}

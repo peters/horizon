@@ -3705,6 +3705,13 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   they keep the failed card. The limit: an older history page has no guesses.
   The home gave no picture bytes for such a picture before this rule, so its
   card always failed there.
+  A painter without a picture cache (`UnavailableEmbedPainter` and
+  `PlaceholderEmbedPainter`) follows the same rule. The list gives a guess no
+  height, so a painter that draws a card for it moves all text below by the
+  height of the card when the row comes into view, and moves it back when the
+  row leaves. The window then also paints frames without a stop. An away device
+  uses such a painter when it reads the conversation from the mirrored
+  terminal.
 - **The report of a finished agent is an event on the wire
   (`reader/claude/agent_report.rs`, `document/agent_report.rs`, `CONV-195`).**
   When a teammate agent of Claude Code ends, the program writes the row
@@ -6868,6 +6875,10 @@ there after the file appears. The boundary case is a sent picture without a
 file, which stays in the document. The tests of
 `picture_placeholder_tests/guessed_picture.rs` compare the position of the text
 below the picture in the desktop view with and without the guess.
+`a_guess_takes_no_space_and_paints_nothing_when_pictures_cannot_load` makes the
+same comparison for each painter without a picture cache, and checks that the
+view asks for no frame at rest. Its boundary case is a sent picture, which keeps
+its card.
 
 For `CONV-195`, run
 `cargo nextest run -p horizon-conversation --test agent_reports --test program_notices`

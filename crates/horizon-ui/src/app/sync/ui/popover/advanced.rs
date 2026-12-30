@@ -243,7 +243,7 @@ impl HorizonApp {
         self.settings_io.save_config(self.config_path.clone(), cfg.clone());
         if cfg.sync.effective_hub_url().is_empty() && !self.sync.has_active_runtime() {
             let view = self.sync.draft.popover_view;
-            self.sync.cfg_gen.1 = Some(cfg.sync.fingerprint());
+            self.sync.cfg_gen.1 = Some(cfg.sync_runtime_fingerprint());
             self.sync.draft = SyncDraft::from_config(&cfg);
             self.sync.draft.popover_view = view;
             return;

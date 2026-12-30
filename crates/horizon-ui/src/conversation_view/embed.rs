@@ -17,6 +17,7 @@ use crate::theme;
 
 use super::embed_download::format_byte_size;
 use super::style::{self, ConversationMetrics};
+use super::unfound_guess::is_unfound_guess;
 use super::why_strip::single_line_elide_job;
 use super::{ConversationAction, EmbedPainter, exact_clicked, exact_hovered};
 use crate::mono_text::paint_mono_galley;
@@ -872,6 +873,9 @@ impl EmbedPainter for PlaceholderEmbedPainter {
         max_width: f32,
         metrics: &ConversationMetrics,
     ) -> Option<f32> {
+        if is_unfound_guess(embed, &|asset| self.known_image_size(asset)) {
+            return Some(0.0);
+        }
         Some(measure_default_embed_placeholder_height(ui, embed, max_width, metrics))
     }
 
@@ -883,6 +887,9 @@ impl EmbedPainter for PlaceholderEmbedPainter {
         max_width: f32,
         metrics: &ConversationMetrics,
     ) -> Option<ConversationAction> {
+        if is_unfound_guess(embed, &|asset| self.known_image_size(asset)) {
+            return None;
+        }
         paint_default_embed_placeholder(ui, block_id, embed, max_width, metrics)
     }
 }
@@ -913,6 +920,7 @@ impl EmbedPainter for UnavailableEmbedPainter {
         metrics: &ConversationMetrics,
     ) -> Option<f32> {
         let height = match &embed.kind {
+            EmbedKind::Image if is_unfound_guess(embed, &|asset| self.known_image_size(asset)) => 0.0,
             EmbedKind::Image => measure_image_embed_height(
                 ui,
                 embed,
@@ -937,6 +945,7 @@ impl EmbedPainter for UnavailableEmbedPainter {
         metrics: &ConversationMetrics,
     ) -> Option<ConversationAction> {
         match &embed.kind {
+            EmbedKind::Image if is_unfound_guess(embed, &|asset| self.known_image_size(asset)) => None,
             EmbedKind::Image => paint_image_embed_with_policy(
                 ui,
                 block_id,

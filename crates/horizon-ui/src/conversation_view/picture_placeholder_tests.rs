@@ -41,7 +41,7 @@ use super::style::ConversationMetrics;
 use super::tests::plain;
 use super::viewport::block_layout_cache_key;
 use super::virtual_list::VirtualListState;
-use super::{ConversationView, ConversationViewOptions};
+use super::{ConversationView, ConversationViewOptions, EmbedPainter};
 
 #[derive(Default)]
 struct ManualScript {
@@ -163,7 +163,7 @@ fn run_view_frame(
     ctx: &Context,
     view: &mut ConversationView,
     doc: &ConversationDocument,
-    cache: &mut ConversationImageCache,
+    painter: &mut dyn EmbedPainter,
     size: Vec2,
     zoom: f32,
     time_secs: f64,
@@ -182,7 +182,7 @@ fn run_view_frame(
             },
             |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    let _ = view.show_with_embed_painter(ui, doc, options, cache);
+                    let _ = view.show_with_embed_painter(ui, doc, options, painter);
                 });
             },
         )

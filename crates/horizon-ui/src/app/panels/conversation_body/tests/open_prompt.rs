@@ -61,7 +61,7 @@ impl Away {
         );
         app.template_config.sync.mode = SyncMode::Away;
         app.sync
-            .set_test_subscriber_with_fp(sub, app.template_config.sync.fingerprint());
+            .set_test_subscriber_with_fp(sub, app.template_config.sync_runtime_fingerprint());
         let id = wait_for_live_mirror(&ctx, &mut app);
         let mut away = Self {
             ctx,

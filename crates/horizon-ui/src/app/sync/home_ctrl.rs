@@ -278,10 +278,11 @@ impl SyncController {
     ) {
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
         self.cfg_gen.0 = root.to_path_buf();
-        self.cfg_gen.1 = Some(cfg.sync.fingerprint());
+        self.cfg_gen.1 = Some(cfg.sync_runtime_fingerprint());
         self.status_error = None;
         self.home.clear_inflight_flags();
         self.home.start_gen = Some(self.cfg_gen.2);
+        self.home.sends_conversations = Some(cfg.features.conversation_view);
         self.home.set(FLAG_STARTING, true);
         self.home.set(FLAG_CONFIRM_STOP, false);
         self.home.set(FLAG_AUTO_STARTED, true);
@@ -505,7 +506,7 @@ impl HorizonApp {
             self.sync.dispatch_configure(&next, None, ctx);
         } else {
             self.sync.cfg_gen.2 = self.sync.cfg_gen.2.wrapping_add(1);
-            self.sync.cfg_gen.1 = Some(next.sync.fingerprint());
+            self.sync.cfg_gen.1 = Some(next.sync_runtime_fingerprint());
         }
         self.sync.status_error = saved_error;
         ctx.request_repaint();
@@ -516,7 +517,7 @@ impl HorizonApp {
         let mut next = self.template_config.clone();
         next.sync.mode = SyncMode::Off;
         self.template_config = next.clone();
-        self.sync.cfg_gen.1 = Some(next.sync.fingerprint());
+        self.sync.cfg_gen.1 = Some(next.sync_runtime_fingerprint());
         self.sync.draft = SyncDraft::from_config(&next);
         self.sync.draft.popover_view = if next.sync.homes.is_empty() {
             SyncPopoverView::ChooseRole
@@ -583,6 +584,17 @@ impl HorizonApp {
             return Some(false);
         }
         if self.sync.home.pending_tailnet_rebind {
+            self.rebind_home_for_tailnet(ctx);
+        }
+        let sends = self.template_config.features.conversation_view;
+        if configured_home
+            && self.sync.home_service.is_some()
+            && self
+                .sync
+                .home
+                .sends_conversations
+                .is_some_and(|started| started != sends)
+        {
             self.rebind_home_for_tailnet(ctx);
         }
         self.sync.home.prune_expired_qr(Instant::now());
