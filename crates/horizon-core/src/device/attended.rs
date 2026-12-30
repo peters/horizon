@@ -11,6 +11,7 @@ use crate::ssh::SshConnection;
 pub(crate) use direct::DirectGrant;
 pub use direct::{DirectDesktop, DirectDesktopHandle, DirectDesktopProgress, LocalDirectDesktop, LocalDirectVideo};
 pub use managed::ManagedTargetId;
+pub(crate) use managed::{AllowedTarget, allowed_targets};
 
 /// Managed requests carry only a local alias. Only the worker may resolve its route.
 #[derive(Clone, Debug, PartialEq, Eq)]

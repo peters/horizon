@@ -286,6 +286,12 @@ See [DESK-08](../../testing/procedures/native-desktop.md).
   sanitization as a home-side display hint. It relays
   `PanelSummary.agent_context_tokens` (field `37`) and
   `agent_cache_expires_at_ms` (field `38`, `SYNC-151`) in the same way.
+- **The allowed desktops stay RAM-only, bound to the active node owner, and clear on disconnect (`SYNC-243`).**
+  `HubState::node_desktops` (`crates/horizon-hub/src/node_desktops.rs`) takes a
+  list only from `NodePublish` of the session that owns the node. The hub writes
+  it to no database. `on_node_disconnect` removes it. `BoardAction.open_desktop`
+  uses the same role check and input order as each other board action, so a
+  **View & approve** device cannot send it.
 - **Home health stays RAM-only, bound to the active node owner, and clears on disconnect (`SYNC-208`).**
   `HubState::node_health` (`crates/horizon-hub/src/node_health.rs`) keeps at
   most `MAX_SYNC_NODES` (`32`) sanitized `HomeHealth` snapshots in RAM. The hub

@@ -225,6 +225,7 @@ impl SyncSubscriberCache {
             s.nodes.iter_mut().for_each(|n| {
                 n.online = false;
                 n.health = None;
+                n.desktops.clear();
             });
             board = Some(s);
         }

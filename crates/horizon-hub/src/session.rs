@@ -480,16 +480,18 @@ fn dispatch_payload(
                 return slot.input_status.confirm(&mut st.store, dev_id, &pong).is_ok();
             }
         }
-        EnvelopePayload::NodePublish(m) if owned == Some(m.node_id.as_str()) => {
+        EnvelopePayload::NodePublish(mut m) if owned == Some(m.node_id.as_str()) => {
             let Ok(changed) = st.store.apply_node_publish(&m, now_ms) else {
                 return false;
             };
             let first_health = crate::node_health::record_node_publish_health(st, cid, &m.node_id, m.health);
+            let desktops = std::mem::take(&mut m.desktops);
+            let new_desktops = crate::node_desktops::record(st, cid, &m.node_id, desktops);
             if changed {
                 refresh_panel_heads(st);
                 direct::published(st, cid, &m.panels);
             }
-            if changed || first_health {
+            if changed || first_health || new_desktops {
                 broadcast_board_summary(st);
             }
         }

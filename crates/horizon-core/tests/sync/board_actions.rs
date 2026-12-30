@@ -78,6 +78,7 @@ fn sample_catalog_with_machine() -> SyncNodeCatalog {
         panels: Vec::new(),
         machines: vec![m],
         pending_restart: None,
+        desktops: Vec::new(),
     }
 }
 
@@ -223,6 +224,7 @@ fn publisher_republishes_panel_last_activity_when_changed_and_clamps_future_valu
             panels: vec![panel("p-active", active_at_ms), panel("p-other", other_at_ms)],
             machines: Vec::new(),
             pending_restart: None,
+            desktops: Vec::new(),
         }
     };
     let times = |sub: &SyncSubscriber| {
@@ -274,6 +276,7 @@ fn publisher_republishes_panel_agent_update_wait_when_changed_and_maps_unknown_t
             panels: vec![panel("p-one", first_wait), panel("p-two", second_wait)],
             machines: Vec::new(),
             pending_restart: None,
+            desktops: Vec::new(),
         }
     };
     let waits = |sub: &SyncSubscriber| {
@@ -347,6 +350,7 @@ fn publisher_republishes_machine_activity_timestamps_when_changed() {
             },
         ],
         pending_restart: None,
+        desktops: Vec::new(),
     };
 
     publisher.set_catalog(make_catalog(started, first_activity, now.saturating_add(3_600_000)));

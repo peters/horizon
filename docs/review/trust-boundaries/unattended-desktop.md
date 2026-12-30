@@ -17,6 +17,7 @@ owner of the Home writes it. A request can name an alias, but it cannot
 make a profile or change a route, a key, a pin or an access level. An
 agent in a conversation can use a registered alias. It cannot get a
 picture or send input. All full devices of the Home can take control.
+A full device can also open a registered alias from the list of the Home.
 
 ## Guarantees
 

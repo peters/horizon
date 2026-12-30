@@ -11,8 +11,8 @@ use horizon_core::browser::manifest::live_host;
 use horizon_core::conversation_assets::PanelConversationAssetSource;
 use horizon_core::sync::SyncPanelSummary;
 use horizon_core::sync::{
-    SyncAgentUpdateWait, SyncDevicePanelMeta, SyncMachineSummary, SyncNodeCatalog, SyncPanelRegistration,
-    SyncWorkspaceSummary, validate_sync_id,
+    SyncAgentUpdateWait, SyncDesktopTarget, SyncDevicePanelMeta, SyncMachineSummary, SyncNodeCatalog,
+    SyncPanelRegistration, SyncWorkspaceSummary, validate_sync_id,
 };
 use horizon_core::{
     Board, Config, DevicePanelState, Panel, PanelId, PanelKind, TitlePermission, WORKSPACE_COLORS, Workspace,
@@ -378,6 +378,7 @@ impl HorizonApp {
     fn plan_sync_catalog(
         &self,
         machines: &[SyncMachineSummary],
+        desktops: &[SyncDesktopTarget],
         available_browser_engines: &[i32],
         now: Instant,
     ) -> (u64, Vec<PlannedWorkspace>) {
@@ -399,6 +400,15 @@ impl HorizonApp {
         self.attention.version().hash(&mut h);
         self.machine_watch.snapshot.version.hash(&mut h);
         hash_sync_machines(machines, &mut h);
+        for desktop in desktops {
+            (
+                &desktop.target_id,
+                desktop.reach,
+                desktop.last_seen_ms,
+                &desktop.panel_id,
+            )
+                .hash(&mut h);
+        }
 
         for ws in &b.workspaces {
             let ws_panels = ordered_publishable_panels(ws, b, &panel_by_id);
@@ -572,7 +582,8 @@ impl HorizonApp {
         self.refresh_agent_why_for_sync(now);
         let available_browser_engines = self.sync.available_browser_engines();
         let machines = self.collect_sync_machines();
-        let (fp, planned) = self.plan_sync_catalog(&machines, &available_browser_engines, now);
+        let desktops = self.collect_sync_desktops();
+        let (fp, planned) = self.plan_sync_catalog(&machines, &desktops, &available_browser_engines, now);
         if self.sync.cursors.1 == Some(fp) {
             return None;
         }
@@ -586,6 +597,7 @@ impl HorizonApp {
             panels,
             machines,
             pending_restart: self.pending_restart_for_sync(),
+            desktops,
         })
     }
 

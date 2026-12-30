@@ -283,6 +283,7 @@ fn sample_publish(node_id: &str, ws_id: &str, panel_ids: &[&str], rev: u64) -> N
         agent_models: Vec::new(),
         pending_restart: None,
         health: None,
+        desktops: Vec::new(),
     }
 }
 

@@ -116,6 +116,7 @@ fn set_file_catalog(publisher: &SyncPublisher, working: std::path::PathBuf, term
         }],
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     });
 }
 

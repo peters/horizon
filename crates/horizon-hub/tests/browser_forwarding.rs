@@ -228,6 +228,7 @@ fn browser_publish(node_id: &str, panel_id: &str, url: &str) -> NodePublish {
         agent_models: Vec::new(),
         pending_restart: None,
         health: None,
+        desktops: Vec::new(),
     }
 }
 
@@ -792,6 +793,7 @@ fn assert_prune_and_disconnect_clear_browser_cache(
             agent_models: Vec::new(),
             pending_restart: None,
             health: None,
+            desktops: Vec::new(),
         }),
     );
     wait_for_cache_bytes(hub, |b| b == 0);

@@ -81,6 +81,7 @@ fn build_catalog(panel_id: &str, term: &Terminal) -> SyncNodeCatalog {
         panels: vec![panel],
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     }
 }
 

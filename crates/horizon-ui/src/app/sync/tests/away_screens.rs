@@ -119,6 +119,7 @@ fn build_home_catalog(ws_names: &[&str], panels: &[(&str, &str, &str)]) -> (Vec<
             panels: regs,
             machines: Vec::new(),
             pending_restart: None,
+            desktops: Vec::new(),
         },
     )
 }

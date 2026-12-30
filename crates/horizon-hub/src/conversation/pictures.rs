@@ -813,6 +813,7 @@ mod tests {
             network_share: NetworkShareState::default(),
             conversations: ConversationRelayState::default(),
             node_health: HashMap::new(),
+            node_desktops: HashMap::new(),
         };
         assert!(handle_conversation_subscribe(
             &mut st,

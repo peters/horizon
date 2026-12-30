@@ -4,6 +4,7 @@
 
 mod board;
 mod browser_start;
+mod desktops;
 pub(in crate::app::sync) mod fit_lease;
 mod machines;
 mod mirror_engine;
@@ -23,6 +24,7 @@ use horizon_core::sync::{
 use horizon_core::{PanelId, WorkspaceId};
 
 pub(in crate::app) use self::browser_start::HomeBrowserStart;
+pub(super) use self::desktops::AllowedDesktops;
 pub(super) use self::fit_lease::{AwayFitLease, HomeFitLease, release_away_fit_leases_with_sub};
 pub(super) use self::model_switch::{ModelSwitchJob, ModelWaits, PendingAwayModelSwitch};
 use super::NOTICE_TTL;
@@ -35,6 +37,7 @@ impl HorizonApp {
         let mut changed = self.expire_home_fit_leases(now);
         changed |= self.renew_away_fit_leases(now);
         changed |= self.advance_model_switches(ctx);
+        self.refresh_allowed_desktops(ctx);
         changed |= self.poll_repo_clone_workspace_requests(ctx);
         let actions: Vec<SyncInboundBoardAction> = if let Some(home) = &self.sync.home_service {
             match home.try_lock() {
@@ -180,6 +183,7 @@ impl HorizonApp {
             ),
             SyncBoardActionKind::SetBrowserEngine(a) => self.exec_set_browser_engine(&a),
             SyncBoardActionKind::RestartPanel(a) => self.exec_restart_panel(&a),
+            SyncBoardActionKind::OpenDesktop(a) => self.exec_open_desktop(ctx, &a),
         }
     }
 

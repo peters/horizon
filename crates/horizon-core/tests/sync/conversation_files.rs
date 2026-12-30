@@ -419,6 +419,7 @@ fn start_home_publisher(ws_url: &str, home_tok: &str, work_dir: &std::path::Path
         panels: vec![reg],
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     });
     (term, publisher)
 }

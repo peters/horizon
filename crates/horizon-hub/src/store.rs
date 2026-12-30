@@ -350,6 +350,7 @@ impl HubStore {
                     last_seen_ms: from_i64(r.get(4)?),
                     pending_restart,
                     health: None,
+                    desktops: Vec::new(),
                 })
             },
         )?;

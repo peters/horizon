@@ -4,6 +4,7 @@ mod agent_auto_mode;
 pub mod agent_update;
 pub mod agent_work;
 mod agents;
+mod allowed_desktops;
 mod attention;
 mod background_work;
 mod board;
@@ -69,6 +70,7 @@ pub use agents::{
 };
 pub use alacritty_terminal::index::Side as TerminalSide;
 pub use alacritty_terminal::selection::SelectionType;
+pub use allowed_desktops::{AllowedDesktop, allowed_desktops};
 pub use attention::{
     Attention, AttentionBoard, AttentionTarget, ScreenEvidence, TerminalStateObservation, TitlePermission, Waiting,
     current_unix_millis, next_attention_target,

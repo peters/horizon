@@ -485,8 +485,9 @@ or session termination can withdraw current access.
 
 Give `device_panel` a separate `managed_desktop` operation. Accept a
 registered `target_id` and an optional `request_control`. The default
-is view. Only a live agent panel can make this request. A shell,
-command or external caller cannot own a managed session.
+is view. Only a live agent panel can use this operation. A shell,
+command or external caller cannot own a managed session. A person at an
+away device uses [the list of the home](#managed-desktop-from-an-away-device).
 
 Create a new temporary Device panel for each request. Link the panel
 to the conversation. Place a new desktop beside its caller in a manual
@@ -502,6 +503,30 @@ send input, capture an image, record or reconnect to the desktop.
 A Sync mirror must not become a local viewer through a reconnect.
 Close the managed desktop with its conversation, even if a panel
 has moved. Never store the route or restore a managed session.
+
+### Managed desktop from an away device
+
+A person must reach an allowed computer without an agent as a messenger.
+Thus the home gives its away devices a list of the targets with a valid
+`control` or `unattended` profile. Each entry has the local ID, the state
+on the private network, the time of the last contact and the ID of the
+panel with a live session. It never has the host, the user, the port, a
+key or a view target. Read the profiles and `tailscale status` on a worker
+each minute. Start no process when the home has no target. When the state
+is unknown, show it as unknown and permit the attempt.
+
+An away device with **Full access** opens a target with one board action.
+The action names the target and a new `desktop-direct-<uuid>` for the
+panel. The device selects this ID, so that a retry cannot open the target
+twice and the device knows which panel to show. The home accepts only a
+target of its own list. The action cannot add a target or change access:
+the operator does this on the home.
+
+The panel has no conversation owner. The home keeps its keyboard focus.
+A target has one session at a time: refuse a second panel while a session
+is live, and replace a panel whose session ended. The rules for the
+viewer, for control and for the end of the session are the same as in a
+conversation.
 
 ## Verification
 
@@ -525,6 +550,13 @@ reach a target that cannot run the helper.
 Run `unattended_route_is_explicit_control_only_and_can_use_network_authentication`
 and `sync_unattended_desktop_accepts_only_its_own_control_reply`.
 A view profile and the reply of another mode must fail.
+
+Run `the_list_of_allowed_targets_has_only_those_that_a_control_request_can_open`
+and `reach_comes_from_the_node_with_the_same_name_or_address`. A view
+profile, a link and a profile that another account can read must not be in
+the list. Run the `sync_open_desktop` tests. The same request twice must
+give one panel. An unknown target must open nothing, and a live session
+must stay. Do the [desktop list procedure](../testing/procedures/sync-desktop-list.md).
 
 Run `picture_is_committed_before_a_viewer_can_acknowledge_it` with
 [HOST-06](../testing/procedures/attended-desktop.md#66-host-06--check-the-direct-worker).

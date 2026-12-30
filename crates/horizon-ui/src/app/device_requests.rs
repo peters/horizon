@@ -446,19 +446,7 @@ impl HorizonApp {
         if let Some(focused) = focused {
             self.board.focus(focused);
         }
-        let state = self.panel_render_caches.device_ui_state.entry(id).or_default();
-        state.owner = Some(owner.into());
-        if desktop {
-            state.local_video = Some(horizon_core::LocalDirectVideo::new(
-                self.session_store.home(),
-                self.template_config.sync.device_mirror,
-            ));
-        }
-        if let Some(device) = self.board.panel(id).and_then(horizon_core::Panel::device) {
-            state.reconnect(ctx, device);
-        }
-        self.mark_runtime_dirty();
-        ctx.request_repaint();
+        self.start_device_viewer(ctx, id, Some(owner), desktop);
         self.single_device_observation(id, owner)
     }
 

@@ -397,6 +397,7 @@ fn sample_layout_catalog(updated: bool) -> SyncNodeCatalog {
             ],
             machines: Vec::new(),
             pending_restart: None,
+            desktops: Vec::new(),
         };
     }
     SyncNodeCatalog {
@@ -425,6 +426,7 @@ fn sample_layout_catalog(updated: bool) -> SyncNodeCatalog {
         ],
         machines: Vec::new(),
         pending_restart: None,
+        desktops: Vec::new(),
     }
 }
 

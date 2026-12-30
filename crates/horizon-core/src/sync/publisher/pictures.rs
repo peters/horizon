@@ -187,6 +187,7 @@ mod tests {
             panels: vec![reg],
             machines: Vec::new(),
             pending_restart: None,
+            desktops: Vec::new(),
         }
     }
 
