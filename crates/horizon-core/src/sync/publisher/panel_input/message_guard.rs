@@ -9,7 +9,7 @@
 //! must not reach an agent that clears its context, because the command would then stand in its field. One character
 //! alone can be a key of a prompt, so it always passes, and the Enter behind it gets what a message would get. Terminal-view
 //! input passes too, but an Enter without the mark of its text does not reach a prompt that opened (`marked_text.rs`).
-//! No text reaches the detailed transcript view of an agent, which would lose it (`detailed_view.rs`).
+//! No text and no Stop reach the detailed transcript view of an agent, which would lose them (`detailed_view.rs`).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -268,9 +268,12 @@ pub(super) fn refusal(
                     return shift_tab_refusal(state).map(|error| error.to_string());
                 }
                 None if is_interrupt_like_terminal_bytes(bytes) => {
-                    let (_, screen) = live_agent(panel?, terminal?)?;
+                    let panel = panel?;
+                    let (_, screen) = live_agent(panel, terminal?)?;
                     let cleared_at = held.messages.cleared.get(&key.0).copied();
-                    return interrupt_refusal(&screen, cleared_at, now).map(str::to_owned);
+                    return interrupt_refusal(&screen, cleared_at, now)
+                        .or_else(|| detailed_view::interrupt_refusal(&screen, panel))
+                        .map(str::to_owned);
                 }
                 None => return None,
             };

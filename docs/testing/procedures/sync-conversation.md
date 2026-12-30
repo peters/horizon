@@ -349,7 +349,7 @@ All tests must pass. Check these results.
 6. An older home that omits field `16` / `15` leaves `prompt_suggestion` as
    `None`, and an older away client ignores the additive fields.
 
-### CONVO-SYNC-10: Messages and own answers against the live home screen (`SYNC-172`, `SYNC-190`, `SYNC-220`)
+### CONVO-SYNC-10: Messages and own answers against the live home screen (`SYNC-172`, `SYNC-190`, `SYNC-220`, `SYNC-221`)
 
 ```bash
 cargo nextest run -p horizon-core -- message_guard question_answer transcript_view
@@ -522,3 +522,20 @@ All tests must pass. Then do this check with a home, an away desktop with
        Result: the same as in a. The search text is still `note`.
     Do a to e and g with Claude Code too. Its view opens and closes with `Ctrl+O`. In
     step e, use the words `Showing detailed transcript`.
+18. Use Codex with an empty input field. Use an away device with **Full access** that
+    shows the conversation.
+    a. Give the agent a task of one minute or more. On the home, press `Ctrl+T` while the
+       agent works. On the away device, tap **Stop** two times.
+       Result: the view does not change, and the agent works on. The away device says
+       that the terminal shows the detailed view and that the agent was not stopped.
+    b. On the home, press `q`. Tap **Stop** on the away device.
+       Result: the agent stops.
+    c. Give a new task and open the view again. In the Terminal view of the away device,
+       press `q`.
+       Result: the view closes, and the agent works on.
+    d. Wait until the agent is idle, and open the view. In the Terminal view of the away
+       device, press `Esc`.
+       Result: the key goes to the view. The away device shows no reason.
+    Do a to d with Claude Code too, with `Ctrl+O`. Before you do a, type `Fig` in the
+    input field on the home. Do not submit it.
+    Result: `Fig` is still in the input field after a.

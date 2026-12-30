@@ -1,13 +1,17 @@
-//! The detailed transcript view of Codex and Claude Code takes no text from an away device (SYNC-220).
+//! The detailed transcript view of Codex and Claude Code takes no text (SYNC-220) and no Stop (SYNC-221) from an
+//! away device.
 use horizon_conversation::AgentKind;
 use horizon_conversation::reader::input_field::AgentInputField;
+use horizon_sync_protocol::Attention;
 
 use super::marked_text::{PERMISSION, from_device};
 use super::permission::{CLAUDE_TRANSCRIPT_VIEW, CODEX_COMMAND, CODEX_TRANSCRIPT_VIEW};
 use super::submit::message;
 use super::*;
 use crate::panel::conversation::permission_decision::LiveAgentScreen;
-use crate::sync::publisher::panel_input::message_guard::detailed_view::{ENTER_NOT_SENT, NOT_TYPED, TOOK_CHARACTER};
+use crate::sync::publisher::panel_input::message_guard::detailed_view::{
+    ENTER_NOT_SENT, NOT_STOPPED, NOT_TYPED, TOOK_CHARACTER,
+};
 
 /// How long the Enter of a refused text belongs to it.
 const NEXT_INPUT: Duration = Duration::from_millis(250);
@@ -195,18 +199,88 @@ fn sync_keys_always_reach_the_view() {
         for marked in [false, true] {
             for key in keys {
                 let mut home = Home::new(kind, &view);
+                home.has(Attention::Idle);
                 assert_eq!(home.input(&raw(key, marked)), Ok(()), "{kind:?} {key:?} {marked}");
                 assert_eq!(home.writes(), key);
             }
         }
+        for attention in [Attention::Done, Attention::Exited] {
+            let mut home = Home::new(kind, &view);
+            home.has(attention);
+            assert_eq!(home.send(b"\x1b"), Ok(()), "{kind:?} {attention:?}: no work to stop");
+        }
         // A refused text holds back only its own Enter.
         for key in keys.into_iter().filter(|key| *key != b"\r") {
             let mut home = Home::new(kind, &view);
+            home.has(Attention::Idle);
             assert_eq!(home.input(&raw(PASTE, true)), refused(NOT_TYPED));
             assert_eq!(home.input(&raw(key, true)), Ok(()), "{kind:?} {key:?}");
             assert_eq!(home.input(&raw(b"\r", true)), Ok(()), "the key ended the pair");
             assert_eq!(home.writes(), [key, b"\r"].concat());
         }
+    }
+}
+
+/// The view reads Escape and Ctrl+C as its own keys, so a Stop would leave the agent at work.
+#[test]
+fn sync_stop_stays_out_of_the_view() {
+    let stops: [&[u8]; 3] = [b"\x1b", b"\x03", b"\x1b[27u"];
+    for (kind, view, field) in views() {
+        for attention in [
+            Attention::Unspecified,
+            Attention::Working,
+            Attention::Background,
+            Attention::NeedsYou,
+        ] {
+            for stop in stops {
+                let mut home = Home::new(kind, &view);
+                home.has(attention);
+                for _ in 0..2 {
+                    assert_eq!(home.send(stop), refused(NOT_STOPPED), "{kind:?} {attention:?}: {view}");
+                }
+                assert_eq!(home.writes(), b"");
+
+                home.show(&field);
+                assert_eq!(home.send(stop), Ok(()), "the view closed");
+                assert_eq!(home.writes(), stop);
+            }
+        }
+    }
+}
+
+/// The keys that close the view, and the keys that a person types in the terminal itself.
+#[test]
+fn sync_person_can_close_the_view_while_the_agent_works() {
+    let close: [&[u8]; 3] = [b"q", b"\x14", b"\x0f"];
+    let typed: [&[u8]; 2] = [b"\x1b", b"\x03"];
+    for (kind, view, _) in views() {
+        for (keys, marked) in [(&close[..], false), (&typed[..], true)] {
+            for key in keys {
+                let mut home = Home::new(kind, &view);
+                home.has(Attention::Working);
+                assert_eq!(home.input(&raw(key, marked)), Ok(()), "{kind:?} {key:?}");
+                assert_eq!(home.writes(), *key);
+            }
+        }
+    }
+}
+
+/// The words of the view in a reply do not hold a Stop back.
+#[test]
+fn sync_stop_passes_on_a_screen_that_is_not_the_view() {
+    for (kind, field, words) in [
+        (PanelKind::Codex, CODEX_FIELD, "/ T R A N S C R I P T / / /"),
+        (
+            PanelKind::Claude,
+            CLAUDE_FIELD,
+            "Showing detailed transcript · ctrl+o to toggle",
+        ),
+    ] {
+        let screen = format!("{SHOW_CURSOR}• The reply\n{words}\n\n{}", field.replace("DRAFT", ""));
+        let mut home = Home::new(kind, &screen);
+        home.has(Attention::Working);
+        assert_eq!(home.send(b"\x1b"), Ok(()), "{kind:?}");
+        assert_eq!(home.writes(), b"\x1b");
     }
 }
 
@@ -415,6 +489,9 @@ fn sync_old_title_of_codex_holds_a_text_back_only_without_a_cursor() {
             show_below_old_title(&home, 3, below);
             assert_eq!(home.input(&raw(PASTE, marked)), refused(NOT_TYPED), "{below}");
             assert_eq!(home.input(&raw(b"\r", marked)), refused(NOT_TYPED));
+            home.has(Attention::Working);
+            assert_eq!(home.send(b"\x03"), refused(NOT_STOPPED), "{below}");
+            home.has(Attention::Idle);
             assert_eq!(home.input(&raw(b"\x03", marked)), Ok(()), "keys pass");
             assert_eq!(home.writes(), b"\x03");
 

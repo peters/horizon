@@ -1611,7 +1611,8 @@ until validated.
   paste in the Terminal view of a Full mirror: the home writes it as direct
   terminal input. An unmarked Enter behind a marked paste must not answer a prompt
   that opened after it (`SYNC-172`). The detailed transcript view of an agent gets no
-  text (`SYNC-220`). The mark gives no
+  text (`SYNC-220`) and, while the agent can have work, no unmarked Escape or `Ctrl+C`
+  (`SYNC-221`). The mark gives no
   role or prompt authority. The protocol clears it on other payloads.
   Unmarked input, from the composer, the phone or an older peer, keeps the
   byte classification. A screen decision without a hook

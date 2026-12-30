@@ -213,7 +213,8 @@ input.
   no authority; the home uses it only to skip the composer message guard for
   Terminal-view input (`SYNC-167`, `SYNC-172`). The flag is for one input: an Enter
   without it behind a paste with it is checked. A paste with it does not go into the
-  detailed transcript view of an agent (`SYNC-220`). An older peer ignores or drops it.
+  detailed transcript view of an agent (`SYNC-220`), but an Escape or `Ctrl+C` with it
+  does (`SYNC-221`). An older peer ignores or drops it.
   `ClientInput.submit` (field `14`) asks the home to write the Enter after the
   text (`SYNC-183`). Sanitizing keeps it only on `RawBytes` and clears it on every
   other payload. An input with `submit` loses `direct_terminal_input`, because a

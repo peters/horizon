@@ -2534,7 +2534,7 @@ text. The words in a reply, in a file or in the scrollback are not at these plac
 - One character passes, because it can be a key of the view. The home refuses the
   unmarked Enter behind it one time.
 - Each other key and each other marked input passes. A person must be able to scroll
-  and to close the view.
+  and to close the view. The next decision has the one exception.
 
 The other paths keep their results. A message with `submit` gets `SubmitUnavailable`,
 and a device of each version then sends two inputs, which the home refuses with the
@@ -2563,7 +2563,8 @@ passes. If the title stays in the first row after the view closed, the cursor de
 A paste with the mark of `SYNC-167` has no reason of a menu. It passes with a cursor and
 gets the reason of the view without one. Keys pass in each case. The refusal has no
 timer: it ends when Codex shows the cursor or when the title leaves the first row. Codex
-shows the cursor in its input field also while it works. The read is one more short lock of the terminal, on a worker thread, with the
+shows the cursor in its input field also while it works. `SYNC-221` has the exception for
+`Escape` and `Ctrl+C`. The read is one more short lock of the terminal, on a worker thread, with the
 limit of cells of the conversation reader. There is no new field and no capability.
 
 Limits:
@@ -2579,7 +2580,7 @@ Limits:
 - When another version of Codex shows the cursor in another row of the view, the text
   passes as before on the ordinary screen.
 - When Codex stops while its view is open and does not show the cursor again, the home
-  refuses a text until the title is gone. Keys pass.
+  refuses a text until the title is gone. Keys pass, with the exception of `SYNC-221`.
 - Claude Code cuts its row in a narrow panel. When less than `Showing detailed` is
   left and no dialog waits, the text passes as before.
 - Other full-screen views of these agents, for example the diff view of Codex, are not
@@ -2609,6 +2610,52 @@ in the text of the view. `sync_view_gets_no_own_answer` and `sync_submitted_mess
 show the other paths. The tests in `panel/conversation/transcript_view.rs` cover the
 rows of Codex at different widths with known and unknown footers, and the cursor in each
 row. Step 17 of
+[CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is the procedure.
+
+**No Stop goes into the detailed transcript view (`SYNC-221`).** Stop from an away
+device is the byte of `Escape`, or `Ctrl+C` for some agents and states. The view reads
+these keys as its own. In Codex, `Escape` only starts and stops the choice of an earlier
+prompt. In five of five live tries, the agent worked on after each Stop. In Claude Code,
+the first Stop only closed the view. The home gave `Delivered` for each of them, so the
+person saw no reason. The phone also clears the input field after a Stop that the home
+wrote, and in Claude Code this removed a draft while the agent worked on.
+
+Decision: while the live screen is the view, the home refuses an `Escape` and a `Ctrl+C`
+without the mark of `SYNC-167`. It writes no byte. The outcome is `Refused`, and `detail`
+says that the agent was not stopped and that the person must close the view and stop
+again. A device that gets this result does not clear the input field.
+`message_guard/detailed_view.rs` has the rule. The check for a context that the agent
+clears comes first and keeps its reason.
+
+A Stop has no name in the protocol, so the home cannot tell it from the same key of a
+person. These limits keep the keys of a person usable:
+
+- When the published attention of the panel is `Idle`, `Done` or `Exited`, the agent has
+  no work to stop, and the key goes to the view. In each other state the home refuses the key,
+  because a lost Stop costs more than a key that did not go.
+- A key with the mark of `SYNC-167`, from the Terminal view of an away desktop, always
+  goes to the view.
+- `q`, `Ctrl+T` and `Ctrl+O` pass in each state, so a person on a phone can still close
+  the view.
+
+The home does not close the view itself. In Codex an `Enter` or a wrong key in the choice
+of an earlier prompt can take the conversation back. A new field for Stop was not used,
+because the devices that are in use now would not send it.
+
+Limits:
+
+- The published attention can be older than the screen. When an agent starts to work
+  while the view is open, a Stop in this short time goes to the view as before.
+- When Codex stops while its view is open and its title stays without a cursor, the home
+  also refuses a Stop until the published attention changes or the title is gone.
+- The limits of `SYNC-220` for the view itself, for example a very narrow panel, are also
+  limits of this rule.
+
+Verification: `sync_stop_stays_out_of_the_view` shows the refusal for both agents, for
+each state with possible work and for each form of the key, and that the same key goes
+out after the view closed. `sync_person_can_close_the_view_while_the_agent_works`,
+`sync_keys_always_reach_the_view` and `sync_stop_passes_on_a_screen_that_is_not_the_view`
+are the boundaries. Step 18 of
 [CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is the procedure.
 
 #### Decisions on a live screen (`SYNC-28`, `CONV-130`)
