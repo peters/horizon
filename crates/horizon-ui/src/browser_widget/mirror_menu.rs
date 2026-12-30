@@ -514,7 +514,7 @@ pub(super) fn choice_button(ui: &mut Ui, label: &str, width: f32, selected: bool
     };
     let response = ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(label).size(12.0).color(text))
+        egui::Button::new(RichText::new(label).size(12.5).color(text))
             .min_size(vec2(width, CHOICE_HEIGHT))
             .fill(fill)
             .stroke(Stroke::new(1.0, stroke))

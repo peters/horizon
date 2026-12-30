@@ -94,7 +94,7 @@ pub(in crate::app::sync) fn render_simulated_link_banner(ui: &mut Ui, status: Si
                 let text_width = (ui.available_width() - 68.0).max(120.0);
                 ui.allocate_ui_with_layout(Vec2::new(text_width, 0.0), Layout::top_down(Align::LEFT), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.add(Label::new(RichText::new(title).size(12.0).strong().color(tint)).wrap());
+                    ui.add(Label::new(RichText::new(title).size(12.5).strong().color(tint)).wrap());
                     ui.add(Label::new(RichText::new(body).size(11.0).color(theme::FG_SOFT())).wrap());
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -164,7 +164,7 @@ fn render_status_banner_frame(
                 let text_width = (ui.available_width() - retry_reserve).max(120.0);
                 ui.allocate_ui_with_layout(Vec2::new(text_width, 0.0), Layout::top_down(Align::LEFT), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.add(Label::new(RichText::new(title).size(12.0).strong().color(tint)).wrap());
+                    ui.add(Label::new(RichText::new(title).size(12.5).strong().color(tint)).wrap());
                     ui.add(Label::new(RichText::new(body).size(11.0).color(theme::FG_SOFT())).wrap());
                 });
                 if show_retry {

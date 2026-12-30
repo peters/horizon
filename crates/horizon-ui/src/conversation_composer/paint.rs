@@ -677,7 +677,7 @@ pub(super) fn show_stopped_draft_banner(
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                ui.label(RichText::new(label).size(12.0).color(theme::FG_SOFT()));
+                ui.label(RichText::new(label).size(12.5).color(theme::FG_SOFT()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let dismiss_btn =

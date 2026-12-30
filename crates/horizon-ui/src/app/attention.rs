@@ -961,7 +961,7 @@ impl HorizonApp {
                     .corner_radius(8)
                     .inner_margin(egui::Margin::symmetric(10, 6))
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new(text).size(12.0).color(theme::FG_SOFT()));
+                        ui.label(egui::RichText::new(text).size(12.5).color(theme::FG_SOFT()));
                     });
             });
     }

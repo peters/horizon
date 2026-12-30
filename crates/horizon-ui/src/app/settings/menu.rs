@@ -343,7 +343,7 @@ pub(super) fn render_side_menu(
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new("No setting matches that search.")
-                                            .size(12.0)
+                                            .size(12.5)
                                             .color(theme::FG_SOFT()),
                                     )
                                     .wrap(),
@@ -410,7 +410,7 @@ pub(super) fn render_narrow_header(
                 ui.add(
                     egui::Label::new(
                         RichText::new("No setting matches that search.")
-                            .size(12.0)
+                            .size(12.5)
                             .color(theme::FG_SOFT()),
                     )
                     .wrap(),

@@ -589,7 +589,7 @@ fn paint_placeholder_body(
             ui.painter()
                 .rect_filled(body_rect, top_radius, shimmer_fill(now_secs, !animate));
             let caption = loading_placeholder_caption(dims);
-            paint_centered_placeholder_caption(ui, body_rect, caption, 12.0 * metrics.zoom, inner_width, metrics);
+            paint_centered_placeholder_caption(ui, body_rect, caption, 12.5 * metrics.zoom, inner_width, metrics);
         }
         PlaceholderVisual::Static => {
             let raw_label = if embed.fallback.is_empty() {
@@ -735,7 +735,7 @@ pub fn paint_unknown_embed_with_policy(
         } else {
             format!("{file_name} · {fallback}")
         };
-        if paint_embed_name_row(ui, &label, None, Some(open_policy), 12.0 * metrics.zoom) {
+        if paint_embed_name_row(ui, &label, None, Some(open_policy), metrics.zoom) {
             action = Some(ConversationAction::EmbedOpenRequested {
                 block_id,
                 asset: embed.asset.clone(),
@@ -749,28 +749,23 @@ pub fn paint_unknown_embed_with_policy(
 /// immediately after it and, with `open`, **Open** on the right. **Open** and `note` take their
 /// width first, so that a long name cannot push them out of the card. The name gets the width
 /// that stays. Returns `true` when **Open** is clicked.
-fn paint_embed_name_row(
-    ui: &mut Ui,
-    name: &str,
-    note: Option<&str>,
-    open: Option<EmbedOpenPolicy>,
-    font_size: f32,
-) -> bool {
+fn paint_embed_name_row(ui: &mut Ui, name: &str, note: Option<&str>, open: Option<EmbedOpenPolicy>, zoom: f32) -> bool {
+    let text_font = FontId::proportional(12.5 * zoom);
     let mut clicked = false;
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if let Some(policy) = open {
-                clicked = embed_open_button(ui, FontId::proportional(font_size), policy);
+                clicked = embed_open_button(ui, text_font.clone(), policy);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let note = note.map(|note| {
-                    let font = FontId::proportional(font_size);
-                    ui.painter().layout_no_wrap(note.to_owned(), font, theme::FG_DIM())
+                    ui.painter()
+                        .layout_no_wrap(note.to_owned(), text_font.clone(), theme::FG_DIM())
                 });
                 let note_width = note.as_ref().map_or(0.0, |galley| galley.size().x);
                 let name_width = (ui.available_width() - note_width).max(0.0);
-                paint_elided_mono_label(ui, name, name_width, &FontId::monospace(font_size), theme::FG_SOFT());
+                paint_elided_mono_label(ui, name, name_width, &FontId::monospace(12.0 * zoom), theme::FG_SOFT());
                 if let Some(note) = note {
                     ui.label(note);
                 }

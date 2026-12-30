@@ -563,7 +563,7 @@ fn placeholder(
         ui.label(egui::RichText::new(message).color(crate::theme::FG_DIM()));
         if let Some(note) = browser.remote_status.as_deref() {
             ui.add_space(6.0);
-            ui.label(egui::RichText::new(note).color(crate::theme::FG_SOFT()).size(12.0));
+            ui.label(egui::RichText::new(note).color(crate::theme::FG_SOFT()).size(12.5));
         }
         if !browser.status.is_alive() {
             ui.add_space(12.0);

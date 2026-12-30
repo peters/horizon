@@ -56,7 +56,7 @@ pub(super) fn show_tray_line(ui: &mut Ui, count: usize, open: bool, enabled: boo
         rect.left_center(),
         Align2::LEFT_CENTER,
         &label,
-        FontId::proportional(12.0),
+        FontId::proportional(12.5),
         count_color(&response),
     );
     (response.on_hover_cursor(CursorIcon::PointingHand).clicked(), rect)

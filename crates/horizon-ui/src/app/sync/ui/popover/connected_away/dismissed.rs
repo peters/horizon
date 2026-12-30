@@ -22,7 +22,7 @@ pub(super) fn render_dismissed_mirrors_row(ui: &mut Ui, rows: &[DismissedMirrorR
         Layout::left_to_right(Align::Center),
         |ui| {
             let toggle =
-                egui::Button::new(RichText::new("Dismissed mirrors").size(12.0).color(theme::FG_SOFT())).frame(false);
+                egui::Button::new(RichText::new("Dismissed mirrors").size(12.5).color(theme::FG_SOFT())).frame(false);
             if ui.add(toggle).on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 open = !open;
             }

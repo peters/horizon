@@ -31,7 +31,7 @@ pub(super) fn render_empty_state(ui: &mut egui::Ui, empty_state: &PickerEmptySta
         ui.label(
             egui::RichText::new(empty_state.message)
                 .color(empty_state.color)
-                .size(12.0),
+                .size(12.5),
         );
     });
 }

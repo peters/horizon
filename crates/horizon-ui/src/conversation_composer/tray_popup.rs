@@ -197,7 +197,7 @@ fn show_rows(
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(
-                    egui::Label::new(egui::RichText::new(&item.name).size(12.0).color(theme::FG()))
+                    egui::Label::new(egui::RichText::new(&item.name).size(12.5).color(theme::FG()))
                         .truncate()
                         .selectable(false),
                 );

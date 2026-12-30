@@ -53,7 +53,7 @@ pub fn show(
         let chip = ownership_chip_label(browser);
         let natural_chip_width = chip.as_ref().map_or(0.0, |(label, _)| {
             ui.painter()
-                .layout_no_wrap(label.clone(), egui::FontId::proportional(10.0), egui::Color32::WHITE)
+                .layout_no_wrap(label.clone(), egui::FontId::proportional(11.0), egui::Color32::WHITE)
                 .size()
                 .x
         });
@@ -105,7 +105,7 @@ pub fn show(
         if let Some((label, color)) = &chip {
             ui.add_sized(
                 egui::vec2(chip_width, CHROME_HEIGHT),
-                egui::Label::new(RichText::new(label.clone()).size(10.0).color(*color).strong())
+                egui::Label::new(RichText::new(label.clone()).size(11.0).color(*color).strong())
                     .wrap_mode(TextWrapMode::Truncate),
             )
             .on_hover_text(label.clone());
@@ -251,7 +251,7 @@ fn remote_host_label(ui: &mut Ui, browser: &BrowserPanelState) {
         return;
     };
     ui.add(egui::Label::new(
-        RichText::new(target).size(10.0).color(theme::FG_SOFT()),
+        RichText::new(target).size(11.0).color(theme::FG_SOFT()),
     ))
     .on_hover_text("This page belongs to a browser host on this SSH target");
 }
@@ -656,7 +656,7 @@ fn handoff_banner(ui: &mut Ui, browser: &mut BrowserPanelState, interactive: boo
                 };
                 ui.add_sized(
                     [label_width, 0.0],
-                    egui::Label::new(RichText::new(&text).size(12.0)).wrap_mode(TextWrapMode::Truncate),
+                    egui::Label::new(RichText::new(&text).size(12.5)).wrap_mode(TextWrapMode::Truncate),
                 )
                 .on_hover_text(text);
             }

@@ -216,7 +216,7 @@ pub(super) fn render(ui: &mut Ui, config: &mut Config) -> bool {
         .chain(EditableShortcut::VIEW.iter())
         .all(|shortcut| shortcut.validate(shortcut.value(&config.shortcuts)).is_ok());
     if all_parse && let Err(horizon_core::Error::Config(msg)) = config.shortcuts.resolve() {
-        ui.add(egui::Label::new(RichText::new(msg).color(theme::PALETTE_RED()).size(12.0)).wrap());
+        ui.add(egui::Label::new(RichText::new(msg).color(theme::PALETTE_RED()).size(12.5)).wrap());
         ui.add_space(10.0);
     }
 
@@ -277,7 +277,7 @@ fn editable_shortcut_row(
 
         if let Err(horizon_core::Error::Config(msg)) = &validation {
             ui.add_space(4.0);
-            ui.add(egui::Label::new(RichText::new(msg.as_str()).color(theme::PALETTE_RED()).size(12.0)).wrap());
+            ui.add(egui::Label::new(RichText::new(msg.as_str()).color(theme::PALETTE_RED()).size(12.5)).wrap());
         }
     });
 
@@ -327,7 +327,7 @@ fn static_shortcut_row(
                     ui.add(egui::Label::new(RichText::new(label).size(13.0).color(theme::FG()).strong()).wrap());
                     if let Some(note) = note {
                         ui.add_space(2.0);
-                        ui.add(egui::Label::new(RichText::new(note).color(note_color).size(12.0)).wrap());
+                        ui.add(egui::Label::new(RichText::new(note).color(note_color).size(12.5)).wrap());
                     }
                 });
             });

@@ -219,14 +219,14 @@ fn render_form_error(ui: &mut Ui, err: &str) {
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(GUIDED_CONTENT_WIDTH - 20.0);
-            ui.add(Label::new(RichText::new(err).size(12.0).color(theme::PALETTE_RED())).wrap());
+            ui.add(Label::new(RichText::new(err).size(12.5).color(theme::PALETTE_RED())).wrap());
         });
 }
 
 fn render_pairing_input_field(app: &mut HorizonApp, ui: &mut Ui, do_pair: &mut bool, is_pairing: bool) {
     ui.label(
         RichText::new("Pairing code or pairing link")
-            .size(12.0)
+            .size(12.5)
             .color(theme::FG_SOFT()),
     );
     let resp = input_box_frame(10)
@@ -258,7 +258,7 @@ fn render_discovered_homes_section(
     do_pair: &mut bool,
     is_pairing: bool,
 ) {
-    ui.label(RichText::new("Home").size(12.0).color(theme::FG_SOFT()));
+    ui.label(RichText::new("Home").size(12.5).color(theme::FG_SOFT()));
     let discovered: Vec<DiscoveredHome> = app.sync.away.discovered_homes().to_vec();
     let selected_url = app.sync.away.selected_discovered_home().map(|h| h.ws_url.clone());
     let use_manual = app.sync.away.draft.use_manual_address;
@@ -277,7 +277,7 @@ fn render_discovered_homes_section(
                     } else {
                         "No homes found on Tailscale yet."
                     };
-                    ui.label(RichText::new(msg).size(12.0).color(theme::FG_DIM()));
+                    ui.label(RichText::new(msg).size(12.5).color(theme::FG_DIM()));
                     if !app.sync.away.is_discovering() {
                         let btn =
                             egui::Button::new(RichText::new("Refresh").size(11.5).color(theme::ACCENT())).frame(false);
@@ -300,7 +300,7 @@ fn render_discovered_homes_section(
 
     let toggle = egui::Button::new(
         RichText::new("Type an address instead")
-            .size(12.0)
+            .size(12.5)
             .color(theme::ACCENT()),
     )
     .frame(false);
@@ -385,7 +385,7 @@ fn paint_discovered_home_card(ui: &mut Ui, home: &DiscoveredHome, selected: bool
 }
 
 fn render_device_name_field(app: &mut HorizonApp, ui: &mut Ui, is_pairing: bool) -> bool {
-    ui.label(RichText::new("Name of this device").size(12.0).color(theme::FG_SOFT()));
+    ui.label(RichText::new("Name of this device").size(12.5).color(theme::FG_SOFT()));
     let resp = input_box_frame(9)
         .show(ui, |ui| {
             let ed = TextEdit::singleline(&mut app.sync.away.draft.device_name)

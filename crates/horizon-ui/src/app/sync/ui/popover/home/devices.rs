@@ -135,7 +135,7 @@ fn render_add_device_button(ui: &mut Ui) -> bool {
     let accent = theme::ACCENT();
     let galley = ui
         .painter()
-        .layout_no_wrap("Add a device".to_owned(), FontId::proportional(12.0), accent);
+        .layout_no_wrap("Add a device".to_owned(), FontId::proportional(12.5), accent);
     let (_, rect) = ui.allocate_space(Vec2::new(galley.size().x + 34.0, 28.0));
     let resp = ui
         .interact(rect, Id::unique("sync_home_open_add_device"), Sense::click())
@@ -216,12 +216,12 @@ fn render_paired_device_row(ui: &mut Ui, dev: &HomePairedDevice, now_ms: u64, re
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let (dot_r, _) = ui.allocate_exact_size(Vec2::new(7.0, 12.0), Sense::hover());
                     ui.painter().circle_filled(dot_r.center(), 3.0, dot_col);
-                    ui.label(RichText::new(subtitle).size(12.0).color(theme::FG_SOFT()));
+                    ui.label(RichText::new(subtitle).size(12.5).color(theme::FG_SOFT()));
                 });
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let btn = rounded_button(
-                    RichText::new("Revoke").size(12.0).color(theme::FG_SOFT()),
+                    RichText::new("Revoke").size(12.5).color(theme::FG_SOFT()),
                     Some(theme::PANEL_BG_ALT()),
                     Some(theme::BORDER_SUBTLE()),
                     Vec2::new(66.0, 28.0),
@@ -264,18 +264,18 @@ pub(super) fn render_stop_home_footer(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 8.0;
-            ui.add(Label::new(RichText::new(prompt).size(12.0).color(theme::FG())).wrap());
+            ui.add(Label::new(RichText::new(prompt).size(12.5).color(theme::FG())).wrap());
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let stop_btn = rounded_button(
-                        RichText::new("Stop home").size(12.0).strong().color(theme::FG()),
+                        RichText::new("Stop home").size(12.5).strong().color(theme::FG()),
                         Some(theme::blend(theme::PANEL_BG_ALT(), red, 0.24)),
                         Some(theme::blend(theme::BORDER_STRONG(), red, 0.68)),
                         Vec2::new(82.0, 26.0),
                     );
                     actions.confirm_stop_home |= ui.add(stop_btn).on_hover_cursor(CursorIcon::PointingHand).clicked();
                     let cancel_btn =
-                        rounded_button(RichText::new("Cancel").size(12.0), None, None, Vec2::new(62.0, 26.0));
+                        rounded_button(RichText::new("Cancel").size(12.5), None, None, Vec2::new(62.0, 26.0));
                     actions.cancel_stop_home |= ui.add(cancel_btn).on_hover_cursor(CursorIcon::PointingHand).clicked();
                 });
             });

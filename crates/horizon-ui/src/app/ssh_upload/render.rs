@@ -139,7 +139,7 @@ fn render_header(ui: &mut egui::Ui, host_label: &str, files: &[super::worker::Lo
                             .strong()
                             .color(theme::FG()),
                     );
-                    ui.label(RichText::new(file_summary(files)).size(12.0).color(theme::FG_DIM()));
+                    ui.label(RichText::new(file_summary(files)).size(12.5).color(theme::FG_DIM()));
                 });
             });
         });
@@ -257,7 +257,7 @@ fn render_single_file_pill(ui: &mut egui::Ui, name: &str, size_bytes: u64) {
                     .circle_filled(dot_rect.center(), 3.0, theme::PALETTE_CYAN());
                 let display_name = truncate_chars(name, 20).into_owned();
                 ui.label(RichText::new(display_name).size(11.0).color(theme::FG_SOFT()));
-                ui.label(RichText::new(human_bytes(size_bytes)).size(10.0).color(theme::FG_DIM()));
+                ui.label(RichText::new(human_bytes(size_bytes)).size(11.0).color(theme::FG_DIM()));
             });
         });
 }
@@ -320,7 +320,7 @@ fn render_segment_button(ui: &mut egui::Ui, label: &str, active: bool, enabled: 
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(14, 6))
         .show(ui, |ui| {
-            ui.label(RichText::new(label).size(12.0).color(text_color));
+            ui.label(RichText::new(label).size(12.5).color(text_color));
         })
         .response;
 
@@ -416,7 +416,7 @@ fn render_taildrop_info(ui: &mut egui::Ui, target: &str) {
         .show(ui, |ui| {
             ui.label(
                 RichText::new(format!("Taildrop target: {target}"))
-                    .size(12.0)
+                    .size(12.5)
                     .color(theme::PALETTE_CYAN()),
             );
             ui.label(
@@ -483,7 +483,7 @@ fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
 
 fn ghost_button(ui: &mut egui::Ui, label: &str) -> bool {
     ui.add(
-        egui::Button::new(RichText::new(label).size(12.0).color(theme::FG_DIM()))
+        egui::Button::new(RichText::new(label).size(12.5).color(theme::FG_DIM()))
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
             .corner_radius(CornerRadius::same(10))
@@ -536,7 +536,7 @@ fn render_upload_progress(
             let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(6.0, 14.0), egui::Sense::hover());
             ui.painter_at(dot_rect)
                 .circle_filled(dot_rect.center(), 3.0, theme::ACCENT());
-            ui.label(RichText::new(current_file).size(12.0).color(theme::FG_SOFT()));
+            ui.label(RichText::new(current_file).size(12.5).color(theme::FG_SOFT()));
         });
         ui.add_space(6.0);
     }
@@ -643,7 +643,7 @@ fn render_finished_state(ui: &mut egui::Ui, outcome: &super::UploadOutcome, acti
     });
 
     ui.add_space(8.0);
-    ui.label(RichText::new(&outcome.detail).size(12.0).color(theme::FG_SOFT()));
+    ui.label(RichText::new(&outcome.detail).size(12.5).color(theme::FG_SOFT()));
     render_bytes_summary(ui, outcome.completed_bytes, outcome.total_bytes);
 
     ui.add_space(SECTION_SPACING);
@@ -723,7 +723,7 @@ fn render_failed_state(ui: &mut egui::Ui, error: &str, no_files: bool, actions: 
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
-            ui.label(RichText::new(error).size(12.0).color(theme::FG_SOFT()));
+            ui.label(RichText::new(error).size(12.5).color(theme::FG_SOFT()));
         });
 
     ui.add_space(SECTION_SPACING);

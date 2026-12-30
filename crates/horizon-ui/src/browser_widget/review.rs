@@ -16,7 +16,7 @@ pub fn show(ui: &mut Ui, browser: &mut BrowserPanelState, interactive: bool) -> 
     let title = browser.title.clone();
     let mut clicked = false;
     ui.separator();
-    ui.label(RichText::new("Review plan").size(12.0).strong());
+    ui.label(RichText::new("Review plan").size(12.5).strong());
     match browser.teach_mut().map(|teach| teach.compile_review(&title)) {
         Some(Ok(rows)) if rows.is_empty() => {
             ui.label(RichText::new("No compiled steps").size(11.0).color(theme::FG_DIM()));

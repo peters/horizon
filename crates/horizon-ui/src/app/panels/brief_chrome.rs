@@ -32,7 +32,7 @@ pub(in crate::app) const PERMISSION_PROMPT_BAR_HEIGHT: f32 = 46.0;
 pub(in crate::app) const REPLY_PROMPT_BAR_HEIGHT: f32 = 66.0;
 
 const GOAL_LABEL_TEXT: &str = "Goal";
-const GOAL_FONT_SIZE: f32 = 12.0;
+const GOAL_FONT_SIZE: f32 = 12.5;
 const GOAL_HORIZONTAL_PAD: f32 = 12.0;
 const GOAL_LABEL_GAP: f32 = 8.0;
 
@@ -772,7 +772,7 @@ impl HorizonApp {
                 |ui| {
                     ui.label(
                         RichText::new("View & approve")
-                            .size(10.0 * boost)
+                            .size(11.0 * boost)
                             .color(theme::FG_DIM()),
                     );
                 },

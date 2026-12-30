@@ -350,19 +350,19 @@ fn card_content(ui: &mut Ui, view: &CardView<'_>) -> Option<(bool, Rect)> {
     ui.horizontal(|ui| {
         ui.label(RichText::new(view.title).size(13.0).strong().color(theme::FG()));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(view.count).size(12.0).color(theme::FG_SOFT()));
+            ui.label(RichText::new(view.count).size(12.5).color(theme::FG_SOFT()));
         });
     });
     match view.tone {
         Tone::Sending => {}
         Tone::Failed => {
-            ui.label(RichText::new(view.text).size(12.0).color(theme::PALETTE_RED()));
+            ui.label(RichText::new(view.text).size(12.5).color(theme::PALETTE_RED()));
         }
         Tone::Done => {
             ui.horizontal(|ui| {
                 let (mark, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
                 paint_mark(ui.painter(), mark.center(), 11.0, true);
-                ui.label(RichText::new(view.text).size(12.0).color(theme::FG_SOFT()));
+                ui.label(RichText::new(view.text).size(12.5).color(theme::FG_SOFT()));
             });
         }
     }
@@ -370,7 +370,7 @@ fn card_content(ui: &mut Ui, view: &CardView<'_>) -> Option<(bool, Rect)> {
         file_row(ui, view.panel_id, index, row, *state);
     }
     if view.show_type_original_button {
-        let button = egui::Button::new(RichText::new(TYPE_ORIGINAL_PATH).size(12.0).color(theme::FG()))
+        let button = egui::Button::new(RichText::new(TYPE_ORIGINAL_PATH).size(12.5).color(theme::FG()))
             .fill(theme::PANEL_BG_ALT())
             .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
             .corner_radius(CornerRadius::same(6));
@@ -417,7 +417,7 @@ fn file_row(ui: &mut Ui, panel_id: PanelId, index: usize, row: &FileRow, state: 
         Pos2::new(tag.right() + 10.0, rect.top()),
         Pos2::new(rect.right() - mark_slot - 10.0, rect.bottom()),
     );
-    let font = FontId::proportional(12.0);
+    let font = FontId::proportional(12.5);
     let status_galley = painter.layout_no_wrap(status, font.clone(), status_color);
     let name_color = match state {
         RowState::Refused(_) => theme::PALETTE_RED(),

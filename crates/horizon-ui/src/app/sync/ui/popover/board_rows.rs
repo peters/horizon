@@ -146,7 +146,7 @@ pub(super) fn add_home_row(ui: &mut Ui) -> bool {
         Pos2::new(plus.x + 12.0, rect.center().y),
         Align2::LEFT_CENTER,
         "Add a home",
-        FontId::proportional(12.0),
+        FontId::proportional(12.5),
         theme::ACCENT(),
     );
     resp.clicked()

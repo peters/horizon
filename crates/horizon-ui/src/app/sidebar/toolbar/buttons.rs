@@ -187,7 +187,7 @@ fn paint_menu_button(painter: &egui::Painter, rect: Rect, button: &egui::Respons
             Pos2::new(rect.min.x + 32.0, rect.center().y),
             Align2::LEFT_CENTER,
             "Menu",
-            FontId::proportional(12.0),
+            FontId::proportional(12.5),
             ink,
         );
     });

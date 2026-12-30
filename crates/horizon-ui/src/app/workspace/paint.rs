@@ -149,7 +149,7 @@ pub(super) fn paint_empty_workspace_hint(ui: &mut egui::Ui, rect: Rect, label_re
         copy_pos,
         egui::Align2::LEFT_TOP,
         "Drag this workspace anywhere on the board.",
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(12.5),
         theme::alpha(theme::FG_SOFT(), 210),
     );
     painter.text(

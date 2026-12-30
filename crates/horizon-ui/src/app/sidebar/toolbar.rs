@@ -141,7 +141,7 @@ impl HorizonApp {
             Pos2::new(number.right() + 4.0, center_y),
             Align2::LEFT_CENTER,
             "fps",
-            FontId::proportional(10.0),
+            FontId::proportional(11.0),
             theme::FG_DIM(),
         );
         let _ = response.on_hover_text(reading.tooltip);

@@ -147,7 +147,7 @@ fn render_window_card(ui: &mut Ui, config: &mut Config, cannot_hide_window: bool
             |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.label(RichText::new("W").size(12.0).color(theme::FG_SOFT()));
+                    ui.label(RichText::new("W").size(12.5).color(theme::FG_SOFT()));
                     changed |= ui
                         .add(
                             egui::DragValue::new(&mut window.width)
@@ -157,7 +157,7 @@ fn render_window_card(ui: &mut Ui, config: &mut Config, cannot_hide_window: bool
                         )
                         .changed();
                     ui.add_space(4.0);
-                    ui.label(RichText::new("H").size(12.0).color(theme::FG_SOFT()));
+                    ui.label(RichText::new("H").size(12.5).color(theme::FG_SOFT()));
                     changed |= ui
                         .add(
                             egui::DragValue::new(&mut window.height)
@@ -179,10 +179,10 @@ fn render_window_card(ui: &mut Ui, config: &mut Config, cannot_hide_window: bool
             |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.label(RichText::new("X").size(12.0).color(theme::FG_SOFT()));
+                    ui.label(RichText::new("X").size(12.5).color(theme::FG_SOFT()));
                     changed |= optional_f32_drag(ui, "window_x", &mut window.x, "px");
                     ui.add_space(6.0);
-                    ui.label(RichText::new("Y").size(12.0).color(theme::FG_SOFT()));
+                    ui.label(RichText::new("Y").size(12.5).color(theme::FG_SOFT()));
                     changed |= optional_f32_drag(ui, "window_y", &mut window.y, "px");
                 });
             },
@@ -241,7 +241,7 @@ pub(super) fn render_workspaces(ui: &mut Ui, config: &mut Config) -> bool {
                     |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            ui.label(RichText::new("W").size(12.0).color(theme::FG_SOFT()));
+                            ui.label(RichText::new("W").size(12.5).color(theme::FG_SOFT()));
                             changed |= ui
                                 .add(
                                     egui::DragValue::new(&mut config.overlays.minimap_width)
@@ -251,7 +251,7 @@ pub(super) fn render_workspaces(ui: &mut Ui, config: &mut Config) -> bool {
                                 )
                                 .changed();
                             ui.add_space(4.0);
-                            ui.label(RichText::new("H").size(12.0).color(theme::FG_SOFT()));
+                            ui.label(RichText::new("H").size(12.5).color(theme::FG_SOFT()));
                             changed |= ui
                                 .add(
                                     egui::DragValue::new(&mut config.overlays.minimap_height)

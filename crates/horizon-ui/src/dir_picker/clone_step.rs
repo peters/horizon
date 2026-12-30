@@ -275,7 +275,7 @@ impl CloneStepController {
         ui.label(
             egui::RichText::new(format!("{source_owner_repo}  ({source_host})"))
                 .color(theme::FG_DIM())
-                .size(12.0),
+                .size(12.5),
         );
         ui.add_space(16.0);
 
@@ -306,7 +306,7 @@ impl CloneStepController {
         ui.label(
             egui::RichText::new("Destination folder")
                 .color(theme::FG_SOFT())
-                .size(12.0),
+                .size(12.5),
         );
         ui.add_space(6.0);
 
@@ -321,7 +321,7 @@ impl CloneStepController {
 
         ui.add_space(10.0);
         if let Some(reason_text) = reason {
-            ui.label(egui::RichText::new(reason_text).color(reason_color).size(12.0));
+            ui.label(egui::RichText::new(reason_text).color(reason_color).size(12.5));
         } else {
             ui.add_space(16.0);
         }

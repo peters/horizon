@@ -86,7 +86,7 @@ const HEADING_BLOCK_GAP: f32 = 28.0;
 /// The space between the tiles and the row of shortcuts.
 const SHORTCUTS_GAP: f32 = 28.0;
 /// The font of a shortcut line.
-const SHORTCUTS_FONT: f32 = 12.0;
+const SHORTCUTS_FONT: f32 = 12.5;
 /// The space on both sides inside a tile.
 const TILE_PAD: f32 = 20.0;
 /// The space between two parts of a tile.

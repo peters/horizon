@@ -4,6 +4,7 @@
 //! fonts, theme colours, button style, and vertical height of the base unknown-embed
 //! row across all states and zoom factors.
 
+use egui::emath::GuiRounding as _;
 use egui::{
     Align, Color32, CornerRadius, CursorIcon, FontId, Frame, Layout, Margin, Rect, Role, Sense, Stroke, Ui, Vec2,
     WidgetInfo, pos2,
@@ -198,10 +199,11 @@ pub fn paint_sent_file_row(
     let content_w = (inner_width - f32::from(pad_x) * 2.0).max(40.0);
     let (file_name, suffix) = sent_file_row_parts(embed, state);
     let mono_font = FontId::monospace(12.0 * metrics.zoom);
-    let btn_font = FontId::proportional(12.0 * metrics.zoom);
+    let btn_font = FontId::proportional(12.5 * metrics.zoom);
     let row_height = ui
         .fonts_mut(|fonts| fonts.row_height(&mono_font))
-        .max(ui.fonts_mut(|fonts| fonts.row_height(&btn_font)));
+        .max(ui.fonts_mut(|fonts| fonts.row_height(&btn_font)))
+        .round_to_pixels(ui.pixels_per_point());
     let buttons_width = measure_row_buttons_width(ui, state, &btn_font, metrics.zoom);
     let label_gap = if buttons_width > 0.0 {
         (12.0 * metrics.zoom).max(ui.spacing().item_spacing.x)

@@ -180,7 +180,7 @@ pub(super) fn render_status_banner(ui: &mut Ui, color: Color32, title: &str, bod
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.label(RichText::new(title).size(13.0).strong().color(color));
-                    ui.add(Label::new(RichText::new(body).size(12.0).color(theme::FG_SOFT())).wrap());
+                    ui.add(Label::new(RichText::new(body).size(12.5).color(theme::FG_SOFT())).wrap());
                 });
             });
         });

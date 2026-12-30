@@ -260,7 +260,7 @@ fn render_identity_fields(ui: &mut Ui, draft: &mut SyncDraft, default_node: &str
     if node_env {
         ui.label(
             RichText::new("Overridden by HORIZON_SYNC_NODE_ID")
-                .size(10.0)
+                .size(11.0)
                 .color(theme::PALETTE_YELLOW()),
         );
     }
@@ -270,7 +270,7 @@ fn render_identity_fields(ui: &mut Ui, draft: &mut SyncDraft, default_node: &str
     if dev_env {
         ui.label(
             RichText::new("Overridden by HORIZON_SYNC_DEVICE_ID")
-                .size(10.0)
+                .size(11.0)
                 .color(theme::PALETTE_YELLOW()),
         );
     }
@@ -307,7 +307,7 @@ fn render_node_list(ui: &mut Ui, rows: &[(String, bool, usize, bool)]) {
                     let local_t = is_local.then(|| format!("{display_name} (this device)"));
                     let title = local_t.unwrap_or_else(|| display_name.clone());
                     let fg = [theme::FG_SOFT(), theme::FG()][usize::from(*online)];
-                    ui.label(RichText::new(title).size(12.0).strong().color(fg));
+                    ui.label(RichText::new(title).size(12.5).strong().color(fg));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(RichText::new(format!("{st} · {pw}")).size(11.0).color(tint));
                     });
@@ -358,7 +358,7 @@ pub(super) fn render_dismissed_mirror_rows(
                         format!("{} · {}", row.workspace_name, row.node_name)
                     };
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(&row.panel_name).size(12.0).strong().color(theme::FG()));
+                        ui.label(RichText::new(&row.panel_name).size(12.5).strong().color(theme::FG()));
                         ui.label(RichText::new(sub).size(10.5).color(theme::FG_DIM()));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

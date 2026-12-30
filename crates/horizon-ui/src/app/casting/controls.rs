@@ -367,7 +367,7 @@ fn render_session_actions(
     if let Some(session) = current.filter(|session| session.state == "pin_required") {
         ui.label(
             egui::RichText::new("Enter the code shown on your TV")
-                .size(12.0)
+                .size(12.5)
                 .color(theme::FG_SOFT()),
         );
         ui.add_sized(
@@ -463,7 +463,7 @@ fn render_session_status(ui: &mut egui::Ui, session: &horizon_core::browser::man
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
         ui.painter().circle_filled(rect.center(), 3.0, color);
-        ui.label(egui::RichText::new(text).color(color).size(12.0));
+        ui.label(egui::RichText::new(text).color(color).size(12.5));
     });
 }
 
@@ -533,7 +533,7 @@ fn render_selection(
         field_label(ui, "Apple TV");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if snapshot.discovering {
-                ui.add(egui::Spinner::new().size(12.0));
+                ui.add(egui::Spinner::new().size(12.5));
             } else if ui
                 .add(egui::Button::new(egui::RichText::new("Refresh").size(11.0)).frame(false))
                 .clicked()

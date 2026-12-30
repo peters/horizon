@@ -789,7 +789,7 @@ fn render_session_card_identity(ui: &mut egui::Ui, session: &SessionSummary, is_
                 session.panel_count,
                 format_relative_time(session.last_active_at)
             ))
-            .size(12.0)
+            .size(12.5)
             .color(theme::FG_SOFT()),
         );
         ui.label(

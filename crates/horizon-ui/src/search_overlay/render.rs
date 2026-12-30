@@ -290,7 +290,7 @@ pub(super) fn render_toggle_button(ui: &mut egui::Ui, label: &str, active: bool,
         rect.center(),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::proportional(10.0),
+        egui::FontId::proportional(11.0),
         fg,
     );
 
@@ -307,7 +307,7 @@ pub(super) fn render_status_line(ui: &mut egui::Ui, total_matches: usize, panel_
     };
 
     let mut child = ui.new_child(UiBuilder::new().layout(Layout::left_to_right(Align::Center)));
-    child.label(egui::RichText::new(text).color(theme::FG_DIM()).size(10.0));
+    child.label(egui::RichText::new(text).color(theme::FG_DIM()).size(11.0));
 }
 
 fn paint_count_badge(ui: &egui::Ui, row_rect: Rect, text_y: f32, label: &str) {

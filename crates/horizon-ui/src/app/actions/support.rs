@@ -56,7 +56,7 @@ pub(super) fn render_grouped_preset_rows(
                     ui.add_space(2.0);
                 }
                 if category != PresetCategory::Shell {
-                    ui.label(egui::RichText::new(category.label()).size(10.0).color(theme::FG_DIM()));
+                    ui.label(egui::RichText::new(category.label()).size(11.0).color(theme::FG_DIM()));
                     ui.add_space(1.0);
                 }
                 group_started = true;

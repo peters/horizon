@@ -222,7 +222,7 @@ fn render_add_device_section(
                 "Full access can type, and can open, close and move panels."
             }
         };
-        ui.add(Label::new(RichText::new(role_hint).size(12.0).color(theme::FG_SOFT())).wrap());
+        ui.add(Label::new(RichText::new(role_hint).size(12.5).color(theme::FG_SOFT())).wrap());
         render_pairing_code_card(ui, ctx, home, now, actions);
     });
 }
@@ -327,7 +327,7 @@ fn render_pairing_code_card(
 
         paint_eight_code_cells(ui, &chars, has_live_code);
 
-        ui.vertical_centered(|ui| ui.label(RichText::new(exp_txt).size(12.0).color(exp_col)));
+        ui.vertical_centered(|ui| ui.label(RichText::new(exp_txt).size(12.5).color(exp_col)));
 
         let (bar_r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 3.5), Sense::hover());
         ui.painter()

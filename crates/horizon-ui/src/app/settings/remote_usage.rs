@@ -62,7 +62,7 @@ pub(super) fn render_row(
             ui.add(
                 egui::Label::new(
                     RichText::new(format!("{}Updated {age}s ago", if stale { "Stale · " } else { "" }))
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::FG_SOFT()),
                 )
                 .wrap(),
@@ -71,7 +71,7 @@ pub(super) fn render_row(
             ui.add(
                 egui::Label::new(
                     RichText::new("Usage has not been checked yet.")
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::FG_SOFT()),
                 )
                 .wrap(),
@@ -81,17 +81,17 @@ pub(super) fn render_row(
             ui.add(
                 egui::Label::new(
                     RichText::new("Refreshing shared usage…")
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::FG_SOFT()),
                 )
                 .wrap(),
             );
         }
         if let Some(error) = monitor.error {
-            ui.add(egui::Label::new(RichText::new(error.to_string()).size(12.0).color(theme::PALETTE_RED())).wrap());
+            ui.add(egui::Label::new(RichText::new(error.to_string()).size(12.5).color(theme::PALETTE_RED())).wrap());
         }
         ui.add_space(4.0);
-        ui.add(egui::Label::new(RichText::new(SHARED_USAGE_NOTE).size(12.0).color(theme::FG_SOFT())).wrap());
+        ui.add(egui::Label::new(RichText::new(SHARED_USAGE_NOTE).size(12.5).color(theme::FG_SOFT())).wrap());
     });
 
     ui.ctx().request_repaint_after(if monitor.refreshing() {

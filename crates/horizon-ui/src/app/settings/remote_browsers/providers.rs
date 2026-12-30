@@ -83,14 +83,14 @@ pub(super) fn render_provider_card(
                     targets.join(", ")
                 }
             );
-            ui.add(egui::Label::new(RichText::new(summary).color(theme::FG_SOFT()).size(12.0)).wrap());
+            ui.add(egui::Label::new(RichText::new(summary).color(theme::FG_SOFT()).size(12.5)).wrap());
             if profile.endpoint.is_loopback_http() {
                 ui.add_space(6.0);
                 ui.add(
                     egui::Label::new(
                         RichText::new("Plain HTTP loopback endpoint: only for a local test grid.")
                             .color(theme::PALETTE_YELLOW())
-                            .size(12.0),
+                            .size(12.5),
                     )
                     .wrap(),
                 );

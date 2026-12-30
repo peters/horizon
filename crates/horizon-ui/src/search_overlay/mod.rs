@@ -18,7 +18,7 @@ const ROW_HEIGHT: f32 = 32.0;
 const SECTION_HEADER_HEIGHT: f32 = 24.0;
 const MAX_VISIBLE_ROWS: usize = 12;
 
-const LABEL_FONT: egui::FontId = egui::FontId::new(12.0, egui::FontFamily::Proportional);
+const LABEL_FONT: egui::FontId = egui::FontId::new(12.5, egui::FontFamily::Proportional);
 const DETAIL_FONT: egui::FontId = egui::FontId::new(10.5, egui::FontFamily::Monospace);
 const BADGE_FONT: egui::FontId = egui::FontId::new(9.5, egui::FontFamily::Monospace);
 

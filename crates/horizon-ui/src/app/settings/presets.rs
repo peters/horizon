@@ -191,7 +191,7 @@ fn render_device_address(ui: &mut Ui, index: usize, preset: &mut PresetConfig) -
     let invalid = horizon_core::DeviceViewTarget::parse(preset.command.as_deref().unwrap_or_default()).is_err();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-        ui.label(RichText::new("VNC address").size(12.0).color(theme::FG_SOFT()));
+        ui.label(RichText::new("VNC address").size(12.5).color(theme::FG_SOFT()));
         let address = preset.command.get_or_insert_default();
         let field_width = ui.available_width().clamp(140.0, 260.0);
         let id = ui.scope_id().with(("preset_vnc_address", index));
@@ -218,7 +218,7 @@ fn render_device_address(ui: &mut Ui, index: usize, preset: &mut PresetConfig) -
                     connection.display_label()
                 ))
                 .color(theme::FG_SOFT())
-                .size(12.0),
+                .size(12.5),
             )
             .wrap(),
         );
@@ -233,7 +233,7 @@ fn render_preset_errors(ui: &mut Ui, preset: &PresetConfig, name_empty: bool) {
             egui::Label::new(
                 RichText::new("Preset name cannot be empty")
                     .color(theme::PALETTE_RED())
-                    .size(12.0),
+                    .size(12.5),
             )
             .wrap(),
         );
@@ -248,7 +248,7 @@ fn render_preset_errors(ui: &mut Ui, preset: &PresetConfig, name_empty: bool) {
         } else {
             "Enter a loopback IP and port for the local device."
         };
-        ui.add(egui::Label::new(RichText::new(message).color(theme::PALETTE_RED()).size(12.0)).wrap());
+        ui.add(egui::Label::new(RichText::new(message).color(theme::PALETTE_RED()).size(12.5)).wrap());
     }
 
     if preset.kind == PanelKind::Ssh
@@ -260,7 +260,7 @@ fn render_preset_errors(ui: &mut Ui, preset: &PresetConfig, name_empty: bool) {
             egui::Label::new(
                 RichText::new("SSH host cannot be empty")
                     .color(theme::PALETTE_RED())
-                    .size(12.0),
+                    .size(12.5),
             )
             .wrap(),
         );
@@ -269,7 +269,7 @@ fn render_preset_errors(ui: &mut Ui, preset: &PresetConfig, name_empty: bool) {
 
 fn render_kind_combo(ui: &mut Ui, index: usize, kind: &mut PanelKind) -> bool {
     let mut changed = false;
-    ui.label(RichText::new("Kind").color(theme::FG_SOFT()).size(12.0));
+    ui.label(RichText::new("Kind").color(theme::FG_SOFT()).size(12.5));
     let kind_id = egui::Id::unique("preset_kind").with(index);
     egui::ComboBox::from_id_salt(kind_id)
         .selected_text(kind.display_name())
@@ -286,7 +286,7 @@ fn render_kind_combo(ui: &mut Ui, index: usize, kind: &mut PanelKind) -> bool {
 
 fn render_resume_combo(ui: &mut Ui, index: usize, resume: &mut PanelResume) -> bool {
     let mut changed = false;
-    ui.label(RichText::new("Resume").color(theme::FG_SOFT()).size(12.0));
+    ui.label(RichText::new("Resume").color(theme::FG_SOFT()).size(12.5));
     let resume_id = egui::Id::unique("preset_resume").with(index);
     let resume_label = match resume {
         PanelResume::Fresh => "Fresh",

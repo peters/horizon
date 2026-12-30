@@ -516,7 +516,7 @@ fn show_machine_context_menu(response: &egui::Response, row: &MachineSidebarRow,
             ("Open Codex in tmux", MachinePanelPreset::Codex),
         ] {
             if ui
-                .add(Button::new(egui::RichText::new(label).size(12.0).color(theme::FG_SOFT())).frame(false))
+                .add(Button::new(egui::RichText::new(label).size(12.5).color(theme::FG_SOFT())).frame(false))
                 .clicked()
             {
                 if let Some(node_id) = &row.remote_node {
@@ -534,7 +534,7 @@ fn show_machine_context_menu(response: &egui::Response, row: &MachineSidebarRow,
             .add(
                 Button::new(
                     egui::RichText::new("Place active workspace here")
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::FG_SOFT()),
                 )
                 .frame(false),
@@ -545,7 +545,7 @@ fn show_machine_context_menu(response: &egui::Response, row: &MachineSidebarRow,
             ui.close();
         }
         let fwd_lbl = egui::RichText::new("Forward port to Browser\u{2026}")
-            .size(12.0)
+            .size(12.5)
             .color(theme::FG_SOFT());
         if ui.add(Button::new(fwd_lbl).frame(false)).clicked() {
             actions.machine_forward = Some(MachineForwardAction::OpenPrompt(row.name.clone()));
@@ -556,7 +556,7 @@ fn show_machine_context_menu(response: &egui::Response, row: &MachineSidebarRow,
             .add(
                 Button::new(
                     egui::RichText::new("Remove machine")
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::PALETTE_RED()),
                 )
                 .frame(false),

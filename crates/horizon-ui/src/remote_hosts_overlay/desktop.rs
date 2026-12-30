@@ -184,7 +184,7 @@ pub(super) fn render_question(ui: &mut Ui, width: f32, host: &RemoteHost, user: 
                     "All your devices with full access can then see and control it, also when the screen is locked. \
                      It locks again when you close it. Type user@ in the filter to select another user.",
                 )
-                .size(12.0)
+                .size(12.5)
                 .color(theme::FG_SOFT()),
             );
             ui.add_space(6.0);

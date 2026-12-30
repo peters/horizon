@@ -47,7 +47,7 @@ impl RemoteDevicesPanel {
             widgets::card(ui, "PAIRED DEVICES", Some(&mut header_action), |ui, scope| {
                 if let Some(error) = self.error.as_ref().or(self.store_error.as_ref()) {
                     scope.body_row(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(error).color(theme::PALETTE_RED()).size(12.0)).wrap());
+                        ui.add(egui::Label::new(RichText::new(error).color(theme::PALETTE_RED()).size(12.5)).wrap());
                     });
                 }
 
@@ -59,7 +59,7 @@ impl RemoteDevicesPanel {
                                 egui::Label::new(
                                     RichText::new("Loading paired devices…")
                                         .color(theme::FG_SOFT())
-                                        .size(12.0),
+                                        .size(12.5),
                                 )
                                 .wrap(),
                             );
@@ -100,7 +100,7 @@ fn render_empty_state(ui: &mut Ui, scope: &mut widgets::CardScope) {
         ui.add_space(6.0);
         ui.allocate_ui_with_layout(Vec2::new(inner_width, 0.0), Layout::top_down(Align::LEFT), |ui| {
             ui.set_width(inner_width);
-            ui.add(egui::Label::new(RichText::new(DEVICES_EMPTY_NOTE).color(theme::FG_SOFT()).size(12.0)).wrap());
+            ui.add(egui::Label::new(RichText::new(DEVICES_EMPTY_NOTE).color(theme::FG_SOFT()).size(12.5)).wrap());
         });
         ui.add_space(12.0);
     });
@@ -148,7 +148,7 @@ fn render_device_row(
                     egui::Label::new(
                         RichText::new("You will need the TV's code to pair again.")
                             .color(theme::FG_SOFT())
-                            .size(12.0),
+                            .size(12.5),
                     )
                     .wrap(),
                 );
@@ -171,7 +171,7 @@ fn render_device_row(
                     egui::Label::new(
                         RichText::new("Stop this TV's session before forgetting its pairing.")
                             .color(theme::FG_SOFT())
-                            .size(12.0),
+                            .size(12.5),
                     )
                     .wrap(),
                 );

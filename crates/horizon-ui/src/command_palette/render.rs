@@ -61,7 +61,7 @@ pub(crate) fn paint_card(ui: &egui::Ui, card_rect: Rect) {
 pub(super) fn paint_empty_results(ui: &mut egui::Ui, message: &str) {
     ui.add_space(16.0);
     ui.vertical_centered(|ui| {
-        ui.label(egui::RichText::new(message).color(theme::FG_DIM()).size(12.0));
+        ui.label(egui::RichText::new(message).color(theme::FG_DIM()).size(12.5));
     });
 }
 

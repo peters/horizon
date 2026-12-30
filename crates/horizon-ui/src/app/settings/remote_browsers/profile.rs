@@ -157,7 +157,7 @@ pub(super) fn render_portable_card(ui: &mut Ui, config: &mut Config, portable: &
                 } else {
                     theme::PALETTE_GREEN()
                 };
-                ui.add(egui::Label::new(RichText::new(text).color(color).size(12.0)).wrap());
+                ui.add(egui::Label::new(RichText::new(text).color(color).size(12.5)).wrap());
             }
         });
         scope.note_row(ui, PORTABLE_NOTE);

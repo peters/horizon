@@ -562,11 +562,11 @@ fn render_start_local_home_confirmation(
                     .strong()
                     .color(theme::FG()),
             );
-            ui.add(Label::new(RichText::new(body).size(12.0).color(theme::FG_SOFT())).wrap());
+            ui.add(Label::new(RichText::new(body).size(12.5).color(theme::FG_SOFT())).wrap());
             let row_size = Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
             ui.allocate_ui_with_layout(row_size, Layout::right_to_left(Align::Center), |ui| {
                 let start_btn =
-                    egui::Button::new(RichText::new("Start local home").size(12.0).strong().color(theme::BG()))
+                    egui::Button::new(RichText::new("Start local home").size(12.5).strong().color(theme::BG()))
                         .fill(theme::ACCENT())
                         .corner_radius(CornerRadius::same(8));
                 if ui.add(start_btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -601,7 +601,7 @@ fn render_this_device_row(ui: &mut Ui, device_name: &str, act: &ActiveHomeSnapsh
             .layout(Layout::right_to_left(Align::Center)),
     );
     let label = format!("Unpair {}", act.home.name);
-    let btn = egui::Button::new(RichText::new(label).size(12.0).color(theme::PALETTE_RED())).frame(false);
+    let btn = egui::Button::new(RichText::new(label).size(12.5).color(theme::PALETTE_RED())).frame(false);
     let unpair = actions.add(btn).on_hover_cursor(CursorIcon::PointingHand);
 
     let role_txt = match act.home.role {
@@ -651,7 +651,7 @@ fn render_predict_typing_toggle(ui: &mut Ui, enabled: bool) -> bool {
         Pos2::new(rect.left(), rect.center().y),
         Align2::LEFT_CENTER,
         "Predict typing",
-        FontId::proportional(12.0),
+        FontId::proportional(12.5),
         theme::FG(),
     );
     let switch_size = Vec2::new(32.0, 18.0);

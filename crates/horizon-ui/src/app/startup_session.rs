@@ -115,7 +115,7 @@ fn render_startup_chooser_panel(ui: &mut egui::Ui, state: &mut StartupChooserSta
 
                             if let Some(error) = &state.error {
                                 ui.add_space(6.0);
-                                ui.label(RichText::new(error).size(12.0).color(Color32::from_rgb(255, 120, 120)));
+                                ui.label(RichText::new(error).size(12.5).color(Color32::from_rgb(255, 120, 120)));
                             }
 
                             ui.add_space(12.0);
@@ -200,7 +200,7 @@ fn render_session_card(ui: &mut egui::Ui, session: &horizon_core::SessionSummary
                             session.panel_count,
                             super::util::format_relative_time(session.last_active_at)
                         ))
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::FG_SOFT()),
                     );
                 });

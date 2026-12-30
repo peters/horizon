@@ -77,7 +77,7 @@ fn render_destination_search_refs(
         previous.unwrap_or_default()
     };
     ui.set_width((ui.ctx().content_rect().width() - 32.0).clamp(180.0, 300.0));
-    ui.label(egui::RichText::new("Move to Workspace").size(12.0).color(theme::FG()));
+    ui.label(egui::RichText::new("Move to Workspace").size(12.5).color(theme::FG()));
     let query_id = id.with("query");
     let (down, up, enter) = if ui.memory(|memory| memory.has_focus(query_id)) {
         ui.input_mut(|input| {
@@ -199,7 +199,7 @@ fn render_results(
                 "●  ",
                 0.0,
                 egui::text::TextFormat {
-                    font_id: egui::FontId::proportional(12.0),
+                    font_id: egui::FontId::proportional(12.5),
                     color: theme::workspace_accent(workspace.color_idx),
                     ..Default::default()
                 },
@@ -208,7 +208,7 @@ fn render_results(
                 &name,
                 0.0,
                 egui::text::TextFormat {
-                    font_id: egui::FontId::proportional(12.0),
+                    font_id: egui::FontId::proportional(12.5),
                     color: if selected { theme::FG() } else { theme::FG_SOFT() },
                     ..Default::default()
                 },
@@ -282,7 +282,7 @@ fn render_menu_search_field(ui: &mut Ui, query: &mut String, id: egui::Id, openi
             .text_color(theme::FG())
             .align(egui::Align2::LEFT_CENTER)
             .margin(egui::Margin::ZERO)
-            .hint_text(egui::RichText::new("Search workspaces…").size(12.0)),
+            .hint_text(egui::RichText::new("Search workspaces…").size(12.5)),
     );
     if well.clicked() {
         response.request_focus();

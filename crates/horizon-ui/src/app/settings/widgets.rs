@@ -198,7 +198,7 @@ impl CardScope {
     /// Render a wrapped secondary note row inside the card with standard padding and divider.
     pub(super) fn note_row(&mut self, ui: &mut Ui, text: &str) {
         self.body_row(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(theme::FG_SOFT())).wrap());
+            ui.add(egui::Label::new(RichText::new(text).size(12.5).color(theme::FG_SOFT())).wrap());
         });
     }
 }
@@ -207,11 +207,11 @@ fn render_row_copy(ui: &mut Ui, name: &str, description: &str, extra_note: Optio
     ui.add(egui::Label::new(RichText::new(name).size(13.0).color(theme::FG()).strong()).wrap());
     if !description.is_empty() {
         ui.add_space(2.0);
-        ui.add(egui::Label::new(RichText::new(description).size(12.0).color(theme::FG_SOFT())).wrap());
+        ui.add(egui::Label::new(RichText::new(description).size(12.5).color(theme::FG_SOFT())).wrap());
     }
     if let Some(note) = extra_note {
         ui.add_space(4.0);
-        ui.add(egui::Label::new(RichText::new(note).size(12.0).color(theme::FG_SOFT())).wrap());
+        ui.add(egui::Label::new(RichText::new(note).size(12.5).color(theme::FG_SOFT())).wrap());
     }
 }
 

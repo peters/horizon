@@ -178,7 +178,7 @@ fn header(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
                     let name = RichText::new(&preview.name).size(14.0).strong().color(theme::FG());
                     ui.add(Label::new(name).truncate());
                     ui.add_space(4.0);
-                    let meta = RichText::new(meta_line(preview)).size(12.0).color(theme::FG_SOFT());
+                    let meta = RichText::new(meta_line(preview)).size(12.5).color(theme::FG_SOFT());
                     ui.add(Label::new(meta).truncate());
                 });
             });
@@ -197,7 +197,7 @@ fn page_controls(ui: &mut Ui, ready: &ReadyFile, action: &mut Option<Action>) {
         *action = Some(Action::Page(next));
     }
     ui.add_space(10.0);
-    ui.label(RichText::new(&pages.label).size(12.0).color(theme::FG_SOFT()));
+    ui.label(RichText::new(&pages.label).size(12.5).color(theme::FG_SOFT()));
     ui.add_space(10.0);
     if ui.add_enabled(back, button("Previous", false)).clicked() || (back && pressed(ui, egui::Key::PageUp)) {
         *action = Some(Action::Page(pages.index.saturating_sub(1)));
@@ -351,7 +351,7 @@ fn loading(ui: &Ui, body: Rect, part: Option<f32>) {
         Pos2::new(block.center().x, track.bottom() + 12.0),
         Align2::CENTER_TOP,
         format!("{:.0} % of the file", part * 100.0),
-        FontId::proportional(12.0),
+        FontId::proportional(12.5),
         theme::FG_SOFT(),
     );
 }
@@ -409,7 +409,7 @@ fn document_card(ui: &mut Ui, body: Rect, kind: FileKind) {
     let mut ui = ui.new_child(UiBuilder::new().max_rect(column));
     ui.label(RichText::new(title).size(14.0).strong().color(theme::FG()));
     ui.add_space(8.0);
-    ui.add(Label::new(RichText::new(text).size(12.0).color(theme::FG_SOFT())).wrap());
+    ui.add(Label::new(RichText::new(text).size(12.5).color(theme::FG_SOFT())).wrap());
 }
 
 fn failed(ui: &mut Ui, body: Rect, origin: PreviewOrigin, failure: &Failure) {
@@ -539,7 +539,7 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
     };
     Frame::new().inner_margin(margin).show(ui, |ui| {
         ui.set_min_height(NOTE_HEIGHT);
-        ui.add(Label::new(RichText::new(note).size(12.0).color(color)).truncate());
+        ui.add(Label::new(RichText::new(note).size(12.5).color(color)).truncate());
     });
 }
 

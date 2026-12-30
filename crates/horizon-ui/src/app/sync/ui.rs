@@ -374,7 +374,7 @@ impl HorizonApp {
                             } else {
                                 let (dot_r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
                                 ui.painter().circle_filled(dot_r.center(), 3.5, color);
-                                RichText::new(message).size(12.0).color(theme::FG())
+                                RichText::new(message).size(12.5).color(theme::FG())
                             };
                             ui.scope(|ui| {
                                 // Leave room for the icon, padding and Dismiss even on a narrow board.

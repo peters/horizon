@@ -58,5 +58,5 @@ pub(super) fn render_card(ui: &mut Ui, allocations: &mut RemoteAllocations, summ
 fn render_allocation_copy(ui: &mut Ui, title: &str, message: &str) {
     ui.add(egui::Label::new(RichText::new(title).size(13.0).color(theme::FG()).strong()).wrap());
     ui.add_space(2.0);
-    ui.add(egui::Label::new(RichText::new(message).size(12.0).color(theme::FG_SOFT())).wrap());
+    ui.add(egui::Label::new(RichText::new(message).size(12.5).color(theme::FG_SOFT())).wrap());
 }

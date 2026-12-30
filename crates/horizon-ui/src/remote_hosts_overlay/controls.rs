@@ -352,7 +352,7 @@ pub(super) fn render_destination_picker(
             Vec2::new(DESTINATION_WIDTH, 22.0),
             Button::new(
                 RichText::new(format!("{selected}  \u{25be}"))
-                    .font(FontId::proportional(12.0))
+                    .font(FontId::proportional(12.5))
                     .color(theme::FG()),
             )
             .wrap_mode(egui::TextWrapMode::Truncate)

@@ -72,11 +72,22 @@ This procedure proves that the small text of the interface is easy to read: each
 
    Result: The text is the same as in task IT-01.
 
+### 5.4 IT-04: Examine the small text of the settings
+
+1. Open **Settings** in the baseline and in the candidate. Take a screenshot of the **General** section.
+
+   Result: If the baseline has explanations of 12 points, the candidate text is about 4% wider. A line can wrap one word sooner.
+
+2. Read each explanation, chip and button in the candidate.
+
+   Result: Each `i` has a visible dot. No text is on top of another text, and no text is outside its card.
+
 ## 6. Pass criteria
 
 - Each `i` and `j` at 12.5 and 13 points has a visible dot in the two themes.
 - Text at 12.5 and 13 points keeps its position and width.
 - Panel titles have a size of 14 points and are about 4% wider than in a baseline that has titles of 13.5 points.
+- The small text of the settings stays complete inside its card.
 - The terminal text does not change.
 
 ## 7. Cleanup

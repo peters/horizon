@@ -53,7 +53,7 @@ fn show_inner(ui: &mut egui::Ui, id: Id, label: Option<&str>, detail: Option<&st
 
         if let Some(text) = label {
             ui.add_space(LABEL_SPACING);
-            ui.label(RichText::new(text).size(12.0).color(theme::FG_DIM()));
+            ui.label(RichText::new(text).size(12.5).color(theme::FG_DIM()));
         }
 
         if let Some(text) = detail {

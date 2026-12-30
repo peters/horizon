@@ -44,7 +44,7 @@ fn controls(ui: &mut Ui, browser: &mut BrowserPanelState, interactive: bool) -> 
         } else {
             "Teaching"
         };
-        ui.label(RichText::new(status).size(12.0).strong());
+        ui.label(RichText::new(status).size(12.5).strong());
         let mut name = browser
             .teach()
             .map(|teach| teach.name().to_string())
