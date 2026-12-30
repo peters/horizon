@@ -216,7 +216,7 @@ fn render_options_with_deletion(
     ui.add_space(4.0);
     ui.label(
         RichText::new("Selecting a session restarts this panel.")
-            .size(12.0)
+            .size(12.5)
             .color(theme::FG_SOFT()),
     );
     outcome
@@ -275,7 +275,7 @@ fn render_session_header(ui: &mut egui::Ui, count: usize) {
                     count,
                     if count == 1 { "session" } else { "sessions" }
                 ))
-                .size(12.0)
+                .size(12.5)
                 .color(theme::FG_SOFT()),
             );
         });
@@ -299,7 +299,7 @@ fn session_row_text(binding: &AgentSessionBinding, label: &str) -> LayoutJob {
         &format!("\n{}", binding.last_used_display()),
         0.0,
         TextFormat {
-            font_id: FontId::proportional(12.0),
+            font_id: FontId::proportional(12.5),
             line_height: Some(20.0),
             color: theme::FG_SOFT(),
             ..Default::default()
@@ -365,7 +365,7 @@ fn render_session_row(
                     ));
                     ui.vertical(|ui| {
                         let copy = ui.add(
-                            Button::new(RichText::new("Copy ID").size(12.0).color(theme::FG()))
+                            Button::new(RichText::new("Copy ID").size(12.5).color(theme::FG()))
                                 .fill(theme::alpha(theme::ACCENT(), 20))
                                 .stroke(egui::Stroke::NONE)
                                 .corner_radius(8.0),

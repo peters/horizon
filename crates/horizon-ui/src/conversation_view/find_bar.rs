@@ -546,7 +546,7 @@ fn show_search_well(
                 .frame(Frame::NONE.inner_margin(Margin::symmetric(0, 6)))
                 .font(FontId::proportional(13.0))
                 .text_color(theme::FG())
-                .hint_text(egui::RichText::new("Find in conversation").size(12.0))
+                .hint_text(egui::RichText::new("Find in conversation").size(12.5))
                 .char_limit(FIND_QUERY_MAX_CHARS)
                 .desired_width(text_rect.width())
                 .interactive(input.interactive);
@@ -620,7 +620,7 @@ fn show_case_toggle(ui: &mut Ui, rect: Rect, id: Id, active: bool, interactive: 
         rect.center(),
         Align2::CENTER_CENTER,
         "Aa",
-        FontId::proportional(10.0),
+        FontId::proportional(11.0),
         text_color,
     );
     if hovered {

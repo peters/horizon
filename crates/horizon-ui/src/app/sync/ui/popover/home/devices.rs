@@ -1,7 +1,9 @@
 //! Paired away-device rows, empty dashed card, secondary icon buttons, and `Stop being home` footer (`H2`/`H3`).
 
+use std::sync::Arc;
+
 use egui::{
-    Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Label, Layout, Margin, Pos2, RichText,
+    Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Galley, Id, Label, Layout, Margin, Pos2, RichText,
     ScrollArea, Sense, Stroke, Ui, Vec2,
 };
 use horizon_core::sync::HomePairedDevice;
@@ -105,7 +107,7 @@ pub(super) fn render_devices_section(
             ui.set_width(GUIDED_INNER_WIDTH);
             ScrollArea::vertical()
                 .id_salt("sync_home_devices_scroll")
-                .max_height(if show_add { 132.0 } else { 228.0 })
+                .max_height(if show_add { 144.0 } else { 228.0 })
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for (idx, dev) in devices.iter().enumerate() {
@@ -135,7 +137,7 @@ fn render_add_device_button(ui: &mut Ui) -> bool {
     let accent = theme::ACCENT();
     let galley = ui
         .painter()
-        .layout_no_wrap("Add a device".to_owned(), FontId::proportional(12.0), accent);
+        .layout_no_wrap("Add a device".to_owned(), FontId::proportional(12.5), accent);
     let (_, rect) = ui.allocate_space(Vec2::new(galley.size().x + 34.0, 28.0));
     let resp = ui
         .interact(rect, Id::unique("sync_home_open_add_device"), Sense::click())
@@ -175,6 +177,23 @@ fn rounded_button(text: RichText, fill: Option<Color32>, border: Option<Color32>
     btn
 }
 
+/// The role and the presence on one line, or on two lines when one line does not fit.
+fn device_detail(ui: &Ui, role: &str, presence: &str) -> Arc<Galley> {
+    let layout = |text| {
+        ui.painter()
+            .layout_no_wrap(text, FontId::proportional(12.5), theme::FG_SOFT())
+    };
+    let line = layout(format!("{role} · {presence}"));
+    if line.size().x <= ui.available_width() {
+        line
+    } else {
+        layout(format!("{role}\n{presence}"))
+    }
+}
+
+/// The width that the text of a device row leaves free for **Revoke** and the gap before it.
+const REVOKE_SPACE: f32 = 84.0;
+
 fn render_paired_device_row(ui: &mut Ui, dev: &HomePairedDevice, now_ms: u64, revoking: bool) -> bool {
     let mut revoke_clicked = false;
     let name = if dev.display_name.trim().is_empty() {
@@ -191,7 +210,6 @@ fn render_paired_device_row(ui: &mut Ui, dev: &HomePairedDevice, now_ms: u64, re
     } else {
         format_home_device_last_seen(now_ms, dev.last_seen_ms)
     };
-    let subtitle = format!("{} · {presence}", role_label(dev.role));
     let dot_col = if dev.online {
         theme::PALETTE_GREEN()
     } else {
@@ -210,18 +228,19 @@ fn render_paired_device_row(ui: &mut Ui, dev: &HomePairedDevice, now_ms: u64, re
                 paint_laptop_icon(p, badge.center(), 0.95, theme::ACCENT());
             }
             ui.vertical(|ui| {
+                ui.set_max_width((ui.available_width() - REVOKE_SPACE).max(0.0));
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add(Label::new(RichText::new(name).size(14.0).strong().color(theme::FG())).truncate());
-                ui.horizontal(|ui| {
+                ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    let (dot_r, _) = ui.allocate_exact_size(Vec2::new(7.0, 12.0), Sense::hover());
+                    let (dot_r, _) = ui.allocate_exact_size(Vec2::new(7.0, 15.0), Sense::hover());
                     ui.painter().circle_filled(dot_r.center(), 3.0, dot_col);
-                    ui.label(RichText::new(subtitle).size(12.0).color(theme::FG_SOFT()));
+                    ui.label(device_detail(ui, role_label(dev.role), &presence));
                 });
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let btn = rounded_button(
-                    RichText::new("Revoke").size(12.0).color(theme::FG_SOFT()),
+                    RichText::new("Revoke").size(12.5).color(theme::FG_SOFT()),
                     Some(theme::PANEL_BG_ALT()),
                     Some(theme::BORDER_SUBTLE()),
                     Vec2::new(66.0, 28.0),
@@ -264,20 +283,82 @@ pub(super) fn render_stop_home_footer(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 8.0;
-            ui.add(Label::new(RichText::new(prompt).size(12.0).color(theme::FG())).wrap());
+            ui.add(Label::new(RichText::new(prompt).size(12.5).color(theme::FG())).wrap());
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let stop_btn = rounded_button(
-                        RichText::new("Stop home").size(12.0).strong().color(theme::FG()),
+                        RichText::new("Stop home").size(12.5).strong().color(theme::FG()),
                         Some(theme::blend(theme::PANEL_BG_ALT(), red, 0.24)),
                         Some(theme::blend(theme::BORDER_STRONG(), red, 0.68)),
                         Vec2::new(82.0, 26.0),
                     );
                     actions.confirm_stop_home |= ui.add(stop_btn).on_hover_cursor(CursorIcon::PointingHand).clicked();
                     let cancel_btn =
-                        rounded_button(RichText::new("Cancel").size(12.0), None, None, Vec2::new(62.0, 26.0));
+                        rounded_button(RichText::new("Cancel").size(12.5), None, None, Vec2::new(62.0, 26.0));
                     actions.cancel_stop_home |= ui.add(cancel_btn).on_hover_cursor(CursorIcon::PointingHand).clicked();
                 });
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::epaint::{ClippedShape, Shape};
+    use egui::{CentralPanel, Context, Rect};
+    use horizon_sync_protocol::pb::DeviceRole;
+
+    use super::*;
+    use crate::app::bootstrap::configure_fonts;
+    use crate::app::sync::ui::popover::GUIDED_CONTENT_WIDTH;
+    use crate::app::test_support::raw_input;
+
+    fn text_rect(shapes: &[ClippedShape], part: &str) -> (Rect, bool) {
+        shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                Shape::Text(text) if text.galley.job.text.contains(part) => {
+                    Some((text.visual_bounding_rect(), text.galley.elided))
+                }
+                _ => None,
+            })
+            .expect("the row draws the text")
+    }
+
+    #[test]
+    fn the_text_of_a_device_row_stays_clear_of_revoke() {
+        let minute = 60_000;
+        for (name, elided) in [
+            ("work-laptop", false),
+            ("a synthetic device with a very long name for one row", true),
+        ] {
+            let device = HomePairedDevice {
+                device_id: "dev-synthetic".to_owned(),
+                display_name: name.to_owned(),
+                role: DeviceRole::ViewAndApprove,
+                online: false,
+                created_at_ms: minute,
+                last_seen_ms: minute,
+            };
+            let ctx = Context::default();
+            ctx.set_fonts(configure_fonts());
+            let mut shapes = Vec::new();
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(raw_input([GUIDED_CONTENT_WIDTH, 200.0], None), |ui| {
+                    CentralPanel::no_frame().show(ui, |ui| {
+                        render_paired_device_row(ui, &device, 60 * minute, false);
+                    });
+                });
+                out.textures_delta.clear();
+                shapes = out.shapes;
+            }
+            let (button, _) = text_rect(&shapes, "Revoke");
+            let (seen, seen_elided) = text_rect(&shapes, "View & approve\nLast seen 59 minutes ago");
+            let (title, title_elided) = text_rect(&shapes, name);
+            assert!(!seen_elided, "the longest time shows in full");
+            assert_eq!(title_elided, elided);
+            for text in [seen, title] {
+                assert!(text.right() + 12.0 <= button.left(), "{text:?} is clear of {button:?}");
+            }
+        }
+    }
 }

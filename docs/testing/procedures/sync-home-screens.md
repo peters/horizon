@@ -165,7 +165,14 @@ switches, device revocation, stop home, and relaunch persistence.
    Result: The inline red confirmation asks once before disconnect. **Cancel**
    dismisses the prompt and keeps the home online.
 
-5. Click **Stop being home**, then click **Stop home**.
+5. With a paired **View & approve** device that was last online 10 to 59
+   minutes ago, open the `H2` popover and examine the row of the device.
+
+   Result: The row shows **View & approve** and, on the next line, the time, for
+   example `Last seen 59 minutes ago`. No text touches or goes behind
+   **Revoke**. A row with a short time shows the role and the time on one line.
+
+6. Click **Stop being home**, then click **Stop home**.
 
    Result: Horizon writes `sync.mode = off`, stops `SyncHomeService`, clears
    the pairing code and pairing QR code, returns the popover to `H1`, and keeps

@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn the_dot_of_an_interface_i_stays_apart_from_its_stem() {
-        for size in [12.5, 13.0, 14.0] {
+        for size in [11.0, 12.5, 13.0, 14.0] {
             for weight in [Weight::Regular, Weight::Medium, Weight::Semibold] {
                 let ink = ink_below_the_dot(format(&FontId::proportional(size), Color32::WHITE, weight));
                 assert!(

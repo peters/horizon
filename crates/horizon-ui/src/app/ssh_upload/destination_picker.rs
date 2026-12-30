@@ -335,7 +335,7 @@ fn render_remote_result_row(
         egui::pos2(row_rect.min.x + 30.0, row_rect.center().y),
         Align2::LEFT_CENTER,
         &entry.name,
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(12.5),
         if is_selected { theme::FG() } else { text_color },
     );
 

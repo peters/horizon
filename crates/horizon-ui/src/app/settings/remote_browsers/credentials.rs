@@ -240,7 +240,7 @@ pub(super) fn render_reference_row(
             ui.add(
                 egui::Label::new(
                     RichText::new("Not bound on this computer. Keep the value in:")
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::FG_SOFT()),
                 )
                 .wrap(),
@@ -271,7 +271,7 @@ pub(super) fn render_reference_row(
                         RichText::new(format!(
                             "Bound to environment variable `{variable}`. The value is read at launch and never shown."
                         ))
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::FG_SOFT()),
                     )
                     .wrap(),
@@ -314,7 +314,7 @@ pub(super) fn render_reference_row(
         {
             ui.add_space(6.0);
             let (text, color) = notice_line(notice.kind, notice.error.as_ref());
-            ui.add(egui::Label::new(RichText::new(text).color(color).size(12.0)).wrap());
+            ui.add(egui::Label::new(RichText::new(text).color(color).size(12.5)).wrap());
         }
     });
 

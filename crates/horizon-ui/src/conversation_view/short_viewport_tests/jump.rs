@@ -62,7 +62,7 @@ impl ShortPanel {
         output.shapes.iter().find_map(|s| match &s.shape {
             egui::Shape::Text(t) if t.galley.text() == JUMP_TO_LIVE_LABEL => {
                 if height > 240.0 {
-                    let expected = crate::conversation_view::style::text_layout(WIDTH, self.options.zoom).zoom * 12.0;
+                    let expected = crate::conversation_view::style::text_layout(WIDTH, self.options.zoom).zoom * 12.5;
                     let actual = t.galley.job.sections[0].format.font_id.size;
                     assert!((actual - expected).abs() <= 0.01, "{actual} vs {expected}");
                 }

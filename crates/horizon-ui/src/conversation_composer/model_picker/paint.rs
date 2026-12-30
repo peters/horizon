@@ -115,7 +115,7 @@ fn build_model_chip_job(
         model_text,
         0.0,
         typeface_format(
-            &FontId::proportional(12.0),
+            &FontId::proportional(12.5),
             model_color,
             if is_neutral { Weight::Regular } else { Weight::Medium },
         ),
@@ -124,14 +124,14 @@ fn build_model_chip_job(
         job.append(
             &format!("  {effort}"),
             0.0,
-            typeface_format(&FontId::proportional(12.0), effort_color, Weight::Regular),
+            typeface_format(&FontId::proportional(12.5), effort_color, Weight::Regular),
         );
     }
     if is_pending {
         job.append(
             " …",
             0.0,
-            typeface_format(&FontId::proportional(12.0), theme::ACCENT(), Weight::Regular),
+            typeface_format(&FontId::proportional(12.5), theme::ACCENT(), Weight::Regular),
         );
     }
     (job, model_color, effort_color)
@@ -434,7 +434,7 @@ fn show_effort_page(
     };
     let is_current_model = selection.model_id.as_deref() == Some(option.id.as_str());
     if !is_current_model {
-        ui.label(RichText::new(option_name(option)).size(12.0).color(theme::FG_SOFT()));
+        ui.label(RichText::new(option_name(option)).size(12.5).color(theme::FG_SOFT()));
     }
     show_card_frame(ui, |ui| {
         for (idx, entry) in entries.iter().enumerate() {

@@ -174,7 +174,7 @@ fn render_role_choice_card(
         .layout(title.to_owned(), FontId::proportional(14.0), theme::FG(), text_width);
     let subtitle_galley = ui.painter().layout(
         subtitle.to_owned(),
-        FontId::proportional(12.0),
+        FontId::proportional(12.5),
         theme::FG_SOFT(),
         text_width,
     );

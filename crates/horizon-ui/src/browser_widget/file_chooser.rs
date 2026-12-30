@@ -238,7 +238,7 @@ fn render_footer(ui: &mut egui::Ui, footer: &mut FilePickerFooter<'_>) -> Picker
                     egui::vec2(ui.available_width().max(0.0), 30.0),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
-                        ui.add(egui::Label::new(RichText::new(summary).size(12.0).color(theme::FG_SOFT())).truncate());
+                        ui.add(egui::Label::new(RichText::new(summary).size(12.5).color(theme::FG_SOFT())).truncate());
                     },
                 );
                 upload
@@ -291,7 +291,7 @@ fn file_row(ui: &mut egui::Ui, width: f32, entry: &DirectoryEntry, focused: bool
             icon.center(),
             Align2::CENTER_CENTER,
             "✓",
-            FontId::proportional(12.0),
+            FontId::proportional(12.5),
             theme::ACCENT(),
         );
     }

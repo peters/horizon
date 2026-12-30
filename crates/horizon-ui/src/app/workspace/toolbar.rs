@@ -140,7 +140,7 @@ pub(super) fn show_workspace_context_menu(
                 .add(
                     Button::new(
                         egui::RichText::new("Focus Workspace")
-                            .size(12.0)
+                            .size(12.5)
                             .color(theme::FG_SOFT()),
                     )
                     .frame(false),
@@ -151,7 +151,7 @@ pub(super) fn show_workspace_context_menu(
                 ui.close();
             }
             if ui
-                .add(Button::new(egui::RichText::new("Fit Workspace").size(12.0).color(theme::FG_SOFT())).frame(false))
+                .add(Button::new(egui::RichText::new("Fit Workspace").size(12.5).color(theme::FG_SOFT())).frame(false))
                 .clicked()
             {
                 interaction.action = Some(WorkspaceAction::Fit);
@@ -163,7 +163,7 @@ pub(super) fn show_workspace_context_menu(
             if ui
                 .add_enabled(
                     workspace.capabilities.can_arrange,
-                    Button::new(egui::RichText::new("Default").size(12.0).color(theme::FG_SOFT())).frame(false),
+                    Button::new(egui::RichText::new("Default").size(12.5).color(theme::FG_SOFT())).frame(false),
                 )
                 .clicked()
             {
@@ -171,7 +171,7 @@ pub(super) fn show_workspace_context_menu(
                 ui.close();
             }
             for layout in WorkspaceLayout::ALL {
-                let text = egui::RichText::new(layout.label()).size(12.0).color(theme::FG_SOFT());
+                let text = egui::RichText::new(layout.label()).size(12.5).color(theme::FG_SOFT());
                 if ui
                     .add_enabled(workspace.capabilities.can_arrange, Button::new(text).frame(false))
                     .clicked()
@@ -197,7 +197,7 @@ pub(super) fn show_workspace_context_menu(
                     .add(
                         Button::new(
                             egui::RichText::new("Close Workspace on Home")
-                                .size(12.0)
+                                .size(12.5)
                                 .color(theme::PALETTE_RED()),
                         )
                         .frame(false),
@@ -211,7 +211,7 @@ pub(super) fn show_workspace_context_menu(
                 workspace.panel_count > 0,
                 Button::new(
                     egui::RichText::new("Close All Panels")
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::PALETTE_RED()),
                 )
                 .frame(false),

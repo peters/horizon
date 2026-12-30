@@ -41,7 +41,7 @@ const OPEN_WIDTH: f32 = 74.0;
 /// The height of that press.
 const OPEN_HEIGHT: f32 = 26.0;
 /// The font size of that press.
-const OPEN_FONT: f32 = 12.0;
+const OPEN_FONT: f32 = 12.5;
 /// Inter font weights matching the sidebar typography.
 const WEIGHT_REGULAR: f32 = 400.0;
 const WEIGHT_SEMIBOLD: f32 = 620.0;

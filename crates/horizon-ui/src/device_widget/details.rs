@@ -119,7 +119,7 @@ fn section(ui: &mut Ui, title: &str) {
 }
 
 fn caption(ui: &mut Ui, text: &str) {
-    ui.add(Label::new(RichText::new(text).size(12.0).color(theme::FG_SOFT())).wrap());
+    ui.add(Label::new(RichText::new(text).size(12.5).color(theme::FG_SOFT())).wrap());
     ui.add_space(6.0);
 }
 
@@ -204,7 +204,7 @@ fn row(ui: &mut Ui, label: &str, value: &str) {
         ui.spacing_mut().item_spacing.x = 12.0;
         ui.allocate_ui_with_layout(vec2(86.0, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_min_width(86.0);
-            ui.label(RichText::new(label).size(12.0).color(theme::FG_SOFT()));
+            ui.label(RichText::new(label).size(12.5).color(theme::FG_SOFT()));
         });
         ui.add(
             Label::new(RichText::new(value).size(13.0).monospace())
@@ -259,7 +259,7 @@ pub(super) fn header(
                             } else {
                                 transport
                             })
-                            .size(12.0)
+                            .size(12.5)
                             .color(theme::FG_SOFT()),
                         )
                         .truncate(),
@@ -289,7 +289,7 @@ pub(super) fn header(
             } else {
                 "Read-only"
             };
-            ui.label(RichText::new(mode).size(12.0).color(theme::FG_SOFT()));
+            ui.label(RichText::new(mode).size(12.5).color(theme::FG_SOFT()));
             if name.is_some() {
                 let source = if server.native_session.is_some() {
                     "Native host"
@@ -298,13 +298,13 @@ pub(super) fn header(
                 } else {
                     "VNC name"
                 };
-                ui.label(RichText::new(source).size(12.0).color(theme::FG_SOFT()));
+                ui.label(RichText::new(source).size(12.5).color(theme::FG_SOFT()));
             }
         });
         match status {
             Status::Disconnected { message, .. } => {
                 ui.add_space(3.0);
-                ui.add(Label::new(RichText::new(message).size(12.0).color(theme::PALETTE_RED())).wrap());
+                ui.add(Label::new(RichText::new(message).size(12.5).color(theme::PALETTE_RED())).wrap());
             }
             Status::Stopped => {
                 ui.add_space(3.0);
@@ -329,7 +329,7 @@ fn connection_status(ui: &mut Ui, status: &super::session::Status) {
         ui.spacing_mut().item_spacing.x = 6.0;
         let (rect, _) = ui.allocate_exact_size(vec2(8.0, 12.0), egui::Sense::hover());
         ui.painter().circle_filled(rect.center(), 3.0, color);
-        ui.label(RichText::new(label).size(12.0).color(color));
+        ui.label(RichText::new(label).size(12.5).color(color));
     });
 }
 

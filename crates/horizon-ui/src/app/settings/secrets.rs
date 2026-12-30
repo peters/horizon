@@ -23,7 +23,7 @@ use crate::theme;
 // Keep an extra character so an oversized paste fails validation instead of storing its truncated prefix.
 const VALUE_CHAR_LIMIT: usize = MAX_VALUE_BYTES + 1;
 const NAME_SIZE: f32 = 13.0;
-const STATE_SIZE: f32 = 12.0;
+const STATE_SIZE: f32 = 12.5;
 const MIN_FIELD_WIDTH: f32 = 110.0;
 const PRESENT_MASKED_LABEL: &str = "•••••••• · Stored on this computer";
 const SECRETS_NOTE: &str = "Store writes the value to this device immediately. Save the list of names to keep it after restart. \

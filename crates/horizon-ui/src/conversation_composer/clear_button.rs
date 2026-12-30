@@ -6,7 +6,7 @@ use super::clear_context::CLEAR_CONTEXT;
 use super::paint::{CTRL_SIZE, quiet_button};
 use crate::theme;
 
-const LABEL_SIZE: f32 = 12.0;
+const LABEL_SIZE: f32 = 12.5;
 const LABEL_PADDING: f32 = 10.0;
 /// The label shows only when Model keeps this width.
 const MODEL_WIDTH_BESIDE_LABEL: f32 = 160.0;

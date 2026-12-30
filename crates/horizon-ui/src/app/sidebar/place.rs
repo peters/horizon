@@ -104,7 +104,7 @@ fn render_place_rows(ui: &mut egui::Ui, entries: &[PlaceEntry]) -> Option<Worksp
         let color = if entry.gone { theme::FG_DIM() } else { theme::FG_SOFT() };
         let mut row = ui.add_enabled(
             !entry.gone,
-            Button::new(egui::RichText::new(text).size(12.0).color(color)).frame(false),
+            Button::new(egui::RichText::new(text).size(12.5).color(color)).frame(false),
         );
         if entry.gone {
             row = row.on_disabled_hover_text("This machine is no longer in Horizon's remote host catalog.");

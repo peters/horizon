@@ -629,7 +629,7 @@ fn agents_section_toggles_watch_machine_sessions_setting() {
     let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
     app.initial_pan_done = true;
     app.root_viewport_stabilizer = None;
-    let viewport = [1440.0_f32, 900.0];
+    let viewport = [1440.0_f32, 1000.0]; // The last card is visible without a scroll.
 
     assert!(app.template_config.features.watch_machine_sessions);
 

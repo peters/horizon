@@ -22,7 +22,7 @@ pub(super) const JUMP_TO_LIVE_LABEL: &str = "Jump to live";
 /// `Jump to live` control so it never overlaps the last visible transcript line.
 const JUMP_TO_LIVE_STRIP_HEIGHT: f32 = 36.0;
 const MIN_JUMP_HEIGHT: f32 = 16.0;
-const JUMP_FONT_SIZE: f32 = 12.0;
+const JUMP_FONT_SIZE: f32 = 12.5;
 const MIN_JUMP_FONT_SIZE: f32 = 11.0;
 pub(super) const JUMP_DIVIDER_WIDTH: f32 = 1.0;
 

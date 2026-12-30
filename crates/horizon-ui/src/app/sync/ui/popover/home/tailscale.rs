@@ -30,7 +30,7 @@ pub(super) fn render_tailscale_guidance_card(ui: &mut Ui, home: &HomeUiState, ac
                 ui.add(Label::new(RichText::new(title).size(14.0).strong().color(theme::FG())).wrap());
             });
 
-            ui.add(Label::new(RichText::new(body).size(12.0).color(theme::FG_SOFT())).wrap());
+            ui.add(Label::new(RichText::new(body).size(12.5).color(theme::FG_SOFT())).wrap());
 
             render_tailscale_actions(ui, status, home, actions);
 
@@ -45,7 +45,7 @@ pub(super) fn render_tailscale_guidance_card(ui: &mut Ui, home: &HomeUiState, ac
             if home.prev_away_config.is_some() {
                 let back_btn = egui::Button::new(
                     RichText::new("Back to previous home")
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::FG_SOFT()),
                 )
                 .frame(false);
@@ -181,7 +181,7 @@ fn add_styled_button(
     fg: Color32,
     strong: bool,
 ) -> bool {
-    let mut text = RichText::new(label).size(12.0).color(fg);
+    let mut text = RichText::new(label).size(12.5).color(fg);
     if strong {
         text = text.strong();
     }

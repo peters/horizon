@@ -85,7 +85,7 @@ pub(super) fn render(
                                 "The same settings as text. Edits preview live and are saved to the settings store.",
                             )
                             .color(theme::FG_SOFT())
-                            .size(12.0),
+                            .size(12.5),
                         )
                         .wrap(),
                     );

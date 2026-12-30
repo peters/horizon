@@ -9,7 +9,7 @@ pub(in crate::app) fn close_empty_workspace_menu_item(ui: &mut Ui, enabled: bool
         enabled,
         Button::new(
             RichText::new("Close Empty Workspace")
-                .size(12.0)
+                .size(12.5)
                 .color(theme::FG_SOFT()),
         )
         .frame(false),

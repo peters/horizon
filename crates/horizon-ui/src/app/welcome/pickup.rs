@@ -22,7 +22,7 @@ const TITLE_FONT: f32 = 16.0;
 /// The line height of the section title.
 const TITLE_LINE_HEIGHT: f32 = 20.0;
 /// The font of the control that opens the full list.
-const SHOW_ALL_FONT: f32 = 12.0;
+const SHOW_ALL_FONT: f32 = 12.5;
 /// The width of that control.
 const SHOW_ALL_WIDTH: f32 = 74.0;
 /// The height of that control.

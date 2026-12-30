@@ -156,12 +156,12 @@ impl DeviceUiState {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     let (rect, _) = ui.allocate_exact_size(vec2(8.0, 12.0), egui::Sense::hover());
                     ui.painter().circle_filled(rect.center(), 3.0, dot_color);
-                    ui.label(RichText::new(status_text).size(12.0).color(dot_color));
+                    ui.label(RichText::new(status_text).size(12.5).color(dot_color));
                 });
                 if meta.framebuffer_width > 0 && meta.framebuffer_height > 0 {
                     ui.label(
                         RichText::new(format!("{} × {}", meta.framebuffer_width, meta.framebuffer_height))
-                            .size(12.0)
+                            .size(12.5)
                             .color(theme::FG_SOFT()),
                     );
                 }
@@ -199,7 +199,7 @@ impl DeviceUiState {
                 ui.add_enabled_ui(false, |ui| ui.toggle_value(&mut false, "Interact"))
                     .inner
                     .on_disabled_hover_text(reason);
-                ui.add(Label::new(RichText::new(reason).size(12.0).color(theme::FG_SOFT())).wrap());
+                ui.add(Label::new(RichText::new(reason).size(12.5).color(theme::FG_SOFT())).wrap());
                 return;
             }
             let was = mirror.interactive_enabled();
@@ -231,7 +231,7 @@ impl DeviceUiState {
             } else {
                 "View only"
             };
-            ui.add(Label::new(RichText::new(status).size(12.0).color(theme::FG_SOFT())).wrap());
+            ui.add(Label::new(RichText::new(status).size(12.5).color(theme::FG_SOFT())).wrap());
         });
     }
 

@@ -66,7 +66,7 @@ pub fn render_question_card(ui: &mut Ui, question: &Question, ctx: &mut BlockRen
         // Optional review answers.
         for item in &question.review {
             ui.add_space(gap);
-            let review_font = FontId::proportional(12.0 * ctx.metrics.zoom);
+            let review_font = FontId::proportional(12.5 * ctx.metrics.zoom);
             let review_line = item.line();
             let review_cached = ctx.pool.next_or_layout(ui, || {
                 let mut job = egui::text::LayoutJob::single_section(

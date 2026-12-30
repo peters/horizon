@@ -43,7 +43,7 @@ pub(super) fn render_card(ui: &mut Ui, config: &mut Config) -> bool {
         if let Err(error) = config.browser_routes.validate() {
             scope.body_row(ui, |ui| {
                 ui.add(
-                    egui::Label::new(RichText::new(error.to_string()).color(theme::PALETTE_RED()).size(12.0)).wrap(),
+                    egui::Label::new(RichText::new(error.to_string()).color(theme::PALETTE_RED()).size(12.5)).wrap(),
                 );
             });
         }

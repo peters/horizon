@@ -234,7 +234,11 @@ impl HeadLabelWidths {
                 .ceil();
             let needs_job = egui::text::LayoutJob::single_section(
                 "Needs you".to_owned(),
-                typeface::format(&FontId::proportional(12.0 * boost), fg, Weight::Semibold),
+                typeface::format(
+                    &FontId::proportional(super::status::NEEDS_YOU_FONT_SIZE * boost),
+                    fg,
+                    Weight::Semibold,
+                ),
             );
             self.needs_you_word = painter.layout_job(needs_job).size().x.ceil();
         }

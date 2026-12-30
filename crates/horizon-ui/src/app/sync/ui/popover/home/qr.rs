@@ -122,7 +122,7 @@ pub(super) fn paint_pairing_qr(
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.label(
             RichText::new("Scan with Horizon on iPhone")
-                .size(12.0)
+                .size(12.5)
                 .strong()
                 .color(theme::FG_SOFT()),
         );

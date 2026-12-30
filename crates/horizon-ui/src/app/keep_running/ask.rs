@@ -102,7 +102,7 @@ impl HorizonApp {
                 answer.get_or_insert(CloseAnswer::KeepRunning);
             }
             ui.add_space(4.0);
-            ui.checkbox(&mut remember, RichText::new(REMEMBER).size(12.0).color(theme::FG()));
+            ui.checkbox(&mut remember, RichText::new(REMEMBER).size(12.5).color(theme::FG()));
         });
         if let Some(ask) = self.keep_running.ask.as_mut() {
             ask.remember = remember;

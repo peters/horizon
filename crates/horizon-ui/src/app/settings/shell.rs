@@ -255,7 +255,7 @@ fn render_gui_tab(
         ui.label(
             RichText::new("Unable to parse current configuration")
                 .color(theme::PALETTE_RED())
-                .size(12.0),
+                .size(12.5),
         );
         return;
     };

@@ -103,7 +103,7 @@ fn render_fold_row(ui: &mut Ui, count: usize) -> bool {
         Vec2::new(GUIDED_CONTENT_WIDTH, 26.0),
         Layout::left_to_right(Align::Center),
         |ui| {
-            let label = Button::new(RichText::new("Other devices").size(12.0).color(theme::FG_SOFT())).frame(false);
+            let label = Button::new(RichText::new("Other devices").size(12.5).color(theme::FG_SOFT())).frame(false);
             open ^= ui.add(label).on_hover_cursor(CursorIcon::PointingHand).clicked();
             open ^= paint_count_pill(ui, count);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -189,10 +189,10 @@ fn render_confirmation(ui: &mut Ui, device: &HomeAwayDevice, home_name: &str) ->
                 "It loses access to {home_name} at once. Nothing on the device is deleted. \
                  To use it again, pair it with a new code."
             );
-            ui.add(Label::new(RichText::new(body).size(12.0).color(theme::FG_SOFT())).wrap());
+            ui.add(Label::new(RichText::new(body).size(12.5).color(theme::FG_SOFT())).wrap());
             let row = Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
             ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
-                let remove = Button::new(RichText::new("Remove device").size(12.0).strong().color(theme::BG()))
+                let remove = Button::new(RichText::new("Remove device").size(12.5).strong().color(theme::BG()))
                     .fill(red)
                     .corner_radius(CornerRadius::same(8));
                 if ui.add(remove).on_hover_cursor(CursorIcon::PointingHand).clicked() {

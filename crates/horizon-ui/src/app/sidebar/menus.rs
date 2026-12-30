@@ -28,7 +28,7 @@ impl HorizonApp {
             if ui
                 .add_enabled(
                     workspace.capabilities.can_arrange,
-                    Button::new(egui::RichText::new("Default").size(12.0).color(theme::FG_SOFT())).frame(false),
+                    Button::new(egui::RichText::new("Default").size(12.5).color(theme::FG_SOFT())).frame(false),
                 )
                 .clicked()
             {
@@ -36,7 +36,7 @@ impl HorizonApp {
                 ui.close();
             }
             for layout in WorkspaceLayout::ALL {
-                let text = egui::RichText::new(layout.label()).size(12.0).color(theme::FG_SOFT());
+                let text = egui::RichText::new(layout.label()).size(12.5).color(theme::FG_SOFT());
                 if ui
                     .add_enabled(workspace.capabilities.can_arrange, Button::new(text).frame(false))
                     .clicked()
@@ -55,7 +55,7 @@ impl HorizonApp {
             if ui
                 .add_enabled(
                     workspace.detached || workspace.capabilities.can_detach,
-                    Button::new(egui::RichText::new(detach_label).size(12.0).color(theme::FG_SOFT())).frame(false),
+                    Button::new(egui::RichText::new(detach_label).size(12.5).color(theme::FG_SOFT())).frame(false),
                 )
                 .clicked()
             {
@@ -100,7 +100,7 @@ impl HorizonApp {
                 .add(
                     Button::new(
                         egui::RichText::new("Close Workspace on Home")
-                            .size(12.0)
+                            .size(12.5)
                             .color(theme::PALETTE_RED()),
                     )
                     .frame(false),
@@ -114,7 +114,7 @@ impl HorizonApp {
             .add(
                 Button::new(
                     egui::RichText::new("Close All Panels")
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::PALETTE_RED()),
                 )
                 .frame(false),
@@ -157,7 +157,7 @@ impl HorizonApp {
                 if ui
                     .add_enabled(
                         idle,
-                        Button::new(egui::RichText::new("Mark as unread").size(12.0).color(theme::FG_SOFT()))
+                        Button::new(egui::RichText::new("Mark as unread").size(12.5).color(theme::FG_SOFT()))
                             .frame(false),
                     )
                     .on_disabled_hover_text("This agent works, waits for you or is already unread.")
@@ -179,7 +179,7 @@ impl HorizonApp {
                             } else {
                                 "Restart"
                             })
-                            .size(12.0)
+                            .size(12.5)
                             .color(theme::FG_SOFT()),
                         )
                         .frame(false),
@@ -197,7 +197,7 @@ impl HorizonApp {
                     "Fit to this device"
                 };
                 if ui
-                    .add(Button::new(egui::RichText::new(fit_label).size(12.0).color(theme::FG_SOFT())).frame(false))
+                    .add(Button::new(egui::RichText::new(fit_label).size(12.5).color(theme::FG_SOFT())).frame(false))
                     .clicked()
                 {
                     actions.toggle_sync_fit = Some(panel_id);
@@ -210,7 +210,7 @@ impl HorizonApp {
                     .add(
                         Button::new(
                             egui::RichText::new("Close on home")
-                                .size(12.0)
+                                .size(12.5)
                                 .color(theme::PALETTE_RED()),
                         )
                         .frame(false),
@@ -221,7 +221,7 @@ impl HorizonApp {
                 ui.close();
             }
             if ui
-                .add(Button::new(egui::RichText::new("Close").size(12.0).color(theme::PALETTE_RED())).frame(false))
+                .add(Button::new(egui::RichText::new("Close").size(12.5).color(theme::PALETTE_RED())).frame(false))
                 .clicked()
             {
                 actions.close_panel = Some(panel_id);

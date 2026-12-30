@@ -445,7 +445,8 @@ fonts only fill glyphs it lacks. Do not add another UI family.
 
 Inter is drawn without hinting, and JetBrains Mono is drawn with hinting. See
 [the ADR for interface text](../architecture/interface-text-rendering.md). Do not use
-13.5 for Inter: its dots run into the stems at that size.
+10, 12 or 13.5 for new Inter text that has lower-case letters: the dots run into
+the stems at those sizes.
 
 ### Scale
 
@@ -465,9 +466,9 @@ egui's normal or `.strong()` (a bolder rendering of the same family).
 | 15 | strong or normal | Card titles, input text, dialog sub-headings, overlay input | `FG` |
 | 14 | strong or normal | Field labels (strong), dialog buttons, body copy in dialogs, brand in toolbar | `FG` / `FG_SOFT` |
 | 13 | normal or strong | Settings section headings (13 strong, `FG_SOFT`), palette rows, help lines, checkbox labels | `FG` / `FG_SOFT` |
-| 12 - 12.5 | normal | Dense body: settings rows, secondary lines, chips, detail lines | `FG_SOFT` |
+| 12.5 | normal | Dense body: settings rows, secondary lines, chips, detail lines | `FG_SOFT` |
 | 11 - 11.5 | normal | Chrome buttons, hints under fields, badges | `FG_SOFT` / `FG_DIM` |
-| 10 - 10.5 | strong for captions | Upper-case section captions ("STORAGE"), key hints, palette section headers | `FG_DIM` |
+| 10 - 10.5 | strong for captions | Upper-case section captions ("STORAGE"), monospace key hints, palette section headers | `FG_DIM` |
 | 8.5 - 9 | normal or strong | Micro labels: fps unit | state color / `FG_DIM` |
 
 Permission cards, plan cards and question cards in the conversation use the
@@ -489,7 +490,7 @@ Rules of thumb:
 
 - Titles are `FG`, strong. Secondary lines under a title are `FG_SOFT`.
 - Field labels sit above their field at 14 strong, `FG`; hints under a field at
-  11.5-12.5 in `FG_DIM` or `FG_SOFT`.
+  11.5 or 12.5 in `FG_DIM` or `FG_SOFT`.
 - Upper-case captions are 10.5 strong `FG_DIM` and only for short section names.
 - Use monospace for anything the person may copy or compare: paths, commands,
   hashes, numeric readouts. Use proportional for everything else.
@@ -678,11 +679,11 @@ Cloud accounts dialog specifics:
   validation. Provider accounts are still checked when a cloud starts.
 - Cards (provider, agents, container registry, workspace) are `PANEL_BG`, 1 px
   `BORDER_SUBTLE`, radius 12, margin 16, 16 apart, in two columns from 760 wide and
-  stacked below. A card has a 15 strong title, a 12 `FG_DIM` note and a status at the
+  stacked below. A card has a 15 strong title, a 12.5 `FG_DIM` note and a status at the
   right: a dot plus a word (`PALETTE_GREEN` saved or verified, `PALETTE_YELLOW` needs
   something, `FG_DIM` off or optional). Color never stands alone.
 - A saved key is a masked well (`BG`, radius 8) with Replace; a key is never shown
-  back. Fields are 36 high with a 12 `FG_SOFT` label above.
+  back. Fields are 36 high with a 12.5 `FG_SOFT` label above.
 - A separator sits above the footer. The primary ("Save settings", "Save and start" while continuing a first cloud, or
   "Save and return" for registry edits) is 148 x 40 with a
   `blend(PANEL_BG_ALT, ACCENT, 0.35)` fill and the default label; `Cancel` is
@@ -717,11 +718,11 @@ backdrop dimming:
 
 - Frame: `PANEL_BG`, radius 14, 1 px `ACCENT` alpha 60 outline, plus a 1.5 px
   alpha 18 ring at radius 15. 600 wide, at most 12 rows, inner padding 12 x 10.
-- Header: `Aa` and `.*` toggles (22 high, radius 5, 10 label; active fill
+- Header: `Aa` and `.*` toggles (22 high, radius 5, 11 label; active fill
   `blend(PANEL_BG_ALT, ACCENT, 0.35)` with `FG`, inactive `BG_ELEVATED` with
-  `FG_DIM`), then a 10 `FG_DIM` status line.
+  `FG_DIM`), then an 11 `FG_DIM` status line.
 - Rows 32 high, radius 6, with a 24 high section header in 9.5 monospace
-  `FG_DIM`; panel title 12 proportional (`ACCENT` when selected, `FG_SOFT`
+  `FG_DIM`; panel title 12.5 proportional (`ACCENT` when selected, `FG_SOFT`
   otherwise), matching line 10.5 monospace `FG_DIM`, and a 9.5 monospace count
   badge (radius 4, 0.5 px `BORDER_SUBTLE` alpha 180 outline). The selected row
   fill is `alpha(blend(PANEL_BG_ALT, ACCENT, 0.28), 200)` and the hover fill is
@@ -776,7 +777,7 @@ one upper-case caption for each section (`BROWSER ENGINE`, `PAGE SIZE`,
 `PICTURE QUALITY`),
 with a separator between the sections. Each section is a row of plain choice
 buttons that share the row width in equal parts with 6 px gaps (28 high,
-radius 8, 12 text, the choice chip fills and outlines, label `FG` for the
+radius 8, 12.5 text, the choice chip fills and outlines, label `FG` for the
 current choice and `FG_SOFT` for the others) and one or two 11 `FG_SOFT` hint
 lines below it. The hint lines align left and are not justified. A wait is one 11 `PALETTE_YELLOW` line and a refusal is one 11
 `PALETTE_RED` line. A section that has no choice shows one hint line that gives
@@ -785,7 +786,7 @@ button on every browser panel, because the bundled fonts have no reload glyph.
 
 ### Segmented control / tabs
 
-Segmented controls use a row with 4 px gaps of buttons at radius 8, 12 text.
+Segmented controls use a row with 4 px gaps of buttons at radius 8, 12.5 text.
 Selected: fill `blend(PANEL_BG_ALT, ACCENT, 0.20)`, 1 px outline
 `blend(BORDER_SUBTLE, ACCENT, 0.5)`, label `FG`. Unselected: transparent fill,
 no outline, label `FG_DIM`. Choice toggles inside forms (for example storage
@@ -813,10 +814,10 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
 - **Section card** (settings): `PANEL_BG`, 1 px `BORDER_SUBTLE`, radius 12,
   11 pt strong uppercase heading in `FG_SOFT` with an optional right-aligned action or tag
   slot. Setting rows use 14 x 18 padding (12 x 14 in narrow mode) with 1 px
-  `BORDER_SUBTLE` dividers between rows, 13 pt strong `FG` label and 12 pt
+  `BORDER_SUBTLE` dividers between rows, 13 pt strong `FG` label and 12.5 pt
   wrapped `FG_SOFT` description on the left, and the control right-aligned or
   stacked underneath when narrow. Compact rows (used in `Shortcuts`) use 9 pt
-  vertical padding. Note rows render wrapped 12 pt `FG_SOFT` text. Cards lay
+  vertical padding. Note rows render wrapped 12.5 pt `FG_SOFT` text. Cards lay
   out in a responsive grid of columns at least 460 pt wide with 16 pt gaps up
   to 1680 pt max width (or a single full-width card up to 1100 pt for
   `Presets` and 760 pt for `Devices`).
@@ -928,7 +929,7 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   chrome sizes independent of panel text size). The search well follows the
   [Menu search field](#menu-search-field)
   recipe (32 high, radius 8, `BG` fill, 15 pt search mark, 13 proportional
-  text, 12 `FG_DIM` hint, minimum width 140 pt in one row) with a right-aligned
+  text, 12.5 `FG_DIM` hint, minimum width 140 pt in one row) with a right-aligned
   monospace 11.5 counter (`FG_SOFT`, or `PALETTE_RED` for `No matches`) and the
   22 high `Aa` toggle from [Search overlay](#search-overlay). Previous and Next
   are 28 x 28 radius 7 controls; scope chips (`All`, `You`, `Agent`, `Code`,
@@ -951,7 +952,7 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
 - Panel Goal line: when an agent panel (local or away mirror) has a non-empty
   brief `Goal`, a 26 px strip sits directly under the titlebar with a 1 px
   `BORDER_SUBTLE` bottom rule. The strip shows the `Goal` label in `FG_DIM`
-  (12 px) and one truncated plain-text line in `FG_SOFT` (12 px), with the full
+  and one truncated plain-text line in `FG_SOFT`, both 12.5 px, with the full
   text in a hover tooltip. Single-line galleys are cached per panel by text,
   width, scale, font size, and color. A panel without a `Goal` omits the strip
   and keeps its full terminal height. In Conversation view, when
@@ -1116,7 +1117,7 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   agent panel shows its 13 px attention mark from the shared table in its place.
 - Panel titlebar and sidebar "Move to Workspace" menus focus a search field
   once on open. Names filter case-insensitively; a bounded scroll list keeps
-  other menu actions reachable as the workspace count grows. Rows use 12 pt
+  other menu actions reachable as the workspace count grows. Rows use 12.5 pt
   `FG_SOFT` labels, `FG` for the keyboard selection, and workspace-colored dots.
   The current workspace has a disabled row labeled "(current)". Arrow keys
   select eligible destinations, Enter moves the panel, and Escape cancels.
@@ -1152,7 +1153,7 @@ The menu fill is `PANEL_BG`. The well is an inset on that fill.
   outline on `BG` is 4.44 in the dark theme and 3.58 in the light theme.
 - The search mark is 15 from the left edge, at the vertical center. The mark is
   `FG_SOFT`. The mark is `FG` when the field has focus or the query is not empty.
-- The text edit uses `Frame::NONE`. Typed text is 13 proportional `FG`. The hint is 12 `FG_DIM`.
+- The text edit uses `Frame::NONE`. Typed text is 13 proportional `FG`. The hint is 12.5 `FG_DIM`.
 - Set `weak_text_color` on the text-edit child to `FG_DIM`. egui replaces a hint
   color with `weak_text_color`, so a color on the hint text has no effect.
 - Text starts 28 from the left and stops 10 from the right.

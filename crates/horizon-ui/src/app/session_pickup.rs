@@ -351,12 +351,12 @@ impl HorizonApp {
                 ui.label(RichText::new(WINDOW_TITLE).size(20.0).strong().color(theme::FG()));
                 ui.label(
                     RichText::new(summary_line(is_empty, folders))
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::FG_SOFT()),
                 );
                 ui.add_space(10.0);
                 if let Some(notice) = notice {
-                    ui.label(RichText::new(notice).size(12.0).color(theme::PALETTE_RED()));
+                    ui.label(RichText::new(notice).size(12.5).color(theme::PALETTE_RED()));
                     ui.add_space(8.0);
                 }
                 if folders.is_empty() {

@@ -36,7 +36,7 @@ impl SessionDeletionUi {
     }
     pub(super) fn render_toolbar(&mut self, ui: &mut egui::Ui, options: &[AgentSessionBinding]) {
         if let Some(message) = &self.message {
-            ui.label(RichText::new(message).size(12.0).color(theme::FG_SOFT()));
+            ui.label(RichText::new(message).size(12.5).color(theme::FG_SOFT()));
             if !self.details.is_empty() {
                 ui.collapsing(
                     format!(
@@ -89,7 +89,7 @@ impl SessionDeletionUi {
             if !options.is_empty() {
                 ui.label(
                     RichText::new("Saved conversation deletion is available for Codex, and for Claude on Unix hosts.")
-                        .size(12.0)
+                        .size(12.5)
                         .color(theme::FG_SOFT()),
                 );
             }
