@@ -658,9 +658,12 @@ A peer without this capability receives none of these fields.
 - Show at most eight names. A name of a device shows a grant. It does not
   prove that the person looks at the picture.
 
-An older helper permits one viewer and refuses the second. The refusal
-contains the name of the connected device, and the panel gives the reason.
-Update the helper to permit several viewers.
+An older helper permits one viewer and refuses the second. The hub also
+refuses a ninth viewer, too many `Open` requests and an `Open` for a full
+queue. A refusal contains the names of the connected devices but no reason.
+With eight names, the panel says that the desktop accepts no more devices.
+With fewer names, it tells the person to try again, and gives an older
+helper as a possible cause. Update the helper to permit several viewers.
 
 End the grant when a connection closes or changes, a device loses access,
 the panel closes or the source loses its permission. Ignore late replies.

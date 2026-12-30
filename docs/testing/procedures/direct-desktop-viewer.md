@@ -179,9 +179,9 @@ with `direct-desktop-viewers-v1` and a helper of the candidate.
 
 7. Do steps 1 and 2 again with an older helper that permits one viewer.
 
-   Result: Viewer B says that Viewer A had it open and that an older
-   desktop helper accepts only one device. The picture on Viewer A
-   continues.
+   Result: Viewer B says that the connection was refused while Viewer A
+   had the desktop open, and that an older desktop helper accepts only one
+   device. The picture on Viewer A continues.
 
 ## 7. Pass criteria
 

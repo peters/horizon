@@ -2,7 +2,7 @@
 use std::borrow::Cow;
 
 use egui::{Button, RichText, Ui};
-use horizon_core::{DirectView, SyncDeviceMirrorHandle};
+use horizon_core::{DirectView, MAX_DIRECT_DESKTOP_VIEWERS, SyncDeviceMirrorHandle};
 
 use super::DeviceUiState;
 use crate::theme;
@@ -11,8 +11,14 @@ pub(super) fn direct_view_text(view: DirectView, others: &[String]) -> Cow<'stat
     match view {
         DirectView::Open => "Opening the direct connection…".into(),
         // The names are from the refusal and can be old.
+        DirectView::Ended if others.len() >= MAX_DIRECT_DESKTOP_VIEWERS => format!(
+            "This desktop is not open here now. {MAX_DIRECT_DESKTOP_VIEWERS} devices had it open, and it accepts no more."
+        )
+        .into(),
+        // The reply has no reason, so do not state one as a fact.
         DirectView::Ended if !others.is_empty() => format!(
-            "This desktop is not open here now. {} had it open, and an older desktop helper accepts only one device.",
+            "This desktop is not open here now. The connection ended or was refused while {} had it open. \
+             Try again. If this continues, update the desktop helper: an older one accepts only one device.",
             others.join(", ")
         )
         .into(),
@@ -59,7 +65,13 @@ mod tests {
     fn synced_direct_desktop_explains_a_refusal_when_another_device_is_connected() {
         let alone = direct_view_text(DirectView::Ended, &[]);
         let other = direct_view_text(DirectView::Ended, &["Office laptop".into()]);
-        assert!(other.contains("Office laptop had it open"));
+        assert!(other.contains("while Office laptop had it open"));
+        assert!(other.contains("If this continues, update the desktop helper"));
         assert_ne!(alone, other);
+
+        let full = vec!["Office laptop".to_owned(); MAX_DIRECT_DESKTOP_VIEWERS];
+        let full = direct_view_text(DirectView::Ended, &full);
+        assert!(full.contains("accepts no more"));
+        assert!(!full.contains("helper"), "a current helper is not the cause");
     }
 }
