@@ -18,6 +18,7 @@ use super::context_use::{
 use super::model_in_use::{AgentModelInUse, line_may_name_model, model_record};
 use crate::util::truncate_chars;
 
+use super::agent_notices::{AgentNotice, AgentNoticeLog};
 use super::agent_pictures::{AgentPictureLog, AgentSentPicture, line_may_send_files};
 use super::brief::{AgentBrief, JsonlBriefState, apply_jsonl_brief_value, line_may_contain_brief, scan_head_goal};
 use super::instructions::{InstructionUse, instruction_record, line_may_hold_instructions};
@@ -225,6 +226,7 @@ pub(super) struct JsonlGitScanState {
     brief: JsonlBriefState,
     sent_pictures: SentPictureLog,
     agent_pictures: AgentPictureLog,
+    agent_notices: AgentNoticeLog,
 }
 
 impl JsonlGitScanState {
@@ -261,6 +263,7 @@ pub(super) struct ScannedSessionFacts {
     pub(super) prompt_detail: Option<PromptDetail>,
     pub(super) sent_pictures: Option<Arc<SentPictures>>,
     pub(super) agent_pictures: Arc<Vec<AgentSentPicture>>,
+    pub(super) agent_notices: Arc<Vec<AgentNotice>>,
 }
 
 /// Incrementally scans structured Git branch and pull-request metadata from a
@@ -350,6 +353,7 @@ fn scan_jsonl_with_budget(
             prompt_detail: state.brief.prompt_detail_for(preferred_prompt_id),
             sent_pictures: state.sent_pictures.pictures(),
             agent_pictures: state.agent_pictures.pictures(),
+            agent_notices: state.agent_notices.notices(),
         });
     }
     let mut file = fs::File::open(path).ok()?;
@@ -378,6 +382,7 @@ fn scan_jsonl_with_budget(
             prompt_detail: None,
             sent_pictures: state.sent_pictures.pictures(),
             agent_pictures: state.agent_pictures.pictures(),
+            agent_notices: state.agent_notices.notices(),
         });
     }
     let reached_eof = scan_jsonl_from_offset(&mut file, state, scan_budget, line_budget);
@@ -391,6 +396,7 @@ fn scan_jsonl_with_budget(
             .flatten(),
         sent_pictures: state.sent_pictures.pictures(),
         agent_pictures: state.agent_pictures.pictures(),
+        agent_notices: state.agent_notices.notices(),
     })
 }
 
@@ -484,8 +490,9 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
     let want_instructions = line_may_hold_instructions(trimmed);
     let want_sent = line_may_hold_sent_message(trimmed);
     let want_files = line_may_send_files(trimmed);
+    let want_notice = state.agent_notices.wants(trimmed);
     let want_facts = want_git || want_model || want_context || want_instructions;
-    if !want_facts && !want_brief && !want_sent && !want_files {
+    if !want_facts && !want_brief && !want_sent && !want_files && !want_notice {
         return;
     }
     let line = String::from_utf8_lossy(trimmed);
@@ -519,6 +526,9 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
         }
         if want_files {
             state.agent_pictures.apply(&val);
+        }
+        if want_notice {
+            state.agent_notices.apply(&val);
         }
     }
     if want_brief {

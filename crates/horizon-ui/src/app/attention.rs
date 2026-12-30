@@ -18,9 +18,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::{
-    AgentBrief, PanelGitFacts, PromptDetail, ReconciledPanelSession, SessionLinkedPullRequests, TITLE_SETTLE_MILLIS,
-    TurnLedger, TurnState, WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_shows_working_spinner,
-    watched_panel_git_targets,
+    AgentBrief, AgentNotice, PanelGitFacts, PromptDetail, ReconciledPanelSession, SessionLinkedPullRequests,
+    TITLE_SETTLE_MILLIS, TurnLedger, TurnState, WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state,
+    title_shows_working_spinner, watched_panel_git_targets,
 };
 use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, current_unix_millis};
 
@@ -71,6 +71,7 @@ pub(in crate::app) struct AttentionState {
     context_readouts: HashMap<String, ContextReadout>,
     briefs: HashMap<String, AgentBrief>,
     prompt_details: HashMap<String, PromptDetail>,
+    agent_notices: HashMap<String, Arc<Vec<AgentNotice>>>,
     pending_restarts: HashSet<PanelId>,
     rebound_restarts: HashSet<PanelId>,
     indicator_checked_at: Option<Instant>,
@@ -111,6 +112,7 @@ impl AttentionState {
         self.context_readouts.clear();
         self.briefs.clear();
         self.prompt_details.clear();
+        self.agent_notices.clear();
         self.pending_restarts.clear();
         self.rebound_restarts.clear();
         self.indicator_checked_at = None;
@@ -224,6 +226,11 @@ impl AttentionState {
     /// Cached worker-resolved in-memory prompt detail for `panel`.
     pub(in crate::app) fn prompt_detail(&self, panel: &str) -> Option<&PromptDetail> {
         self.prompt_details.get(panel)
+    }
+
+    /// The newest messages that the agent in `panel` sent to the person.
+    pub(in crate::app) fn agent_notices(&self, panel: &str) -> Option<&[AgentNotice]> {
+        self.agent_notices.get(panel).map(|sent| sent.as_slice())
     }
 
     /// The state of the agent panel whose local id is `panel`.
@@ -468,6 +475,7 @@ impl HorizonApp {
         }
         if let Some(result) = latest {
             self.apply_sent_pictures(&result.sent_pictures, ctx);
+            self.attention.agent_notices = result.agent_notices;
             if self
                 .board
                 .apply_polled_agent_sessions(&result.sessions, &result.foreign_claude_sessions)

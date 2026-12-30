@@ -34,8 +34,8 @@ use super::{
     SyncAgentModelCatalog, SyncError, SyncInboundBoardAction, SyncInputOutcome, SyncNodeCatalog, SyncPanelKind,
     SyncPublisher, SyncPublisherConfig, SyncRetentionPolicy,
 };
-use crate::push_alerts::PromptInput;
 use crate::push_alerts::runtime::PushAlertRuntime;
+use crate::push_alerts::{AgentNoticeInput, PromptInput};
 use crate::{Config, Error as CoreError};
 
 pub const HOME_DB_FILENAME: &str = "sync-home.sqlite";
@@ -247,6 +247,7 @@ pub struct SyncHomeService {
     settings_key: Arc<crypto_box::SecretKey>,
     push_alerts: PushAlertRuntime,
     push_prompt_stamp: AtomicU64,
+    agent_notice_stamp: AtomicU64,
     publisher: SyncPublisher,
     network_proxy: NetworkProxy,
     tailnet: HomeTailnetState,
@@ -311,6 +312,7 @@ impl SyncHomeService {
             settings_key,
             push_alerts,
             push_prompt_stamp: AtomicU64::new(u64::MAX),
+            agent_notice_stamp: AtomicU64::new(0),
             publisher,
             network_proxy,
             tailnet,
@@ -330,6 +332,17 @@ impl SyncHomeService {
         let next = prompts();
         if self.push_alerts.sync_prompts(next) {
             self.push_prompt_stamp.store(stamp, Ordering::Release);
+        }
+    }
+
+    /// Publishes the newest messages of the agents to the push-alert worker when `stamp` changes. A stamp of `0`
+    /// means that no agent has a message.
+    pub fn sync_agent_notices(&self, stamp: u64, notices: impl FnOnce() -> Vec<AgentNoticeInput>) {
+        if self.stopped || self.agent_notice_stamp.load(Ordering::Acquire) == stamp {
+            return;
+        }
+        if self.push_alerts.sync_notices(notices()) {
+            self.agent_notice_stamp.store(stamp, Ordering::Release);
         }
     }
 

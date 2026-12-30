@@ -284,6 +284,43 @@ persistence, `push-target-v1` hub routing, background home runtime
     current badge count, does not change `unhandled`, and uses shared sound
     pacing. Once queued, the entry leaves the list and the new state broadcasts
     to connected devices.
+- **Messages that an agent chose to send (`SYNC-245`):** an agent can have its
+  own tool to send a message to the person, for example "approve the login on
+  your phone". Such a message can be valid for only a few minutes, and the
+  other alerts do not carry it: the turn of the agent continues, so the panel
+  is not blocked.
+  - Source: `agent_work::agent_notices` reads the calls of the
+    `PushNotification` tool in the session log of Claude Code, in the same
+    incremental pass as the other session facts. A message counts when its call
+    has a result that is not an error, so a call that the person refused gives
+    no alert. The scan ignores subagents. The hook path does not carry the
+    text, because the work store must not hold the contents of tools.
+  - The home core (`push_alerts::notice`) does not know which program made the
+    message. Another agent program needs only its own reader.
+  - The alert goes out at once. The presence of the away device does not hold
+    it: the agent decided that the person must see it now, and the device can
+    hide the alert while it shows that agent. Local input at the home in the
+    last `LOCAL_PRESENCE_SECS = 120` seconds drops the message, because the
+    person sees the notice of the agent program there.
+  - The home accepts a message at most `NOTICE_FRESH_SECS = 600` seconds after
+    the agent sent it, and each call ID one time. Thus an old log gives no
+    alert after a restart, but a message that an agent sent during a short
+    restart arrives. `push-alerts.json` keeps the last `MAX_SEEN_NOTICES = 256`
+    call IDs (`seen_notice_ids`, optional with a default). It never keeps the
+    text; a delivery that waits for a retry holds only the sealed body.
+  - Quiet hours and the `12`/hour cap hold the newest message of each agent, at
+    most `MAX_WAITING_NOTICES = 64`, in memory. A restart in that time loses
+    the messages that wait. A change to no push target removes them. The alert
+    counts in the hourly tally.
+  - `prompt_label` carries the cleaned text up to `240` characters.
+    `SealedPushBody` has `kind = "notice"` and `panel_id`. The collapse ID is
+    `notice:<panel_id>`, so a newer message replaces the older one of the same
+    agent and does not replace an open prompt. A message is not an open prompt:
+    it changes no badge count, does not enter `unhandled`, and the home does not
+    clear it.
+  - Limits: the home reads only local Claude Code panels. An agent on a remote
+    host gives no such alert. An agent that sends many messages uses the shared
+    hourly cap, and the prompts of other agents then come in a digest.
 - **Limits:** `MAX_UNHANDLED = 256`, `MAX_SNOOZES = 256`,
   `MAX_PENDING_CLEARS = 256` (coalesced to one pending clear per collapse key
   when the 60/hour clear ceiling is reached), and
@@ -402,4 +439,15 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   `ViewAndApprove` routing and broadcast in
   `horizon-hub::push_presence::full_and_view_and_approve_devices_send_watch_commands_and_receive_state_broadcast`.
   Run `cargo nextest run --locked -p horizon-core -- push_alerts pull_requests_node`.
-  See [the push-alerts test procedure](../testing/procedures/push-alerts.md).
+- Messages that an agent chose to send (`SYNC-245`):
+  - `horizon_core::agent_work::agent_notices::tests` checks one message for each
+    call after its result in a growing log, no message for a refused call, a
+    subagent or a copied request, and the limits of the log.
+  - `horizon_core::push_alerts::runtime::tests::notice` checks the sealed text,
+    no repeat after a restart, no text in the store, the age limit, local input,
+    quiet hours, the hourly cap and a cleared target.
+  - `horizon_ui::app::sync::home_ctrl::agent_notice_alerts::tests` checks the
+    labels, the stamp and that a mirror panel gives no message.
+  - Run `cargo nextest run --locked -p horizon-core -p horizon-ui -- notice`.
+
+See [the push-alerts test procedure](../testing/procedures/push-alerts.md).

@@ -46,14 +46,9 @@ impl HorizonApp {
     }
 
     pub(super) fn collect_plain_question_alert(&self, panel: &Panel) -> Option<PromptInput> {
-        let (why, question) = self.live_plain_question_for_alert(panel)?;
+        let (_, question) = self.live_plain_question_for_alert(panel)?;
         let prompt_id = plain_question_prompt_id(&question.id, &panel.local_id)?;
-        let panel_label = lane_title(why).map_or_else(|| self.sidebar_panel_label(panel, &panel.title), str::to_owned);
-        let workspace_label = self
-            .board
-            .panel_workspace_id(panel.id)
-            .and_then(|ws| self.board.workspace(ws))
-            .map(|ws| ws.name.clone());
+        let (panel_label, workspace_label) = self.alert_labels(panel);
         let (line, message) = self.newest_message_for_alert(panel);
         Some(PromptInput {
             prompt_id,
@@ -67,6 +62,20 @@ impl HorizonApp {
                 asks: plain_question_asks_hash(line, message),
             }),
         })
+    }
+
+    /// The lane title or the panel label, and the workspace name.
+    pub(super) fn alert_labels(&self, panel: &Panel) -> (String, Option<String>) {
+        let why = self.sync.published.agent_why.get(&panel.local_id);
+        let panel_label = why
+            .and_then(|why| lane_title(why))
+            .map_or_else(|| self.sidebar_panel_label(panel, &panel.title), str::to_owned);
+        let workspace_label = self
+            .board
+            .panel_workspace_id(panel.id)
+            .and_then(|ws| self.board.workspace(ws))
+            .map(|ws| ws.name.clone());
+        (panel_label, workspace_label)
     }
 
     /// The line and the text of the newest message. Each message of the person changes it, also a short answer in a

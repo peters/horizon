@@ -15,6 +15,7 @@ use horizon_sync_protocol::{
     PushTargetRegister, validate_sync_id,
 };
 
+use super::notice::{AgentNoticeInput, NoticeQueue};
 use super::relay::{
     DEFAULT_RETRY_AFTER_SECS, DEFAULT_TTL_SECS, DeliveryOutcome, PushTarget, RelayClient, RelayError, build_push_json,
 };
@@ -87,6 +88,7 @@ impl PushStateBroadcaster for Arc<HubHandle> {
 /// Handle to the dedicated `horizon-push-alerts` background worker thread.
 pub struct PushAlertRuntime {
     prompt_inbox: Arc<Mutex<Option<Vec<PromptInput>>>>,
+    notice_inbox: Arc<Mutex<Option<Vec<AgentNoticeInput>>>>,
     last_local_input_secs: Arc<AtomicU64>,
     shutdown: Arc<AtomicBool>,
     done: Arc<(Mutex<bool>, Condvar)>,
@@ -111,11 +113,13 @@ impl PushAlertRuntime {
         let store_path = horizon_root.join(PUSH_ALERTS_FILENAME);
         let engine = RuntimeEngine::load_or_init(store_path, node_id.into(), hub, RelayClient::new())?;
         let prompt_inbox = Arc::new(Mutex::new(None));
+        let notice_inbox = Arc::new(Mutex::new(None));
         let last_local_input_secs = Arc::new(AtomicU64::new(0));
         let shutdown = Arc::new(AtomicBool::new(false));
         let done = Arc::new((Mutex::new(false), Condvar::new()));
 
         let worker_inbox = Arc::clone(&prompt_inbox);
+        let worker_notices = Arc::clone(&notice_inbox);
         let worker_input = Arc::clone(&last_local_input_secs);
         let worker_shutdown = Arc::clone(&shutdown);
         let worker_done = Arc::clone(&done);
@@ -126,6 +130,7 @@ impl PushAlertRuntime {
                     engine,
                     &call_rx,
                     &worker_inbox,
+                    &worker_notices,
                     &worker_input,
                     &worker_shutdown,
                     &worker_done,
@@ -134,6 +139,7 @@ impl PushAlertRuntime {
 
         Ok(Self {
             prompt_inbox,
+            notice_inbox,
             last_local_input_secs,
             shutdown,
             done,
@@ -150,6 +156,17 @@ impl PushAlertRuntime {
             return false;
         };
         *slot = Some(prompts);
+        true
+    }
+
+    /// Publishes the newest messages of the agents without blocking the UI thread. The worker ignores a message
+    /// that it saw before. Returns `false` only if the inbox lock is momentarily contended.
+    #[must_use]
+    pub fn sync_notices(&self, notices: Vec<AgentNoticeInput>) -> bool {
+        let Ok(mut slot) = self.notice_inbox.try_lock() else {
+            return false;
+        };
+        *slot = Some(notices);
         true
     }
 
@@ -207,6 +224,7 @@ fn run_worker<B: PushStateBroadcaster, T: PushDeliveryTransport, S: PullRequestL
     mut engine: RuntimeEngine<B, T, S>,
     call_rx: &Receiver<PushTargetCall>,
     prompt_inbox: &Mutex<Option<Vec<PromptInput>>>,
+    notice_inbox: &Mutex<Option<Vec<AgentNoticeInput>>>,
     last_local_input_secs: &AtomicU64,
     shutdown: &AtomicBool,
     done: &(Mutex<bool>, Condvar),
@@ -234,6 +252,8 @@ fn run_worker<B: PushStateBroadcaster, T: PushDeliveryTransport, S: PullRequestL
         let last_input_raw = last_local_input_secs.load(Ordering::Acquire);
         let last_local_input_at = (last_input_raw > 0).then_some(last_input_raw);
         let now = current_unix_secs();
+        let notices = notice_inbox.lock().unwrap_or_else(PoisonError::into_inner).take();
+        engine.receive_notices(notices.unwrap_or_default(), now, last_local_input_at);
         engine.step(now, last_local_input_at, prompts, calls, shutdown);
         if disconnected {
             break;
@@ -258,6 +278,7 @@ struct RuntimeEngine<B, T, S: PullRequestListSource = GhPullRequestListSource> {
     settled_reconciled: bool,
     preexisting_questions: BTreeSet<String>,
     last_broadcast_state: Option<PushAlertState>,
+    notices: NoticeQueue,
     dirty: bool,
 }
 
@@ -323,6 +344,7 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport, S: PullRequestListSource
             settled_reconciled: false,
             preexisting_questions: BTreeSet::new(),
             last_broadcast_state: None,
+            notices: NoticeQueue::default(),
             dirty: false,
         };
         engine.last_broadcast_state = Some(engine.wire_state());
@@ -355,9 +377,34 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport, S: PullRequestListSource
         let pushes = self.scheduler.poll(now, presence);
         self.enqueue_pushes(pushes, now);
         self.step_watches(now);
+        self.step_notices(now);
         self.deliver_due(now, shutdown);
         self.persist_if_dirty();
         self.broadcast_if_changed();
+    }
+
+    fn receive_notices(&mut self, incoming: Vec<AgentNoticeInput>, now: u64, last_local_input_at: Option<u64>) {
+        if self.persisted.target.is_none() {
+            return;
+        }
+        for notice in incoming {
+            if notice.is_valid() && notice.is_fresh(now) && self.persisted.record_notice_id(&notice.call_id) {
+                self.dirty = true;
+                self.notices.accept(notice, now, last_local_input_at);
+            }
+        }
+    }
+
+    /// The presence of the away device does not hold a message: the agent decided that the person must see it now,
+    /// and the device itself can hide the alert while it shows that agent.
+    fn step_notices(&mut self, now: u64) {
+        if self.persisted.target.is_none() {
+            self.notices.clear();
+        }
+        if !self.notices.is_empty() {
+            let pushes = self.notices.release(&mut self.scheduler, now);
+            self.enqueue_pushes(pushes, now);
+        }
     }
 
     fn step_watches(&mut self, now: u64) {
@@ -814,6 +861,7 @@ mod tests {
     use super::*;
     use crate::push_alerts::{LOCAL_PRESENCE_SECS, PRESENCE_SETTLE_SECS, PromptKindLabel};
 
+    mod notice;
     mod plain_question;
     mod presence;
     mod watch;

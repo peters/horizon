@@ -1,5 +1,6 @@
 //! `SyncController` / `HorizonApp` Home mode orchestration, Tailscale probe/recovery dispatch, and polling (`W10`).
 
+mod agent_notice_alerts;
 #[cfg(target_os = "linux")]
 mod desktop;
 mod plain_question_alerts;
@@ -730,7 +731,7 @@ impl HorizonApp {
         }
     }
 
-    /// Feeds local input presence and open `NeedsYou` prompts to the active
+    /// Feeds local input presence, open `NeedsYou` prompts and the messages that agents sent to the active
     /// home push-alert runtime across windowed, headless, and undrawn passes.
     pub(in crate::app) fn sync_push_alerts(&self, ctx: &Context) {
         let Some(home) = self.sync.home_service.as_ref() else {
@@ -760,6 +761,7 @@ impl HorizonApp {
         }
         let stamp = self.push_alert_prompt_stamp();
         svc.sync_push_prompts(stamp, || self.collect_push_alert_prompts());
+        svc.sync_agent_notices(self.agent_notice_stamp(), || self.collect_agent_notices());
     }
 
     pub(in crate::app) fn push_alert_prompt_stamp(&self) -> u64 {

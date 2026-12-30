@@ -202,10 +202,35 @@ restart persistence, and relay error handling.
    both `Full` and `ViewAndApprove` away devices route watch commands through
    the hub and receive broadcast state updates.
 
+### 5.7 PA-07: Check messages that an agent chose to send (`SYNC-245`)
+
+1. Run the notice tests.
+
+   ```sh
+   cargo nextest run --locked -p horizon-core -p horizon-ui -- notice
+   ```
+
+   Result: All tests pass:
+   - The scan of a session log gives one message for each successful call of the
+     notification tool, and none for a refused call or a subagent.
+   - The alert goes out at once, also while the away device is present. It has
+     `kind = "notice"`, the panel ID and the cleaned text in the sealed body.
+   - A message that is older than 600 seconds, empty, or already accepted gives
+     no alert. Local input in the last 120 seconds gives no alert.
+   - Quiet hours and the 12/hour cap hold the newest message of each agent.
+   - `push-alerts.json` has the call ID and not the text.
+
+2. On a home with a registered away device, ask a Claude Code agent to send a
+   short message with its `PushNotification` tool. Do not touch the keyboard of
+   the home for 2 minutes before this step.
+
+   Result: The away device shows the text and the name of the agent in a few
+   seconds.
+
 ## 6. Pass criteria
 
-- Tasks `PA-01`, `PA-02`, `PA-03`, `PA-04`, `PA-05`, and `PA-06` exit with status
-  `0`.
+- Tasks `PA-01`, `PA-02`, `PA-03`, `PA-04`, `PA-05`, `PA-06`, and step 1 of
+  `PA-07` exit with status `0`.
 - `<horizon_root>/push-alerts.json` uses mode `0600` on Unix, keeps
   unhandled prompts across reload, and stores no plain-text question text.
 - Outbound pushes stay off until an away device sends `PushTargetRegister`.
