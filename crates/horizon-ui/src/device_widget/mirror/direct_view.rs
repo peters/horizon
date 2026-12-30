@@ -10,9 +10,12 @@ use crate::theme;
 pub(super) fn direct_view_text(view: DirectView, others: &[String]) -> Cow<'static, str> {
     match view {
         DirectView::Open => "Opening the direct connection…".into(),
-        DirectView::Ended if !others.is_empty() => {
-            "This desktop is not open here now. An older desktop helper accepts only one device.".into()
-        }
+        // The names are from the refusal and can be old.
+        DirectView::Ended if !others.is_empty() => format!(
+            "This desktop is not open here now. {} had it open, and an older desktop helper accepts only one device.",
+            others.join(", ")
+        )
+        .into(),
         DirectView::Ended => "This desktop is not open here now. The connection ended or was refused.".into(),
         DirectView::Closed | DirectView::Relayed => {
             "Open here to see this desktop. Several devices can show it at the same time.".into()
@@ -40,9 +43,8 @@ impl DeviceUiState {
                 ui.ctx().request_repaint();
             }
             let others = mirror.direct_viewers();
-            if !others.is_empty() {
-                let also = if open { "Also connected" } else { "Connected" };
-                let text = format!("{also}: {}", others.join(", "));
+            if open && !others.is_empty() {
+                let text = format!("Also connected: {}", others.join(", "));
                 ui.label(RichText::new(text).size(12.0).color(theme::FG_SOFT()));
             }
         });
@@ -57,7 +59,7 @@ mod tests {
     fn synced_direct_desktop_explains_a_refusal_when_another_device_is_connected() {
         let alone = direct_view_text(DirectView::Ended, &[]);
         let other = direct_view_text(DirectView::Ended, &["Office laptop".into()]);
-        assert!(other.contains("accepts only one device"));
+        assert!(other.contains("Office laptop had it open"));
         assert_ne!(alone, other);
     }
 }

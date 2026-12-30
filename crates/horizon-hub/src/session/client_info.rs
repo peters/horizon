@@ -96,9 +96,10 @@ pub(super) fn negotiate_capabilities(
     if peer_caps.contains(CAPABILITY_GITHUB_REFERENCES_V1) && caps.len() < welcome_limit {
         caps.push(CAPABILITY_GITHUB_REFERENCES_V1.into());
     }
+    // Each build that names this capability accepts the longer list, also a publisher.
     if peer_caps.contains(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1)
         && caps.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_V1)
-        && caps.len() < welcome_limit
+        && caps.len() < MAX_WELCOME_CAPABILITIES
     {
         caps.push(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1.into());
     }
@@ -267,6 +268,17 @@ mod tests {
         assert!(with_room.len() <= MAX_CAPABILITIES);
         assert!(with_room.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_V1));
         assert!(peer.contains(CAPABILITY_DIRECT_DESKTOP_V1));
+
+        // A publisher does not name the paired device list. Its list is full, and it still gets the names.
+        let mut publisher = direct.clone();
+        publisher
+            .capabilities
+            .retain(|c| c != CAPABILITY_INPUT_STATUS_RECONCILE_V1);
+        publisher.capabilities.push(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1.into());
+        let (full, peer) = negotiate_capabilities(&hub_node, &publisher, "store-1", Some("node"), None);
+        assert_eq!(full.len(), MAX_CAPABILITIES + 1);
+        assert!(peer.contains(CAPABILITY_DIRECT_DESKTOP_V1));
+        assert!(peer.contains(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
 
         // Each build that names the paired device list accepts a longer `Welcome`, so nothing gives way there.
         direct.capabilities.push(CAPABILITY_PAIRED_DEVICES_V1.into());

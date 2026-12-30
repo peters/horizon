@@ -640,7 +640,8 @@ Several devices can view one desktop at the same time. A new viewer never
 ends the grant of another viewer. Each device shows who else is connected,
 because a person must know who can see and use the computer. Both the hub
 and the receiver of a name must negotiate `direct-desktop-viewers-v1`. The
-hub omits it when `direct-desktop-v1` is absent or the list is full.
+hub omits it when `direct-desktop-v1` is absent. Each build that names it
+accepts a `Welcome` with more than 32 capabilities, also a publisher.
 A peer without this capability receives none of these fields.
 
 - The hub puts the names of the other devices with a grant in

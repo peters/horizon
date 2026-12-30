@@ -430,6 +430,28 @@ fn sync_direct_desktop_several_devices_view_at_the_same_time_and_see_who_is_conn
 }
 
 #[test]
+fn sync_direct_desktop_a_refusal_from_an_older_helper_names_the_connected_device() {
+    let f = desktop();
+    let now = Instant::now();
+    f.state(|st| {
+        for id in [CLIENT, OTHER] {
+            let slot = st.sessions.get_mut(&id).expect("session");
+            slot.capabilities.insert(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1.into());
+        }
+        st.sessions.get_mut(&CLIENT).expect("viewer").display_name = "Laptop".into();
+    });
+    let first = start(&f, now);
+    f.state(|st| {
+        assert!(reply(st, HOME, response(first, Outcome::Ready), now));
+        assert!(request(st, OTHER, operation(Operation::Open), now));
+    });
+    let second = forwarded(&f, Operation::Open);
+    f.state(|st| assert!(reply(st, HOME, response(second, Outcome::Unavailable), now)));
+    assert_eq!(drain(&f, OTHER), named(VIEWER_ID, Outcome::Unavailable, &["Laptop"]));
+    assert_eq!(f.step(), named(VIEWER_ID, Outcome::Ready, &[]));
+}
+
+#[test]
 fn sync_direct_desktop_an_older_device_gets_no_names_and_the_number_of_viewers_has_a_limit() {
     let f = desktop();
     let now = Instant::now();

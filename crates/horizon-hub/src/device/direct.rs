@@ -200,7 +200,11 @@ fn end(st: &mut HubState, id: u64, outcome: Outcome) {
             ..Request::default()
         }),
     );
-    let last = status(&lease.panel, lease.viewer_id, outcome);
+    let mut last = status(&lease.panel, lease.viewer_id, outcome);
+    if outcome == Outcome::Unavailable {
+        // An older helper refuses a second viewer. The names explain why.
+        last.viewer_names = others(st, lease.viewer, &lease.panel);
+    }
     notify(st, lease.viewer, Payload::DirectDesktopReply(last));
 }
 
