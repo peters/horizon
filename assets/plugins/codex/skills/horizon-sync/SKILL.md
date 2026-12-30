@@ -1132,6 +1132,25 @@ is on with the home. The home listens on a loopback-only SOCKS5 proxy at
 the proxy). Horizon does not set `ALL_PROXY` or similar environment variables
 automatically for panels; select the proxy for each command.
 
+- **When the person asks which devices or services are on their local
+  network, or asks you to reach a private address, first run
+  `horizon home network`.** A cloud home or another computer is not on the
+  network of the person. The share comes from an away device such as a phone.
+  Use the ranges and proxy address that the command prints; do not probe the
+  LAN of the home or of another machine instead.
+- If the command shows `Network share: inactive`, ask the person to open the
+  Horizon app on the device that is on that network, go to
+  **Home → Local network**, and switch on **Share this network**. The share
+  ends when the app closes, the device leaves that network, or the person
+  switches it off. Ask the person to keep the app open, then run
+  `horizon home network` again before you connect.
+- To find devices on the shared network, open TCP connections through the
+  proxy and close each socket when the probe ends. The proxy carries TCP only:
+  it has no ICMP ping, no UDP, and no `BIND`. It allows at most 16 streams at
+  once, and an unanswered connection keeps its stream until the 10-second
+  connect timeout, so probe in small batches. A device that answers no port
+  can still be on the network; report the addresses and ports that answered
+  and the names that DNS resolved on the away device.
 - Check the share state, ranges, traffic counters, and proxy address:
   `horizon home network`
 - Stop the active share from the home:

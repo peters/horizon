@@ -1772,6 +1772,17 @@ network (`SYNC-97`, `SYNC-98`). The hub advertises `network-share-v1` in
 `Welcome.capabilities`, and a sharing away device advertises `network-share-v1`
 in `Hello.capabilities`.
 
+The bundled `horizon-sync` skill directs an agent to discover a shared network
+before it probes a LAN. When the person asks about devices or services on their
+local network, the agent first runs `horizon home network` and uses the offered
+ranges and proxy address from that output. It does not assume that the home or
+another SSH computer is on the person's network. When no share is active, the
+agent asks the person to switch on **Share this network** in **Home → Local
+network** on the away device, keep the app open, and check
+`horizon home network` again before it connects. Discovery uses TCP connection
+probes through the SOCKS5 proxy in small batches because the proxy has no ICMP
+echo or UDP and holds an unanswered stream until the 10-second connect timeout.
+
 The wire contract adds six `SyncEnvelope` entries after field `71`:
 `NetworkShareOffer` (field `80`), `NetworkStreamOpen` (field `81`),
 `NetworkStreamResult` (field `82`), `NetworkStreamData` (field `83`),
@@ -6628,6 +6639,17 @@ Run `cargo nextest run -p horizon-core -- device_video`,
   deduplicated while clicks still flush the latest cursor position; uncaptured
   fullscreen `Escape` and explicit fullscreen toggle shortcuts still exit
   fullscreen.
+
+### Away-device local network discovery skill
+
+Run `python3 -B scripts/check-horizon-mcp-skills.py` and follow
+[NETSHARE-09](../testing/procedures/network-share.md#69-netshare-09--agent-discovery-of-the-shared-network-manual).
+The `horizon-sync` skill tells an agent to run `horizon home network` before it
+probes a local network, to ask the person to enable sharing when the share is
+inactive, and to probe TCP ports through the printed SOCKS5 proxy in batches of
+at most 16 streams. NETSHARE-09 checks both the inactive-share request and the
+active-share TCP probing rule, and NETSHARE-09 step 3 checks that both bundled
+copies keep the same files, references, and embedded assets.
 
 ### Mandatory verification for changes
 
