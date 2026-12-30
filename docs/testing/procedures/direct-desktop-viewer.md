@@ -12,8 +12,8 @@ owner: peters
 
 ## 1. Purpose
 
-Check SYNC-217. A visible Device can receive pictures directly from
-the helper. Only a viewer with a current grant and an explicit choice
+Check SYNC-217. After **Open here**, a visible Device can receive
+pictures directly from the helper. Only a viewer with a current grant and an explicit choice
 can send input. A disconnect clears the picture and control.
 
 ## 2. Applicability
@@ -70,25 +70,36 @@ codes, input, network addresses, proofs or certificate digests.
 
 1. Request an authorized direct desktop from the test conversation.
    Use [HOST-03](attended-desktop.md) or [PANEL-03](managed-desktop-panel.md).
-2. Open the panel on the away desktop with **View & approve**.
+2. Show the panel on the away desktop with **View & approve**.
+   Wait for 5 seconds.
+
+   Result: The panel shows **Open here** and no picture. A second paired
+   device can open the desktop at this time. Close it there again.
+
+3. Select **Open here**.
 
    Result: The clock changes in the panel. **Interact** stays unavailable.
 
-3. Keep the panel visible for 15 seconds.
+4. Keep the panel visible for 15 seconds.
 
    Result: The picture continues past the first 12-second grant.
 
-4. Make the panel smaller.
-5. Select **Fit active workspace**.
+5. Make the panel smaller.
+6. Select **Fit active workspace**.
 
    Result: The entire image fits the panel. No old picture appears.
 
-6. Show a different panel in full screen.
-7. Return to the desktop panel.
+7. Show a different panel in full screen.
+8. Return to the desktop panel.
 
-   Result: A new visible watch needs a fresh image. Control stays off.
+   Result: The panel shows **Open here** and no picture.
 
-8. Move the test panel out of view.
+9. Select **Open here**. Then select **Close here**.
+
+   Result: A fresh image appears with control off. After **Close here**,
+   the picture disappears and the panel shows **Open here**.
+
+10. Move the test panel out of view.
 
 ### 6.2 VIEW-02 — Check input and loss of permission
 
@@ -96,7 +107,7 @@ codes, input, network addresses, proofs or certificate digests.
 > change data in any application that has focus.
 
 1. Start a fresh share with a control grant on the test helper.
-2. Open the panel with **Full access**.
+2. Select **Open here** in the panel with **Full access**.
 
    Result: The first image appears with control off.
 
@@ -109,7 +120,7 @@ codes, input, network addresses, proofs or certificate digests.
 
 6. Stop the share on the helper.
 
-   Result: The image disappears. The panel shows **Disconnected**.
+   Result: The image disappears. The panel shows **Open here**.
    The viewer cannot send input.
 
 7. Start the away desktop again with the same private profile.

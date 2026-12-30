@@ -945,7 +945,15 @@ path. The subscriber separates these targets before it prepares a
 through the hub. An ordinary Device in the same workspace keeps its
 usual transport.
 
-Start a request only for a visible panel with a registered mirror.
+Start a request only after **Open here** in a visible panel with
+a registered mirror. A direct desktop has one viewer slot. A computer
+that only shows the board must not lock out the device that a person
+uses. Thus a visible panel alone sends no request. **Close here** or
+a hidden panel ends the choice. A refusal, a lost grant or a missing
+panel also ends it, and the panel shows **Open here** again. After
+a lost Home connection, an open view starts again with a fresh grant.
+This rule applies to the away desktop. It cannot stop an older version
+that opens each visible panel.
 Require `direct-desktop-v1` on the current connection and a live board
 that lists the online publisher and the connected Device. Use the
 direct desktop grant in SYNC-215.
@@ -6675,6 +6683,13 @@ The loopback tests use a new certificate for each connection. A wrong
 fingerprint must stop the connection before the viewer sends its proof.
 For a matching fingerprint, the viewer must show the test picture and
 send button presses and releases in order, even during fast motion.
+
+A visible panel must send no request before **Open here**. A hidden
+panel must not open again by itself. Refer to
+`sync_direct_desktop_visible_panel_opens_only_after_a_request` and
+`synced_direct_desktop_offers_open_here_before_it_takes_the_viewer_slot`.
+A refusal must end the choice, and a lost Home connection must keep it.
+Refer to `sync_direct_desktop_view_ends_on_a_refusal_and_survives_only_a_lost_home`.
 
 ### Device relay wakeups, shared framebuffer dims, JPEG pacing, and VNC input translation
 

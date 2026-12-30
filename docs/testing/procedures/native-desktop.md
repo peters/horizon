@@ -203,6 +203,7 @@ TLS connection, video delivery or input on a target.
    **Open here**. Inspection supplies no image.
 
 4. Select **Open here**. Try to open the same panel on the paired viewer.
+   On an away desktop, select **Open here** in the panel.
 
    Result: Only the local panel has a picture. The paired device cannot
    use a relay to bypass the active grant.

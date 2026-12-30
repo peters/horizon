@@ -152,6 +152,10 @@ fn finish(mem: &mut SubscriberMem, key: &PanelKey, send_close: bool, wakes: &mut
     if let Phase::Viewing(viewer) = grant.phase {
         viewer.close();
     }
+    // A lost Home connection opens the desktop again after a reconnect. Each other end is final.
+    if mem.direct.enabled && mem.direct.desired.contains_key(key) {
+        mirrors::end_view(mem, key);
+    }
     mirrors::clear(mem, key, wakes);
 }
 

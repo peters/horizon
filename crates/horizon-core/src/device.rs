@@ -26,7 +26,7 @@ pub use frame_slot::{
 };
 pub(crate) use frame_slot::{load_packed_dims, store_packed_dims};
 pub(crate) use sync_mirror::WeakDeviceMirrorHandle;
-pub use sync_mirror::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
+pub use sync_mirror::{DirectView, SyncDeviceActionSink, SyncDeviceMirrorHandle};
 
 /// An explicit local VNC endpoint; connecting and rendering belong to the UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

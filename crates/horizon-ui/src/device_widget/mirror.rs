@@ -4,7 +4,7 @@ use std::sync::Arc;
 use appctl_vnc::{InputEvent, InputState, SCROLL_NOTCH_POINTS};
 use egui::{ColorImage, Context, Label, RichText, TextureOptions, Ui, vec2};
 use horizon_core::sync::SyncDeviceRole;
-use horizon_core::{DevicePanelState, SyncDeviceMirrorHandle};
+use horizon_core::{DevicePanelState, DirectView, SyncDeviceMirrorHandle};
 
 use super::keys::{self, button_bit};
 use super::{DeviceUiState, visible_image};
@@ -14,6 +14,18 @@ const MAX_SCROLL_NOTCHES_PER_FRAME: i32 = 8;
 const MIRROR_MOVE_DEDUP_PX: f32 = 0.5;
 const ROLE_VIEW_ONLY_REASON: &str = "View only: device role is View & approve";
 const REMOTE_VIEW_ONLY_REASON: &str = "View only: home device panel is read-only";
+
+fn direct_view_text(view: DirectView) -> &'static str {
+    match view {
+        DirectView::Open => "Opening the direct connection…",
+        DirectView::Ended => {
+            "This desktop is not open here now. The connection ended, or another device has the desktop open."
+        }
+        DirectView::Closed | DirectView::Relayed => {
+            "Open here to see this desktop. Only one device can show it at a time."
+        }
+    }
+}
 
 impl DeviceUiState {
     pub(super) fn show_sync_mirror(
@@ -45,6 +57,7 @@ impl DeviceUiState {
         let Some(texture) = self.texture.as_ref() else {
             self.release_mirror_input(mirror);
             let msg = match (desktop.is_some(), meta.connected) {
+                (true, _) if mirror.direct_view() != DirectView::Relayed => direct_view_text(mirror.direct_view()),
                 (true, false) => "The screen is hidden and control is off.",
                 (true, true) => "Waiting for a fresh desktop image…",
                 (false, true) => "Waiting for device frames from home…",
@@ -138,6 +151,9 @@ impl DeviceUiState {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.add(Label::new(RichText::new(title).size(15.0).strong()).truncate());
+                if matches!(mirror.direct_view(), DirectView::Closed | DirectView::Ended) {
+                    return;
+                }
                 let (dot_color, status_text) = if meta.connected {
                     (theme::PALETTE_GREEN(), "Connected")
                 } else {
@@ -157,11 +173,33 @@ impl DeviceUiState {
                     );
                 }
             });
+            self.direct_view_row(ui, mirror, interactive);
             if !mirror.is_desktop_stream() || self.texture.is_some() {
                 self.mirror_interact_row(ui, meta, mirror, interactive);
             }
             ui.add_space(4.0);
         });
+    }
+
+    /// Only one device can show a direct desktop, so the person selects this one.
+    fn direct_view_row(&mut self, ui: &mut Ui, mirror: &SyncDeviceMirrorHandle, interactive: bool) {
+        match mirror.direct_view() {
+            DirectView::Relayed => {}
+            DirectView::Open => {
+                if ui.add_enabled(interactive, egui::Button::new("Close here")).clicked() {
+                    self.release_mirror_input(mirror);
+                    let _ = mirror.set_interactive(false);
+                    mirror.close_direct_view();
+                    ui.ctx().request_repaint();
+                }
+            }
+            DirectView::Closed | DirectView::Ended => {
+                if ui.add_enabled(interactive, egui::Button::new("Open here")).clicked() {
+                    mirror.open_direct_view();
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
     }
 
     fn mirror_interact_row(

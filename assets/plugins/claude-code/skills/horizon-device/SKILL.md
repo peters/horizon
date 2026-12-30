@@ -209,8 +209,9 @@ A pause requires a new picture and acknowledgment.
 
 Only one viewer can connect at a time. On a graphical Home select
 **Open here** to see the picture. **Close here** or hiding the local
-panel releases the local slot. On a paired phone or away desktop, open
-the linked panel in the conversation.
+panel releases the local slot. On a paired phone, open the linked
+panel in the conversation. On an away desktop, select **Open here** in
+the panel. A visible panel there does not take the slot by itself.
 **Stop sharing** ends the share for everyone. Inspection cannot start
 a viewer. A connected owner panel alone does not prove a live picture.
 

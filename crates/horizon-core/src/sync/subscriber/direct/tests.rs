@@ -5,6 +5,7 @@ use horizon_sync_protocol::{
 
 use super::super::{SyncSubscriber, connection};
 use super::*;
+use crate::DirectView;
 
 const PANEL: &str = "desktop-direct-0aef348b-2395-4513-bab8-c987123456ef";
 
@@ -363,4 +364,39 @@ fn sync_direct_desktop_subscriber_removal_or_revoked_approval_drops_input_and_pi
         assert!(!f.frame(open.request_id));
         f.single(Operation::Close, Instant::now());
     }
+}
+
+#[test]
+fn sync_direct_desktop_view_ends_on_a_refusal_and_survives_only_a_lost_home() {
+    let f = Fixture::new(DeviceRole::Full);
+    assert_eq!(f.mirror.direct_view(), DirectView::Closed);
+    f.mirror.open_direct_view();
+    let first = f.single(Operation::Open, Instant::now());
+    connection::on_session_disconnected(&f.sub.0);
+    assert_eq!(f.mirror.direct_view(), DirectView::Open);
+    {
+        let mut m = f.sub.0.lock();
+        m.core.0 = true;
+        m.direct.connected(&[CAPABILITY_DIRECT_DESKTOP_V1.into()]);
+        m.note_live_board();
+    }
+    let second = f.single(Operation::Open, Instant::now());
+    assert!(second.request_id > first.request_id);
+    f.reply(second.request_id, Outcome::Unavailable);
+    assert_eq!(f.mirror.direct_view(), DirectView::Ended);
+
+    // The person gives the desktop back. This is not a failure, and a new request can follow.
+    f.sub.set_device_watches(Vec::new());
+    f.mirror.open_direct_view();
+    f.sub.set_device_watches(vec![watch(PANEL)]);
+    let third = f.single(Operation::Open, Instant::now());
+    f.mirror.close_direct_view();
+    f.sub.set_device_watches(Vec::new());
+    assert_eq!(f.single(Operation::Close, Instant::now()).request_id, third.request_id);
+    assert_eq!(f.mirror.direct_view(), DirectView::Closed);
+
+    let (_, relayed) = crate::DevicePanelState::synced_mirror(None, DeviceRole::Full);
+    f.sub.register_device_mirror("node", "vnc", &relayed);
+    relayed.open_direct_view();
+    assert_eq!(relayed.direct_view(), DirectView::Relayed);
 }

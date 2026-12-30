@@ -72,6 +72,9 @@ impl SyncSubscriber {
         let key = (node_id.to_string(), panel_id.to_string());
         let target = key.clone();
         let direct = is_direct_desktop_id(panel_id);
+        if direct {
+            handle.mark_direct();
+        }
         let sh = Arc::clone(&self.0);
         let source = handle.downgrade();
         handle.set_action_sink(Some(Arc::new(move |action| {
@@ -143,6 +146,14 @@ pub(super) fn clear(mem: &mut SubscriberMem, key: &PanelKey, wakes: &mut Wakes) 
         for handle in live_device_handles(slot) {
             reset(&handle);
             wakes.push(handle);
+        }
+    }
+}
+
+pub(super) fn end_view(mem: &mut SubscriberMem, key: &PanelKey) {
+    if let Some(slot) = mem.device_mirrors.get_mut(key) {
+        for handle in live_device_handles(slot) {
+            handle.end_direct_view();
         }
     }
 }
