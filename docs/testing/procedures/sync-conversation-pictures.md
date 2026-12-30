@@ -322,8 +322,8 @@ work as specified.
 
    Result: Each picture appears once. The paths in the person turn match
    the saved paths exactly. No extra spaces or line breaks enter the names.
-   Each picture keeps its aspect ratio. On a mirror the **Open** button
-   stays disabled for these uploads. The reader tests in
+   Each picture keeps its aspect ratio. On a mirror, a click on a picture
+   opens it in the preview window of Horizon. The reader tests in
    `crates/horizon-conversation/tests/wrapped_uploads.rs` also cover a PDF,
    a change of width, partial output, literal spaces and links.
 

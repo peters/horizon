@@ -72,7 +72,6 @@ impl ReadyFile {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
 
     use egui::{Color32, ColorImage, Context, Event, Key, RawInput, TextureOptions, ViewportId};
     use horizon_core::PanelId;
@@ -108,18 +107,14 @@ mod tests {
     }
 
     fn preview(file: ReadyFile, panel_id: PanelId) -> Preview {
-        let now = Instant::now();
-        Preview {
-            origin: PreviewOrigin::HomeFile,
+        Preview::new(
+            PreviewOrigin::HomeFile,
             panel_id,
-            name: "guide.pdf".into(),
-            home_path: "/tmp/guide.pdf".into(),
-            state: PreviewState::Ready(Box::new(file)),
-            copied: false,
-            viewport: ViewportId::ROOT,
-            opened: now,
-            drawn: now,
-        }
+            "guide.pdf".into(),
+            "/tmp/guide.pdf".into(),
+            PreviewState::Ready(Box::new(file)),
+            ViewportId::ROOT,
+        )
     }
 
     fn key_action(file: ReadyFile, key: Key) -> Option<Action> {

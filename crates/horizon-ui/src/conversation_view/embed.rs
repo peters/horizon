@@ -59,15 +59,17 @@ pub const SKELETON_SHIMMER_MIN_BLEND: f32 = 0.03;
 /// Upper bound of the subtle loading shimmer blend on `PANEL_BG_ALT` toward `FG`.
 pub const SKELETON_SHIMMER_MAX_BLEND: f32 = 0.09;
 
-/// Whether **Open** on conversation file and picture cards can open the file
-/// on this device.
+/// Whether **Open** on a conversation file row can open the file on this device.
+///
+/// Picture cards have no policy: the preview window gets the picture of a mirrored
+/// panel from the home.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EmbedOpenPolicy {
     /// Local panel: **Open** opens the resolved file with the OS viewer.
     #[default]
     Local,
-    /// Synced away mirror panel: the file lives on the home device and cannot
-    /// be opened locally.
+    /// Synced away mirror panel: the file is on the home device, and no program of
+    /// this device can open it there.
     RemoteHomeOnly,
 }
 
@@ -428,30 +430,12 @@ pub fn paint_image_embed_with_visibility(
     paint_image_embed_with_on_visible(ui, block_id, embed, max_width, metrics, state, || default_visual)
 }
 
-/// Paint an [`EmbedKind::Image`] block in placeholder, decoded, or failure
-/// state with an explicit [`EmbedOpenPolicy`].
-pub fn paint_image_embed_with_policy(
-    ui: &mut Ui,
-    block_id: BlockId,
-    embed: &Embed,
-    max_width: f32,
-    metrics: &ConversationMetrics,
-    state: ImageEmbedPaintState,
-    open_policy: EmbedOpenPolicy,
-) -> Option<ConversationAction> {
-    let default_visual = match state {
-        ImageEmbedPaintState::Placeholder { visual, .. } => visual,
-        ImageEmbedPaintState::Ready { .. } | ImageEmbedPaintState::Failed { .. } => PlaceholderVisual::Static,
-    };
-    paint_image_embed_with_on_visible_and_policy(ui, block_id, embed, max_width, metrics, state, open_policy, || {
-        default_visual
-    })
-    .action
-}
-
 /// Paint an [`EmbedKind::Image`] block, resolving the placeholder visual via
 /// `resolve_visible_visual` only when the placeholder body intersects the
 /// active clip rectangle on screen.
+///
+/// A click on a picture opens the preview window of Horizon, on a local and on a
+/// mirrored panel, so a picture has no [`EmbedOpenPolicy`].
 pub fn paint_image_embed_with_on_visible(
     ui: &mut Ui,
     block_id: BlockId,
@@ -459,32 +443,6 @@ pub fn paint_image_embed_with_on_visible(
     max_width: f32,
     metrics: &ConversationMetrics,
     state: ImageEmbedPaintState,
-    resolve_visible_visual: impl FnOnce() -> PlaceholderVisual,
-) -> ImageEmbedPaintOutput {
-    paint_image_embed_with_on_visible_and_policy(
-        ui,
-        block_id,
-        embed,
-        max_width,
-        metrics,
-        state,
-        EmbedOpenPolicy::Local,
-        resolve_visible_visual,
-    )
-}
-
-/// Paint an [`EmbedKind::Image`] block with an explicit [`EmbedOpenPolicy`],
-/// resolving the placeholder visual via `resolve_visible_visual` only when the
-/// placeholder body intersects the active clip rectangle on screen.
-#[allow(clippy::too_many_arguments)]
-pub fn paint_image_embed_with_on_visible_and_policy(
-    ui: &mut Ui,
-    block_id: BlockId,
-    embed: &Embed,
-    max_width: f32,
-    metrics: &ConversationMetrics,
-    state: ImageEmbedPaintState,
-    open_policy: EmbedOpenPolicy,
     resolve_visible_visual: impl FnOnce() -> PlaceholderVisual,
 ) -> ImageEmbedPaintOutput {
     let mut action = None;
@@ -501,7 +459,7 @@ pub fn paint_image_embed_with_on_visible_and_policy(
         } => (Some(file_size), byte_len, Some(texture_id), None),
         ImageEmbedPaintState::Failed { failure, .. } => (None, None, None, Some(failure)),
     };
-    let caption_open = failure.is_none_or(ImageLoadFailure::allows_open).then_some(open_policy);
+    let caption_open = failure.is_none_or(ImageLoadFailure::allows_open);
 
     let layout = image_embed_layout(box_size, dims, max_width, metrics);
     let card_r = style::scale_u8(EMBED_CARD_RADIUS, metrics.zoom);
@@ -516,7 +474,7 @@ pub fn paint_image_embed_with_on_visible_and_policy(
         ui.set_width(layout.card_width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-        let can_open_body = texture.is_some() && embed_open_disabled_reason(open_policy).is_none();
+        let can_open_body = texture.is_some();
         let sense = if can_open_body { Sense::click() } else { Sense::hover() };
         let (body_rect, body_resp) = ui.allocate_exact_size(Vec2::new(layout.card_width, layout.body_height), sense);
         body_visible = ui.is_rect_visible(body_rect);
@@ -681,7 +639,7 @@ fn paint_image_caption_bar(
     inner_width: f32,
     cap_h: f32,
     metrics: &ConversationMetrics,
-    open: Option<EmbedOpenPolicy>,
+    open: bool,
 ) -> Option<ConversationAction> {
     let mut action = None;
     let (cap_rect, _) = ui.allocate_exact_size(Vec2::new(inner_width, cap_h), Sense::empty());
@@ -712,9 +670,7 @@ fn paint_image_caption_bar(
     // **Open** takes its width first, so that a long name cannot push it out of the card.
     let font = FontId::monospace(10.5 * metrics.zoom);
     cap_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if let Some(open_policy) = open
-            && embed_open_button(ui, font.clone(), open_policy)
-        {
+        if open && embed_open_button(ui, font.clone(), EmbedOpenPolicy::Local) {
             action = Some(ConversationAction::EmbedOpenRequested {
                 block_id,
                 asset: embed.asset.clone(),
@@ -946,7 +902,7 @@ impl EmbedPainter for UnavailableEmbedPainter {
     ) -> Option<ConversationAction> {
         match &embed.kind {
             EmbedKind::Image if is_unfound_guess(embed, &|asset| self.known_image_size(asset)) => None,
-            EmbedKind::Image => paint_image_embed_with_policy(
+            EmbedKind::Image => paint_image_embed(
                 ui,
                 block_id,
                 embed,
@@ -956,7 +912,6 @@ impl EmbedPainter for UnavailableEmbedPainter {
                     failure: self.reason,
                     box_size: None,
                 },
-                self.open_policy,
             ),
             EmbedKind::Other(kind_name) => {
                 paint_unknown_embed_with_policy(ui, block_id, embed, kind_name, max_width, metrics, self.open_policy)

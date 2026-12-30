@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Align, Layout, UiBuilder};
-use horizon_conversation::{ComposerAction, ComposerAttachment};
+use horizon_conversation::ComposerAction;
 use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::SyncAgentModelCatalog;
@@ -23,6 +23,7 @@ use crate::theme;
 
 use super::super::HorizonApp;
 use super::super::shortcut_inventory::{global_shortcut_bindings, ssh_reconnect_shortcut_conflicts};
+use super::super::sync::PicturePreviewRequest;
 use super::super::sync::file_download::{AutoSaveCandidate, ConversationFileDownloads, PendingSentFileAction};
 use super::SyncPromptBarOutcome;
 use super::conversation_body::{
@@ -72,7 +73,7 @@ pub(super) struct PendingComposerFrameActions {
     pub(super) actions: Vec<ComposerAction>,
     pub(super) sent_file_actions: Vec<PendingSentFileAction>,
     pub(super) auto_save_candidates: Vec<AutoSaveCandidate>,
-    pub(super) preview_attachment: Option<ComposerAttachment>,
+    pub(super) picture_preview: Option<Box<PicturePreviewRequest>>,
     pub(super) agent_state: PanelAgentState,
 }
 
@@ -81,7 +82,7 @@ impl PendingComposerFrameActions {
         if !self.actions.is_empty()
             || !self.sent_file_actions.is_empty()
             || !self.auto_save_candidates.is_empty()
-            || self.preview_attachment.is_some()
+            || self.picture_preview.is_some()
         {
             *pending = Some(self);
         }
@@ -281,7 +282,7 @@ fn show_conversation_or_fallback_body(
             mut composer_actions,
             sent_file_actions,
             auto_save_candidates,
-            preview_attachment,
+            picture_preview,
             agent_state,
         } => {
             if let Some(scroll_state) = body_context.terminal_scroll_state {
@@ -304,7 +305,7 @@ fn show_conversation_or_fallback_body(
                 actions: composer_actions,
                 sent_file_actions,
                 auto_save_candidates,
-                preview_attachment,
+                picture_preview,
                 agent_state,
             }
             .store_if_needed(conv.pending_actions);
@@ -386,7 +387,7 @@ fn show_fallback_body(
                 actions: composer_actions,
                 sent_file_actions: Vec::new(),
                 auto_save_candidates: Vec::new(),
-                preview_attachment,
+                picture_preview: preview_attachment.map(|item| Box::new(PicturePreviewRequest::Attachment(item))),
                 agent_state,
             }
             .store_if_needed(pending_actions);
@@ -761,8 +762,8 @@ impl HorizonApp {
                                     &pending.auto_save_candidates,
                                 );
                             }
-                            if let Some(attachment) = pending.preview_attachment {
-                                self.open_composer_attachment_preview(ui.ctx(), panel_id, attachment);
+                            if let Some(request) = pending.picture_preview {
+                                self.open_picture_preview(ui.ctx(), panel_id, *request);
                             }
                         }
                         self.finish_terminal_pasted_path_out(ui.ctx(), panel_id, pasted_path_out);

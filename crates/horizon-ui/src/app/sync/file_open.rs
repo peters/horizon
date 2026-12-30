@@ -4,6 +4,7 @@
 //! the desktop uses for its type, or copies the home path. The subscriber thread receives the file and worker
 //! threads decode, save and open it; the frame loop only polls.
 
+mod conversation;
 mod local;
 mod pages;
 mod save;
@@ -18,11 +19,13 @@ use std::time::{Duration, Instant};
 use egui::{ColorImage, Context, TextureHandle, ViewportId};
 use horizon_conversation::AssetRef;
 use horizon_core::PanelId;
-use horizon_core::conversation_assets::{ConversationAssetRoots, ConversationImageClient, ImageWorkerPayload};
+use horizon_core::conversation_assets::{ConversationAssetRoots, ConversationImageClient};
 use horizon_core::picture::decode_preview;
 use horizon_core::sync::{FetchedPanelFile, PanelFileFetchError, PanelFileFetchHandle};
 
-use self::local::local_decode_failure;
+pub(in crate::app) use self::conversation::{HomePicture, PicturePreviewRequest};
+use self::conversation::{SmallerCopy, SmallerCopyFetch, without_original};
+use self::local::decoded_local;
 use self::window::{Action, PictureView};
 use super::NOTICE_TTL;
 use super::file_upload::display_name;
@@ -47,7 +50,7 @@ const FULL_ACCESS_ONLY: &str =
     "This device has View & approve access. Only a device with Full access can open a file of the home.";
 const FILE_LINK: &str = "This link names a file on the home. Horizon can open a home file only from a path that the \
                          panel shows as text.";
-const BUSY: &str = "Another file transfer with the home is in progress. Click the path again when it is done.";
+const BUSY: &str = "Another file transfer with the home is in progress. Click again when it is done.";
 const NO_DOWNLOADS: &str = "Horizon found no Downloads folder on this computer, so it saved nothing.";
 
 type Opener = fn(&Path) -> std::io::Result<()>;
@@ -80,10 +83,11 @@ impl Default for MirrorFileOpens {
 enum PreviewOrigin {
     HomeFile,
     ComposerAttachment,
-    TerminalPath,
+    /// A path in a local terminal, or a picture in the conversation of a local panel.
+    LocalPicture,
 }
 
-/// The preview window of one clicked path of a mirrored or local terminal panel,
+/// The preview window of one clicked path of a mirrored or local terminal panel, one clicked conversation picture,
 /// or one staged composer picture attachment.
 struct Preview {
     origin: PreviewOrigin,
@@ -91,6 +95,8 @@ struct Preview {
     name: String,
     home_path: String,
     state: PreviewState,
+    /// The copy to ask for when the home does not send the original of a conversation picture.
+    smaller: Option<SmallerCopy>,
     copied: bool,
     /// The window that shows the preview: the window of the click.
     viewport: ViewportId,
@@ -98,8 +104,34 @@ struct Preview {
     drawn: Instant,
 }
 
+impl Preview {
+    fn new(
+        origin: PreviewOrigin,
+        panel_id: PanelId,
+        name: String,
+        home_path: String,
+        state: PreviewState,
+        viewport: ViewportId,
+    ) -> Self {
+        let now = Instant::now();
+        Self {
+            origin,
+            panel_id,
+            name,
+            home_path,
+            state,
+            smaller: None,
+            copied: false,
+            viewport,
+            opened: now,
+            drawn: now,
+        }
+    }
+}
+
 enum PreviewState {
     Getting(PanelFileFetchHandle),
+    GettingSmaller(SmallerCopyFetch),
     Preparing(Receiver<Result<Prepared, String>>),
     DecodingLocal {
         client: ConversationImageClient,
@@ -109,6 +141,15 @@ enum PreviewState {
     },
     Ready(Box<ReadyFile>),
     Failed(Failure),
+}
+
+impl PreviewState {
+    fn is_loading(&self) -> bool {
+        matches!(
+            self,
+            Self::Getting(_) | Self::GettingSmaller(_) | Self::Preparing(_) | Self::DecodingLocal { .. }
+        )
+    }
 }
 
 enum Failure {
@@ -215,12 +256,7 @@ impl HorizonApp {
             return;
         };
         // A ready file belongs to the preview, even while a PDF page is rendering.
-        if panel_closed
-            && matches!(
-                preview.state,
-                PreviewState::Getting(_) | PreviewState::Preparing(_) | PreviewState::DecodingLocal { .. }
-            )
-        {
+        if panel_closed && preview.state.is_loading() {
             if let PreviewState::DecodingLocal {
                 cancel: Some(cancel), ..
             } = &preview.state
@@ -234,11 +270,21 @@ impl HorizonApp {
         let next = match &mut preview.state {
             PreviewState::Getting(handle) => match handle.try_recv() {
                 None => None,
-                Some(Err(error)) => Some(PreviewState::Failed(failure(&preview.name, &error))),
-                Some(Ok(file)) => Some(match prepare_on_worker(ctx, &opens.files, file, &preview.name) {
-                    Ok(result) => PreviewState::Preparing(result),
-                    Err(message) => PreviewState::Failed(Failure::Other(message)),
-                }),
+                Some(Err(error)) => Some(without_original(
+                    preview.smaller.as_ref(),
+                    failure(&preview.name, &error),
+                )),
+                Some(Ok(file)) => Some(prepare_on_worker(ctx, &opens.files, file, &preview.name)),
+            },
+            PreviewState::GettingSmaller(fetch) => match fetch.poll() {
+                None => None,
+                Some(Err(cause)) => Some(PreviewState::Failed(cause)),
+                Some(Ok(arrived)) => {
+                    if let Some(smaller) = &mut preview.smaller {
+                        smaller.note = arrived.note;
+                    }
+                    Some(prepare_on_worker(ctx, &opens.files, arrived.file, &preview.name))
+                }
             },
             PreviewState::Preparing(result) => match result.try_recv() {
                 Ok(Ok(prepared)) => {
@@ -258,31 +304,7 @@ impl HorizonApp {
                 client, asset, roots, ..
             } => match client.try_recv() {
                 None => None,
-                Some(outcome) => match outcome.result {
-                    Ok(ImageWorkerPayload::Decoded {
-                        preview: decoded,
-                        byte_len,
-                    }) => {
-                        let path = PathBuf::from(asset.as_str());
-                        let kind = FileKind::of_path(&path);
-                        let image =
-                            ColorImage::from_rgba_unmultiplied(decoded.size.map(|side| side as usize), &decoded.rgba);
-                        Some(PreviewState::Ready(Box::new(ReadyFile::from_local(
-                            path,
-                            kind,
-                            usize::try_from(byte_len).unwrap_or(usize::MAX),
-                            asset.clone(),
-                            roots.clone(),
-                            image,
-                            decoded.file_size,
-                        ))))
-                    }
-                    Ok(ImageWorkerPayload::Header { .. }) => None,
-                    Err(err) => Some(PreviewState::Failed(Failure::Other(local_decode_failure(
-                        &preview.name,
-                        err,
-                    )))),
-                },
+                Some(outcome) => decoded_local(outcome.result, asset, roots, &preview.name),
             },
             PreviewState::Ready(ready) => {
                 ready.poll_pending(&preview.name);
@@ -295,7 +317,7 @@ impl HorizonApp {
             ctx.request_repaint();
         }
         let waits = match &preview.state {
-            PreviewState::Getting(_) | PreviewState::Preparing(_) => true,
+            PreviewState::Getting(_) | PreviewState::GettingSmaller(_) | PreviewState::Preparing(_) => true,
             PreviewState::DecodingLocal { .. } | PreviewState::Failed(_) => false,
             PreviewState::Ready(ready) => ready.pending.is_some(),
         };
@@ -326,18 +348,14 @@ impl HorizonApp {
             Ok(handle) => PreviewState::Getting(handle),
             Err(failure) => PreviewState::Failed(failure),
         };
-        let now = Instant::now();
-        self.sync.file_opens.preview = Some(Preview {
-            origin: PreviewOrigin::HomeFile,
+        self.sync.file_opens.preview = Some(Preview::new(
+            PreviewOrigin::HomeFile,
             panel_id,
             name,
-            home_path: target.to_owned(),
+            target.to_owned(),
             state,
-            copied: false,
             viewport,
-            opened: now,
-            drawn: now,
-        });
+        ));
     }
 
     fn request_home_file(&self, panel_id: PanelId, target: &str, name: &str) -> Result<PanelFileFetchHandle, Failure> {
@@ -362,12 +380,11 @@ impl HorizonApp {
 
     #[cfg(test)]
     pub(in crate::app) fn sync_preview_is_loading_for_test(&self) -> bool {
-        self.sync.file_opens.preview.as_ref().is_some_and(|preview| {
-            matches!(
-                preview.state,
-                PreviewState::Getting(_) | PreviewState::Preparing(_) | PreviewState::DecodingLocal { .. }
-            )
-        })
+        self.sync
+            .file_opens
+            .preview
+            .as_ref()
+            .is_some_and(|preview| preview.state.is_loading())
     }
 
     /// Draw the preview window in the window of the click, and do what the person selected there.
@@ -433,7 +450,7 @@ impl HorizonApp {
                     // re-arm focus for up to two frames until the text field holds it.
                     self.sync.file_opens.restore_composer_focus = Some((closed_panel_id, 2));
                 }
-                PreviewOrigin::HomeFile | PreviewOrigin::TerminalPath => {}
+                PreviewOrigin::HomeFile | PreviewOrigin::LocalPicture => {}
             }
             return;
         }
@@ -582,24 +599,21 @@ impl ReadyFile {
     }
 }
 
-fn prepare_on_worker(
-    ctx: &Context,
-    files: &PrivatePngStore,
-    file: FetchedPanelFile,
-    name: &str,
-) -> Result<Receiver<Result<Prepared, String>>, String> {
+fn prepare_on_worker(ctx: &Context, files: &PrivatePngStore, file: FetchedPanelFile, name: &str) -> PreviewState {
     let (tx, result) = sync_channel(1);
     let max_side = ctx.input(|input| input.max_texture_side).min(MAX_TEXTURE_SIDE);
     let (files, repaint, name) = (files.clone(), ctx.clone(), name.to_owned());
     let failed = save_failed(&name);
-    std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("sync-file-preview".into())
         .spawn(move || {
             let _ = tx.send(prepare(&files, file, &name, max_side));
             repaint.request_repaint();
-        })
-        .map_err(|_| failed)?;
-    Ok(result)
+        });
+    match spawned {
+        Ok(_) => PreviewState::Preparing(result),
+        Err(_) => PreviewState::Failed(Failure::Other(failed)),
+    }
 }
 
 /// Keep the file under a name that agrees with its content, and decode a picture for the window. The subscriber
@@ -653,7 +667,7 @@ fn failure(name: &str, error: &PanelFileFetchError) -> Failure {
         E::Unsupported => HOME_TOO_OLD.to_owned(),
         E::RoleDenied => FULL_ACCESS_ONLY.to_owned(),
         E::Offline | E::Disconnected => {
-            format!("The connection to the home stopped, so Horizon did not get {name}. Click the path again.")
+            format!("The connection to the home stopped, so Horizon did not get {name}. Click again.")
         }
         E::Busy => BUSY.to_owned(),
         E::InvalidRequest(_) => format!("Horizon cannot ask the home for {name}: the path is too long or not valid."),
@@ -666,7 +680,7 @@ fn failure(name: &str, error: &PanelFileFetchError) -> Failure {
         E::RateLimited => {
             format!("The home accepted no more file requests, so Horizon did not get {name}. Wait one minute.")
         }
-        E::TimedOut => format!("The home did not answer in time, so Horizon did not get {name}. Click the path again."),
+        E::TimedOut => format!("The home did not answer in time, so Horizon did not get {name}. Click again."),
     })
 }
 

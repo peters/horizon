@@ -4,11 +4,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Event, Key, PointerButton, Rect, Ui};
-use horizon_conversation::{ComposerAction, ConversationDocument};
-use horizon_core::conversation_assets::ConversationImageWorker;
+use horizon_conversation::{ComposerAction, ConversationDocument, EmbedKind};
+use horizon_core::conversation_assets::{ConversationImageWorker, ImageLoadFailure};
 use horizon_core::{Panel, PanelId};
 
-use super::super::super::sync::file_download::{PendingSentFileAction, find_sent_file_embed};
+use super::super::super::sync::file_download::{PendingSentFileAction, find_embed, find_sent_file_embed};
+use super::super::super::sync::{HomePicture, PicturePreviewRequest};
 use super::images::{ConversationEmbedOpener, PanelConversationImageCache, local_panel_asset_roots};
 use crate::conversation_composer::ComposerWidgetState;
 use crate::conversation_composer::enter_order::OpenCard;
@@ -31,6 +32,13 @@ pub(super) fn local_draft_action(action: &ComposerAction) -> bool {
     )
 }
 
+/// The work of conversation actions that needs the application.
+#[derive(Debug, Default)]
+pub(super) struct ConversationActionOutput {
+    pub(super) sent_files: Vec<PendingSentFileAction>,
+    pub(super) picture: Option<PicturePreviewRequest>,
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "routes conversation view actions through link, clipboard, embed opener, and sent-file download paths"
@@ -46,25 +54,45 @@ pub(super) fn handle_conversation_actions(
     image_caches: &HashMap<PanelId, PanelConversationImageCache>,
     image_worker: &ConversationImageWorker,
     embed_opener: &ConversationEmbedOpener,
-) -> Vec<PendingSentFileAction> {
-    let mut sent_file_actions = Vec::new();
+) -> ConversationActionOutput {
+    let mut output = ConversationActionOutput::default();
     for action in actions {
         match action {
             ConversationAction::LinkClicked(url) => open_terminal_target(ui.ctx(), panel, &url),
             ConversationAction::CopyCode { text, .. } => ui.ctx().copy_text(text),
-            ConversationAction::EmbedOpenRequested { asset, .. } => {
-                if is_remote {
+            ConversationAction::EmbedOpenRequested { block_id, asset } => {
+                let picture = find_embed(render_doc, block_id, &asset)
+                    .filter(|(_, embed)| matches!(embed.kind, EmbedKind::Image))
+                    .map(|(embed_index, _)| embed_index);
+                if is_remote && let Some(embed_index) = picture {
+                    output.picture = Some(PicturePreviewRequest::Home(HomePicture {
+                        asset,
+                        stream_epoch: remote_stream_epoch,
+                        revision: render_doc.revision,
+                        block_id: block_id.line(),
+                        embed_index,
+                    }));
+                } else if is_remote {
                     tracing::debug!(
                         asset = %asset.as_str(),
                         reason = embed_open_disabled_reason(EmbedOpenPolicy::RemoteHomeOnly).unwrap_or_default(),
                         "ignoring embed open on mirrored panel"
                     );
                 } else {
-                    let roots = image_caches.get(&panel.id).map_or_else(
+                    let cache = image_caches.get(&panel.id).map(|state| &state.cache);
+                    let roots = cache.map_or_else(
                         || local_panel_asset_roots(panel, render_doc, local_node_id),
-                        |s| s.cache.roots().clone(),
+                        |cache| cache.roots().clone(),
                     );
-                    let _ = image_worker.open_asset(asset, roots, Arc::clone(embed_opener));
+                    // Horizon cannot decode a picture whose card failed, but another program can.
+                    let failed = cache
+                        .and_then(|cache| cache.failure(&asset))
+                        .is_some_and(ImageLoadFailure::allows_open);
+                    if picture.is_some() && !failed {
+                        output.picture = Some(PicturePreviewRequest::Local { asset, roots });
+                    } else {
+                        let _ = image_worker.open_asset(asset, roots, Arc::clone(embed_opener));
+                    }
                 }
             }
             ConversationAction::EmbedDownloadRequested { block_id, ref asset }
@@ -75,7 +103,7 @@ pub(super) fn handle_conversation_actions(
                     && remote_stream_epoch > 0
                     && let Some((embed_index, embed)) = find_sent_file_embed(render_doc, block_id, asset)
                 {
-                    sent_file_actions.push(PendingSentFileAction {
+                    output.sent_files.push(PendingSentFileAction {
                         action,
                         stream_epoch: remote_stream_epoch,
                         revision: render_doc.revision,
@@ -87,7 +115,7 @@ pub(super) fn handle_conversation_actions(
             ConversationAction::ToolRunToggled { .. } | ConversationAction::QuestionOptionChosen { .. } => {}
         }
     }
-    sent_file_actions
+    output
 }
 
 pub(super) fn is_field_event(event: &Event) -> bool {

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use egui::{Align, Layout, Rect, Ui, UiBuilder, pos2};
-use horizon_conversation::{ComposerAction, ComposerAttachment, QuestionCardForm};
+use horizon_conversation::{ComposerAction, QuestionCardForm};
 use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus, SyncAgentModelCatalog, SyncSubscriber};
@@ -25,6 +25,7 @@ use horizon_core::{
 };
 
 use super::super::panel_chrome::view_toggle::remote_fallback;
+use super::super::sync::PicturePreviewRequest;
 use super::super::sync::file_download::{
     AutoSaveCandidate, ConversationFileDownloads, PendingSentFileAction, mirrored_sent_files_supported,
 };
@@ -36,7 +37,7 @@ use crate::conversation_view::selection::has_selected_text;
 use crate::conversation_view::style::{ViewColumns, ViewPlacement};
 use crate::conversation_view::why_strip::SUMMARY_LINE;
 use crate::conversation_view::{
-    ConversationView, ConversationViewOptions, NavPageInputs, dispatch_conversation_nav_actions,
+    ConversationAction, ConversationView, ConversationViewOptions, NavPageInputs, dispatch_conversation_nav_actions,
     take_conversation_nav_actions,
 };
 use crate::terminal_widget::{ConversationPtyPolicy, ConversationTerminalSync, TerminalKeyboardContext, TerminalView};
@@ -113,7 +114,7 @@ pub(super) enum ConversationBodyOutcome {
         composer_actions: Vec<ComposerAction>,
         sent_file_actions: Vec<PendingSentFileAction>,
         auto_save_candidates: Vec<AutoSaveCandidate>,
-        preview_attachment: Option<ComposerAttachment>,
+        picture_preview: Option<Box<PicturePreviewRequest>>,
         agent_state: PanelAgentState,
     },
 }
@@ -679,10 +680,16 @@ pub(super) fn show_conversation_body(
     if !is_remote {
         super::conversation_reading::record_reading_position(panel, &render_doc, &conv_output);
     }
-    let sent_file_actions = if pointer_interactive {
+    let input::ConversationActionOutput { sent_files, picture } = if pointer_interactive {
         let mut actions = conv_output.actions;
         if offline_page {
-            actions.retain(|action| matches!(action, crate::conversation_view::ConversationAction::CopyCode { .. }));
+            // A picture opens the preview window, which says that the home is offline.
+            actions.retain(|action| {
+                matches!(
+                    action,
+                    ConversationAction::CopyCode { .. } | ConversationAction::EmbedOpenRequested { .. }
+                )
+            });
         }
         handle_conversation_actions(
             ui,
@@ -697,7 +704,7 @@ pub(super) fn show_conversation_body(
             embed_opener,
         )
     } else {
-        Vec::new()
+        input::ConversationActionOutput::default()
     };
 
     let attachment_thumbs = resolve_composer_attachment_thumbs(
@@ -884,9 +891,13 @@ pub(super) fn show_conversation_body(
     ConversationBodyOutcome::Rendered {
         clicked: clicked || why_frame.press_in_ui() || find_pre.clicked_bar,
         composer_actions: composer_output.actions,
-        sent_file_actions,
+        sent_file_actions: sent_files,
         auto_save_candidates,
-        preview_attachment: composer_output.preview_attachment,
+        picture_preview: picture
+            .or(composer_output
+                .preview_attachment
+                .map(PicturePreviewRequest::Attachment))
+            .map(Box::new),
         agent_state: raw_effective_state,
     }
 }

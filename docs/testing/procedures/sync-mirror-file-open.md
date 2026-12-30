@@ -504,10 +504,41 @@ Linux machine with Xvfb. Use synthetic files only.
    The preview stays open and shows the wide page. The new download
    has the same bytes as the complete file on the home.
 
+### 6.8 FOPEN-08 — Click a picture in Conversation view
+
+1. On the test home, start an agent panel that shows a reply with
+   `photo.png` (3000 x 2000) as a sent picture. Panel files are on. On the
+   away desktop, show that panel in Conversation view and wait for the
+   picture card.
+
+   Result: **Open** on the card is active.
+
+2. Click the picture. Then push Escape and click **Open** on the card.
+
+   Result: Each click opens the preview window. The window shows the progress
+   and then the picture, and gives the size `3000 × 2000`. No other program
+   starts: `$T/opened.log` has no new line. Escape closes the window.
+
+3. Set `allow_panel_file_fetch` to `false` on the home as in FOPEN-03. Wait
+   for the picture card and click the picture.
+
+   Result: The window shows the picture with the size `1600 × 1067`. A line
+   below it says `Smaller copy of a 3000 × 2000 picture.` and names
+   `sync.allow_panel_file_fetch`.
+
+4. Zoom and move the picture. Select **Save to Downloads**.
+
+   Result: The controls work as in FOPEN-06. The saved file is the smaller
+   copy.
+
+5. Push Escape. Stop the home and click the picture again.
+
+   Result: The window says that the home is offline.
+
 ## 7. Pass criteria
 
-- FOPEN-01 to FOPEN-07 give the results above.
-- `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open sync_file_preview sync_pdf_page picture_preview sync_mirror_click full_rows_join wrapped_path sync_output_search submit_open_runs_off_session_thread sync_dropped_fetch_handle sync_panel_file_scans_long_scrollback_off_session_thread`
+- FOPEN-01 to FOPEN-08 give the results above.
+- `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open file_open::conversation sync_file_preview sync_pdf_page picture_preview sync_mirror_click full_rows_join wrapped_path sync_output_search submit_open_runs_off_session_thread sync_dropped_fetch_handle sync_panel_file_scans_long_scrollback_off_session_thread`
   passes, including the sliced-scan equivalence and boundary tests
   `sync_output_search_refuses_suffix_at_long_soft_wrap_slice_cut`,
   `sync_output_search_matches_needle_straddling_long_soft_wrap_cut`,

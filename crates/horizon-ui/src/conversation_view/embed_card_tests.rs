@@ -7,7 +7,7 @@ use horizon_core::conversation_assets::ImageLoadFailure;
 
 use super::embed::{
     EmbedOpenPolicy, ImageEmbedPaintState, PlaceholderVisual, embed_failure_label, image_embed_total_height,
-    paint_image_embed_with_policy, paint_unknown_embed_with_policy,
+    paint_image_embed, paint_unknown_embed_with_policy,
 };
 use super::embed_open_tests::{find_open_rects, raw_input, setup_ctx};
 use super::style::ConversationMetrics;
@@ -61,7 +61,7 @@ fn paint_decode_failure_card(ctx: &Context, file_name: &str, panel_width: f32) -
     let mut full = ctx.run_ui(raw_input(Vec2::new(panel_width, 400.0)), |ui| {
         egui::CentralPanel::default().show(ui, |ui| {
             let max_width = ui.available_width();
-            let _ = paint_image_embed_with_policy(
+            let _ = paint_image_embed(
                 ui,
                 BlockId::new(1),
                 &embed,
@@ -71,7 +71,6 @@ fn paint_decode_failure_card(ctx: &Context, file_name: &str, panel_width: f32) -
                     failure: ImageLoadFailure::DecodeError,
                     box_size: None,
                 },
-                EmbedOpenPolicy::Local,
             );
         });
     });
@@ -191,15 +190,7 @@ fn picture_card_size(ctx: &Context, view_width: f32, state: ImageEmbedPaintState
     let mut size = Vec2::ZERO;
     let mut full = ctx.run_ui(raw_input(Vec2::new(view_width, 900.0)), |ui| {
         let row = ui.scope(|ui| {
-            let _ = paint_image_embed_with_policy(
-                ui,
-                BlockId::new(1),
-                &embed,
-                metrics.column_width,
-                &metrics,
-                state,
-                EmbedOpenPolicy::Local,
-            );
+            let _ = paint_image_embed(ui, BlockId::new(1), &embed, metrics.column_width, &metrics, state);
         });
         size = row.response.rect.size();
     });

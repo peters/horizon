@@ -5802,7 +5802,30 @@ text.
 4. A surface has one small drawer for each kind. An unknown kind shows the
    fallback: the file name and an **Open** control.
 
-**Open**, **Show in folder** and a link start the handler of the operating
+**A click on a picture opens the preview window of Horizon (`CONV-93`).**
+Context: on a local panel the click started an external viewer. On a mirrored
+panel the click and **Open** did nothing, because the path names a file on the
+home. A person could thus not see a large picture in full size.
+
+Rule: a click on the picture or on its **Open** opens the preview window that a
+click on a path already uses (`file_open/conversation.rs`).
+
+- A local panel decodes the file with the roots of its picture card, so the
+  window reads no file that the card cannot read. When the card failed with
+  `TooLarge` or `DecodeError`, the program of the desktop opens the file.
+- A mirrored panel first asks the home for the original with the panel file
+  fetch. When the home does not send it, the window asks for the copy that the
+  card uses (`conversation-pictures-v1`). The reason is that the home already
+  gives that copy to the device, so the fallback opens no new file and needs no
+  new permission. The longer side of the copy is at most 1600 pixels. The
+  window says that it shows a smaller copy, and gives the cause.
+- When the home sends neither, the window gives the cause of the missing
+  original. An offline home gets no request.
+
+Limit: a file row, for example a PDF, keeps its rule. The person downloads it
+on a mirrored panel.
+
+**Open** on a file row, **Show in folder** and a link start the handler of the operating
 system through `horizon_core::open_url`. Horizon collects the exit status of
 that handler on a thread of its own, so an ended handler does not stay in the
 process table as a defunct process, and the caller does not wait for the
@@ -6770,6 +6793,17 @@ directly below the message. The boundary cases are
 `a_reply_that_quotes_the_form_stays_complete`.
 `a_later_answer_gives_the_same_document_as_a_full_read` compares the
 incremental read and the paged read after each row.
+
+For a click on a picture (`CONV-93`), run
+`cargo nextest run -p horizon-ui -- file_open::conversation away_open_control agent_panel_shows_picture`
+and step 3 of [CV-97](../testing/procedures/conversation-view.md). Normal case:
+`sync_conversation_picture_shows_the_smaller_copy_and_then_the_original_of_a_live_home`
+gets a reduced copy with its note, and then the original with its full size.
+`a_local_conversation_picture_opens_with_the_folders_of_its_panel_only` shows a
+picture of the panel folder. Failure cases: a picture that is not in the document
+and an offline home give their cause, and a local path outside the roots shows no
+picture. `a_smaller_copy_names_its_cause_only_when_the_home_reduced_it` examines
+the boundary, a copy that is as large as the original.
 
 For `CONV-342`, run
 `cargo nextest run -p horizon-conversation --test claude_answered_form`. The

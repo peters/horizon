@@ -14,7 +14,7 @@ use horizon_core::picture::PreviewPicture;
 
 use super::embed::{
     EmbedOpenPolicy, ImageEmbedPaintState, UnavailableEmbedPainter, embed_failure_label, embed_open_disabled_reason,
-    paint_image_embed_with_policy, paint_unknown_embed_with_policy,
+    paint_image_embed, paint_unknown_embed_with_policy,
 };
 use super::image_cache::{
     ConversationImageCache, ImageDecodeBackend, ImageSubmitRefusal, MAX_MISSING_REPROBES,
@@ -456,7 +456,7 @@ impl ThreeEmbedFixture {
         let mut actions = Vec::new();
         let mut full = ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                if let Some(a) = paint_image_embed_with_policy(
+                if let Some(a) = paint_image_embed(
                     ui,
                     BlockId::new(1),
                     &self.img_embed,
@@ -468,11 +468,10 @@ impl ThreeEmbedFixture {
                         byte_len: Some(1_024),
                         standard_box: false,
                     },
-                    policy,
                 ) {
                     actions.push(a);
                 }
-                if let Some(a) = paint_image_embed_with_policy(
+                if let Some(a) = paint_image_embed(
                     ui,
                     BlockId::new(2),
                     &self.big_embed,
@@ -482,7 +481,6 @@ impl ThreeEmbedFixture {
                         failure: ImageLoadFailure::TooLarge,
                         box_size: None,
                     },
-                    policy,
                 ) {
                     actions.push(a);
                 }
@@ -547,7 +545,7 @@ fn click_point(
 }
 
 #[test]
-fn away_open_control_is_disabled_with_reason_across_all_embed_cards_and_local_still_opens() {
+fn away_open_control_works_on_pictures_and_is_disabled_with_reason_on_file_rows() {
     assert_eq!(embed_open_disabled_reason(EmbedOpenPolicy::Local), None);
     assert_eq!(
         embed_open_disabled_reason(EmbedOpenPolicy::RemoteHomeOnly),
@@ -572,42 +570,53 @@ fn away_open_control_is_disabled_with_reason_across_all_embed_cards_and_local_st
             .filter(|(_, node)| node.label() == Some("Open: This file is on the home device") && node.is_disabled())
             .count();
         assert_eq!(
-            disabled_open_nodes, 3,
-            "all three away Open controls must expose disabled assistive text"
+            disabled_open_nodes, 1,
+            "only the file row has a disabled Open control with its reason"
+        );
+    }
+
+    // A picture opens in the preview window of Horizon, from its Open control and from its body.
+    let away_pictures = [
+        (away_open_rects[0].center(), "tide-ready.gif"),
+        (away_open_rects[0].center() - Vec2::new(0.0, 24.0), "tide-ready.gif"),
+        (away_open_rects[1].center(), "tide-huge.gif"),
+    ];
+    for (pos, expected) in away_pictures {
+        let actions = click_point(&ctx, &fixture, EmbedOpenPolicy::RemoteHomeOnly, viewport, pos);
+        assert!(
+            matches!(actions.as_slice(), [ConversationAction::EmbedOpenRequested { asset, .. }] if asset.as_str() == expected),
+            "a click at {pos:?} must open {expected}, got {actions:?}"
         );
     }
 
     let mut hover_t = 1.0_f64;
-    for rect in &away_open_rects {
-        let center = rect.center();
-        let mut hover_start = raw_input(viewport);
-        hover_start.time = Some(hover_t);
-        hover_start.events.push(Event::PointerMoved(center));
-        let _ = fixture.render(&ctx, EmbedOpenPolicy::RemoteHomeOnly, hover_start);
+    let center = away_open_rects[2].center();
+    let mut hover_start = raw_input(viewport);
+    hover_start.time = Some(hover_t);
+    hover_start.events.push(Event::PointerMoved(center));
+    let _ = fixture.render(&ctx, EmbedOpenPolicy::RemoteHomeOnly, hover_start);
 
-        hover_t += 1.0;
-        let mut hover_in = raw_input(viewport);
-        hover_in.time = Some(hover_t);
-        let _ = fixture.render(&ctx, EmbedOpenPolicy::RemoteHomeOnly, hover_in);
+    hover_t += 1.0;
+    let mut hover_in = raw_input(viewport);
+    hover_in.time = Some(hover_t);
+    let _ = fixture.render(&ctx, EmbedOpenPolicy::RemoteHomeOnly, hover_in);
 
-        hover_t += 0.1;
-        let mut hover_settled = raw_input(viewport);
-        hover_settled.time = Some(hover_t);
-        let (_, hover_out) = fixture.render(&ctx, EmbedOpenPolicy::RemoteHomeOnly, hover_settled);
-        hover_t += 1.0;
-        let hover_texts = collect_painted_text(&hover_out.shapes);
-        assert!(
-            hover_texts
-                .iter()
-                .any(|t| t.contains("This file is on the home device")),
-            "hovering disabled away Open must show the reason tooltip, got {hover_texts:?}"
-        );
-        let actions = click_point(&ctx, &fixture, EmbedOpenPolicy::RemoteHomeOnly, viewport, center);
-        assert!(
-            actions.is_empty(),
-            "clicking disabled away Open must emit zero actions, got {actions:?}"
-        );
-    }
+    hover_t += 0.1;
+    let mut hover_settled = raw_input(viewport);
+    hover_settled.time = Some(hover_t);
+    let (_, hover_out) = fixture.render(&ctx, EmbedOpenPolicy::RemoteHomeOnly, hover_settled);
+    let hover_texts = collect_painted_text(&hover_out.shapes);
+    assert!(
+        hover_texts
+            .iter()
+            .any(|t| t.contains("This file is on the home device")),
+        "hovering disabled away Open must show the reason tooltip, got {hover_texts:?}"
+    );
+    let actions = click_point(&ctx, &fixture, EmbedOpenPolicy::RemoteHomeOnly, viewport, center);
+    assert!(
+        actions.is_empty(),
+        "clicking disabled away Open must emit zero actions, got {actions:?}"
+    );
 
     let (_, local_rest) = fixture.render(&ctx, EmbedOpenPolicy::Local, raw_input(viewport));
     let local_open_rects = find_open_rects(&local_rest.shapes);

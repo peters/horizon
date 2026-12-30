@@ -47,6 +47,10 @@ shell can print any path or link.
   `crates/horizon-core/src/conversation_assets/resolve.rs` accepts only a
   regular file inside the canonical parent folder, refuses symlinks that leave
   that folder, refuses special files and enforces the byte-size cap.
+  A picture that the person clicks in a local Conversation view uses the same
+  window with the roots of its picture card instead
+  (`file_open/conversation.rs`); that boundary is in
+  `docs/review/trust-boundaries/conversation.md`.
 - **Bounded off-thread decode.** Decoding runs off the UI thread with the
   decode limits of `horizon_core::picture`. The UI thread performs no
   filesystem `metadata`, `exists` or `canonicalize` calls.

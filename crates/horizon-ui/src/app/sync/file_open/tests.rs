@@ -22,7 +22,7 @@ use crate::test_egui::DiscardTextures;
 const HOME_IMAGE: &str = "/home/user/project/chart.png";
 const SCREEN: Vec2 = Vec2::new(1_280.0, 820.0);
 
-fn png(width: u32, height: u32) -> Vec<u8> {
+pub(super) fn png(width: u32, height: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut bytes, width, height);
@@ -53,7 +53,7 @@ fn screen(size: Vec2) -> RawInput {
 }
 
 /// Draw the preview window and return the text that it shows.
-fn draw(app: &mut HorizonApp, ctx: &Context) -> Vec<String> {
+pub(super) fn draw(app: &mut HorizonApp, ctx: &Context) -> Vec<String> {
     // The first frame of a new window only measures it.
     let mut sizing = ctx.run_ui(screen(SCREEN), |ui| app.render_home_file_preview(ui.ctx()));
     sizing.textures_delta.clear();
@@ -70,21 +70,26 @@ fn draw(app: &mut HorizonApp, ctx: &Context) -> Vec<String> {
     texts
 }
 
-fn shows(texts: &[String], part: &str) -> bool {
+pub(super) fn shows(texts: &[String], part: &str) -> bool {
     texts.iter().any(|text| text.contains(part))
 }
 
-fn state(app: &HorizonApp) -> Option<&PreviewState> {
+pub(super) fn state(app: &HorizonApp) -> Option<&PreviewState> {
     app.sync.file_opens.preview.as_ref().map(|preview| &preview.state)
 }
 
 /// Advance the preview until the fetch and the worker threads end.
-fn settle(app: &mut HorizonApp, ctx: &Context) {
+pub(super) fn settle(app: &mut HorizonApp, ctx: &Context) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         app.advance_mirror_file_opens(ctx);
         let waits = match state(app) {
-            Some(PreviewState::Getting(_) | PreviewState::Preparing(_) | PreviewState::DecodingLocal { .. }) => true,
+            Some(
+                PreviewState::Getting(_)
+                | PreviewState::GettingSmaller(_)
+                | PreviewState::Preparing(_)
+                | PreviewState::DecodingLocal { .. },
+            ) => true,
             Some(PreviewState::Ready(ready)) => ready.pending.is_some(),
             Some(PreviewState::Failed(_)) | None => false,
         };
@@ -98,18 +103,14 @@ fn settle(app: &mut HorizonApp, ctx: &Context) {
 
 fn open_ready_preview(app: &mut HorizonApp, panel_id: PanelId, file: FetchedPanelFile) {
     let prepared = prepare(&app.sync.file_opens.files, file, "chart.png", 512).expect("prepared");
-    let now = Instant::now();
-    app.sync.file_opens.preview = Some(Preview {
-        origin: PreviewOrigin::HomeFile,
+    app.sync.file_opens.preview = Some(Preview::new(
+        PreviewOrigin::HomeFile,
         panel_id,
-        name: "chart.png".into(),
-        home_path: HOME_IMAGE.into(),
-        state: PreviewState::Ready(Box::new(ReadyFile::new(prepared))),
-        copied: false,
-        viewport: ViewportId::ROOT,
-        opened: now,
-        drawn: now,
-    });
+        "chart.png".into(),
+        HOME_IMAGE.into(),
+        PreviewState::Ready(Box::new(ReadyFile::new(prepared))),
+        ViewportId::ROOT,
+    ));
 }
 
 fn test_downloads() -> Option<PathBuf> {
@@ -215,18 +216,14 @@ fn sync_file_open_names_the_rules_of_the_home_or_the_access_of_the_device() {
 
     let (_tmp, mut app) = test_app();
     let ctx = Context::default();
-    let now = Instant::now();
-    app.sync.file_opens.preview = Some(Preview {
-        origin: PreviewOrigin::HomeFile,
-        panel_id: PanelId(1),
-        name: name.into(),
-        home_path: HOME_IMAGE.into(),
-        state: PreviewState::Failed(Failure::Refused),
-        copied: false,
-        viewport: ViewportId::ROOT,
-        opened: now,
-        drawn: now,
-    });
+    app.sync.file_opens.preview = Some(Preview::new(
+        PreviewOrigin::HomeFile,
+        PanelId(1),
+        name.into(),
+        HOME_IMAGE.into(),
+        PreviewState::Failed(Failure::Refused),
+        ViewportId::ROOT,
+    ));
     let texts = draw(&mut app, &ctx);
     for part in [
         "The home sends a file only when all of these are true:",
@@ -595,7 +592,7 @@ fn picture_frames<'a>(
     }
 }
 
-fn local_shell_panel(app: &mut HorizonApp) -> PanelId {
+pub(super) fn local_shell_panel(app: &mut HorizonApp) -> PanelId {
     let ws = app
         .board
         .active_workspace
@@ -632,7 +629,7 @@ fn local_terminal_picture_click_reaches_ready_with_local_wording() {
 
     assert_eq!(
         app.sync.file_opens.preview.as_ref().map(|p| p.origin),
-        Some(PreviewOrigin::TerminalPath)
+        Some(PreviewOrigin::LocalPicture)
     );
     let Some(PreviewState::Ready(ready)) = state(&app) else {
         panic!("the local terminal picture preview is not ready");
@@ -670,7 +667,7 @@ fn local_terminal_picture_click_opens_a_relative_path_from_the_working_directory
     settle(&mut app, &ctx);
 
     let preview = app.sync.file_opens.preview.as_ref().expect("preview");
-    assert_eq!(preview.origin, PreviewOrigin::TerminalPath);
+    assert_eq!(preview.origin, PreviewOrigin::LocalPicture);
     assert_eq!(Path::new(&preview.home_path), tmp.path().join("chart.png"));
     let Some(PreviewState::Ready(ready)) = state(&app) else {
         panic!("the relative terminal picture preview is not ready");
