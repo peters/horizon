@@ -89,6 +89,14 @@ impl Grant {
             }
         } else if let Some(peer) = &mut self.peer {
             peer.pump()?;
+            // Between two pictures only, and never behind a picture that still waits.
+            if peer.wants_stats()
+                && !peer.pending()
+                && let Some(report) = self.flow.report(now)
+            {
+                peer.queue(format!("STATS {} {}\n", report.rate, report.delay.as_millis()).as_bytes())?;
+                peer.flush()?;
+            }
         }
         Ok(())
     }

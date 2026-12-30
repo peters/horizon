@@ -280,6 +280,18 @@ the lowest rate. Wait at least 500 ms between adjustments. Never skip a
 dependent video picture. The rate must return to the request after a
 short interruption of the route.
 
+A viewer that can show the quality of the stream offers the TLS protocol
+`horizon-desktop-stats/1` (ALPN). The worker then sends `STATS RATE DELAY`
+between two pictures, at most once a second. RATE is the source rate that
+the worker uses now. DELAY is the mean time in milliseconds from the send
+of a picture to its acknowledgment. Send the first line after the first
+acknowledgment and none in a pause. Send the lines also for a still
+screen: only the source can tell a still screen from a slow route,
+because both give few pictures. Use the TLS negotiation because an older
+viewer stops on an unknown line and an older worker stops on an unknown
+command. Without the protocol on both sides, the channel is unchanged.
+The lines contain no picture, input, address or name.
+
 Use the same bounded pointer, scroll, key and text commands as for the
 local adapter. Input needs a control grant and an acknowledged picture
 from the current watch. A view grant refuses input. A late acknowledgment
@@ -553,6 +565,13 @@ A change from 20 ms to 200 ms must not keep the rate low. Run
 `rate_stays_low_on_a_route_that_cannot_carry_the_request` and
 `slow_viewer_has_a_bounded_window_and_rate_recovers_below_the_request`.
 A route that is slow from the first picture must reduce the rate.
+
+Run `report_gives_the_active_rate_and_the_mean_reply_once_a_second`. A
+still screen must keep the last delay. There must be no report before the
+first reply and none in a pause. Run
+`jpeg_only_viewer_cannot_send_input_and_the_next_viewer_can_select_video`.
+A viewer that offers the statistics protocol must get a `STATS` line. A
+viewer that does not offer it must get only the lines that it knows.
 
 Run [DESK-07](../testing/procedures/native-desktop.md) and
 `sync_direct_desktop_requires_exact_profile_and_permission`.

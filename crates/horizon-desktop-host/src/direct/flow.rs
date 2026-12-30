@@ -15,6 +15,24 @@ const CLEAR: Duration = Duration::from_millis(60);
 const LONGEST_ROUTE: Duration = Duration::from_millis(250);
 /// Forget a shorter route after one to two of these periods.
 const ROUTE_PERIOD: Duration = Duration::from_secs(5);
+const REPORT_PERIOD: Duration = Duration::from_secs(1);
+
+/// What only the source knows: the rate that it uses, and the time from the send
+/// of a picture to the reply after its decode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Report {
+    pub rate: u32,
+    pub delay: Duration,
+}
+
+/// The mean reply time since the last report. A still screen keeps the last value.
+#[derive(Default)]
+struct Replies {
+    total: Duration,
+    count: u32,
+    mean: Option<Duration>,
+    reported: Option<Instant>,
+}
 
 /// The shortest reply of the current and the previous period.
 #[derive(Default)]
@@ -45,6 +63,7 @@ pub(super) struct Flow {
     outstanding: VecDeque<(u64, Instant)>,
     last_adjusted: Option<Instant>,
     route: Route,
+    replies: Replies,
     playable: bool,
     paused_after: u64,
 }
@@ -74,6 +93,29 @@ impl Flow {
             .is_some_and(|(_, sent)| now.saturating_duration_since(*sent) >= STALL)
     }
 
+    /// At most one report each period, and none before the first reply or in a pause.
+    pub fn report(&mut self, now: Instant) -> Option<Report> {
+        let replies = &mut self.replies;
+        if self.requested == 0
+            || replies
+                .reported
+                .is_some_and(|at| now.saturating_duration_since(at) < REPORT_PERIOD)
+        {
+            return None;
+        }
+        if let Some(mean) = replies.total.checked_div(replies.count) {
+            replies.mean = Some(mean);
+            replies.total = Duration::ZERO;
+            replies.count = 0;
+        }
+        let delay = replies.mean?;
+        replies.reported = Some(now);
+        Some(Report {
+            rate: self.active,
+            delay,
+        })
+    }
+
     pub fn sent(&mut self, now: Instant) -> u64 {
         self.sent += 1;
         self.outstanding.push_back((self.sent, now));
@@ -92,6 +134,8 @@ impl Flow {
         }
         self.playable = true;
         let latency = now.saturating_duration_since(sent);
+        self.replies.total += latency;
+        self.replies.count += 1;
         let best = self.route.best(latency, now);
         if self
             .last_adjusted
@@ -178,6 +222,36 @@ mod tests {
         let route = |second| Duration::from_millis(if second < 5 { 20 } else { 200 });
         assert!(rate_after(route, |_| 15000, 9) < 15);
         assert_eq!(rate_after(route, |_| 15000, 25), 30);
+    }
+
+    #[test]
+    fn report_gives_the_active_rate_and_the_mean_reply_once_a_second() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut flow = Flow::default();
+        assert_eq!(flow.report(at(0)), None);
+        flow.request(30, at(0));
+        assert_eq!(flow.report(at(0)), None, "no reply yet");
+        for (sent, reply) in [(0, 40), (100, 160)] {
+            let id = flow.sent(at(sent));
+            flow.acknowledge(id, at(reply), false).unwrap();
+        }
+        let good = Report {
+            rate: 30,
+            delay: Duration::from_millis(50),
+        };
+        assert_eq!(flow.report(at(200)), Some(good));
+        assert_eq!(flow.report(at(1100)), None, "less than one second later");
+        assert_eq!(flow.report(at(1200)), Some(good), "a still screen keeps the last delay");
+        let id = flow.sent(at(1300));
+        flow.acknowledge(id, at(1900), false).unwrap();
+        let slowed = Report {
+            rate: 20,
+            delay: Duration::from_millis(600),
+        };
+        assert_eq!(flow.report(at(2200)), Some(slowed));
+        flow.request(0, at(2300));
+        assert_eq!(flow.report(at(4000)), None, "no report in a pause");
     }
 
     #[test]
