@@ -53,7 +53,9 @@ pub(crate) use self::handle::{
     DownloadsFolderFn, OpenDispatcher, OpenOutcome, OpenRequest, SaveHandle, default_downloads_folder,
     default_open_dispatcher,
 };
-pub(in crate::app) use self::painter::{MirroredSentFilePainter, find_sent_file_embed, mirrored_sent_files_supported};
+pub(in crate::app) use self::painter::{
+    MirroredSentFilePainter, find_embed, find_sent_file_embed, mirrored_sent_files_supported,
+};
 
 /// Maximum tracked download rows per mirrored panel.
 pub const MAX_ROWS_PER_PANEL: usize = 64;

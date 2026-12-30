@@ -3406,13 +3406,18 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: each new revision sends one re-probe, within the per-picture rate
      limit. The picture loads after the file exists. A reconnect or wake also
      starts the re-probes again.
-  3. On a mirrored away panel, inspect **Open** on an unknown-kind file row, a
-     ready picture tile, and a failed row that permits open (`TooLarge` or
-     `DecodeError`). Hover over **Open** and click it. Repeat on a local panel.
-     Result: on the mirrored away panel, **Open** is drawn disabled (not as an
-     active link), shows `"This file is on the home device"` on hover and in
-     assistive text, and clicking **Open** or the picture body opens nothing.
-     On the local panel, **Open** stays active and opens the resolved file.
+  3. On a local panel, click a ready picture, and then its **Open**. Click
+     **Open** on an unknown-kind file row and on a failed picture (`TooLarge`
+     or `DecodeError`).
+     Result: the ready picture opens in the preview window of Horizon each
+     time, and no other program starts. Push Escape to close the window. The
+     file row and the failed picture open in the program of the desktop.
+     On a mirrored away panel, hover over **Open** on an unknown-kind file row
+     and click it.
+     Result: **Open** is drawn disabled (not as an active link), shows
+     `"This file is on the home device"` on hover and in assistive text, and
+     opens nothing. For a picture on a mirrored panel, do
+     [FOPEN-08](sync-mirror-file-open.md#68-fopen-08--click-a-picture-in-conversation-view).
   4. On a local panel, show a file row for a file with a name of 120
      characters. Set the panel width to approximately 380 pt, 620 pt, and
      900 pt. Hover over the name.

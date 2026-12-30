@@ -247,14 +247,21 @@ fn agent_panel_shows_picture_in_folder_placeholder_then_uploaded_and_opens_throu
     );
     assert_eq!(state_after.cache().in_flight_count(), 0);
 
-    // Clicking Open on the picture invokes the injected opener with the resolved path.
+    // Clicking Open on the picture shows it in the preview window of Horizon, not in another program.
     let open_rect = find_text_rect(&idle_out, "Open").expect("Open control on picture caption");
     let _ = click_at(&ctx, &mut app, open_rect.center());
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while opened_count.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut time = 4.0;
+    loop {
+        time += 0.1;
+        let out = frame_at(&ctx, &mut app, Vec::new(), Some(time));
+        if find_text_rect(&out, "Open in the image viewer").is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the preview window did not show the picture");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(opened_count.load(Ordering::SeqCst), 1);
+    assert_eq!(opened_count.load(Ordering::SeqCst), 0);
 }
 
 #[test]

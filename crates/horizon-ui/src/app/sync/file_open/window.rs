@@ -135,7 +135,9 @@ fn header(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
         PreviewState::Ready(ready) => kind_tag(ready.kind),
         PreviewState::Failed(_) => ("FILE", theme::PALETTE_RED()),
         PreviewState::DecodingLocal { .. } => kind_tag(FileKind::of_path(Path::new(&preview.home_path))),
-        PreviewState::Getting(_) | PreviewState::Preparing(_) => ("FILE", theme::FG_DIM()),
+        PreviewState::Getting(_) | PreviewState::GettingSmaller(_) | PreviewState::Preparing(_) => {
+            ("FILE", theme::FG_DIM())
+        }
     };
     let margin = Margin {
         left: 16,
@@ -252,10 +254,11 @@ fn meta_line(preview: &Preview) -> String {
     let path = &preview.home_path;
     match &preview.state {
         PreviewState::Getting(_) | PreviewState::Preparing(_) => "Getting the file from the home…".to_owned(),
+        PreviewState::GettingSmaller(_) => "Getting a smaller copy from the home…".to_owned(),
         PreviewState::DecodingLocal { .. } => "Loading picture…".to_owned(),
         PreviewState::Failed(_) => match preview.origin {
             PreviewOrigin::HomeFile => format!("On the home · {path}"),
-            PreviewOrigin::ComposerAttachment | PreviewOrigin::TerminalPath => path.clone(),
+            PreviewOrigin::ComposerAttachment | PreviewOrigin::LocalPicture => path.clone(),
         },
         PreviewState::Ready(ready) => {
             let size = megabytes(ready.byte_len);
@@ -288,9 +291,10 @@ fn body(ui: &mut Ui, preview: &mut Preview, height: f32) {
             let (received, total) = handle.progress();
             #[expect(clippy::cast_precision_loss, reason = "a file is at most 20 MiB")]
             let part = received as f32 / total.max(1) as f32;
-            loading(ui, rect, part.clamp(0.0, 1.0));
+            loading(ui, rect, Some(part.clamp(0.0, 1.0)));
         }
-        PreviewState::Preparing(_) | PreviewState::DecodingLocal { .. } => loading(ui, rect, 1.0),
+        PreviewState::GettingSmaller(_) => loading(ui, rect, None),
+        PreviewState::Preparing(_) | PreviewState::DecodingLocal { .. } => loading(ui, rect, Some(1.0)),
         PreviewState::Ready(ready) => {
             if let Some(image) = ready.picture.take() {
                 ready.texture = Some(
@@ -316,8 +320,9 @@ fn body(ui: &mut Ui, preview: &mut Preview, height: f32) {
     }
 }
 
-/// A block with a moving sheen, the progress bar and the percentage. It repaints while it shows.
-fn loading(ui: &Ui, body: Rect, part: f32) {
+/// A block with a moving sheen, and the progress bar with the percentage when the received part is known. It repaints
+/// while it shows.
+fn loading(ui: &Ui, body: Rect, part: Option<f32>) {
     let width = LOADING_WIDTH.min(body.width() - 2.0 * BODY_PADDING);
     let block = Rect::from_center_size(body.center() - Vec2::new(0.0, 22.0), Vec2::new(width, LOADING_HEIGHT));
     let painter = ui.painter().with_clip_rect(block);
@@ -333,6 +338,10 @@ fn loading(ui: &Ui, body: Rect, part: f32) {
         );
         painter.rect_filled(band, 0.0, theme::alpha(theme::FG_SOFT(), 5));
     }
+    ui.ctx().request_repaint_after(LOADING_FRAME);
+    let Some(part) = part else {
+        return;
+    };
     let track = Rect::from_min_size(Pos2::new(block.left(), block.bottom() + 12.0), Vec2::new(width, 4.0));
     ui.painter()
         .rect_filled(track, CornerRadius::same(2), theme::PANEL_BG_ALT());
@@ -345,7 +354,6 @@ fn loading(ui: &Ui, body: Rect, part: f32) {
         FontId::proportional(12.0),
         theme::FG_SOFT(),
     );
-    ui.ctx().request_repaint_after(LOADING_FRAME);
 }
 
 fn chip(ui: &Ui, body: Rect, text: String) {
@@ -422,7 +430,7 @@ fn failed(ui: &mut Ui, body: Rect, origin: PreviewOrigin, failure: &Failure) {
         ui.add_space(10.0);
         let heading_text = match origin {
             PreviewOrigin::HomeFile => "The home did not send this file",
-            PreviewOrigin::ComposerAttachment | PreviewOrigin::TerminalPath => "Horizon could not show this picture",
+            PreviewOrigin::ComposerAttachment | PreviewOrigin::LocalPicture => "Horizon could not show this picture",
         };
         let heading = RichText::new(heading_text).size(15.0).strong().color(theme::FG());
         ui.label(heading);
@@ -492,7 +500,7 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
                             *action = Some(Action::ShowFolder);
                         }
                     }
-                    PreviewOrigin::ComposerAttachment | PreviewOrigin::TerminalPath => {
+                    PreviewOrigin::ComposerAttachment | PreviewOrigin::LocalPicture => {
                         if ui
                             .add_enabled(
                                 idle,
@@ -511,7 +519,7 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
                 } else {
                     match preview.origin {
                         PreviewOrigin::HomeFile if !compact => "Copy the home path",
-                        PreviewOrigin::HomeFile | PreviewOrigin::ComposerAttachment | PreviewOrigin::TerminalPath => {
+                        PreviewOrigin::HomeFile | PreviewOrigin::ComposerAttachment | PreviewOrigin::LocalPicture => {
                             "Copy path"
                         }
                     }
@@ -537,7 +545,7 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
 
 fn note(preview: &Preview, ready: Option<&ReadyFile>) -> (String, Color32) {
     match preview.origin {
-        PreviewOrigin::ComposerAttachment | PreviewOrigin::TerminalPath => {
+        PreviewOrigin::ComposerAttachment | PreviewOrigin::LocalPicture => {
             match ready.and_then(|ready| ready.problem.as_ref()) {
                 Some(problem) => (problem.clone(), theme::PALETTE_RED()),
                 None => (String::new(), theme::FG_DIM()),
@@ -547,7 +555,10 @@ fn note(preview: &Preview, ready: Option<&ReadyFile>) -> (String, Color32) {
             (_, Some(ready)) => match (&ready.problem, &ready.saved) {
                 (Some(problem), _) => (problem.clone(), theme::PALETTE_RED()),
                 (None, Some(saved)) => (format!("Saved as {}", short_path(saved)), theme::PALETTE_GREEN()),
-                (None, None) => (TEMPORARY_COPY.to_owned(), theme::FG_DIM()),
+                (None, None) => match preview.smaller.as_ref().and_then(|smaller| smaller.note.as_ref()) {
+                    Some(note) => (note.clone(), theme::PALETTE_YELLOW()),
+                    None => (TEMPORARY_COPY.to_owned(), theme::FG_DIM()),
+                },
             },
             (PreviewState::Failed(_), None) => (NOTHING_SAVED.to_owned(), theme::FG_DIM()),
             _ => (String::new(), theme::FG_DIM()),

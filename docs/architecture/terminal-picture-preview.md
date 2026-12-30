@@ -48,7 +48,9 @@ of the desktop opener.
    Device Sync is off), expands `~/` with `horizon_core::user_home_dir()`, and
    opens the existing preview window in `PreviewState::DecodingLocal` through a
    helper shared with `open_composer_attachment_preview`.
-4. `PreviewOrigin::TerminalPath` identifies a local terminal picture preview.
+4. `PreviewOrigin::LocalPicture` identifies the preview of a local terminal
+   picture, and of a picture in a local Conversation
+   ([the rule](conversation-view.md#7-embeds-are-the-extension-point)).
    It restores no composer focus on close, omits Device Sync **Save to
    Downloads** and home-only text, and keeps **Open in the image viewer** and
    **Copy path**.

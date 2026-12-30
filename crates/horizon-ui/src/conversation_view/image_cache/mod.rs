@@ -28,7 +28,7 @@ use horizon_core::picture::valid_picture_dims;
 use super::embed::ImageEmbedPaintState;
 use super::embed::{
     EmbedOpenPolicy, embed_inner_width, measure_image_embed_height, measure_unknown_embed_height,
-    paint_image_embed_with_on_visible_and_policy, paint_unknown_embed_with_policy,
+    paint_image_embed_with_on_visible, paint_unknown_embed_with_policy,
 };
 #[cfg(test)]
 pub(crate) use super::embed::{
@@ -365,8 +365,8 @@ impl ConversationImageCache {
         }
     }
 
-    /// Set whether **Open** on embed cards opens locally or is disabled for a
-    /// mirrored away panel.
+    /// Set whether **Open** on file rows opens locally or is disabled for a
+    /// mirrored away panel. Picture cards always open the preview window.
     pub const fn set_open_policy(&mut self, open_policy: EmbedOpenPolicy) {
         self.open_policy = open_policy;
     }
@@ -598,7 +598,6 @@ impl ConversationImageCache {
     }
 
     /// Return the recorded failure state for `asset`, if resolution or decoding failed.
-    #[cfg(test)]
     #[must_use]
     pub fn failure(&self, asset: &AssetRef) -> Option<ImageLoadFailure> {
         self.entries.get(asset).and_then(|e| match e.job {
@@ -942,16 +941,10 @@ impl EmbedPainter for ConversationImageCache {
                 }
 
                 let paint_state = self.paint_state_for(&embed.asset, embed);
-                let out = paint_image_embed_with_on_visible_and_policy(
-                    ui,
-                    block_id,
-                    embed,
-                    max_width,
-                    metrics,
-                    paint_state,
-                    self.open_policy,
-                    || self.prepare_visible_placeholder_visual(&embed.asset, embed),
-                );
+                let out =
+                    paint_image_embed_with_on_visible(ui, block_id, embed, max_width, metrics, paint_state, || {
+                        self.prepare_visible_placeholder_visual(&embed.asset, embed)
+                    });
 
                 self.visible_this_frame
                     .entry(embed.asset.clone())

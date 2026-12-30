@@ -922,8 +922,8 @@ impl HorizonApp {
                                     &pending.auto_save_candidates,
                                 );
                             }
-                            if let Some(attachment) = pending.preview_attachment {
-                                self.open_composer_attachment_preview(ui.ctx(), panel_id, attachment);
+                            if let Some(request) = pending.picture_preview {
+                                self.open_picture_preview(ui.ctx(), panel_id, *request);
                             }
                         }
                         self.finish_terminal_pasted_path_out(ui.ctx(), panel_id, pasted_path_out);

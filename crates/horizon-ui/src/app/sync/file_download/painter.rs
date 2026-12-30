@@ -107,19 +107,24 @@ impl<P: EmbedPainter> EmbedPainter for MirroredSentFilePainter<'_, P> {
 
 /// Find the `embed_index` and [`Embed`] for a non-picture sent-file action inside `doc`.
 ///
-/// Delegates to [`find_embed_index_in_block`] and [`find_block_embed_by_index`] so the
-/// index always agrees with the home publisher.
+/// Delegates to [`find_embed`], so the index always agrees with the home publisher.
 #[must_use]
 pub(in crate::app) fn find_sent_file_embed<'a>(
     doc: &'a ConversationDocument,
     block_id: BlockId,
     asset: &AssetRef,
 ) -> Option<(u32, &'a Embed)> {
+    find_embed(doc, block_id, asset).filter(|(_, embed)| !matches!(embed.kind, EmbedKind::Image))
+}
+
+/// Find the `embed_index` and [`Embed`] of `asset` in one block of `doc`, for a file or a picture.
+#[must_use]
+pub(in crate::app) fn find_embed<'a>(
+    doc: &'a ConversationDocument,
+    block_id: BlockId,
+    asset: &AssetRef,
+) -> Option<(u32, &'a Embed)> {
     let block = doc.blocks.iter().find(|b| b.id == block_id)?;
     let embed_index = find_embed_index_in_block(block, asset)?;
-    let embed = find_block_embed_by_index(block, embed_index)?;
-    if matches!(embed.kind, EmbedKind::Image) {
-        return None;
-    }
-    Some((embed_index, embed))
+    Some((embed_index, find_block_embed_by_index(block, embed_index)?))
 }

@@ -1090,19 +1090,31 @@ by the agent. The same panel and file checks apply to every request.
   application-wide `ConversationImageWorker`. Closing a panel, switching to
   Terminal view, turning `features.conversation_view` off, or moving a panel
   off-screen cancels in-flight jobs and releases uploaded GPU textures. Clicking
-  **Open** on a picture or file row enqueues `ConversationImageWorker::open_asset`
+  **Open** on a file row, or on a picture that Horizon cannot decode, enqueues `ConversationImageWorker::open_asset`
   on the background worker thread, which validates the path with
   `resolve_asset_for_open` (enforcing syntax, no network/URL, root confinement,
   symlink safety, and regular-file checks without blocking the UI thread) before
   invoking the application's non-blocking system opener (`horizon_core::open_url`).
-- Clicking **Open** on a local panel emits `ConversationAction::EmbedOpenRequested`
-  as pure data; the panel integration validates the path through
-  `resolve_asset_for_open` on the image worker thread before launching an
-  external viewer. On a mirrored away panel (`EmbedOpenPolicy::RemoteHomeOnly`),
-  the shared `embed_open_button` helper draws **Open** disabled with hover and
-  assistive text `"This file is on the home device"` and emits no
-  `EmbedOpenRequested` action, while `handle_conversation_actions` also keeps
-  its `is_remote` guard.
+- A click on a picture or on **Open** emits
+  `ConversationAction::EmbedOpenRequested` as pure data. Only a click of the
+  person makes this action. The panel integration selects one of these routes:
+  - **Picture of a local panel:** the preview window decodes the file on the
+    image worker with the same `ConversationAssetRoots` as the picture card.
+    The click gives no wider access than the card has.
+  - **Picture of a mirrored panel:** no program or file of the away desktop
+    gets the path. `file_open/conversation.rs` sends the path in a panel file
+    fetch, and the home applies its rules for that fetch without a change. If
+    the home does not send the original, the window asks for the copy of the
+    picture card by stream epoch, revision, block and embed index, so this
+    request carries no path. The reply goes through the same private folder,
+    decode limits and type check as a fetched file.
+  - **File row of a local panel, or a local picture that does not decode:**
+    `resolve_asset_for_open` validates the path on the image worker thread
+    before an external program starts.
+  - **File row of a mirrored panel** (`EmbedOpenPolicy::RemoteHomeOnly`): the
+    shared `embed_open_button` helper draws **Open** disabled with hover and
+    assistive text `"This file is on the home device"` and emits no action.
+    `handle_conversation_actions` also keeps its `is_remote` guard.
 
 ## Device Sync (`conversation-v1`)
 
