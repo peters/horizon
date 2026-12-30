@@ -334,6 +334,7 @@ fn sync_direct_desktop_subscriber_rejects_escalation_or_bad_pin_before_dial() {
             ipv4: "100.64.0.2".into(),
             certificate_sha256: pin,
             control,
+            viewer_name: String::new(),
         };
         assert!(reply(&f.sub.0, &msg, &BrowserVideoRuntime::default()));
         f.single(Operation::Close, Instant::now());

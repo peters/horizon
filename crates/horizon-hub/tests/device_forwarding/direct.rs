@@ -46,6 +46,7 @@ fn sync_direct_desktop_authenticates_the_viewer_and_closes_on_live_revoke() {
         operation: Operation::Open as i32,
         proof_sha256: vec![4; 32],
         control: false,
+        take_over: false,
     };
     send_payload(&mut viewer, EnvelopePayload::DirectDesktopRequest(req.clone()));
     let sent = next_request(&mut publisher, Operation::Open);
@@ -59,6 +60,7 @@ fn sync_direct_desktop_authenticates_the_viewer_and_closes_on_live_revoke() {
         ipv4: "100.64.0.2".into(),
         certificate_sha256: vec![12; 32],
         control: false,
+        viewer_name: String::new(),
     };
     send_payload(&mut publisher, EnvelopePayload::DirectDesktopReply(ready.clone()));
     let answer = recv_until(&mut viewer, WAIT, |p| {

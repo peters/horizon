@@ -151,12 +151,14 @@ pub(super) fn clear(mem: &mut SubscriberMem, key: &PanelKey, wakes: &mut Wakes) 
 }
 
 pub(super) fn use_take_over(mem: &mut SubscriberMem, key: &PanelKey) -> bool {
-    let handles = mem.device_mirrors.get_mut(key).map(live_device_handles);
-    // Read each handle: one request serves all mirrors of the panel.
-    handles
-        .into_iter()
-        .flatten()
-        .fold(false, |used, handle| handle.use_take_over() || used)
+    let mut used = false;
+    if let Some(slot) = mem.device_mirrors.get_mut(key) {
+        // Read each handle: one request serves all mirrors of the panel.
+        for handle in live_device_handles(slot) {
+            used |= handle.use_take_over();
+        }
+    }
+    used
 }
 
 pub(super) fn end_view(mem: &mut SubscriberMem, key: &PanelKey, viewer: Option<&str>) {
