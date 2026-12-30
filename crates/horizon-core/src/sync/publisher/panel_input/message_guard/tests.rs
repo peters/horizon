@@ -141,6 +141,10 @@ impl Home {
         self.terminal.sync_handle().output_wake.bump_generation();
     }
 
+    fn has(&mut self, attention: horizon_sync_protocol::Attention) {
+        self.panel.summary.attention = attention as i32;
+    }
+
     fn wait(&mut self, time: Duration) {
         self.now += time;
     }
