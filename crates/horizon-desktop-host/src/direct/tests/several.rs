@@ -262,6 +262,35 @@ fn a_viewer_without_video_moves_all_to_images_and_a_slow_one_does_not_stop_the_o
 }
 
 #[test]
+fn a_viewer_without_video_stays_when_it_starts_with_the_first_video_picture() {
+    with_lab(false, |lab| {
+        let mut laptop = lab.join(1, false);
+        lab.say(&mut laptop, b"rate 30\n");
+        assert_eq!(lab.native(), "rate 30\n");
+        let mut tablet = lab.join(2, false);
+        // No step runs here, so one step gets the request and the picture together.
+        send(&mut tablet, b"format jpeg\nrate 30\n");
+        lab.source.write_all(KEY_FRAME).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(lab.picture(&mut laptop), "H264 2 2 14 1\n");
+        lab.say(&mut laptop, b"ack 1\n");
+        for line in ["rate 0\n", "format jpeg\n", "rate 30\n"] {
+            assert_eq!(lab.native(), line);
+        }
+        assert_eq!(
+            lab.session.viewers.len(),
+            2,
+            "the video picture must not end the tablet"
+        );
+
+        lab.source.write_all(b"PAUSED\nFRAME 2 2\n").unwrap();
+        lab.source.write_all(&[7; 16]).unwrap();
+        assert!(lab.picture(&mut tablet).starts_with("JPEG 2 2 "));
+        assert!(lab.picture(&mut laptop).starts_with("JPEG 2 2 "));
+    });
+}
+
+#[test]
 fn a_desktop_has_a_limit_of_viewers() {
     with_lab(false, |lab| {
         for id in 1..=session::MAX_VIEWERS {

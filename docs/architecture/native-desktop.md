@@ -321,6 +321,7 @@ approval and more processor time. These rules follow from one stream:
   rate that an active viewer can receive. Thus an away desktop that only
   shows the board must not open the desktop by itself.
 - If one active viewer has no video decoder, send JPEG to all viewers.
+  That viewer gets no video picture before the change of format.
 - A viewer that is more than 600 ms late gets no more pictures until it is
   up to date. It then gets a complete picture, at most each five seconds.
   A viewer that does not reply for four seconds loses its grant. The other
@@ -724,7 +725,9 @@ Run `cargo nextest run -p horizon-desktop-host -- several source` for
 [several viewers](#several-viewers-of-one-desktop). In the normal case, a
 second viewer starts with a complete picture and the first one continues.
 In the boundary cases, a slow viewer does not stop the other, a viewer that
-leaves releases its button, and a ninth viewer gets a refusal.
+leaves releases its button, and a ninth viewer gets a refusal. A viewer
+without video that starts together with a video picture stays connected and
+gets the first JPEG picture.
 
 Run [DESK-07](../testing/procedures/native-desktop.md) and
 `sync_direct_desktop_requires_exact_profile_and_permission`.

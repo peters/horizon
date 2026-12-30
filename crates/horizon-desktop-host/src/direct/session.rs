@@ -357,7 +357,10 @@ impl<'a, N: AsFd, S: AsFd> Session<'a, N, S> {
                 let complete = self.source.fresh() || !video;
                 let now = Instant::now();
                 let mut failed = Vec::new();
-                for viewer in self.viewers.iter_mut().filter(|v| v.plays() && (complete || v.synced)) {
+                // A viewer without video can start just before a video picture. It waits for `follow`
+                // to change the format.
+                let takes = |v: &Grant| v.plays() && !(video && v.jpeg_only) && (complete || v.synced);
+                for viewer in self.viewers.iter_mut().filter(|v| takes(v)) {
                     viewer.synced = viewer.can_accept_picture();
                     if !viewer.synced {
                         viewer.sync_after = now + RESYNC;
