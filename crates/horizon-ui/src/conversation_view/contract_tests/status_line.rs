@@ -41,8 +41,12 @@ fn visible_size(frame: &FrameResult, label: &str) -> f32 {
     let top = (text.pos.y * scale).round() / scale;
     let ink = text.galley.mesh_bounds.translate(Vec2::new(0.0, top));
     let size = text.galley.job.sections[0].format.font_id.size;
+    // The renderer rounds the clip to whole pixels. The pictures of the glyphs
+    // are on whole pixels too, so no row of a letter may be outside this clip.
+    let drawn_top = (clip.top() * scale).round() / scale;
+    let drawn_bottom = (clip.bottom() * scale).round() / scale;
     assert!(
-        ink.top() >= clip.top() + 0.5 / scale && ink.bottom() <= clip.bottom() - 0.5 / scale,
+        ink.top() >= drawn_top - 0.01 && ink.bottom() <= drawn_bottom + 0.01,
         "{label} at {size} pt and {scale} pixels per point has ink {ink:?} in {clip:?}"
     );
     let mark = frame

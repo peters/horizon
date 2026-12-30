@@ -59,7 +59,7 @@ pub(in crate::app) fn row(
         }
         ui.spacing_mut().item_spacing.y = 1.0;
         ui.add_space((height - TEXT_HEIGHT) / 2.0);
-        ui.add(egui::Label::new(RichText::new(title).size(13.5).strong().color(theme::FG())).selectable(false));
+        ui.add(egui::Label::new(RichText::new(title).size(14.0).strong().color(theme::FG())).selectable(false));
         ui.add(
             egui::Label::new(RichText::new(detail).size(11.5).color(theme::FG_SOFT()))
                 .truncate()

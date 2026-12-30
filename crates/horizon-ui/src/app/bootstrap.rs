@@ -298,10 +298,9 @@ fn spawn_named_secrets(config: &Config, home: &horizon_core::HorizonHome, egui_c
 pub(crate) fn configure_fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
 
-    insert_font_data(
-        &mut fonts,
-        FONT_INTER,
-        include_bytes!("../../assets/fonts/InterVariable.ttf"),
+    fonts.font_data.insert(
+        FONT_INTER.to_owned(),
+        crate::typeface::interface_face(include_bytes!("../../assets/fonts/InterVariable.ttf")).into(),
     );
     insert_font_data(
         &mut fonts,

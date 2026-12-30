@@ -258,7 +258,7 @@ pub(super) fn build_plan_section(p: &PlanLayoutBuildParams<'_>) -> CachedPlanSec
     let plan_palette = PlanPalette::resolve(p.palette, p.resolved_theme);
     let heading_font = FontId::monospace((10.5 * zoom).max(8.5));
     let sublabel_font = FontId::proportional((12.0 * zoom).max(8.5));
-    let step_font = FontId::proportional((13.5 * zoom).max(9.5));
+    let step_font = FontId::proportional((14.0 * zoom).max(9.5));
     let note_font = FontId::proportional((12.5 * zoom).max(9.0));
     let circle_font = FontId::monospace((10.5 * zoom).max(8.5));
     let pill_font = FontId::monospace((10.5 * zoom).max(8.5));

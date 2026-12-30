@@ -33,7 +33,7 @@ fn question_frame() -> egui::Frame {
 fn show_question_title(ui: &mut Ui, question: &Question, most_rows: usize) {
     let title_job = egui::text::LayoutJob::single_section(
         question.title.clone(),
-        typeface_format(&FontId::proportional(card_size(ui, 13.5)), theme::FG(), Weight::Bold),
+        typeface_format(&FontId::proportional(card_size(ui, 14.0)), theme::FG(), Weight::Bold),
     );
     ui.label(title_galley(ui, title_job, most_rows));
 }
@@ -70,7 +70,7 @@ pub(super) fn show_queued_card(
             for tab in &question.tabs {
                 ui.label(
                     RichText::new(escape_untrusted_display_text(&tab.title))
-                        .size(card_size(ui, 13.5))
+                        .size(card_size(ui, 14.0))
                         .color(theme::FG()),
                 );
             }

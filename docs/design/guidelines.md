@@ -447,6 +447,10 @@ bars, outlines and tints, and put label text in `FG` or `FG_SOFT`.
 JetBrains Mono is the metrics source for the terminal grid; the CJK and symbol
 fonts only fill glyphs it lacks. Do not add another UI family.
 
+Inter is drawn without hinting, and JetBrains Mono is drawn with hinting. See
+[the ADR for interface text](../architecture/interface-text-rendering.md). Do not use
+13.5 for Inter: its dots run into the stems at that size.
+
 ### Scale
 
 Horizon does not override egui's named text styles (defaults for egui 0.36:
@@ -464,7 +468,7 @@ egui's normal or `.strong()` (a bolder rendering of the same family).
 | 16 | strong or normal | Section titles inside a dialog, sub-section labels | `FG` / `FG_SOFT` |
 | 15 | strong or normal | Card titles, input text, dialog sub-headings, overlay input | `FG` |
 | 14 | strong or normal | Field labels (strong), dialog buttons, body copy in dialogs, brand in toolbar | `FG` / `FG_SOFT` |
-| 13 - 13.5 | normal or strong | Settings section headings (13 strong, `FG_SOFT`), palette rows, help lines, checkbox labels | `FG` / `FG_SOFT` |
+| 13 | normal or strong | Settings section headings (13 strong, `FG_SOFT`), palette rows, help lines, checkbox labels | `FG` / `FG_SOFT` |
 | 12 - 12.5 | normal | Dense body: settings rows, secondary lines, chips, detail lines | `FG_SOFT` |
 | 11 - 11.5 | normal | Chrome buttons, hints under fields, badges | `FG_SOFT` / `FG_DIM` |
 | 10 - 10.5 | strong for captions | Upper-case section captions ("STORAGE"), key hints, palette section headers | `FG_DIM` |
@@ -481,7 +485,7 @@ Terminal and code fonts:
 | Terminal grid | JetBrains Mono 13, line height 1.3 x font size |
 | Text editor panel | JetBrains Mono 14 |
 | Git changes / diff | JetBrains Mono 11 for file rows, summary and diff lines; 10 and 9.5 for meta |
-| Panel titlebar title | Inter 13.5 Semibold; session id and history readout JetBrains Mono 10.5 |
+| Panel titlebar title | Inter 14 Semibold; session id and history readout JetBrains Mono 10.5 |
 | Key hints in overlays | JetBrains Mono 10 in a `BG_ELEVATED` chip |
 | Toolbar frame-rate readout | JetBrains Mono 11.5 |
 
@@ -801,7 +805,7 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
 - **Pill** (read-only tag): radius 10, margin 8 x 2, fill `alpha(color, 34)`,
   11 strong text in the same color (`color` is a state color).
 - **Status frame**: radius 8, margin 10, fill `alpha(color, 24)`, 1 px outline
-  `alpha(color, 90)`, title 13.5 strong in the state color, body 12.5 `FG_SOFT`.
+  `alpha(color, 90)`, title 14 strong in the state color, body 12.5 `FG_SOFT`.
 - **Selectable card**: radius 10, margin 12, `PANEL_BG_ALT` fill with 1 px
   `BORDER_SUBTLE`. Hover: outline `FG_DIM`. Selected: fill
   `blend(PANEL_BG_ALT, ACCENT, 0.14)` and a 2 px `ACCENT` outline. Keyboard
@@ -861,7 +865,7 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   and `Terminal`). Horizontal padding in both rows is 16 (12 when the panel is
   narrower than 360). An unfocused panel has a 1 px `BORDER_SUBTLE` border; a
   focused panel has a 1.5 px `blend(BORDER_SUBTLE, accent, 0.52)` border.
-  Row 1 holds the workspace accent dot (radius 3.5), the Inter 13.5 Semibold
+  Row 1 holds the workspace accent dot (radius 3.5), the Inter 14 Semibold
   title (`FG` focused, `FG_SOFT` unfocused), an optional plain JetBrains Mono
   10.5 `FG_DIM` session id after a 10 px gap, an optional context readout of
   an agent panel in the same type after one more 10 px gap, or after the

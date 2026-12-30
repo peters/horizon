@@ -459,7 +459,7 @@ pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutPa
 
     let painter = ui.painter();
     let heading_font = FontId::monospace((10.5 * zoom).max(8.5));
-    let quote_font = FontId::proportional((13.5 * zoom).max(9.5));
+    let quote_font = FontId::proportional((14.0 * zoom).max(9.5));
     let body_font = FontId::proportional((12.5 * zoom).max(9.0));
 
     let built_started_with = build_started_with_section(&StartedWithBuildParams {

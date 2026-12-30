@@ -171,7 +171,7 @@ fn render_role_choice_card(
     let text_width = (GUIDED_INNER_WIDTH - 60.0 - 28.0).max(1.0);
     let title_galley = ui
         .painter()
-        .layout(title.to_owned(), FontId::proportional(13.5), theme::FG(), text_width);
+        .layout(title.to_owned(), FontId::proportional(14.0), theme::FG(), text_width);
     let subtitle_galley = ui.painter().layout(
         subtitle.to_owned(),
         FontId::proportional(12.0),
