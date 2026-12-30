@@ -1,16 +1,24 @@
 //! Durable away-device push alert scheduler with presence suppression, snooze,
 //! rate-limited digest bundling, and separate silent clear/badge updates.
 
+mod question;
 mod quiet_hours;
 pub mod relay;
 pub mod runtime;
 pub mod store;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub use self::question::{
+    MAX_QUESTION_LABEL_CHARS, MAX_RECENT_QUESTIONS, PlainQuestion, PushSubject, QUESTION_ALERT_DELAY_SECS,
+    QUESTION_REPEAT_SILENT_SECS, QUESTION_SETTLE_SECS, RecentQuestionAlert, StoredPlainQuestion,
+    plain_question_asks_hash,
+};
+use self::question::{clean_question_text, clean_text_bounded, is_recent_question_repeat, record_recent_question};
 pub use self::quiet_hours::QuietHours;
 
 /// Wait after eligibility before sending an alert so quick desktop answers stay silent.
@@ -96,6 +104,7 @@ pub struct PromptInput {
     pub panel_label: String,
     pub workspace_label: Option<String>,
     pub kind: PromptKindLabel,
+    pub question: Option<PlainQuestion>,
 }
 
 /// Current user activity signals controlling presence deferral.
@@ -154,6 +163,25 @@ pub struct UnhandledPrompt {
     /// Whether this prompt is currently held back by quiet hours.
     #[serde(default)]
     pub deferred_by_quiet: bool,
+    /// Metadata when this prompt came from a plain-text agent question (text is never stored).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_question: Option<StoredPlainQuestion>,
+}
+
+impl UnhandledPrompt {
+    #[must_use]
+    pub const fn is_plain_question(&self) -> bool {
+        self.plain_question.is_some()
+    }
+
+    #[must_use]
+    pub const fn alert_delay_secs(&self) -> u64 {
+        if self.is_plain_question() {
+            QUESTION_ALERT_DELAY_SECS
+        } else {
+            ALERT_DELAY_SECS
+        }
+    }
 }
 
 /// Wire-ready Ed25519 signing identity advertised by a home in `PushAlertState`.
@@ -172,7 +200,8 @@ pub struct OutboundPush {
     pub panel_collapse_id: Option<[u8; 16]>,
     pub panel_label: String,
     pub workspace_label: Option<String>,
-    pub prompt_label: &'static str,
+    pub prompt_label: Cow<'static, str>,
+    pub subject: Option<PushSubject>,
     pub panel_unhandled_count: u32,
     pub badge: u32,
     pub sound: bool,
@@ -210,12 +239,16 @@ pub struct PushAlertSnapshot {
     pending_clears: Vec<PendingClear>,
     #[serde(default)]
     quiet_hours: Option<QuietHours>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    recent_questions: Vec<RecentQuestionAlert>,
 }
 
 /// Deterministic scheduler managing durable unhandled prompts, snooze, and pacing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PushAlertScheduler {
     state: PushAlertSnapshot,
+    /// In-memory cleaned text for open plain-text questions; never persisted.
+    question_texts: BTreeMap<String, String>,
 }
 
 impl PushAlertScheduler {
@@ -226,7 +259,10 @@ impl PushAlertScheduler {
 
     #[must_use]
     pub fn from_snapshot(state: PushAlertSnapshot) -> Self {
-        Self { state }
+        Self {
+            state,
+            question_texts: BTreeMap::new(),
+        }
     }
 
     #[must_use]
@@ -339,16 +375,48 @@ impl PushAlertScheduler {
     pub fn record_prompt(&mut self, input: PromptInput, now: u64, presence: Presence) -> Result<bool, PushAlertError> {
         validate_id(&input.prompt_id)?;
         validate_id(&input.panel_id)?;
-        if self.state.unhandled.contains_key(&input.prompt_id) {
+        if let Some(existing) = self.state.unhandled.get_mut(&input.prompt_id) {
+            if let Some(q) = input.question {
+                let text = clean_question_text(&q.text);
+                if !text.is_empty() {
+                    self.question_texts.insert(input.prompt_id.clone(), text);
+                }
+                if let Some(pq) = existing.plain_question.as_mut()
+                    && pq.asks != q.asks
+                {
+                    pq.asks = q.asks;
+                    pq.silent_repeat =
+                        is_recent_question_repeat(&self.state.recent_questions, &input.prompt_id, q.asks, now);
+                }
+            }
             return Ok(false);
         }
         if self.state.unhandled.len() >= MAX_UNHANDLED {
             return Err(PushAlertError::QueueFull);
         }
+        let plain_question = if let Some(q) = input.question {
+            let text = clean_question_text(&q.text);
+            if !text.is_empty() {
+                self.question_texts.insert(input.prompt_id.clone(), text);
+            }
+            let silent_repeat = is_recent_question_repeat(&self.state.recent_questions, &input.prompt_id, q.asks, now);
+            Some(StoredPlainQuestion {
+                question_id: q.id,
+                asks: q.asks,
+                silent_repeat,
+            })
+        } else {
+            None
+        };
+        let delay = if plain_question.is_some() {
+            QUESTION_ALERT_DELAY_SECS
+        } else {
+            ALERT_DELAY_SECS
+        };
         let snoozed = self.is_snoozed_at(&input.prompt_id, &input.panel_id, now);
         let active = presence.is_active(now);
         let quiet = self.is_quiet_at(now);
-        let eligible_at = (!active && !snoozed && !quiet).then(|| now.saturating_add(ALERT_DELAY_SECS));
+        let eligible_at = (!active && !snoozed && !quiet).then(|| now.saturating_add(delay));
         let item = UnhandledPrompt {
             prompt_id: input.prompt_id.clone(),
             panel_id: input.panel_id,
@@ -367,6 +435,7 @@ impl PushAlertScheduler {
             notified_digest: false,
             deferred_by_rate: false,
             deferred_by_quiet: quiet && !active && !snoozed,
+            plain_question,
         };
         self.state.unhandled.insert(input.prompt_id, item);
         Ok(true)
@@ -495,7 +564,8 @@ impl PushAlertScheduler {
             .unhandled
             .values()
             .filter(|item| {
-                !self.is_snoozed_at(&item.prompt_id, &item.panel_id, now)
+                self.has_sendable_content(item)
+                    && !self.is_snoozed_at(&item.prompt_id, &item.panel_id, now)
                     && item.notified_generation != Some(item.alert_generation)
                     && (item.deferred_by_quiet || item.eligible_at.is_some_and(|at| at <= now))
             })
@@ -543,6 +613,7 @@ impl PushAlertScheduler {
     }
 
     fn clear_prompt(&mut self, prompt_id: &str, now: u64) -> Vec<OutboundPush> {
+        self.question_texts.remove(prompt_id);
         let Some(removed) = self.state.unhandled.remove(prompt_id) else {
             return Vec::new();
         };
@@ -623,7 +694,8 @@ impl PushAlertScheduler {
             panel_collapse_id: (!badge_only).then(|| hash16(collapse_key)),
             panel_label: String::new(),
             workspace_label: None,
-            prompt_label: "",
+            prompt_label: Cow::Borrowed(""),
+            subject: None,
             panel_unhandled_count,
             badge: self.notified_badge_count(),
             sound: false,
@@ -633,18 +705,45 @@ impl PushAlertScheduler {
     }
 
     fn emit_single(&mut self, prompt_id: &str, now: u64) -> Option<OutboundPush> {
-        let (panel_id, panel_label, workspace_label, prompt_label, alert_generation) = {
+        let (
+            panel_id,
+            panel_label,
+            workspace_label,
+            prompt_label,
+            subject,
+            opened_at,
+            alert_generation,
+            plain_question,
+        ) = {
             let item = self.state.unhandled.get_mut(prompt_id)?;
+            let question_text = if item.is_plain_question() {
+                Some(self.question_texts.get(prompt_id)?.clone())
+            } else {
+                None
+            };
             item.notified_generation = Some(item.alert_generation);
             item.notified_single = true;
             item.deferred_by_rate = false;
             item.deferred_by_quiet = false;
+            let (prompt_label, subject) = match (question_text, item.plain_question.as_ref()) {
+                (Some(text), Some(pq)) => (
+                    Cow::Owned(text),
+                    Some(PushSubject::Question {
+                        question_id: pq.question_id.clone(),
+                        panel_id: item.panel_id.clone(),
+                    }),
+                ),
+                _ => (Cow::Borrowed(item.kind.as_str()), None),
+            };
             (
                 item.panel_id.clone(),
                 item.panel_label.clone(),
                 item.workspace_label.clone(),
-                item.kind.as_str(),
+                prompt_label,
+                subject,
+                item.opened_at,
                 item.alert_generation,
+                item.plain_question.clone(),
             )
         };
         let panel_key = format!("panel:{panel_id}");
@@ -653,14 +752,26 @@ impl PushAlertScheduler {
             .retain(|entry| entry.collapse_key != panel_key);
         let badge = self.notified_badge_count();
         let panel_unhandled_count = self.notified_panel_unhandled_count(&panel_id);
-        let sound = self.take_sound(now);
+        let silent_repeat = alert_generation == 1 && plain_question.as_ref().is_some_and(|pq| pq.silent_repeat);
+        let sound = if silent_repeat { false } else { self.take_sound(now) };
+        if let Some(pq) = plain_question.as_ref()
+            && !silent_repeat
+        {
+            record_recent_question(&mut self.state.recent_questions, prompt_id, pq.asks, now);
+        }
         self.state.alert_times.push(now);
+        let push_id = if plain_question.is_some() {
+            hash16(&format!("alert:{prompt_id}:{opened_at}:{alert_generation}"))
+        } else {
+            hash16(&format!("alert:{prompt_id}:{alert_generation}"))
+        };
         Some(OutboundPush {
-            push_id: hash16(&format!("alert:{prompt_id}:{alert_generation}")),
+            push_id,
             panel_collapse_id: Some(hash16(&panel_key)),
             panel_label,
             workspace_label,
             prompt_label,
+            subject,
             panel_unhandled_count,
             badge,
             sound,
@@ -673,6 +784,7 @@ impl PushAlertScheduler {
         let first = self.state.unhandled.get(due_ids.first()?)?.clone();
         let count = u32::try_from(due_ids.len()).unwrap_or(u32::MAX);
         let mut digest_key = String::from("digest:");
+        let mut recent_records = Vec::new();
         for id in due_ids {
             if let Some(item) = self.state.unhandled.get_mut(id) {
                 item.notified_generation = Some(item.alert_generation);
@@ -681,9 +793,19 @@ impl PushAlertScheduler {
                 item.deferred_by_quiet = false;
                 digest_key.push_str(id);
                 digest_key.push(':');
+                if let Some(pq) = item.plain_question.as_ref() {
+                    digest_key.push_str(&item.opened_at.to_string());
+                    digest_key.push(':');
+                    if !pq.silent_repeat || item.alert_generation > 1 {
+                        recent_records.push((id.clone(), pq.asks));
+                    }
+                }
                 digest_key.push_str(&item.alert_generation.to_string());
                 digest_key.push(',');
             }
+        }
+        for (id, asks) in recent_records {
+            record_recent_question(&mut self.state.recent_questions, &id, asks, now);
         }
         self.state
             .pending_clears
@@ -697,7 +819,8 @@ impl PushAlertScheduler {
             panel_collapse_id: Some(hash16(DIGEST_COLLAPSE_KEY)),
             panel_label: first.panel_label,
             workspace_label: first.workspace_label,
-            prompt_label: "Multiple prompts waiting",
+            prompt_label: Cow::Borrowed("Multiple prompts waiting"),
+            subject: None,
             panel_unhandled_count,
             badge,
             sound,
@@ -768,10 +891,14 @@ impl PushAlertScheduler {
                 && item.notified_generation != Some(item.alert_generation)
                 && !is_snoozed_in(snoozes, &item.prompt_id, &item.panel_id, now)
             {
-                let earliest = item.opened_at.saturating_add(ALERT_DELAY_SECS);
+                let earliest = item.opened_at.saturating_add(item.alert_delay_secs());
                 item.eligible_at = Some(earliest.max(now.saturating_add(PRESENCE_SETTLE_SECS)));
             }
         }
+    }
+
+    fn has_sendable_content(&self, item: &UnhandledPrompt) -> bool {
+        !item.is_plain_question() || self.question_texts.contains_key(&item.prompt_id)
     }
 
     fn is_quiet_at(&self, now: u64) -> bool {
@@ -826,21 +953,7 @@ fn validate_id(id: &str) -> Result<(), PushAlertError> {
 }
 
 fn clean_label(raw: &str) -> String {
-    let mut out = String::new();
-    let mut prev_space = true;
-    for ch in raw.chars() {
-        if ch.is_control() || ch.is_whitespace() {
-            if !prev_space {
-                out.push(' ');
-                prev_space = true;
-            }
-        } else {
-            out.push(ch);
-            prev_space = false;
-        }
-    }
-    let trimmed = out.trim();
-    trimmed.chars().take(MAX_LABEL_CHARS).collect()
+    clean_text_bounded(raw, MAX_LABEL_CHARS)
 }
 
 fn hash16(input: &str) -> [u8; 16] {
@@ -850,5 +963,7 @@ fn hash16(input: &str) -> [u8; 16] {
     out
 }
 
+#[cfg(test)]
+mod question_tests;
 #[cfg(test)]
 mod tests;

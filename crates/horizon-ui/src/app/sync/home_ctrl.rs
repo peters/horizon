@@ -2,6 +2,7 @@
 
 #[cfg(target_os = "linux")]
 mod desktop;
+mod plain_question_alerts;
 mod state;
 mod worker;
 
@@ -749,7 +750,7 @@ impl HorizonApp {
         svc.sync_push_prompts(stamp, || self.collect_push_alert_prompts());
     }
 
-    fn push_alert_prompt_stamp(&self) -> u64 {
+    pub(in crate::app) fn push_alert_prompt_stamp(&self) -> u64 {
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
 
@@ -761,6 +762,7 @@ impl HorizonApp {
                 continue;
             }
             if let Some(prompt_id) = board.needs_you_prompt_id(&panel.local_id) {
+                0u8.hash(&mut hasher);
                 panel.local_id.hash(&mut hasher);
                 prompt_id.hash(&mut hasher);
                 (board.needs_you_cause(&panel.local_id) == Some(BlockedCause::Permission)).hash(&mut hasher);
@@ -773,6 +775,8 @@ impl HorizonApp {
                 {
                     ws_name.hash(&mut hasher);
                 }
+            } else {
+                self.hash_plain_question_alert_stamp(panel, &mut hasher);
             }
         }
         let stamp = hasher.finish();
@@ -786,25 +790,27 @@ impl HorizonApp {
             if !panel.kind.is_agent() || self.sync.is_mirror_panel(panel.id) || panel.child_exited() {
                 continue;
             }
-            let Some(prompt_id) = board.needs_you_prompt_id(&panel.local_id) else {
-                continue;
-            };
-            let kind = match board.needs_you_cause(&panel.local_id) {
-                Some(BlockedCause::Permission) => PromptKindLabel::Permission,
-                Some(BlockedCause::Question) | None => PromptKindLabel::Question,
-            };
-            let workspace_label = self
-                .board
-                .panel_workspace_id(panel.id)
-                .and_then(|ws| self.board.workspace(ws))
-                .map(|ws| ws.name.clone());
-            prompts.push(PromptInput {
-                prompt_id: prompt_id.to_owned(),
-                panel_id: panel.local_id.clone(),
-                panel_label: self.sidebar_panel_label(panel, &panel.title),
-                workspace_label,
-                kind,
-            });
+            if let Some(prompt_id) = board.needs_you_prompt_id(&panel.local_id) {
+                let kind = match board.needs_you_cause(&panel.local_id) {
+                    Some(BlockedCause::Permission) => PromptKindLabel::Permission,
+                    Some(BlockedCause::Question) | None => PromptKindLabel::Question,
+                };
+                let workspace_label = self
+                    .board
+                    .panel_workspace_id(panel.id)
+                    .and_then(|ws| self.board.workspace(ws))
+                    .map(|ws| ws.name.clone());
+                prompts.push(PromptInput {
+                    prompt_id: prompt_id.to_owned(),
+                    panel_id: panel.local_id.clone(),
+                    panel_label: self.sidebar_panel_label(panel, &panel.title),
+                    workspace_label,
+                    kind,
+                    question: None,
+                });
+            } else if let Some(input) = self.collect_plain_question_alert(panel) {
+                prompts.push(input);
+            }
         }
         prompts
     }

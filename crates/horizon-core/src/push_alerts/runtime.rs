@@ -19,7 +19,10 @@ use super::relay::{
     DEFAULT_RETRY_AFTER_SECS, DEFAULT_TTL_SECS, DeliveryOutcome, PushTarget, RelayClient, RelayError, build_push_json,
 };
 use super::store::{PendingDelivery, PersistedPushState, PushStoreError};
-use super::{OutboundPush, Presence, PromptInput, PushAlertScheduler, PushHomeIdentity, QuietHours, SnoozeScope};
+use super::{
+    MAX_UNHANDLED, OutboundPush, Presence, PromptInput, PushAlertScheduler, PushHomeIdentity, QUESTION_SETTLE_SECS,
+    QuietHours, SnoozeScope,
+};
 
 /// Durable `0600` push-alert state file under `<horizon_root>`.
 pub const PUSH_ALERTS_FILENAME: &str = "push-alerts.json";
@@ -247,6 +250,10 @@ struct RuntimeEngine<B, T> {
     home_key_id_b64u: String,
     home_signing_public_key_b64u: String,
     open_prompts: BTreeMap<String, String>,
+    started_at: Option<u64>,
+    received_prompt_list: bool,
+    settled_reconciled: bool,
+    preexisting_questions: BTreeSet<String>,
     last_broadcast_state: Option<PushAlertState>,
     dirty: bool,
 }
@@ -295,6 +302,10 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
             home_key_id_b64u,
             home_signing_public_key_b64u,
             open_prompts: BTreeMap::new(),
+            started_at: None,
+            received_prompt_list: false,
+            settled_reconciled: false,
+            preexisting_questions: BTreeSet::new(),
             last_broadcast_state: None,
             dirty: false,
         };
@@ -310,8 +321,15 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
         calls: Vec<PushTargetCall>,
         shutdown: &AtomicBool,
     ) {
+        let started_at = *self.started_at.get_or_insert(now);
+        let settling = now.saturating_sub(started_at) < QUESTION_SETTLE_SECS;
         if let Some(incoming) = prompts {
-            self.reconcile_prompts(incoming, now, last_local_input_at);
+            self.reconcile_prompts(incoming, now, last_local_input_at, settling);
+        } else if !settling && self.received_prompt_list && !self.settled_reconciled {
+            self.resolve_missing_plain_questions(now);
+        }
+        if !settling && self.received_prompt_list {
+            self.settled_reconciled = true;
         }
         for call in calls {
             self.handle_call(call, now);
@@ -343,7 +361,45 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
         }
     }
 
-    fn reconcile_prompts(&mut self, incoming: Vec<PromptInput>, now: u64, last_local_input_at: Option<u64>) {
+    fn resolve_missing(&mut self, present: impl Fn(&str) -> bool, now: u64, settling: bool) {
+        let resolved_handled: Vec<String> = self
+            .persisted
+            .handled_open_prompt_ids
+            .iter()
+            .filter(|(pid, _)| !(present(pid) || settling && pid.starts_with("question:")))
+            .map(|(pid, _)| pid.clone())
+            .collect();
+        for pid in resolved_handled {
+            self.persisted.clear_handled_open(&pid);
+            self.dirty = true;
+        }
+        let resolved_unhandled: Vec<String> = self
+            .scheduler
+            .unhandled_items()
+            .into_iter()
+            .filter(|item| !(present(&item.prompt_id) || settling && item.is_plain_question()))
+            .map(|item| item.prompt_id.clone())
+            .collect();
+        for pid in resolved_unhandled {
+            let clears = self.scheduler.resolve_prompt(&pid, now);
+            self.enqueue_pushes(clears, now);
+            self.dirty = true;
+        }
+    }
+
+    fn resolve_missing_plain_questions(&mut self, now: u64) {
+        let open = self.open_prompts.clone();
+        self.resolve_missing(|pid| open.contains_key(pid), now, false);
+    }
+
+    fn reconcile_prompts(
+        &mut self,
+        incoming: Vec<PromptInput>,
+        now: u64,
+        last_local_input_at: Option<u64>,
+        settling: bool,
+    ) {
+        self.received_prompt_list = true;
         let valid: Vec<PromptInput> = incoming
             .into_iter()
             .filter(|input| {
@@ -352,32 +408,15 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
             })
             .collect();
         let incoming_ids: BTreeSet<String> = valid.iter().map(|input| input.prompt_id.clone()).collect();
+        self.preexisting_questions.retain(|pid| incoming_ids.contains(pid));
+        self.resolve_missing(|pid| incoming_ids.contains(pid), now, settling);
 
-        let resolved_handled: Vec<String> = self
-            .persisted
-            .handled_open_prompt_ids
-            .iter()
-            .filter(|(pid, _)| !incoming_ids.contains(pid))
-            .map(|(pid, _)| pid.clone())
-            .collect();
-        for pid in resolved_handled {
-            self.persisted.clear_handled_open(&pid);
-            self.dirty = true;
-        }
-
-        let resolved_unhandled: Vec<String> = self
+        let stored_ids: BTreeSet<String> = self
             .scheduler
             .unhandled_items()
             .into_iter()
-            .filter(|item| !incoming_ids.contains(&item.prompt_id))
             .map(|item| item.prompt_id.clone())
             .collect();
-        for pid in resolved_unhandled {
-            let clears = self.scheduler.resolve_prompt(&pid, now);
-            self.enqueue_pushes(clears, now);
-            self.dirty = true;
-        }
-
         let presence = self.presence(last_local_input_at);
         let mut next_open = BTreeMap::new();
         for input in valid {
@@ -389,6 +428,17 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
                 .any(|(pid, _)| pid == &input.prompt_id)
             {
                 continue;
+            }
+            if input.question.is_some() {
+                if self.preexisting_questions.contains(&input.prompt_id) {
+                    continue;
+                }
+                if settling && !stored_ids.contains(&input.prompt_id) {
+                    if self.preexisting_questions.len() < MAX_UNHANDLED {
+                        self.preexisting_questions.insert(input.prompt_id);
+                    }
+                    continue;
+                }
             }
             match self.scheduler.record_prompt(input, now, presence) {
                 Ok(true) => self.dirty = true,
@@ -696,6 +746,7 @@ mod tests {
     use super::*;
     use crate::push_alerts::{LOCAL_PRESENCE_SECS, PRESENCE_SETTLE_SECS, PromptKindLabel};
 
+    mod plain_question;
     mod presence;
 
     const OWNER: &str = "away-1";
@@ -824,6 +875,7 @@ mod tests {
             panel_label: "Agent One".into(),
             workspace_label: Some("Main".into()),
             kind: PromptKindLabel::Permission,
+            question: None,
         }
     }
 

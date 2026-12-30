@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use horizon_conversation::WhySummary;
+use horizon_conversation::{WhyAsk, WhySummary};
 use horizon_core::Panel;
 use horizon_core::agent_work::sync_why::{AgentQuestion, AgentWhy, agent_why_from_summary, plain_question_is_live};
 use horizon_core::{BackgroundWork, PeriodicGate};
@@ -51,6 +51,11 @@ impl AgentWhyCache {
         self.entries.get(local_id).and_then(|entry| entry.why.as_ref())
     }
 
+    /// The newest message of the person in the session of the panel, short answers included.
+    pub(super) fn newest_message(&self, local_id: &str) -> Option<&WhyAsk> {
+        self.entries.get(local_id)?.source.as_deref()?.newest()
+    }
+
     /// A hash of the value to publish for the panel, `0` when it has none.
     pub(super) fn fingerprint(&self, local_id: &str, include_question: bool) -> u64 {
         self.entries.get(local_id).map_or(0, |entry| {
@@ -83,6 +88,11 @@ impl AgentWhyCache {
     #[cfg(test)]
     pub(super) fn has_any(&self) -> bool {
         self.entries.values().any(|entry| entry.why.is_some())
+    }
+
+    #[cfg(test)]
+    pub(super) fn observe_for_test(&mut self, local_id: &str, summary: Option<Arc<WhySummary>>) {
+        self.observe(local_id, summary);
     }
 
     /// Converts the summary of the panel again only when the document worker gave a new one.
@@ -206,7 +216,7 @@ impl HorizonApp {
 
 #[cfg(test)]
 mod tests {
-    use horizon_conversation::{BlockId, WhyAsk};
+    use horizon_conversation::BlockId;
 
     use super::*;
 

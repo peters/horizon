@@ -7,6 +7,7 @@ fn prompt(id: &str, panel: &str) -> PromptInput {
         panel_label: "Agent One".to_owned(),
         workspace_label: Some("Main".to_owned()),
         kind: PromptKindLabel::Question,
+        question: None,
     }
 }
 
@@ -204,6 +205,7 @@ fn validates_bounds_sanitizes_labels_and_refuses_eviction() {
         panel_label: "  Hello\n\x07\tworld   ".to_owned() + &"x".repeat(80),
         workspace_label: Some("\x1b[31mws\nname".to_owned()),
         kind: PromptKindLabel::Permission,
+        question: None,
     };
     sched.record_prompt(dirty, 1000, away).expect("dirty ok");
     let item = sched.unhandled_items()[0];

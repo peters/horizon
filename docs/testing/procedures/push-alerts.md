@@ -124,11 +124,49 @@ restart persistence, and relay error handling.
 
    Result: The command exits with status `0` and zero warnings.
 
+### 5.5 PA-05: Check plain-text agent question alerts (`SYNC-241`)
+
+1. Run the plain-text question prompt ID, scheduler, sealed body, runtime
+   settle, and UI collection tests.
+
+   ```sh
+   cargo nextest run --locked -p horizon-core -- push_alerts
+   cargo nextest run --locked -p horizon-core -- plain_question_id_ignores_whitespace
+   cargo nextest run --locked -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- push
+   ```
+
+   Result: All tests pass:
+   - `plain_question_prompt_id` builds `question:<question_id>:<panel_id>` and
+     returns `None` when `validate_sync_id` refuses the ID.
+   - `collect_push_alert_prompts` collects live plain-text questions with the
+     lane title or fallback panel label, lets an open permission win, skips
+     working agents, stale lanes, mirror panels, and ended programs, and keeps
+     an unchanged stamp on steady frames.
+   - Plain-text questions wait 120 seconds, permissions stay at 20 seconds,
+     presence that ends after 200 seconds alerts 10 seconds later, and an
+     answer before 120 seconds gives no alert and no clear.
+   - Quiet hours hold plain-text questions at night and emit one single alert
+     or one digest without question text or subject in the morning.
+   - Snooze, wake, mark-handled, and clear work with the
+     `question:<question_id>:<panel_id>` prompt ID.
+   - Startup settle (`90` seconds) keeps missing stored questions until second
+     91, mutes unknown open questions for as long as they stay in the list,
+     alerts on new questions after second 90, and holds due stored questions
+     until the list restores their text in memory with the same `push_id`.
+   - Repeated questions within 24 hours with unchanged `asks` alert silently
+     with a new `push_id`, changed `asks` or returns after 24 hours alert with
+     sound, and the 65th recent entry removes the oldest.
+   - `SealedPushBody` includes `kind`, `question_id`, and `panel_id` only for a
+     question, keeps the fixed RFC 7748 vector unchanged, and fits 240
+     four-byte characters or 240 quotation marks in `MAX_CT_B64U`.
+   - `push-alerts.json` loads in both directions across versions with the same
+     signing key and stores no question text.
+
 ## 6. Pass criteria
 
-- Tasks `PA-01`, `PA-02`, `PA-03`, and `PA-04` exit with status `0`.
-- `<horizon_root>/push-alerts.json` uses mode `0600` on Unix and keeps
-  unhandled prompts across reload.
+- Tasks `PA-01`, `PA-02`, `PA-03`, `PA-04`, and `PA-05` exit with status `0`.
+- `<horizon_root>/push-alerts.json` uses mode `0600` on Unix, keeps
+  unhandled prompts across reload, and stores no plain-text question text.
 - Outbound pushes stay off until an away device sends `PushTargetRegister`.
 
 ## 7. Cleanup
