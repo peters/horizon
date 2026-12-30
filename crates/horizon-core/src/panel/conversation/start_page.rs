@@ -6,7 +6,6 @@ use horizon_conversation::reader::start_screen::read_start_screen;
 use horizon_conversation::{AgentKind, ConversationDocument};
 
 use super::source::{AgentProcessLife, ConversationSource};
-use crate::panel::PanelId;
 
 /// Set [`AgentControls::start_screen`]. The previous read of the same program tells if the field was empty before.
 pub(super) fn note_start_screen(

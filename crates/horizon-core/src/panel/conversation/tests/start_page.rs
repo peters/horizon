@@ -86,18 +86,22 @@ fn a_ready_agent_shows_an_empty_document_until_its_first_message() {
 }
 
 #[test]
-fn a_question_before_the_first_message_shows_the_terminal() {
+fn a_question_or_a_sign_in_before_the_first_message_is_not_an_empty_page() {
     let mut agent = Agent::new(PanelKind::Claude);
     let trust = [
-        "Do you trust the files in this folder?",
+        " Do you trust the files in this folder?",
         "",
-        "❯ 1. Yes, proceed",
-        "  2. No, exit",
+        " ❯ 1. Yes, proceed",
+        "   2. No, exit",
     ];
-    assert_eq!(agent.show(&trust), TERMINAL);
+    let sign_in = ["  Not logged in. Log in with /login", RULE, "❯\u{a0}", RULE];
+    let _ = agent.show(&trust);
+    assert!(!agent.source.shows_start_page());
     assert_eq!(show_field(&mut agent, "typed before the first read"), TERMINAL);
     assert_eq!(show_field(&mut agent, ""), None);
-    assert_eq!(agent.show(&trust), TERMINAL);
+    let _ = agent.show(&trust);
+    assert!(!agent.source.shows_start_page());
+    assert_eq!(agent.show(&sign_in), TERMINAL);
     assert!(agent.source.current().is_none());
 }
 

@@ -50,7 +50,7 @@ pub(super) fn show(
             fits(room, Vec2::new(hint.size().x, height))
         });
     let below = hint.as_ref().map_or(0.0, |hint| LINE_GAP * zoom + hint.size().y);
-    let top = room.center().y - (title.size().y + below) * 0.5;
+    let top = room.center().y - f32::midpoint(title.size().y, below);
     let left = |width: f32| room.center().x - width * 0.5;
     let hint_top = top + title.size().y + LINE_GAP * zoom;
     painter.galley(pos2(left(title.size().x), top), title, theme::FG_SOFT());

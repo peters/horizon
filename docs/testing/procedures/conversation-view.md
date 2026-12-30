@@ -103,8 +103,8 @@ that names the design.
   the command palette or **Settings > Shortcuts**, and a key bound earlier
   reaches the focused panel as before. Set the flag back to on and open a new
   Claude Code panel. Result: the new Claude Code panel opens in Conversation.
-- **CV-05** Open a fresh Claude Code panel in a folder that it does not trust,
-  so that it shows its trust question. Also start a
+- **CV-05** Open a fresh agent panel whose program is not signed in and has
+  zero turns. Also start a
   full-screen program from the agent (for example its file viewer) that the
   reader does not know. Result: the panel shows the terminal, the **Terminal**
   tab highlights as active, one quiet inline reason appears beside it in the
@@ -4951,8 +4951,8 @@ board for the run before and the run after.
   5. Type a message in the composer and press Enter.
      Result: the panel does not show the terminal at any time. The message and
      the reply replace the empty page.
-  6. Open one more panel with a program that shows `1. Yes, proceed` and
-     `2. No, exit` below `Do you trust the files in this folder?`.
+  6. Open one more panel with a program that shows
+     `Not logged in. Log in with /login` above its empty field.
      Result: **Terminal** is the active tab with `No conversation yet`.
   7. Do step 3 again with the light theme.
      Result: the two lines are easy to read.

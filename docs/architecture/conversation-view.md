@@ -96,7 +96,7 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   **Send a message to Claude.** above the composer, with the name of the
   agent. Reason: Conversation is the default view, and the terminal of a new
   agent asks for nothing that the composer cannot do. A document without a
-  conversation proves nothing, because a sign-in, a trust question, an error
+  conversation proves nothing, because a sign-in, an unknown menu, an error
   and an unknown program have none either. Thus the reader needs a positive
   proof on the current screen: the known input field is there, it is empty or
   has only a dim hint, few rows are below it, no row above it is an option or
@@ -8410,7 +8410,8 @@ of the row.
 
 The empty page of a new agent (`CONV-343`) has its proof in
 `crates/horizon-conversation/tests/start_screen.rs`. The normal cases are recorded and
-written start screens of Claude Code, Codex and Agy. The boundary cases are a sign-in, an
+written start screens of Claude Code, Codex and Agy. The recordings are from Claude Code
+2.1.358 and Codex 0.180.0, also with text and with an open command menu. The boundary cases are a sign-in, an
 error, an option list, a trust question, an open menu, typed text, a banner alone, a cut
 input and a field above the screen.
 `a_ready_agent_shows_an_empty_document_until_its_first_message` follows the source from the

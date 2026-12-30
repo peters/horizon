@@ -62,20 +62,24 @@ fn an_empty_field_on_a_quiet_screen_is_a_start() {
 
 #[test]
 fn recorded_start_screens_are_a_start_without_a_conversation() {
-    for (kind, file) in [
-        (AgentKind::Claude, "claude-start-notices.txt"),
-        (AgentKind::Codex, "codex-start-screen.txt"),
+    use AgentKind::{Claude, Codex};
+    for (kind, file, expected) in [
+        (Claude, "terminal/claude-start-notices.txt", StartScreen::Empty),
+        (Claude, "claude-2-1-358-start.txt", StartScreen::Empty),
+        (Claude, "claude-2-1-358-start-typed.txt", StartScreen::Typed),
+        (Claude, "claude-2-1-358-start-menu.txt", StartScreen::Typed),
+        (Codex, "codex-0-180-0-start.txt", StartScreen::Empty),
+        (Codex, "codex-0-180-0-start-typed.txt", StartScreen::Typed),
+        (Codex, "codex-0-180-0-start-menu.txt", StartScreen::Typed),
     ] {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/terminal")
+            .join("tests/fixtures")
             .join(file);
         let text = fs::read_to_string(path).expect(file).replace("\\x1b", "\x1b");
         let rows: Vec<&str> = text.lines().collect();
-        assert!(
-            !read(kind, &TerminalLines::from_raw_lines(0, &rows)).has_conversation_form,
-            "{file}"
-        );
-        assert_eq!(screen(kind, &rows), StartScreen::Empty, "{file}");
+        let document = read(kind, &TerminalLines::from_raw_lines(0, &rows));
+        assert!(!document.has_conversation_form, "{file}");
+        assert_eq!(screen(kind, &rows), expected, "{file}");
     }
 }
 
@@ -157,7 +161,7 @@ fn rows_that_are_missing_or_off_the_screen_prove_nothing() {
         read_start_screen(AgentKind::Claude, &lines, 9, &field),
         StartScreen::Other
     );
-    lines.lines[0].preceded = true;
+    lines.lines[0].mark_preceded();
     assert_eq!(
         read_start_screen(AgentKind::Claude, &lines, 0, &field),
         StartScreen::Other
