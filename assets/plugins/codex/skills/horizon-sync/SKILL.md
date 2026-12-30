@@ -95,6 +95,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   A temporary fallback keeps your choice of view. When
   either side disables the flag or runs an older build without
   `conversation-v1`, Device Sync falls back to the terminal mirror automatically.
+  A change of the setting on a desktop connects it again one time, so pictures
+  and older messages load without a new start of Horizon. `horizon home run`
+  reads the setting only when it starts.
 - **Read a message in a narrow panel.** Use **Text size** to enlarge the
   text. The desktop can reduce the left and right margins inside
   your message bubble to give the text more space. A word wider than the

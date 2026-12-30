@@ -1883,6 +1883,22 @@ sees local enablement plus both `conversation-v1` and `conversation-epoch-v1` in
 comes from `DocumentLimits`, `is_allowed_link_target`, and
 `is_valid_embed_path_syntax` in one place without copied literals.
 
+**A change of the setting makes a new connection.** A connection declares its
+conversation capabilities one time, in `Hello`. The value of
+`features.conversation_view` is thus a part of
+`Config::sync_runtime_fingerprint`, together with the sync settings. When the
+person changes the setting, an away device connects again, and a desktop in Home
+mode starts its home again one time. Without this rule, the open connection kept
+the old value until the next start of Horizon. The device then read each
+conversation from the mirrored terminal: no picture loaded, and only the rows
+that the mirror holds were available. Other settings outside the sync section
+keep the connection. The limit: `horizon home run` reads the setting only when
+it starts. The tests
+`a_change_of_the_conversation_setting_connects_again_with_the_new_support` and
+`a_change_of_the_conversation_setting_starts_the_home_again_one_time` use a real
+hub. The first test also checks that an unrelated setting makes no new
+connection.
+
 **Divider mark (`SYNC-163`).** An older peer rejects an unknown block kind.
 To keep the row readable on that peer, the home sends a divider as an agent
 block and sets the proto3 flag `ConversationBlock.divider` (field `6`).

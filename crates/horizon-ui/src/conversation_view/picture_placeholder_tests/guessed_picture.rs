@@ -1,5 +1,6 @@
 //! A picture that is only a guess from a tool call has no row until its file is found.
 
+use super::super::embed::{EmbedOpenPolicy, PlaceholderEmbedPainter, UnavailableEmbedPainter};
 use super::reserved_box::{BELOW, Rig, header_payload};
 use super::*;
 
@@ -75,4 +76,70 @@ fn a_guess_gets_its_row_when_the_file_is_found() {
         (shown_y - sized_y).abs() < 0.5,
         "the hidden guess in the same block adds no gap ({shown_y} != {sized_y})"
     );
+}
+
+/// The y of the line below the pictures, the painted texts and the time to the next frame, for a painter that has no picture cache.
+fn settled_frame(
+    view_id: u64,
+    doc: &ConversationDocument,
+    painter: &mut dyn EmbedPainter,
+) -> (Option<f32>, Vec<String>, Duration) {
+    let ctx = Context::default();
+    let mut view = ConversationView::new(view_id);
+    let mut shapes = Vec::new();
+    let mut next_frame = Duration::ZERO;
+    for frame in 0..4 {
+        (shapes, next_frame) = run_view_frame(
+            &ctx,
+            &mut view,
+            doc,
+            painter,
+            Vec2::new(760.0, 900.0),
+            1.0,
+            1.0 + 0.016 * f64::from(frame),
+        );
+    }
+    let texts = collect_texts_with_colors(&shapes)
+        .into_iter()
+        .map(|(text, _, _)| text)
+        .collect();
+    (find_text_y(&shapes, BELOW), texts, next_frame)
+}
+
+#[test]
+fn a_guess_takes_no_space_and_paints_nothing_when_pictures_cannot_load() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let unavailable = |reason| UnavailableEmbedPainter::new(reason, EmbedOpenPolicy::RemoteHomeOnly);
+    let mut painters: [(&str, Box<dyn EmbedPainter>); 3] = [
+        ("placeholder", Box::new(PlaceholderEmbedPainter)),
+        (
+            "unsupported",
+            Box::new(unavailable(ImageLoadFailure::UnsupportedByHome)),
+        ),
+        ("not ready", Box::new(unavailable(ImageLoadFailure::StreamNotReady))),
+    ];
+    for (name, painter) in &mut painters {
+        let (without_y, _, _) = settled_frame(931, &doc_with(Vec::new()), painter.as_mut());
+        let guesses = doc_with(vec![guess("remote-a.png"), guess("remote-b.png")]);
+        let (guess_y, texts, next_frame) = settled_frame(932, &guesses, painter.as_mut());
+        assert!(without_y.is_some(), "{name}: the line below is painted");
+        assert_eq!(guess_y, without_y, "{name}: a guess moves no text (texts={texts:?})");
+        assert!(
+            next_frame > Duration::from_secs(1),
+            "{name}: a guess asks for no frame at rest ({next_frame:?})"
+        );
+        assert!(
+            !texts
+                .iter()
+                .any(|text| text.contains("remote") || text.contains("not loaded")),
+            "{name}: a guess paints no card (texts={texts:?})"
+        );
+
+        let sent = doc_with(vec![image_embed("sent.png", 1200, 800)]);
+        let (sent_y, _, _) = settled_frame(933, &sent, painter.as_mut());
+        assert!(
+            sent_y > without_y.map(|y| y + 100.0),
+            "{name}: a sent picture keeps its card"
+        );
+    }
 }

@@ -566,6 +566,16 @@ pub(super) fn show_conversation_list_with_images(
     }
 }
 
+/// Why a mirrored panel cannot ask for pictures. Only a connected home can lack the support:
+/// without a connection nothing is known about the home.
+fn missing_pictures_reason(home_sends_pictures: bool, online: bool) -> ImageLoadFailure {
+    if home_sends_pictures || !online {
+        ImageLoadFailure::StreamNotReady
+    } else {
+        ImageLoadFailure::UnsupportedByHome
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "renders the mirrored conversation list with remote picture and sent-file painters without borrowing HorizonApp"
@@ -622,12 +632,7 @@ fn show_remote_conversation_list(
         // ready yet: paint the failed state in the reserved box with the typed reason
         // instead of a bare resting placeholder.
         image_caches.remove(&panel_id);
-        // Only a connected home can lack the support; without a connection nothing is known.
-        let reason = if sub.hub_supports_conversation_pictures() || !sub.is_online() {
-            ImageLoadFailure::StreamNotReady
-        } else {
-            ImageLoadFailure::UnsupportedByHome
-        };
+        let reason = missing_pictures_reason(sub.hub_supports_conversation_pictures(), sub.is_online());
         let mut unavailable = UnavailableEmbedPainter::new(reason, EmbedOpenPolicy::RemoteHomeOnly);
         let mut painter = MirroredSentFilePainter::new(
             &mut unavailable,
@@ -638,5 +643,24 @@ fn show_remote_conversation_list(
             files_supported,
         );
         conversation_view.show_with_embeds_and_find(ui, render_doc, conv_options, &mut painter, find_paint, find_marks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_connected_home_without_the_support_does_not_send_pictures() {
+        assert_eq!(
+            missing_pictures_reason(false, true),
+            ImageLoadFailure::UnsupportedByHome
+        );
+        for (home_sends_pictures, online) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(
+                missing_pictures_reason(home_sends_pictures, online),
+                ImageLoadFailure::StreamNotReady
+            );
+        }
     }
 }

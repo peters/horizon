@@ -284,6 +284,23 @@ work as specified.
    Result: The away device sends zero picture requests and keeps the tile or
    terminal mirror.
 
+6. On an away device, set **Settings > This device > Agents > Conversation view
+   for agent panels** to off and save. Pair the device with a home that sends
+   pictures, and open an agent panel with pictures.
+
+   Result: The panel shows the terminal.
+
+7. Set the same setting to on and save. Do not start Horizon again.
+
+   Result: The device connects again one time. The panel shows the
+   conversation, and the pictures load. No card says "Picture not loaded: home
+   does not send pictures".
+
+8. Turn the wheel up through the pictures and then to the first message.
+
+   Result: The text moves evenly. It does not jump when a picture comes into
+   view or leaves, and the scroll does not stop before the first message.
+
 ### 6.8 CONVO-PIC-08: Picture uploaded from an away device
 
 1. Turn on `sync.allow_panel_file_fetch` on the Linux home computer and open two
