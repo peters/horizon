@@ -1,5 +1,6 @@
+use super::control::Command;
 use super::*;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddrV4};
 #[test]
 fn direct_endpoint_excludes_tunnel_service_and_other_interfaces() {
     assert!(socket::allowed(Ipv4Addr::new(100, 65, 0, 1)));
@@ -110,7 +111,7 @@ fn authenticated_viewer_gets_media_and_input_directly_while_ssh_carries_only_aut
                 Instant::now(),
             )
             .unwrap();
-        let invitation = session.grant.as_ref().unwrap().invitation.as_ref().unwrap();
+        let invitation = session.door.as_ref().unwrap();
         let addr = invitation.listener.local_addr().unwrap();
         let cert = invitation.certificate.clone();
         let digest: [u8; 32] = Sha256::digest(cert.as_ref()).into();
@@ -169,14 +170,14 @@ fn authenticated_viewer_gets_media_and_input_directly_while_ssh_carries_only_aut
             assert_eq!(receive(&mut local), "rate 0\n");
             assert!(!matches!(peer.read(&mut [0;1]), Ok(n) if n>0));
         });
-        while session.grant.is_some() && !viewer.is_finished() {
+        while session.watched() && !viewer.is_finished() {
             assert!(Instant::now() < limit);
             if !session.step(&endpoint, &endpoint, &mut rx).unwrap() {
                 break;
             }
         }
         viewer.join().unwrap();
-        assert!(session.grant.is_none());
+        assert!(!session.watched());
     });
 }
 
@@ -228,7 +229,7 @@ fn grants_require_exact_authority_and_a_deadline_even_for_silent_connections() {
             .unwrap();
         if control {
             assert_eq!(receive(&mut signals), "UNAVAILABLE 7\n");
-            assert!(session.grant.is_none());
+            assert!(!session.watched());
         } else {
             assert!(receive(&mut signals).starts_with("OFFER 7 127.0.0.1 view "));
         }
@@ -237,7 +238,7 @@ fn grants_require_exact_authority_and_a_deadline_even_for_silent_connections() {
     assert_eq!(receive(&mut signals), "CLOSED 9\n");
     session.apply(Command::Renew(7), now + Duration::from_secs(8)).unwrap();
     assert_eq!(receive(&mut signals), "RENEWED 7\n");
-    assert!(session.grant.unwrap().expired(now + Duration::from_secs(10)));
+    assert!(session.viewers[0].expired(now + Duration::from_secs(10)));
 }
 
 #[test]
@@ -286,7 +287,7 @@ fn jpeg_only_viewer_cannot_send_input_and_the_next_viewer_can_select_video() {
                 )
                 .unwrap();
             assert!(receive(&mut signals).starts_with(&format!("OFFER {id} 127.0.0.1 view ")));
-            let invitation = session.grant.as_ref().unwrap().invitation.as_ref().unwrap();
+            let invitation = session.door.as_ref().unwrap();
             let address = invitation.listener.local_addr().unwrap();
             let cert = invitation.certificate.clone();
             let local = &mut adapter;
@@ -327,14 +328,16 @@ fn jpeg_only_viewer_cannot_send_input_and_the_next_viewer_can_select_video() {
                     }
                     assert!(!matches!(peer.read(&mut [0;1]), Ok(n) if n>0));
                 });
-                while session.grant.is_some() && !viewer.is_finished() {
+                while session.watched() && !viewer.is_finished() {
                     assert!(Instant::now() < limit);
                     assert!(session.step(&endpoint, &endpoint, &mut frames).unwrap());
                 }
                 viewer.join().unwrap();
             });
-            assert!(session.grant.is_none());
+            assert!(!session.watched());
             assert_eq!(receive(&mut signals), format!("CLOSED {id}\n"));
         }
     });
 }
+
+mod several;
