@@ -205,12 +205,12 @@ fn synced_direct_desktop_offers_open_here_before_it_takes_the_viewer_slot() {
     };
     frame(Vec::new());
     let closed = frame(Vec::new());
-    assert!(closed.contains_key(direct_view_text(DirectView::Closed)));
+    assert!(closed.contains_key(direct_view_text(&DirectView::Closed).as_ref()));
     assert!(!closed.contains_key("Disconnected"));
     frame(click(closed["Open here"]));
     assert_eq!(mirror.direct_view(), DirectView::Open);
     let opening = frame(Vec::new());
-    assert!(opening.contains_key(direct_view_text(DirectView::Open)));
+    assert!(opening.contains_key(direct_view_text(&DirectView::Open).as_ref()));
     frame(click(opening["Close here"]));
     assert_eq!(mirror.direct_view(), DirectView::Closed);
     assert!(sub.shutdown(Duration::from_secs(2)));

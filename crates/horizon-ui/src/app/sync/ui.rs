@@ -538,7 +538,12 @@ impl HorizonApp {
             {
                 mirror.close_direct_view();
             }
-            let open_here = direct.is_none_or(|mirror| mirror.direct_view() == horizon_core::DirectView::Open);
+            let open_here = direct.is_none_or(|mirror| {
+                matches!(
+                    mirror.direct_view(),
+                    horizon_core::DirectView::Open | horizon_core::DirectView::TakeOver
+                )
+            });
             if drawn {
                 *fresh = false;
                 if let Some(panel) = self.board.panel(*id) {

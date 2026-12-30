@@ -2442,6 +2442,9 @@ message DirectDesktopRequest {
   DirectDesktopOperation operation = 4;
   bytes proof_sha256 = 5;
   bool control = 6;
+  // Only in Open, and only after direct-desktop-take-over-v1. End the grant of the
+  // current viewer. The hub needs Full access and never sends this field on.
+  bool take_over = 7;
 }
 
 enum DirectDesktopOperation {
@@ -2461,6 +2464,9 @@ message DirectDesktopReply {
   string ipv4 = 5;
   bytes certificate_sha256 = 6;
   bool control = 7;
+  // Name of the device that has the desktop open. Only the hub sets it, only in
+  // Unavailable or Closed, and only after direct-desktop-take-over-v1.
+  string viewer_name = 8;
 }
 
 enum DirectDesktopOutcome {

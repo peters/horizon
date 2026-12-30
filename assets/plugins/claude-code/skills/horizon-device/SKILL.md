@@ -212,6 +212,8 @@ Only one viewer can connect at a time. On a graphical Home select
 panel releases the local slot. On a paired phone, open the linked
 panel in the conversation. On an away desktop, select **Open here** in
 the panel. A visible panel there does not take the slot by itself.
+If another device has the desktop open, the panel shows its name. A
+**Full access** device can select **Take over**.
 **Stop sharing** ends the share for everyone. Inspection cannot start
 a viewer. A connected owner panel alone does not prove a live picture.
 

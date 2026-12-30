@@ -68,8 +68,13 @@ fn sync_direct_desktop_request_limits_proof_digest_and_role_to_open() {
         operation: Operation::Open as i32,
         control: true,
         proof_sha256: vec![42; 32],
+        take_over: false,
     };
     valid(Payload::DirectDesktopRequest(open.clone()));
+    valid(Payload::DirectDesktopRequest(Request {
+        take_over: true,
+        ..open.clone()
+    }));
     for invalid in [
         Request {
             node_id: String::new(),
@@ -115,8 +120,16 @@ fn sync_direct_desktop_request_limits_proof_digest_and_role_to_open() {
         assert!(clean(Payload::DirectDesktopRequest(later.clone())).is_none());
         later.proof_sha256.clear();
         valid(Payload::DirectDesktopRequest(later.clone()));
-        later.control = true;
-        assert!(clean(Payload::DirectDesktopRequest(later)).is_none());
+        for (control, take_over) in [(true, false), (false, true)] {
+            assert!(
+                clean(Payload::DirectDesktopRequest(Request {
+                    control,
+                    take_over,
+                    ..later.clone()
+                }))
+                .is_none()
+            );
+        }
     }
 }
 
@@ -130,6 +143,7 @@ fn sync_direct_desktop_only_ready_can_carry_a_pinned_endpoint() {
         ipv4: "100.64.0.2".into(),
         certificate_sha256: vec![1; 32],
         control: true,
+        viewer_name: String::new(),
     };
     valid(Payload::DirectDesktopReply(ready.clone()));
     for address in [
@@ -287,4 +301,27 @@ fn relay_payloads(id: &str) -> [Payload; 7] {
             ..Default::default()
         }),
     ]
+}
+
+#[test]
+fn sync_direct_desktop_only_a_refusal_or_an_end_can_name_the_viewer() {
+    let named = |outcome: Outcome, name: &str| {
+        clean(Payload::DirectDesktopReply(Reply {
+            node_id: "node".into(),
+            panel_id: PANEL.into(),
+            request_id: 3,
+            outcome: outcome as i32,
+            viewer_name: name.into(),
+            ..Default::default()
+        }))
+    };
+    for outcome in [Outcome::Unavailable, Outcome::Closed] {
+        let Some(Payload::DirectDesktopReply(reply)) = named(outcome, " My\u{1b}[31m laptop\n") else {
+            panic!("a name is permitted")
+        };
+        assert_eq!(reply.viewer_name, "My[31m laptop");
+    }
+    assert!(named(Outcome::Renewed, "").is_some());
+    assert!(named(Outcome::Renewed, "Laptop").is_none());
+    assert!(named(Outcome::Ready, "Laptop").is_none());
 }

@@ -1,13 +1,15 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use crate::sanitize::ensure;
+use crate::sanitize::{ensure, sanitize_label};
 use crate::{
-    DirectDesktopOperation, DirectDesktopOutcome, DirectDesktopReply, DirectDesktopRequest,
+    DirectDesktopOperation, DirectDesktopOutcome, DirectDesktopReply, DirectDesktopRequest, MAX_LABEL_CHARS,
     ProtocolValidationError as Invalid, is_direct_desktop_id, validate_sync_id,
 };
 
 pub const CAPABILITY_DIRECT_DESKTOP_V1: &str = "direct-desktop-v1";
+/// The peer accepts `viewer_name`, and the hub accepts `take_over`.
+pub const CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1: &str = "direct-desktop-take-over-v1";
 pub const DIRECT_DESKTOP_PORT: u16 = 33589;
 pub const DIRECT_DESKTOP_LEASE: Duration = Duration::from_secs(12);
 pub const DIRECT_DESKTOP_RENEW_INTERVAL: Duration = Duration::from_secs(3);
@@ -37,20 +39,28 @@ pub(crate) fn validate_direct_request(req: &DirectDesktopRequest) -> Result<(), 
     target(&req.node_id, &req.panel_id, req.request_id)?;
     let valid = match req.operation() {
         DirectDesktopOperation::Open => req.proof_sha256.len() == 32,
-        DirectDesktopOperation::Close | DirectDesktopOperation::Renew => req.proof_sha256.is_empty() && !req.control,
+        DirectDesktopOperation::Close | DirectDesktopOperation::Renew => {
+            req.proof_sha256.is_empty() && !req.control && !req.take_over
+        }
         DirectDesktopOperation::Unspecified => false,
     };
     ensure(valid, Invalid::InvalidPayload("direct_desktop.request"))
 }
 
-pub(crate) fn validate_direct_reply(reply: &DirectDesktopReply) -> Result<(), Invalid> {
+pub(crate) fn sanitize_direct_reply(reply: &mut DirectDesktopReply) -> Result<(), Invalid> {
+    reply.viewer_name = sanitize_label(&reply.viewer_name, MAX_LABEL_CHARS);
     target(&reply.node_id, &reply.panel_id, reply.request_id)?;
     let valid = match reply.outcome() {
         DirectDesktopOutcome::Ready => {
-            reply.certificate_sha256.len() == 32 && reply.ipv4.parse::<Ipv4Addr>().is_ok_and(is_direct_desktop_ipv4)
+            reply.viewer_name.is_empty()
+                && reply.certificate_sha256.len() == 32
+                && reply.ipv4.parse::<Ipv4Addr>().is_ok_and(is_direct_desktop_ipv4)
         }
         DirectDesktopOutcome::Renewed | DirectDesktopOutcome::Unavailable | DirectDesktopOutcome::Closed => {
-            reply.ipv4.is_empty() && reply.certificate_sha256.is_empty() && !reply.control
+            reply.ipv4.is_empty()
+                && reply.certificate_sha256.is_empty()
+                && !reply.control
+                && (reply.viewer_name.is_empty() || reply.outcome() != DirectDesktopOutcome::Renewed)
         }
         DirectDesktopOutcome::Unspecified => false,
     };

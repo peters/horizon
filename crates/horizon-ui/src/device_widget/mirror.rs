@@ -10,22 +10,14 @@ use super::keys::{self, button_bit};
 use super::{DeviceUiState, visible_image};
 use crate::theme;
 
+mod direct_view;
+
+use direct_view::direct_view_text;
+
 const MAX_SCROLL_NOTCHES_PER_FRAME: i32 = 8;
 const MIRROR_MOVE_DEDUP_PX: f32 = 0.5;
 const ROLE_VIEW_ONLY_REASON: &str = "View only: device role is View & approve";
 const REMOTE_VIEW_ONLY_REASON: &str = "View only: home device panel is read-only";
-
-fn direct_view_text(view: DirectView) -> &'static str {
-    match view {
-        DirectView::Open => "Opening the direct connection…",
-        DirectView::Ended => {
-            "This desktop is not open here now. The connection ended, or another device has the desktop open."
-        }
-        DirectView::Closed | DirectView::Relayed => {
-            "Open here to see this desktop. Only one device can show it at a time."
-        }
-    }
-}
 
 impl DeviceUiState {
     pub(super) fn show_sync_mirror(
@@ -56,12 +48,13 @@ impl DeviceUiState {
         let body = ui.available_rect_before_wrap();
         let Some(texture) = self.texture.as_ref() else {
             self.release_mirror_input(mirror);
+            let view = mirror.direct_view();
             let msg = match (desktop.is_some(), meta.connected) {
-                (true, _) if mirror.direct_view() != DirectView::Relayed => direct_view_text(mirror.direct_view()),
-                (true, false) => "The screen is hidden and control is off.",
-                (true, true) => "Waiting for a fresh desktop image…",
-                (false, true) => "Waiting for device frames from home…",
-                (false, false) => "The remote device desktop is not connected.",
+                (true, _) if view != DirectView::Relayed => direct_view_text(&view),
+                (true, false) => "The screen is hidden and control is off.".into(),
+                (true, true) => "Waiting for a fresh desktop image…".into(),
+                (false, true) => "Waiting for device frames from home…".into(),
+                (false, false) => "The remote device desktop is not connected.".into(),
             };
             ui.label(RichText::new(msg).color(theme::FG_SOFT()));
             return;
@@ -151,7 +144,7 @@ impl DeviceUiState {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.add(Label::new(RichText::new(title).size(15.0).strong()).truncate());
-                if matches!(mirror.direct_view(), DirectView::Closed | DirectView::Ended) {
+                if matches!(mirror.direct_view(), DirectView::Closed | DirectView::Ended(_)) {
                     return;
                 }
                 let (dot_color, status_text) = if meta.connected {
@@ -179,27 +172,6 @@ impl DeviceUiState {
             }
             ui.add_space(4.0);
         });
-    }
-
-    /// Only one device can show a direct desktop, so the person selects this one.
-    fn direct_view_row(&mut self, ui: &mut Ui, mirror: &SyncDeviceMirrorHandle, interactive: bool) {
-        match mirror.direct_view() {
-            DirectView::Relayed => {}
-            DirectView::Open => {
-                if ui.add_enabled(interactive, egui::Button::new("Close here")).clicked() {
-                    self.release_mirror_input(mirror);
-                    let _ = mirror.set_interactive(false);
-                    mirror.close_direct_view();
-                    ui.ctx().request_repaint();
-                }
-            }
-            DirectView::Closed | DirectView::Ended => {
-                if ui.add_enabled(interactive, egui::Button::new("Open here")).clicked() {
-                    mirror.open_direct_view();
-                    ui.ctx().request_repaint();
-                }
-            }
-        }
     }
 
     fn mirror_interact_row(

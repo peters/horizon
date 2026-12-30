@@ -147,6 +147,33 @@ codes, input, network addresses, proofs or certificate digests.
    pending close for that request only. The direct path creates no
    input record.
 
+### 6.4 VIEW-04 — Take over from another device
+
+Use two paired viewers with **Full access**. Name them `Viewer A` and
+`Viewer B`. Use a hub with `direct-desktop-take-over-v1`.
+
+1. Select **Open here** on Viewer A. Wait for the picture.
+2. Select **Open here** on Viewer B.
+
+   Result: Viewer B shows `Open on Viewer A` and **Take over**. The
+   picture on Viewer A continues.
+
+3. Select **Take over** on Viewer B.
+
+   Result: The picture appears on Viewer B with control off. The picture
+   on Viewer A disappears. Viewer A shows `Open on Viewer B`.
+
+4. Wait for 15 seconds. Do not touch the viewers.
+
+   Result: The picture stays on Viewer B. Viewer A does not take the
+   desktop back.
+
+5. Change the role of Viewer A to **View & approve**. Pair it again if
+   necessary. Select **Open here** on Viewer A.
+
+   Result: Viewer A shows `Open on Viewer B` and **Open here**. It does
+   not show **Take over**.
+
 ## 7. Pass criteria
 
 All tasks give the specified results. The ordinary Device keeps its

@@ -4,9 +4,9 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_DIRECT_DESKTOP_V1, DIRECT_DESKTOP_LEASE, DeviceRole, DirectDesktopOperation as Operation,
-    DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply, DirectDesktopRequest as Request,
-    EnvelopePayload as Payload, PanelKind, PanelSummary, is_direct_desktop_id,
+    CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1, CAPABILITY_DIRECT_DESKTOP_V1, DIRECT_DESKTOP_LEASE, DeviceRole,
+    DirectDesktopOperation as Operation, DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply,
+    DirectDesktopRequest as Request, EnvelopePayload as Payload, PanelKind, PanelSummary, is_direct_desktop_id,
 };
 
 use super::{HubState, PanelKey, SessionSlot};
@@ -127,7 +127,7 @@ pub(crate) fn sweep(st: &mut HubState, now: Instant) {
         .map(|(key, _)| key.clone())
         .collect();
     for key in ended {
-        end(st, &key, Outcome::Closed);
+        end(st, &key, Outcome::Closed, None);
     }
 }
 
@@ -145,17 +145,26 @@ pub(crate) fn flush(slot: &mut SessionSlot) {
     }
 }
 
-fn status(key: &PanelKey, request_id: u64, outcome: Outcome) -> Payload {
-    Payload::DirectDesktopReply(Reply {
+fn status(key: &PanelKey, request_id: u64, outcome: Outcome) -> Reply {
+    Reply {
         node_id: key.0.clone(),
         panel_id: key.1.clone(),
         request_id,
         outcome: outcome as i32,
         ..Reply::default()
-    })
+    }
 }
 
-fn end(st: &mut HubState, key: &PanelKey, outcome: Outcome) {
+/// The name that `reader` can show for the device that has the desktop open.
+fn viewer_name(st: &HubState, reader: u64, viewer: u64) -> Option<String> {
+    let named = |id| st.sessions.get(&id).filter(|s| live(s));
+    named(reader).filter(|s| s.capabilities.contains(CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1))?;
+    let name = named(viewer)?.display_name.trim();
+    Some(if name.is_empty() { "Another device" } else { name }.to_owned())
+}
+
+/// `next` is the connection that takes the place of the viewer.
+fn end(st: &mut HubState, key: &PanelKey, outcome: Outcome, next: Option<u64>) {
     let Some(lease) = st.direct_desktops.active.remove(key) else {
         return;
     };
@@ -170,7 +179,14 @@ fn end(st: &mut HubState, key: &PanelKey, outcome: Outcome) {
             ..Request::default()
         }),
     );
-    notify(st, lease.viewer, status(key, lease.viewer_id, outcome));
+    let viewer_name = next
+        .and_then(|next| viewer_name(st, lease.viewer, next))
+        .unwrap_or_default();
+    let last = Reply {
+        viewer_name,
+        ..status(key, lease.viewer_id, outcome)
+    };
+    notify(st, lease.viewer, Payload::DirectDesktopReply(last));
 }
 
 pub(crate) fn request(st: &mut HubState, cid: u64, mut req: Request, now: Instant) -> bool {
@@ -184,10 +200,20 @@ pub(crate) fn request(st: &mut HubState, cid: u64, mut req: Request, now: Instan
             return false;
         }
         viewer.direct.last_open = req.request_id;
-        if (!st.direct_desktops.allow_open(&viewer.device_id, now) || !open(st, cid, &key, &req, now))
-            && let Some(s) = st.sessions.get_mut(&cid)
-        {
-            s.push_control(status(&key, req.request_id, Outcome::Unavailable));
+        if !st.direct_desktops.allow_open(&viewer.device_id, now) || !open(st, cid, &key, &req, now) {
+            let holder = st
+                .direct_desktops
+                .active
+                .get(&key)
+                .map(|lease| lease.viewer)
+                .filter(|id| *id != cid);
+            let viewer_name = holder.and_then(|id| viewer_name(st, cid, id)).unwrap_or_default();
+            if let Some(s) = st.sessions.get_mut(&cid) {
+                s.push_control(Payload::DirectDesktopReply(Reply {
+                    viewer_name,
+                    ..status(&key, req.request_id, Outcome::Unavailable)
+                }));
+            }
         }
         return true;
     }
@@ -198,11 +224,15 @@ pub(crate) fn request(st: &mut HubState, cid: u64, mut req: Request, now: Instan
         .get_mut(&key)
         .filter(|l| l.viewer == cid && l.viewer_id == req.request_id)
     else {
-        viewer.push_control(status(&key, req.request_id, Outcome::Unavailable));
+        viewer.push_control(Payload::DirectDesktopReply(status(
+            &key,
+            req.request_id,
+            Outcome::Unavailable,
+        )));
         return true;
     };
     if req.operation() == Operation::Close {
-        end(st, &key, Outcome::Closed);
+        end(st, &key, Outcome::Closed, None);
     } else if req.operation() == Operation::Renew
         && matches!(lease.phase, Phase::Active)
         && now.saturating_duration_since(lease.started) >= MIN_RENEW_INTERVAL
@@ -214,7 +244,7 @@ pub(crate) fn request(st: &mut HubState, cid: u64, mut req: Request, now: Instan
             .get_mut(&lease.publisher)
             .is_some_and(|s| s.try_push_control(Payload::DirectDesktopRequest(req)))
         {
-            end(st, &key, Outcome::Unavailable);
+            end(st, &key, Outcome::Unavailable, None);
         }
     }
     true
@@ -236,21 +266,36 @@ fn open(st: &mut HubState, viewer: u64, key: &PanelKey, req: &Request, now: Inst
         started: now,
         phase: Phase::Opening,
     };
-    if st.direct_desktops.active.contains_key(key)
-        || !permitted(st, key, &lease)
-        || [viewer, publisher].into_iter().any(|id| {
+    let blocked = |st: &HubState| {
+        [viewer, publisher].into_iter().any(|id| {
             st.sessions
                 .get(&id)
                 .is_none_or(|s| !s.direct.ends.is_empty() || s.is_control_queue_full())
         })
-    {
+    };
+    if !permitted(st, key, &lease) || blocked(st) {
         return false;
+    }
+    if st.direct_desktops.active.contains_key(key) {
+        let take_over = req.take_over
+            && st.sessions.get(&viewer).is_some_and(|s| {
+                s.role == DeviceRole::Full && s.capabilities.contains(CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1)
+            });
+        if !take_over {
+            return false;
+        }
+        // The publisher must get the end of the old grant before the new request.
+        end(st, key, Outcome::Closed, Some(viewer));
+        if blocked(st) {
+            return false;
+        }
     }
     let Some(slot) = st.sessions.get_mut(&publisher) else {
         return false;
     };
     slot.push_control(Payload::DirectDesktopRequest(Request {
         request_id: publisher_id,
+        take_over: false,
         ..req.clone()
     }));
     st.direct_desktops.next_id = publisher_id;
@@ -282,11 +327,11 @@ pub(crate) fn reply(st: &mut HubState, cid: u64, mut msg: Reply, now: Instant) -
         }
         (Phase::Renewing(requested), Outcome::Renewed) => lease.started = *requested,
         (_, Outcome::Closed | Outcome::Unavailable) => {
-            end(st, &key, msg.outcome());
+            end(st, &key, msg.outcome(), None);
             return true;
         }
         _ => {
-            end(st, &key, Outcome::Unavailable);
+            end(st, &key, Outcome::Unavailable, None);
             return true;
         }
     }
@@ -297,7 +342,7 @@ pub(crate) fn reply(st: &mut HubState, cid: u64, mut msg: Reply, now: Instant) -
         .get_mut(&lease.viewer)
         .is_some_and(|s| s.try_push_control(Payload::DirectDesktopReply(msg)))
     {
-        end(st, &key, Outcome::Unavailable);
+        end(st, &key, Outcome::Unavailable, None);
     }
     true
 }

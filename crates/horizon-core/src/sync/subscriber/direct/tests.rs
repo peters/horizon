@@ -383,7 +383,7 @@ fn sync_direct_desktop_view_ends_on_a_refusal_and_survives_only_a_lost_home() {
     let second = f.single(Operation::Open, Instant::now());
     assert!(second.request_id > first.request_id);
     f.reply(second.request_id, Outcome::Unavailable);
-    assert_eq!(f.mirror.direct_view(), DirectView::Ended);
+    assert_eq!(f.mirror.direct_view(), DirectView::Ended(None));
 
     // The person gives the desktop back. This is not a failure, and a new request can follow.
     f.sub.set_device_watches(Vec::new());
@@ -399,4 +399,49 @@ fn sync_direct_desktop_view_ends_on_a_refusal_and_survives_only_a_lost_home() {
     f.sub.register_device_mirror("node", "vnc", &relayed);
     relayed.open_direct_view();
     assert_eq!(relayed.direct_view(), DirectView::Relayed);
+}
+
+#[test]
+fn sync_direct_desktop_names_the_other_viewer_and_takes_over_one_time() {
+    let f = Fixture::new(DeviceRole::Full);
+    let refuse = |id, outcome: Outcome| {
+        let msg = Reply {
+            node_id: "node".into(),
+            panel_id: PANEL.into(),
+            request_id: id,
+            outcome: outcome as i32,
+            viewer_name: "Laptop".into(),
+            ..Default::default()
+        };
+        assert!(reply(&f.sub.0, &msg, &BrowserVideoRuntime::default()));
+    };
+    f.sub.0.lock().direct.take_over = true;
+    f.mirror.open_direct_view();
+    let first = f.single(Operation::Open, Instant::now());
+    assert!(!first.take_over);
+    refuse(first.request_id, Outcome::Unavailable);
+    assert_eq!(f.mirror.direct_view(), DirectView::Ended(Some("Laptop".into())));
+
+    f.sub.set_device_watches(Vec::new());
+    f.mirror.take_over_direct_view();
+    f.sub.set_device_watches(vec![watch(PANEL)]);
+    let second = f.single(Operation::Open, Instant::now());
+    assert!(second.take_over);
+    assert_eq!(f.mirror.direct_view(), DirectView::Open);
+
+    // A reconnect is not a second request of the person.
+    connection::on_session_disconnected(&f.sub.0);
+    {
+        let mut m = f.sub.0.lock();
+        m.core.0 = true;
+        m.direct.connected(&[
+            CAPABILITY_DIRECT_DESKTOP_V1.into(),
+            CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1.into(),
+        ]);
+        m.note_live_board();
+    }
+    let third = f.single(Operation::Open, Instant::now());
+    assert!(!third.take_over);
+    refuse(third.request_id, Outcome::Closed);
+    assert_eq!(f.mirror.direct_view(), DirectView::Ended(Some("Laptop".into())));
 }

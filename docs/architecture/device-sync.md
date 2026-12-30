@@ -635,6 +635,32 @@ the input queue or the store.
    Only `Open` and `Ready` can have the control flag. Do not send
    unspecified operations or outcomes (0).
 
+A second device can take the place of the current viewer. Both the hub
+and that device must negotiate `direct-desktop-take-over-v1`. The hub
+omits it when `direct-desktop-v1` is absent or the list is full.
+A peer without this capability receives none of these fields.
+
+- The hub puts the name of the current viewer in `viewer_name` (8) of
+  an `Unavailable` reply. A person can then see why the desktop does
+  not open. The name is the display name from the pairing. Only the hub
+  sets it, and it ignores a name from a publisher.
+- The person selects **Take over**. The viewer sends a new `Open` with
+  `take_over` (7). The hub requires **Full access**, because this ends
+  the view of another device. A **View & approve** device sees the name
+  only.
+- The hub ends the old grant first. It sends `Close` to the publisher
+  and then the new `Open`, in this order and without `take_over`. Thus
+  an older publisher and helper need no change. The old viewer gets
+  `Closed` with the name of the new viewer.
+- The old viewer must not open the desktop again by itself. Two devices
+  would then take the desktop from each other without end. For the same
+  reason, use one **Take over** for one request only. A reconnect sends
+  an ordinary `Open`.
+
+The hub knows only its own grants. If a person uses **Open here** on
+the graphical Home, the reply has no name and take over cannot end
+that view.
+
 End the grant when a connection closes or changes, a device loses access,
 the panel closes or the source loses its permission. Ignore late replies.
 Discard queued grants and renewals. A peer can already have received
@@ -5258,6 +5284,16 @@ A new share must stay idle until a viewer opens it. A second viewer
 must fail while the first holds the grant. After a publisher reconnect,
 an old reply must not start or renew a connection. A hub without the
 capability must receive no direct registration or desktop bytes.
+
+For take over (SYNC-215), a full-access viewer must replace the first
+viewer, and the publisher must get `Close` before `Open`. A viewer
+without the capability gets no name. A **View & approve** viewer gets
+the name but cannot take over. Refer to
+`sync_direct_desktop_take_over_needs_a_request_full_access_and_a_negotiated_viewer`.
+A reconnect must not take over again. Refer to
+`sync_direct_desktop_names_the_other_viewer_and_takes_over_one_time`.
+A name in `Ready` or `Renewed` must fail. Refer to
+`sync_direct_desktop_only_a_refusal_or_an_end_can_name_the_viewer`.
 
 ### Classified mirror input
 

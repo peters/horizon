@@ -633,8 +633,11 @@ helper or VNC to work around a refusal.
 
 Only one viewer can connect at a time. On a graphical Home select
 **Open here** to see the picture. **Close here** or hiding the local
-panel releases the local slot. On a paired phone or away desktop, open
-the linked panel in the conversation.
+panel releases the local slot. On a paired phone, open the linked
+panel in the conversation. On an away desktop, select **Open here** in
+the panel. A visible panel there does not take the slot by itself.
+If another device has the desktop open, the panel shows its name. A
+**Full access** device can select **Take over**.
 **Stop sharing** ends the share for everyone. Inspection cannot start
 a viewer. A connected owner panel alone does not prove a live picture.
 
@@ -658,6 +661,9 @@ viewer access to one direct panel. It cannot relay pictures or input
 for that panel. Support for the grant alone does not start a listener
 or make an existing desktop direct. Never change network access,
 forward a Home token or try a relay when a direct connection fails.
+`direct-desktop-take-over-v1` lets the hub name the current viewer and
+lets a **Full access** device take its place. Only a person selects
+**Take over**; there is no tool operation for it.
 See DESK-06 in `docs/testing/procedures/native-desktop.md`.
 
 ### Attended desktop worker
