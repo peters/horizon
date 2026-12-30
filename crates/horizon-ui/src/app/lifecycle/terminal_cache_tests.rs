@@ -590,9 +590,11 @@ fn scaled_board_crossing_two_second_reload_gate_after_settings_save_requests_zer
         0,
         "a change of view saves no settings"
     );
-    assert!(app.persist_config_change("features.conversation_auto_save_files", |config| {
-        config.features.conversation_auto_save_files = false;
-    }));
+    assert!(
+        app.persist_config_change("features.conversation_auto_save_files", |config| {
+            config.features.conversation_auto_save_files = false;
+        })
+    );
     assert_eq!(app.settings_io.submitted_count(), 1);
 
     let mut t = ctx.input(|input| input.time) + 1.0;
