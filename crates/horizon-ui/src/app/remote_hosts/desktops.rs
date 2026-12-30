@@ -13,15 +13,24 @@ use crate::remote_hosts_overlay::WorkspaceChoice;
 
 const REFRESH_INTERVAL: Duration = Duration::from_mins(1);
 
-/// The text for the person and the new list.
+/// The text for the person, the computer that is allowed now and the new list.
 struct Changed {
     notice: String,
+    allowed: Option<ManagedTargetId>,
     list: Vec<AllowedDesktop>,
 }
 
 struct Change {
     label: String,
+    /// The workspace for the panel of a computer that gets the permission.
+    destination: Option<WorkspaceChoice>,
     result: Receiver<Changed>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Finished {
+    notice: String,
+    open: Option<(ManagedTargetId, WorkspaceChoice)>,
 }
 
 /// The last list of allowed computers. A worker reads it, because it needs files and the private network.
@@ -44,25 +53,37 @@ impl AllowedDesktops {
         self.change.as_ref().map(|change| change.label.as_str())
     }
 
+    /// The person closed the list in which they asked for the desktop. A new list must not open it.
+    pub(super) fn forget_open(&mut self) {
+        if let Some(change) = &mut self.change {
+            change.destination = None;
+        }
+    }
+
     #[cfg(test)]
     pub(in crate::app) fn push_for_test(&mut self, desktop: AllowedDesktop) {
         self.list.push(desktop);
     }
 
     /// Takes the end of a change. A list that a worker started to read before the change is out of date.
-    fn finish_change(&mut self) -> Option<String> {
+    fn finish_change(&mut self) -> Option<Finished> {
         let result = self.change.as_ref()?.result.try_recv();
-        let notice = match result {
-            Ok(changed) => {
-                self.list = changed.list;
-                self.refresh = None;
-                Some(changed.notice)
-            }
-            Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => Some("The change of the desktop access stopped".to_owned()),
+        if matches!(result, Err(TryRecvError::Empty)) {
+            return None;
+        }
+        let destination = self.change.take()?.destination;
+        let Ok(changed) = result else {
+            return Some(Finished {
+                notice: "The change of the desktop access stopped".to_owned(),
+                open: None,
+            });
         };
-        self.change = None;
-        notice
+        self.list = changed.list;
+        self.refresh = None;
+        Some(Finished {
+            notice: changed.notice,
+            open: changed.allowed.zip(destination),
+        })
     }
 
     fn start_change(
@@ -70,7 +91,8 @@ impl AllowedDesktops {
         ctx: &Context,
         home: HorizonHome,
         label: String,
-        change: impl FnOnce(&HorizonHome) -> String + Send + 'static,
+        destination: Option<WorkspaceChoice>,
+        change: impl FnOnce(&HorizonHome) -> (String, Option<ManagedTargetId>) + Send + 'static,
     ) -> Result<(), String> {
         if self.change.is_some() {
             return Err("Wait for the other computer first".to_owned());
@@ -79,12 +101,19 @@ impl AllowedDesktops {
         let ctx = ctx.clone();
         self.work
             .spawn(WorkSource::Sync, "allow-desktop", move |ticket| {
-                let notice = change(&home);
+                let (notice, allowed) = change(&home);
                 let list = horizon_core::allowed_desktops(&home);
-                ticket.finish(|| tx.send(Changed { notice, list }).is_ok(), || ctx.request_repaint());
+                ticket.finish(
+                    || tx.send(Changed { notice, allowed, list }).is_ok(),
+                    || ctx.request_repaint(),
+                );
             })
             .map_err(|error| error.to_string())?;
-        self.change = Some(Change { label, result });
+        self.change = Some(Change {
+            label,
+            destination,
+            result,
+        });
         Ok(())
     }
 }
@@ -92,8 +121,8 @@ impl AllowedDesktops {
 impl HorizonApp {
     /// Keep the list fresh while an away device or the overlay can show it.
     pub(super) fn refresh_allowed_desktops(&mut self, ctx: &Context) {
-        if let Some(notice) = self.allowed_desktops.finish_change() {
-            self.show_desktop_notice(notice);
+        if let Some(finished) = self.allowed_desktops.finish_change() {
+            self.end_desktop_change(ctx, finished);
         }
         if self.remote_hosts_overlay.is_none() && !self.sync.publishes_board() {
             return;
@@ -123,19 +152,33 @@ impl HorizonApp {
         }
     }
 
-    pub(super) fn allow_desktop_async(&mut self, ctx: &Context, host: RemoteHost, user: String) {
+    /// Opening a computer unlocks its screen. Do it only while the person still has the list open.
+    fn end_desktop_change(&mut self, ctx: &Context, finished: Finished) {
+        self.show_desktop_notice(finished.notice);
+        if let Some((target, destination)) = finished.open
+            && self.remote_hosts_overlay.is_some()
+        {
+            self.dismiss_remote_hosts_overlay(ctx);
+            self.open_desktop_here(ctx, &target, &destination);
+        }
+    }
+
+    pub(super) fn allow_desktop_async(
+        &mut self,
+        ctx: &Context,
+        host: RemoteHost,
+        user: String,
+        destination: WorkspaceChoice,
+    ) {
         let home = self.session_store.home().clone();
-        let started = self
-            .allowed_desktops
-            .start_change(
-                ctx,
-                home,
-                host.label.clone(),
-                move |home| match horizon_core::allow_desktop(home, &host, &user) {
-                    Ok(_) => format!("You can open the desktop of \"{}\" now", host.label),
-                    Err(error) => format!("Could not allow \"{}\": {error}", host.label),
-                },
-            );
+        let started =
+            self.allowed_desktops
+                .start_change(ctx, home, host.label.clone(), Some(destination), move |home| {
+                    match horizon_core::allow_desktop(home, &host, &user) {
+                        Ok(id) => (format!("You can open the desktop of \"{}\" now", host.label), Some(id)),
+                        Err(error) => (format!("Could not allow \"{}\": {error}", host.label), None),
+                    }
+                });
         if let Err(reason) = started {
             self.show_desktop_notice(reason);
         }
@@ -146,15 +189,13 @@ impl HorizonApp {
         let label = target.as_str().to_owned();
         let started = self
             .allowed_desktops
-            .start_change(
-                ctx,
-                home,
-                label.clone(),
-                move |home| match horizon_core::disallow_desktop(home, &target) {
+            .start_change(ctx, home, label.clone(), None, move |home| {
+                let notice = match horizon_core::disallow_desktop(home, &target) {
                     Ok(()) => format!("No device can open the desktop of \"{label}\" now"),
                     Err(error) => format!("Could not remove \"{label}\": {error}"),
-                },
-            );
+                };
+                (notice, None)
+            });
         if let Err(reason) = started {
             self.show_desktop_notice(reason);
         }
@@ -251,6 +292,7 @@ mod tests {
 
     use super::*;
     use crate::app::test_support::test_app;
+    use crate::remote_hosts_overlay::RemoteHostsOverlay;
 
     fn desktop(name: &str) -> AllowedDesktop {
         AllowedDesktop {
@@ -280,6 +322,7 @@ mod tests {
         let (tx, result) = channel();
         desktops.change = Some(Change {
             label: "workshop".into(),
+            destination: Some(WorkspaceChoice::Default),
             result,
         });
         assert_eq!(desktops.finish_change(), None);
@@ -288,8 +331,17 @@ mod tests {
         old.send(Vec::new()).expect("open");
         let list = vec![desktop("workshop")];
         let notice = "done".to_owned();
-        assert!(tx.send(Changed { notice, list }).is_ok());
-        assert_eq!(desktops.finish_change().as_deref(), Some("done"));
+        let allowed = ManagedTargetId::parse("workshop").ok();
+        let open = allowed.clone().zip(Some(WorkspaceChoice::Default));
+        assert!(
+            tx.send(Changed {
+                notice: notice.clone(),
+                allowed,
+                list
+            })
+            .is_ok()
+        );
+        assert_eq!(desktops.finish_change(), Some(Finished { notice, open }));
         assert_eq!(desktops.list(), [desktop("workshop")]);
         assert_eq!(desktops.checking(), None);
         assert!(desktops.refresh.is_none(), "the older read has no effect");
@@ -301,11 +353,65 @@ mod tests {
         let (tx, result) = channel::<Changed>();
         desktops.change = Some(Change {
             label: "workshop".into(),
+            destination: Some(WorkspaceChoice::Default),
             result,
         });
         drop(tx);
-        assert!(desktops.finish_change().is_some());
+        let finished = desktops.finish_change().expect("the person gets a text");
+        assert_eq!(finished.open, None);
         assert_eq!(desktops.checking(), None);
+    }
+
+    #[test]
+    fn a_new_permission_opens_the_computer_only_while_the_list_is_open() {
+        let (_temp, mut app) = test_app();
+        let ctx = Context::default();
+        let target = ManagedTargetId::parse("workshop-not-real").expect("name");
+        let finished = || Finished {
+            notice: "done".into(),
+            open: Some((target.clone(), WorkspaceChoice::Default)),
+        };
+        app.remote_hosts_overlay = None;
+        app.end_desktop_change(&ctx, finished());
+        assert_eq!(app.managed_desktop_panels(&target).count(), 0);
+
+        app.remote_hosts_overlay = Some(RemoteHostsOverlay::new());
+        app.end_desktop_change(&ctx, finished());
+        assert_eq!(app.managed_desktop_panels(&target).count(), 1);
+        assert!(app.remote_hosts_overlay.is_none());
+    }
+
+    #[test]
+    fn a_list_that_the_person_closed_and_opened_again_does_not_open_the_computer() {
+        let (_temp, mut app) = test_app();
+        let ctx = Context::default();
+        let target = ManagedTargetId::parse("workshop-not-real").expect("name");
+        // No worker of this test reads the network.
+        app.remote_hosts_refresh_in_flight = true;
+        for (closes, panels) in [(true, 0), (false, 1)] {
+            app.remote_hosts_overlay = None;
+            app.toggle_remote_hosts_overlay(&ctx);
+            let (tx, result) = channel();
+            app.allowed_desktops.change = Some(Change {
+                label: "workshop".into(),
+                destination: Some(WorkspaceChoice::Default),
+                result,
+            });
+            if closes {
+                app.toggle_remote_hosts_overlay(&ctx);
+                app.toggle_remote_hosts_overlay(&ctx);
+            }
+            tx.send(Changed {
+                notice: "done".into(),
+                allowed: Some(target.clone()),
+                list: Vec::new(),
+            })
+            .expect("result");
+            let finished = app.allowed_desktops.finish_change().expect("the end of the change");
+            app.end_desktop_change(&ctx, finished);
+            assert_eq!(app.managed_desktop_panels(&target).count(), panels);
+            assert_eq!(app.remote_hosts_overlay.is_some(), closes);
+        }
     }
 
     #[test]

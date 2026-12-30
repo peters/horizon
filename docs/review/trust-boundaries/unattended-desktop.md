@@ -32,6 +32,9 @@ A full device can also open a registered alias from the list of the Home.
   from the computer itself. It stores a target only after a sign-in with that
   pin. Its draft folder has a name that no request can use. It never replaces
   a target, and no MCP tool, board action or away device can start it.
+- **Allow and open** is one answer for the permission and the first session.
+  The session starts only if the same overlay is still open after the check. The
+  port check sends no data and gives no permission by itself.
 - The target runs only the file that has the digest of the helper beside
   Horizon. A partial or changed copy does not get that name.
 - The worker locks the screen again if it removed the lock. It ends the

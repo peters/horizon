@@ -30,7 +30,7 @@ impl Fixture {
     }
 
     fn allow(&self, host: &RemoteHost, user: &str) -> Result<ManagedTargetId, AllowDesktopError> {
-        allow(&self.home, host, user, &[node()], |_| Ok(()))
+        allow(&self.home, host, user, &[node()], |_, _| Ok(()))
     }
 }
 
@@ -111,7 +111,8 @@ fn the_sign_in_uses_the_confirmed_key_and_no_private_key() {
         &host("Workshop", "workshop.example.test"),
         "support",
         &[node()],
-        |command| {
+        |command, address| {
+            assert_eq!(address, Ipv4Addr::new(192, 0, 2, 7));
             arguments = command
                 .get_args()
                 .map(|argument| argument.to_string_lossy().into_owned())
@@ -138,8 +139,9 @@ fn a_computer_that_fails_the_check_leaves_nothing() {
         AllowDesktopError::SignIn,
         AllowDesktopError::OtherSystem,
         AllowDesktopError::NoDesktop,
+        AllowDesktopError::PortBlocked,
     ] {
-        let result = allow(&fixture.home, &workshop, "support", &[node()], |_| Err(reason));
+        let result = allow(&fixture.home, &workshop, "support", &[node()], |_, _| Err(reason));
         assert_eq!(result, Err(reason));
         assert!(fixture.folders().is_empty());
     }
@@ -156,7 +158,7 @@ fn the_network_must_know_the_computer_and_its_key() {
         ..node()
     };
     let workshop = host("Workshop", "workshop.example.test");
-    let result = allow(&fixture.home, &workshop, "support", &[no_key], |_| Ok(()));
+    let result = allow(&fixture.home, &workshop, "support", &[no_key], |_, _| Ok(()));
     assert_eq!(result, Err(AllowDesktopError::NoHostKey));
     assert!(fixture.folders().is_empty());
 }
@@ -204,4 +206,21 @@ fn a_check_ends_with_the_reason_of_the_computer() {
     assert_eq!(run("exit 3"), Err(AllowDesktopError::OtherSystem));
     assert_eq!(run("exit 4"), Err(AllowDesktopError::NoDesktop));
     assert_eq!(run("exit 255"), Err(AllowDesktopError::SignIn));
+}
+
+#[test]
+fn a_computer_that_refuses_the_desktop_port_is_in_reach_and_silence_is_a_block() {
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+    assert_eq!(check_port(address, REACH_LIMIT), Ok(()), "a session is live");
+    drop(listener);
+    assert_eq!(check_port(address, REACH_LIMIT), Ok(()), "no session is live");
+
+    // No computer has an address of this documentation range, so nothing replies.
+    let silent = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), port);
+    assert_eq!(
+        check_port(silent, Duration::from_millis(200)),
+        Err(AllowDesktopError::PortBlocked)
+    );
 }

@@ -2,11 +2,14 @@
 //! this home in, so no key moves and no key is trusted at first sight.
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write as _};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use horizon_sync_protocol::DIRECT_DESKTOP_PORT;
 
 use super::{ACKNOWLEDGEMENT, Destination, ManagedTargetId, TARGETS, command_in, private_directory, single_pin};
 use crate::HorizonHome;
@@ -15,6 +18,7 @@ use crate::remote_hosts::{RemoteHost, TailscaleNode, discover_tailscale_nodes};
 const KEY_TYPE: &str = "ssh-ed25519 ";
 const FILES: [&str; 2] = ["target", "known_hosts"];
 const CHECK_LIMIT: Duration = Duration::from_secs(20);
+const REACH_LIMIT: Duration = Duration::from_secs(5);
 const OTHER_SYSTEM: i32 = 3;
 const NO_DESKTOP: i32 = 4;
 
@@ -38,6 +42,8 @@ pub enum AllowDesktopError {
     OtherSystem,
     #[error("the computer has no GNOME desktop")]
     NoDesktop,
+    #[error("the network blocks TCP port {DIRECT_DESKTOP_PORT} from this home to the computer")]
+    PortBlocked,
     #[error("no allowed computer has this name")]
     NotAllowed,
     #[error("this access has its own key, so remove its folder by hand")]
@@ -67,7 +73,10 @@ pub fn allow_desktop(home: &HorizonHome, host: &RemoteHost, user: &str) -> Resul
         tracing::warn!(%error, "cannot read the private network");
         AllowDesktopError::NoNetwork
     })?;
-    allow(home, host, user, &nodes, check)
+    allow(home, host, user, &nodes, |ssh, address| {
+        check(ssh)?;
+        check_port(SocketAddrV4::new(address, DIRECT_DESKTOP_PORT), REACH_LIMIT)
+    })
 }
 
 fn allow(
@@ -75,7 +84,7 @@ fn allow(
     host: &RemoteHost,
     user: &str,
     nodes: &[TailscaleNode],
-    check: impl FnOnce(Command) -> Result<(), AllowDesktopError>,
+    check: impl FnOnce(Command, Ipv4Addr) -> Result<(), AllowDesktopError>,
 ) -> Result<ManagedTargetId, AllowDesktopError> {
     let id = target_id(&host.label).ok_or(AllowDesktopError::Route)?;
     let address = host.target().to_ascii_lowercase();
@@ -98,6 +107,8 @@ fn allow(
         .iter()
         .find_map(|key| pin(&id, key))
         .ok_or(AllowDesktopError::NoHostKey)?;
+    let ip = node.ips.iter().find_map(|ip| ip.parse().ok());
+    let ip = ip.ok_or(AllowDesktopError::Route)?;
 
     match DirBuilder::new().mode(0o700).create(&base) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error.into()),
@@ -108,7 +119,7 @@ fn allow(
     draft.write(FILES[0], &text)?;
     draft.write(FILES[1], &pin)?;
     let (command, _) = command_in(private_directory(home, draft.name())?, id.as_str(), true)?;
-    check(command)?;
+    check(command, ip)?;
     draft.publish(&base.join(id.as_str()))?;
     Ok(id)
 }
@@ -188,6 +199,19 @@ fn check(mut ssh: Command) -> Result<(), AllowDesktopError> {
         Some(OTHER_SYSTEM) => Err(AllowDesktopError::OtherSystem),
         Some(NO_DESKTOP) => Err(AllowDesktopError::NoDesktop),
         _ => Err(AllowDesktopError::SignIn),
+    }
+}
+
+/// The picture goes past SSH, so the network must permit its port too. The helper listens only during a session. Thus
+/// a refused connection is the normal reply of a computer that the network lets through, and silence is a block.
+fn check_port(address: SocketAddrV4, limit: Duration) -> Result<(), AllowDesktopError> {
+    match TcpStream::connect_timeout(&address.into(), limit) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => Ok(()),
+        Err(error) => {
+            tracing::info!(%error, "the desktop port does not answer");
+            Err(AllowDesktopError::PortBlocked)
+        }
     }
 }
 

@@ -1,12 +1,44 @@
-//! The desktop of a host: the button on its row and the question before the first permission.
+//! The desktop of a host: the mode of the list, the button on its row and the question before the first permission.
 use egui::{Button, CornerRadius, FontId, Margin, Rect, RichText, Stroke, Ui, UiBuilder, Vec2};
 use horizon_core::{AllowedDesktop, ManagedTargetId, RemoteHost, SshConnection};
 
+use super::RemoteConnectMode;
 use super::controls::RowMenuChoice;
 use crate::theme;
 
 const BUTTON_SIZE: Vec2 = Vec2::new(98.0, 20.0);
 const BUTTON_MARGIN: f32 = 6.0;
+
+/// What a click on a host opens. VNC is only for a computer whose desktop Horizon cannot open itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum OverlayMode {
+    #[default]
+    Ssh,
+    Desktop,
+}
+
+impl OverlayMode {
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Ssh => "SSH",
+            Self::Desktop => "Desktop",
+        }
+    }
+
+    pub(super) const fn toggled(self) -> Self {
+        match self {
+            Self::Ssh => Self::Desktop,
+            Self::Desktop => Self::Ssh,
+        }
+    }
+
+    pub(super) const fn hint(self) -> &'static str {
+        match self {
+            Self::Ssh => "Open a terminal on the host over SSH (Tab switches)",
+            Self::Desktop => "Open the screen of the host in Horizon (Tab switches)",
+        }
+    }
+}
 
 /// What this home can do with the desktop of one host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +59,7 @@ impl DesktopAccess {
         } else if cfg!(target_os = "linux")
             && host.sources.tailscale
             && host.os.as_deref().is_some_and(|os| os.eq_ignore_ascii_case("linux"))
+            && !has_other_processor(&host.tags, std::env::consts::ARCH)
         {
             Self::CanAllow
         } else {
@@ -41,6 +74,41 @@ impl DesktopAccess {
             Self::Allowed => &[RowMenuChoice::OpenDesktop, RowMenuChoice::RemoveDesktop],
         }
     }
+
+    /// A list can have hundreds of hosts, so only the row that the person is at offers a new permission or VNC.
+    pub(super) const fn button(self, mode: OverlayMode, at_row: bool) -> Option<RowButton> {
+        let (text, choice) = match (self, mode) {
+            (Self::Allowed, _) => ("Open desktop", Some(RowMenuChoice::OpenDesktop)),
+            (Self::Checking, _) => ("Checking\u{2026}", None),
+            (Self::CanAllow, _) if at_row => ("Allow desktop", Some(RowMenuChoice::AllowDesktop)),
+            (Self::Unavailable, OverlayMode::Desktop) if at_row => {
+                ("Open VNC", Some(RowMenuChoice::Open(RemoteConnectMode::Vnc)))
+            }
+            (Self::CanAllow | Self::Unavailable, _) => return None,
+        };
+        Some(RowButton { text, choice })
+    }
+}
+
+/// The button at the end of a row. Without a choice it only tells what happens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RowButton {
+    text: &'static str,
+    choice: Option<RowMenuChoice>,
+}
+
+/// The network does not tell the processor of a computer, but its tags often do. A computer without such a tag gets
+/// the real check later.
+fn has_other_processor(tags: &[String], home: &str) -> bool {
+    let mut named = tags
+        .iter()
+        .filter_map(|tag| match tag.rsplit(':').next().unwrap_or_default() {
+            "x86-64" | "x86_64" | "amd64" => Some("x86_64"),
+            "aarch64" | "arm64" => Some("aarch64"),
+            _ => None,
+        })
+        .peekable();
+    named.peek().is_some() && named.all(|processor| processor != home)
 }
 
 pub(super) fn target_of<'a>(host: &RemoteHost, desktops: &'a [AllowedDesktop]) -> Option<&'a ManagedTargetId> {
@@ -56,22 +124,10 @@ pub(super) fn button_rect(row: Rect) -> Rect {
     Rect::from_center_size(center, BUTTON_SIZE)
 }
 
-/// Draw above the row, so that a click on the button does not open a terminal. A list can have hundreds of hosts, so
-/// only the row that the person is at offers a new permission.
-pub(super) fn render_button(
-    ui: &mut Ui,
-    row: Rect,
-    id: egui::Id,
-    access: DesktopAccess,
-    at_row: bool,
-) -> Option<RowMenuChoice> {
-    let (text, choice) = match access {
-        DesktopAccess::Allowed => ("Open desktop", Some(RowMenuChoice::OpenDesktop)),
-        DesktopAccess::CanAllow if at_row => ("Allow desktop", Some(RowMenuChoice::AllowDesktop)),
-        DesktopAccess::Checking => ("Checking\u{2026}", None),
-        DesktopAccess::CanAllow | DesktopAccess::Unavailable => return None,
-    };
-    let color = if access == DesktopAccess::Allowed {
+/// Draw above the row, so that a click on the button does not also open the row.
+pub(super) fn render_button(ui: &mut Ui, row: Rect, id: egui::Id, button: RowButton) -> Option<RowMenuChoice> {
+    let RowButton { text, choice } = button;
+    let color = if choice == Some(RowMenuChoice::OpenDesktop) {
         theme::ACCENT()
     } else {
         theme::FG_SOFT()
@@ -133,7 +189,7 @@ pub(super) fn render_question(ui: &mut Ui, width: f32, host: &RemoteHost, user: 
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button("Allow desktop").clicked() {
+                if ui.button("Allow and open").clicked() {
                     answer = Some(Answer::Allow);
                 }
                 if ui.button("Cancel").clicked() {
@@ -257,6 +313,19 @@ mod tests {
         }
     }
 
+    /// One press with its release. Without the release, egui reads the next press as a held key.
+    fn key(key: egui::Key) -> Vec<egui::Event> {
+        [true, false]
+            .map(|pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .to_vec()
+    }
+
     fn collect_texts(shape: &egui::Shape, texts: &mut Vec<(String, Rect)>) {
         match shape {
             egui::Shape::Text(text) => {
@@ -281,36 +350,35 @@ mod tests {
         assert!(!view.has(question));
 
         view.click("Allow desktop");
-        let RemoteHostsOverlayAction::AllowDesktop { host, user } = view.click("Allow desktop") else {
+        let RemoteHostsOverlayAction::AllowDesktop {
+            host,
+            user,
+            destination,
+        } = view.click("Allow and open")
+        else {
             panic!("the answer allows the desktop");
         };
         assert_eq!((host.label.as_str(), user.as_str()), ("workshop", "support"));
+        assert_eq!(destination, WorkspaceChoice::default());
         assert!(!view.has(question));
     }
 
     #[test]
     #[cfg_attr(target_os = "macos", ignore = "only a Linux home gives the permission")]
     fn enter_and_escape_do_not_give_a_permission() {
-        let key = |key| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
         let mut view = View::new(Vec::new());
         view.click("Allow desktop");
         assert!(matches!(
-            view.show(vec![key(egui::Key::Enter)]).1,
+            view.show(key(egui::Key::Enter)).1,
             RemoteHostsOverlayAction::None
         ));
         assert!(matches!(
-            view.show(vec![key(egui::Key::Escape)]).1,
+            view.show(key(egui::Key::Escape)).1,
             RemoteHostsOverlayAction::None
         ));
         assert!(!view.has("Cancel"), "the first Escape ends the question only");
         assert!(matches!(
-            view.show(vec![key(egui::Key::Escape)]).1,
+            view.show(key(egui::Key::Escape)).1,
             RemoteHostsOverlayAction::Cancelled
         ));
     }
@@ -323,6 +391,75 @@ mod tests {
             panic!("the button opens the desktop");
         };
         assert_eq!((target.as_str(), destination), ("workshop", WorkspaceChoice::default()));
+    }
+
+    #[test]
+    fn enter_in_desktop_mode_opens_an_allowed_computer() {
+        let mut view = View::new(vec![allowed("workshop.example.test")]);
+        view.show(key(egui::Key::Tab));
+        let (_, action) = view.show(key(egui::Key::Enter));
+        let RemoteHostsOverlayAction::OpenDesktop { target, .. } = action else {
+            panic!("Enter opens the desktop, not {action:?}");
+        };
+        assert_eq!(target.as_str(), "workshop");
+    }
+
+    #[test]
+    #[cfg_attr(target_os = "macos", ignore = "only a Linux home gives the permission")]
+    fn a_new_computer_in_desktop_mode_gets_the_question_and_a_mode_change_ends_it() {
+        let mut view = View::new(Vec::new());
+        view.show(key(egui::Key::Tab));
+        for _ in 0..2 {
+            let (_, action) = view.show(key(egui::Key::Enter));
+            assert!(matches!(action, RemoteHostsOverlayAction::None), "{action:?}");
+            assert!(view.has("Allow and open"));
+        }
+        view.show(key(egui::Key::Tab));
+        assert!(!view.has("Allow and open"));
+        let (_, action) = view.show(key(egui::Key::Enter));
+        assert!(matches!(
+            action,
+            RemoteHostsOverlayAction::Open {
+                mode: RemoteConnectMode::Ssh,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_computer_without_a_horizon_desktop_opens_over_vnc() {
+        let mut view = View::new(Vec::new());
+        view.catalog.hosts = vec![host("office", "macOS")];
+        assert!(!view.has("Open VNC"), "SSH mode offers no picture here");
+        view.click("Desktop");
+        let is_vnc = |action| {
+            matches!(
+                action,
+                RemoteHostsOverlayAction::Open {
+                    mode: RemoteConnectMode::Vnc,
+                    ..
+                }
+            )
+        };
+        assert!(is_vnc(view.click("Open VNC")));
+        assert!(is_vnc(view.show(key(egui::Key::Enter)).1));
+    }
+
+    #[test]
+    fn a_tag_can_tell_that_the_processor_is_different() {
+        let other = |tags: &[&str], home| {
+            let tags: Vec<String> = tags.iter().map(|tag| (*tag).to_owned()).collect();
+            has_other_processor(&tags, home)
+        };
+        assert!(other(&["tag:aarch64", "tag:node"], "x86_64"));
+        assert!(!other(&["tag:aarch64"], "aarch64"));
+        assert!(!other(&["tag:node", "tag:x86-64"], "x86_64"));
+        assert!(other(&["tag:amd64"], "aarch64"));
+        assert!(!other(&["tag:node"], "x86_64"), "no tag tells nothing");
+        assert!(
+            !other(&["tag:aarch64", "tag:x86-64"], "x86_64"),
+            "unclear tags get the check"
+        );
     }
 
     #[test]

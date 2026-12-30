@@ -67,7 +67,7 @@ ALLOW-02 and ALLOW-05.
 1. Move the pointer to the row of `lab`.
 
    Result: **Allow desktop** shows at the end of the row. The rows of other
-   systems, for example a phone, do not show it.
+   systems, for example a phone, do not show it in **SSH** mode.
 
 2. Type `support@` in the filter. Click **Allow desktop** on `lab`.
 
@@ -83,10 +83,11 @@ ALLOW-02 and ALLOW-05.
 
 > **CAUTION:** THE NEXT STEP GIVES THE PERMISSION.
 
-1. Open the question again. Click **Allow desktop** in the question.
+1. Open the question again. Click **Allow and open** in the question. Keep
+   the overlay open.
 
-   Result: The row shows **Checking…**, then **Open desktop**. A notice tells
-   that you can open the desktop.
+   Result: The row shows **Checking…**. Then the overlay closes and one Device
+   panel opens.
 
 2. Examine `managed-desktops/lab`.
 
@@ -104,6 +105,22 @@ ALLOW-02 and ALLOW-05.
    Do ALLOW-02 step 1 for that target.
 
    Result: A notice tells that the home cannot sign in. No folder stays.
+
+3. Block TCP port 33589 from the home to a third test target in the rules of
+   the network. Do ALLOW-02 step 1 for that target.
+
+   Result: After approximately five seconds, a notice tells that the network
+   blocks TCP port 33589. The overlay stays open. No folder stays.
+
+4. Remove the permission of `lab`. Do ALLOW-02 step 1 again, but push Escape
+   while the row shows **Checking…**.
+
+   Result: The overlay closes. No panel opens. The next time that you open
+   the overlay, the row of `lab` shows **Open desktop**.
+
+5. Do step 4 again, but open the overlay again before the check ends.
+
+   Result: The overlay stays open. No panel opens.
 
 ### 6.4 ALLOW-04 — Open the desktop
 
@@ -149,6 +166,35 @@ ALLOW-02 and ALLOW-05.
    Result: The list shows `lab` and its state, without an address. The second
    removal tells that no allowed computer has this name. The list then has no
    computer.
+
+### 6.7 ALLOW-07 — Use the Desktop mode
+
+1. Open **Remote Hosts**. Push Tab.
+
+   Result: **Desktop** is selected beside **SSH**. There is no **VNC** mode.
+
+2. Select an allowed computer. Push Enter.
+
+   Result: The desktop opens, as in ALLOW-04 step 1.
+
+3. Open the overlay in **Desktop** mode again. Select a Linux computer that is
+   not allowed. Push Enter two times. Then push Tab.
+
+   Result: The first Enter shows the question. The second Enter does nothing.
+   Tab ends the question and selects **SSH**.
+
+4. Push Tab. Move the pointer to a computer with a different system. Then move
+   it to a Linux computer with a tag for a different processor.
+
+   Result: Each row shows **Open VNC**.
+
+5. Click **Open VNC**.
+
+   Result: A Device panel opens through SSH to the VNC port.
+
+6. Right-click an allowed computer.
+
+   Result: The menu has **Open over VNC** and **Save VNC shortcut**.
 
 ## 7. Pass criteria
 
