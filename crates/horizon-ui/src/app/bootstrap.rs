@@ -118,6 +118,7 @@ impl HorizonApp {
         );
         pin_chrome_to_native_display_scale(egui_ctx);
         egui_ctx.set_fonts(configure_fonts());
+        egui_ctx.add_plugin(crate::zoomed_text::ZoomedText::default());
         let mut board = Board::new();
         let resolved_theme = theme::resolve_theme(config.appearance.theme, egui_ctx.system_theme());
         theme::set_theme(resolved_theme);
