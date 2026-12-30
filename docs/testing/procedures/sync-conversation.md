@@ -510,5 +510,15 @@ All tests must pass. Then do this check with a home, an away desktop with
     h. Do a and b with a Codex panel that starts with `--no-alt-screen`, and with one
        that starts without this option. The default Codex presets of Horizon have it.
        Result: the same as in a and b.
+    i. CAUTION: when the home does not refuse the text in this step, the Enter takes the
+       conversation back to an earlier prompt. Use a conversation without work that you
+       need.
+       Send two short messages to Codex and wait for the replies. On the home, press
+       `Ctrl+T` and then `Esc`. The last row starts with `Browsing`. On the away device,
+       send the message `Fig`. Do this in a panel of about 120, 80 and 45 columns.
+       Result: the same as in a. The conversation keeps all its messages.
+    j. On the home, press `Ctrl+T` and then `F3`, and type `note`. On the away device,
+       send the message `Fig`.
+       Result: the same as in a. The search text is still `note`.
     Do a to e and g with Claude Code too. Its view opens and closes with `Ctrl+O`. In
     step e, use the words `Showing detailed transcript`.

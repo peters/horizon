@@ -1035,9 +1035,9 @@ home`) only when `features.conversation_view` is enabled.
   terminal input. An unmarked Enter behind a marked paste must not answer a prompt
   that opened after it (`SYNC-172`). The home writes no text, marked or not, while the
   live screen is the detailed transcript view of Codex or Claude Code, because that
-  view loses it (`SYNC-220`). The home reads the rows of the live screen for this
-  check and puts none of their text in the result or the log. A program in the
-  terminal can forge these rows. The device then gets its text back, and the keys still
+  view loses it (`SYNC-220`). The home reads the rows and the cursor row of the
+  live screen for this check and puts none of their text in the result or the log. A
+  program in the terminal can forge them. The device then gets its text back, and the keys still
   pass. The rule gives no protection against a device: it prevents a lost text. The mark gives no
   role or prompt authority. The protocol clears it on other payloads.
   Unmarked input, from the composer, the phone or an older peer, keeps the

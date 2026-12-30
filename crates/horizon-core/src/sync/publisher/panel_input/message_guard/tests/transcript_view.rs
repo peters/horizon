@@ -16,25 +16,37 @@ pub(super) const CODEX_KEYS: [&str; 4] = [
     "",
 ];
 const CODEX_SCROLLED_UP: [&str; 4] = ["New activity · end latest", "", "", ""];
+/// While the person browses the prompts, an Enter takes the conversation back to the marked prompt.
+const CODEX_BROWSING: [&str; 4] = [
+    "",
+    "› Run the tide",
+    "",
+    "Browsing transcript · ←→/hl prompts · ^t details · ↵ rewind · esc back",
+];
+const SHOW_CURSOR: &str = "\x1b[?25h";
+const CODEX_SEARCH: [&str; 4] = ["Find: tide", "Type to find · full transcript · esc cancel", "", ""];
 
 /// The view that Codex draws with `--no-alt-screen`: the older rows go into the scrollback, and each row of the
-/// ordinary screen belongs to the view.
+/// ordinary screen belongs to the view. The cursor is hidden, but in the search it stands behind the text.
 pub(super) fn codex_view_on_ordinary_screen((rows, columns): (usize, usize), footer: [&str; 4]) -> String {
     let title = format!("/ T R A N S C R I P T{}", " /".repeat(columns / 2 - 11));
     let older = "\n".repeat(rows);
+    let row = rows - 3;
+    let cursor = footer[0].strip_prefix("Find: ").map_or("\x1b[?25l".into(), |text| {
+        format!("\x1b[{row};{}H\x1b[?25h", "Find: ".len() + text.len() + 1)
+    });
     let footer = footer
         .map(|row| row.chars().take(columns).collect::<String>())
         .join("\n");
     format!(
-        "• Older row\n{older}\x1b[H{title}\n\n› Run the tide\n\n• Running make tide\n\x1b[{};1H{footer}\x1b[0m",
-        rows - 3
+        "• Older row\n{older}\x1b[H{title}\n\n› Run the tide\n\n• Running make tide\n\x1b[{row};1H{footer}{cursor}\x1b[0m"
     )
 }
 
 /// The view of each agent, and the empty input field after the person closed it.
-fn views() -> [(PanelKind, String, String); 6] {
+fn views() -> [(PanelKind, String, String); 8] {
     let claude_field = CLAUDE_FIELD.replace("DRAFT", "");
-    let codex_field = CODEX_FIELD.replace("DRAFT", "");
+    let codex_field = format!("{SHOW_CURSOR}{}", CODEX_FIELD.replace("DRAFT", ""));
     [
         (
             PanelKind::Codex,
@@ -44,6 +56,16 @@ fn views() -> [(PanelKind, String, String); 6] {
         (
             PanelKind::Codex,
             codex_view_on_ordinary_screen((60, 200), CODEX_SCROLLED_UP),
+            codex_field.clone(),
+        ),
+        (
+            PanelKind::Codex,
+            codex_view_on_ordinary_screen((60, 200), CODEX_BROWSING),
+            codex_field.clone(),
+        ),
+        (
+            PanelKind::Codex,
+            codex_view_on_ordinary_screen((60, 200), CODEX_SEARCH),
             codex_field.clone(),
         ),
         (
@@ -291,7 +313,7 @@ fn sync_submitted_message_in_the_view_goes_back_untyped() {
 #[test]
 fn sync_view_of_codex_on_the_ordinary_screen_follows_the_size_of_the_panel() {
     for (rows, columns) in [(30_u16, 45_u16), (24, 32), (12, 60), (50, 101)] {
-        for footer in [CODEX_KEYS, CODEX_SCROLLED_UP] {
+        for footer in [CODEX_KEYS, CODEX_SCROLLED_UP, CODEX_BROWSING, CODEX_SEARCH] {
             for marked in [false, true] {
                 let size = (usize::from(rows), usize::from(columns));
                 let view = codex_view_on_ordinary_screen(size, footer);
@@ -302,7 +324,7 @@ fn sync_view_of_codex_on_the_ordinary_screen_follows_the_size_of_the_panel() {
                 assert_eq!(home.input(&raw(b"\r", marked)), refused(NOT_TYPED));
                 assert_eq!(home.writes(), b"");
 
-                home.show(&CODEX_FIELD.replace("DRAFT", ""));
+                home.show(&format!("{SHOW_CURSOR}{}", CODEX_FIELD.replace("DRAFT", "")));
                 assert_eq!(home.input(&raw(PASTE, marked)), Ok(()), "the view closed: {size:?}");
                 assert_eq!(home.input(&raw(b"\r", marked)), Ok(()));
                 assert_eq!(home.writes(), [PASTE, b"\r"].concat());
@@ -315,20 +337,28 @@ fn sync_view_of_codex_on_the_ordinary_screen_follows_the_size_of_the_panel() {
 #[test]
 fn sync_text_passes_after_the_view_of_codex_closed_on_the_ordinary_screen() {
     let view = codex_view_on_ordinary_screen((60, 200), CODEX_KEYS);
-    let field = CODEX_FIELD.replace("DRAFT", "");
+    let field = format!("{SHOW_CURSOR}{}", CODEX_FIELD.replace("DRAFT", ""));
     for marked in [false, true] {
-        for closed in [Closed::Cleared, Closed::InScrollback, Closed::RowsStay] {
+        for closed in [
+            Closed::Cleared,
+            Closed::InScrollback,
+            Closed::RowsStay,
+            Closed::ProgramEnded,
+        ] {
             let mut home = Home::new(PanelKind::Codex, &view);
             assert_eq!(home.input(&raw(PASTE, marked)), refused(NOT_TYPED));
             home.wait(LATE);
             match closed {
                 Closed::Cleared => home.show(&field),
                 Closed::InScrollback => home.clear_and_show(&field),
-                // The title is still the first row, and the field is below the older rows.
-                Closed::RowsStay => {
-                    let field = field.replace('\n', "\r\n");
+                // The title is still the first row, and the field or a shell is below the older rows.
+                Closed::RowsStay | Closed::ProgramEnded => {
+                    let below = match closed {
+                        Closed::RowsStay => field.replace('\n', "\r\n"),
+                        _ => format!("{SHOW_CURSOR}user@host:~$ "),
+                    };
                     home.terminal
-                        .feed_test_bytes(format!("\x1b[54;1H\x1b[J{field}").as_bytes());
+                        .feed_test_bytes(format!("\x1b[54;1H\x1b[J{below}").as_bytes());
                     home.terminal.sync_handle().output_wake.bump_generation();
                     let rows = home.terminal.last_lines_text(60);
                     assert!(rows.contains("T R A N S C R I P T"), "{rows}");
@@ -346,4 +376,5 @@ enum Closed {
     Cleared,
     InScrollback,
     RowsStay,
+    ProgramEnded,
 }

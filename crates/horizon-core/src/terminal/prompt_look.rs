@@ -25,6 +25,8 @@ pub(crate) struct ScreenRows {
     pub(crate) rows: Vec<String>,
     pub(crate) columns: usize,
     pub(crate) is_alternate: bool,
+    /// The row of the cursor, when the program shows it.
+    pub(crate) cursor_row: Option<usize>,
 }
 
 pub(crate) enum PromptLook {
@@ -123,6 +125,11 @@ impl SyncTerminalHandle {
             rows: readable_rows(&term, crate::CONVERSATION_MAX_LOCK_CELLS)?,
             columns: term.grid().columns(),
             is_alternate: term.mode().contains(TermMode::ALT_SCREEN),
+            cursor_row: term
+                .mode()
+                .contains(TermMode::SHOW_CURSOR)
+                .then(|| usize::try_from(term.grid().cursor.point.line.0).ok())
+                .flatten(),
         })
     }
 
@@ -194,6 +201,20 @@ mod tests {
         assert!(handle.live_screen_rows().is_none(), "hidden text is not readable");
         terminal.feed_static_bytes(b"\x1b[?1049l");
         assert_eq!(read(&handle), ordinary);
+    }
+
+    #[test]
+    fn the_live_rows_name_the_row_of_the_cursor_only_while_the_program_shows_it() {
+        let terminal = terminal(b"history\r\none\r\ntwo\r\nthree\r\nfour");
+        let handle = terminal.sync_handle();
+        let cursor_row = || handle.live_screen_rows().expect("the rows are readable").cursor_row;
+        assert_eq!(cursor_row(), Some(3));
+        terminal.feed_static_bytes(b"\x1b[2;1H");
+        assert_eq!(cursor_row(), Some(1));
+        terminal.feed_static_bytes(b"\x1b[?25l\x1b[3;1H");
+        assert_eq!(cursor_row(), None);
+        terminal.feed_static_bytes(b"\x1b[?25h");
+        assert_eq!(cursor_row(), Some(2));
     }
 
     #[test]

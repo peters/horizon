@@ -13,14 +13,8 @@ use crate::terminal::ScreenRows;
 /// Codex writes this title over the start of a row of slashes.
 const CODEX_TITLE: &str = "/ T R A N S C R I P T";
 
-/// The last word of the one status row that replaces the rows with the keys of Codex: after a scroll up, while the
-/// agent works, and in find and selection. It names what the last key does.
-const CODEX_LAST_WORDS: [&str; 11] = [
-    "latest", "close", "clear", "cancel", "back", "esc", "retry", "copy", "text", "line", "link",
-];
-
-/// How that status row starts when it can have no key at its end.
-const CODEX_STATUS_STARTS: [&str; 3] = ["↑ ", "New activity", "Retry"];
+/// The rows that Codex keeps below the transcript.
+const CODEX_FOOTER_ROWS: usize = 4;
 
 /// What Claude Code writes below the view, before the keys that close it.
 const CLAUDE_LABEL: &str = "Showing detailed";
@@ -33,8 +27,10 @@ pub(super) fn is_on_screen(kind: AgentKind, lines: &TerminalLines, screen_start:
 
 /// Whether the rows of the open screen are the view.
 ///
-/// Codex has the view on the alternate screen, and with `--no-alt-screen` on the ordinary one. The ordinary screen
-/// also holds the conversation, so the title alone is not sure enough there.
+/// Codex has the view on the alternate screen, and with `--no-alt-screen` on the ordinary one. The ordinary screen can
+/// keep the title after the view closed, and only the cursor then tells it. The words of the footer do not count:
+/// Codex has many footers, and in a view with an unknown one the Enter of a message can take back a part of the
+/// conversation.
 pub(super) fn is_on_live_rows(kind: AgentKind, screen: &ScreenRows) -> bool {
     match kind {
         AgentKind::Codex => {
@@ -42,7 +38,7 @@ pub(super) fn is_on_live_rows(kind: AgentKind, screen: &ScreenRows) -> bool {
                 .rows
                 .first()
                 .is_some_and(|row| is_codex_title_row(row, screen.columns))
-                && (screen.is_alternate || has_codex_footer(&screen.rows))
+                && (screen.is_alternate || !has_cursor_outside_codex_view(screen))
         }
         AgentKind::Claude => is_claude_view(screen.rows.iter().map(String::as_str)),
         _ => false,
@@ -58,25 +54,18 @@ fn is_codex_title_row(row: &str, columns: usize) -> bool {
     })
 }
 
-/// Codex keeps the last four rows of the screen for a status row, two rows of keys and an empty row. A person can
-/// change the keys, so only the words count. While the person browses the prompts, the last row is the footer.
-fn has_codex_footer(rows: &[String]) -> bool {
-    let [.., status, scroll_keys, close_keys, last] = rows else {
-        return false;
-    };
-    let [status, scroll_keys, close_keys, last] = [status, scroll_keys, close_keys, last].map(|row| row.trim_end());
-    if !last.is_empty() {
-        return last.starts_with("Browsing · ");
-    }
-    if !close_keys.is_empty() {
-        return scroll_keys.contains(" to scroll") && close_keys.contains(" close");
-    }
-    if !scroll_keys.is_empty() {
-        // The keys below the search text or below the choice of what to copy.
-        return (status.starts_with("Find:") || status.starts_with("Copy ")) && scroll_keys.contains("esc");
-    }
-    let last_word = status.rsplit(' ').next().unwrap_or_default();
-    CODEX_LAST_WORDS.contains(&last_word) || CODEX_STATUS_STARTS.iter().any(|start| status.starts_with(start))
+/// The view hides the cursor. It shows it only behind the text that a person searches for, in the first of the four
+/// rows below the transcript. That row starts at the edge of the screen, and each row of the input field has a mark or
+/// spaces there.
+fn has_cursor_outside_codex_view(screen: &ScreenRows) -> bool {
+    screen.cursor_row.is_some_and(|cursor| {
+        let is_search_row = cursor + CODEX_FOOTER_ROWS == screen.rows.len()
+            && screen
+                .rows
+                .get(cursor)
+                .is_some_and(|row| !row.starts_with([' ', '›', '!']));
+        !is_search_row
+    })
 }
 
 fn is_claude_view<'a>(screen: impl DoubleEndedIterator<Item = &'a str> + ExactSizeIterator + Clone) -> bool {
@@ -121,6 +110,7 @@ mod tests {
                 rows,
                 columns,
                 is_alternate,
+                cursor_row: Some(0),
             },
         )
     }
@@ -135,6 +125,7 @@ mod tests {
             rows,
             columns,
             is_alternate: false,
+            cursor_row: None,
         }
     }
 
@@ -171,34 +162,22 @@ mod tests {
     ];
 
     #[test]
-    fn the_footer_of_codex_shows_the_view_on_the_ordinary_screen() {
-        for columns in [22, 23, 32, 45, 60, 80, 100, 200] {
+    fn the_title_without_a_cursor_is_the_view_of_codex_on_the_ordinary_screen() {
+        for columns in [22, 23, 32, 45, 60, 80, 120, 200] {
             for footer in [
                 KEYS,
-                ["Earlier messages available.  ⌃space select", KEYS[1], KEYS[2], ""],
-                [
-                    "",
-                    " k/j to scroll · u/d to page · g/G to jump",
-                    " x close · / find",
-                    "",
-                ],
                 ["end latest", "", "", ""],
-                ["New activity · end latest", "", "", ""],
-                ["New activity", "", "", ""],
-                ["↑ Loading earlier messages… · New activity", "", "", ""],
-                ["Retry history: ⌃home.", "", "", ""],
-                ["y copy · esc clear", "", "", ""],
-                ["v mark text · y copy", "", "", ""],
-                ["esc", "", "", ""],
-                ["Find · No matches · esc latest", "", "", ""],
                 ["Find: tide", "Type to find · esc cancel", "", ""],
-                ["Copy message", "esc close", "", ""],
-                ["", "", "", "Browsing · ↵ rewind · esc back"],
+                [
+                    "• Running make tide",
+                    "",
+                    "",
+                    "Browsing transcript · ↵ rewind · esc back",
+                ],
+                ["› Run the tide", "", "", "Browsing · ↵ rewind · esc"],
+                ["", "", "", "A footer of a later version"],
+                ["", "", "", ""],
             ] {
-                // A footer of one row is never cut: Codex chooses one that fits.
-                if footer[2].is_empty() && footer.iter().any(|row| row.chars().count() > columns) {
-                    continue;
-                }
                 let mut screen = codex_rows(columns, footer);
                 assert!(is_codex_view(&screen), "{columns}: {footer:?}");
                 assert!(!is_on_live_rows(AgentKind::Claude, &screen));
@@ -215,38 +194,27 @@ mod tests {
         }
     }
 
-    /// The conversation can hold the title as text, and only the footer then tells that the view is not open.
+    /// Codex shows the cursor behind the search text. The first row of the input field can stand in the same place.
     #[test]
-    fn the_title_of_codex_without_its_footer_is_not_the_view_on_the_ordinary_screen() {
-        for footer in [
-            ["", "", "", ""],
-            ["› ", "", "  gpt-5.5 low · /work", ""],
-            ["", "› ", "", "  gpt-5.5 low · /work"],
-            ["  gpt-5.5 low · /work/latest", "", "", ""],
-            ["› Run the tide", "", "", ""],
-            // The rows of the view one row too low, one row too high, and with a row of something else.
-            ["", KEYS[0], KEYS[1], KEYS[2]],
-            [KEYS[1], KEYS[2], "", ""],
-            [KEYS[0], KEYS[1], KEYS[2], "user@host:~$"],
-            [KEYS[0], KEYS[1], "", ""],
-            [KEYS[0], "", KEYS[2], ""],
-            [KEYS[0], KEYS[1], "› Run the tide", ""],
-            ["", "end latest", "", ""],
-            ["Notes: tide", "Type to find · esc cancel", "", ""],
-        ] {
-            assert!(!is_codex_view(&codex_rows(80, footer)), "{footer:?}");
+    fn only_the_cursor_of_the_search_belongs_to_the_view_of_codex() {
+        for status in ["Find: ", "Find: tide", "Search · tide", ""] {
+            let mut screen = codex_rows(80, [status, "Type to find · esc cancel", "", ""]);
+            for row in 0..24 {
+                screen.cursor_row = Some(row);
+                assert_eq!(is_codex_view(&screen), row == 20, "{status:?} {row}");
+            }
         }
-        let without_title = ScreenRows {
-            rows: codex_rows(80, KEYS).rows.split_off(1),
-            columns: 80,
-            is_alternate: false,
-        };
-        assert!(!is_codex_view(&without_title));
-        for rows in 0..4 {
-            let mut low = codex_rows(80, KEYS);
-            low.rows.truncate(rows);
-            assert!(!is_codex_view(&low), "{rows}");
+        for field in ["› ", "› Run the tide", "  and the ebb", "! make tide"] {
+            let mut screen = codex_rows(80, [field, "", "  gpt-5.5 low · /work", ""]);
+            screen.cursor_row = Some(20);
+            assert!(!is_codex_view(&screen), "{field:?}");
         }
+        let mut low = codex_rows(80, KEYS);
+        low.rows.truncate(3);
+        low.cursor_row = Some(1);
+        assert!(!is_codex_view(&low), "no place for the rows below the transcript");
+        low.cursor_row = None;
+        assert!(is_codex_view(&low));
     }
 
     #[test]

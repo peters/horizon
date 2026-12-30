@@ -2492,18 +2492,27 @@ Decision: the home refuses a text only when the live screen is certainly this vi
 
 - Codex, the title: the first row of the live screen is `/ T R A N S C R I P T`, and
   slashes fill the row to its last column. On the alternate screen this is sufficient.
-- Codex, the footer: with `--no-alt-screen`, Codex draws the view on the ordinary
-  screen. The default presets of Horizon use this option. The conversation is on the
-  same screen, so the last four rows must also be those of the view. They are a status
-  row, two rows with keys (`to scroll`, `close`) and an empty row. After a scroll up,
-  while the agent works, and in find and selection, only the status row has text. It
-  then ends with the action of a key, for example `latest`, or starts with a known
-  word, for example `New activity`. While the person goes through the prompts, the last
-  row starts with `Browsing`. A person can change the keys, so the home compares only
-  the words of the program.
+- Codex, the cursor: with `--no-alt-screen`, Codex draws the view on the ordinary
+  screen. The default presets of Horizon use this option. The title can stay on this
+  screen after the view closed, so the title alone is not sufficient there. The program
+  must also hide the cursor. Codex hides it before it draws the view, and shows it again
+  in its input field. There is one exception: during a search in the view, the cursor
+  is behind the search text. This is the fourth row from the bottom, and it starts at
+  the edge of the screen. The input field can also start in this row, but it has a mark
+  or spaces at the edge.
 - Claude Code: the row directly below the last horizontal line starts with
   `Showing detailed`, also after `working` or `dialog waiting`. No other text is below
   that row.
+
+The words of the footer of Codex are not in the rule. An earlier form of the rule
+compared them, and it did not know one footer: while the person goes through the prompts
+in a wide panel, the last row starts with `Browsing transcript`. The text then passed,
+and its Enter took the conversation back to an earlier prompt. A list of words lets the
+text pass on each footer that it does not have, and the user then loses a part of the
+conversation. A cursor that is hidden for another reason is rare, and it costs only a
+refused text. An input field that the home can read is also not in the rule. The view
+shows the earlier prompts with the same mark as the input field, so the home could read
+a prompt as the field.
 
 An unreadable input field or the alternate screen alone is not a reason. A sign-in
 screen, an editor and an agent that always uses the alternate screen must get their
@@ -2539,18 +2548,20 @@ the result is `NotSubmitted`.
 The home reads the exact rows of the live screen for Codex, and for Claude Code when the
 alternate screen is open. The scrollback is not in these rows. When the view closes on
 the ordinary screen, Codex clears the screen and draws its input field again, so a text
-passes. Rows of the view that stay above an input field do not count, because the footer
-is gone. The read is one more short lock of the terminal, on a worker thread, with the
+passes. A title that stays above an input field, a shell or a notice does not count,
+because the cursor is there. The read is one more short lock of the terminal, on a worker thread, with the
 limit of cells of the conversation reader. There is no new field and no capability.
 
 Limits:
 
 - Codex in a panel of less than 22 columns cuts its title. The home does not know the
   view there, and the text passes as before. The same is true after the size of the
-  panel changed, until Codex draws the view again.
-- On the ordinary screen, the home knows the footer of Codex 0.180.0. When another
-  version uses other words or other rows, the text passes as before. The same is true
-  while the only row of the footer is a notice, for example after a copy.
+  panel changed, until Codex draws the view again. With a real Codex, this time was
+  less than 30 ms, and only a change to a smaller width let a text pass.
+- When another version of Codex shows the cursor in another row of the view, the text
+  passes as before on the ordinary screen.
+- When Codex stops while its view is open and does not show the cursor again, the home
+  refuses a text until the title is gone. Keys pass.
 - Claude Code cuts its row in a narrow panel. When less than `Showing detailed` is
   left and no dialog waits, the text passes as before.
 - Other full-screen views of these agents, for example the diff view of Codex, are not
@@ -2572,9 +2583,10 @@ the same text goes out after the view closed. `sync_keys_always_reach_the_view`,
 view at 32 to 200 columns.
 `sync_text_passes_after_the_view_of_codex_closed_on_the_ordinary_screen` shows a clear
 screen, a view that is only in the scrollback, and a title that stays above the input
-field. `sync_view_gets_no_own_answer` and `sync_submitted_message_in_the_view_goes_back_untyped`
+field or above a shell. `sync_view_gets_no_own_answer` and `sync_submitted_message_in_the_view_goes_back_untyped`
 show the other paths. The tests in `panel/conversation/transcript_view.rs` cover the
-rows and each footer of Codex at different widths. Step 17 of
+rows of Codex at different widths with known and unknown footers, and the cursor in each
+row. Step 17 of
 [CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is the procedure.
 
 #### Decisions on a live screen (`SYNC-28`, `CONV-130`)
