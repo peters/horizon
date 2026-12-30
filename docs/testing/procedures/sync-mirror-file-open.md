@@ -531,9 +531,11 @@ Linux machine with Xvfb. Use synthetic files only.
    Result: The controls work as in FOPEN-06. The saved file is the smaller
    copy.
 
-5. Push Escape. Stop the home and click the picture again.
+5. Push Escape. Stop the home and wait until the panel shows
+   `Offline` beside the name of the home. Click the card.
 
-   Result: The window says that the home is offline.
+   Result: The card says `Picture not loaded: stream not ready` and has no
+   **Open**. The click opens no window and no other program.
 
 ## 7. Pass criteria
 
