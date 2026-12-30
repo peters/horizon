@@ -6643,11 +6643,13 @@ Run `cargo nextest run -p horizon-core -- device_video`,
 ### Away-device local network discovery skill
 
 Run `python3 -B scripts/check-horizon-mcp-skills.py` and follow
-[NETSHARE-08](../testing/procedures/network-share.md#68-netshare-08--live-check-with-a-real-away-device-manual).
+[NETSHARE-09](../testing/procedures/network-share.md#69-netshare-09--agent-discovery-of-the-shared-network-manual).
 The `horizon-sync` skill tells an agent to run `horizon home network` before it
 probes a local network, to ask the person to enable sharing when the share is
 inactive, and to probe TCP ports through the printed SOCKS5 proxy in batches of
-at most 16 streams. Both bundled copies keep the same text.
+at most 16 streams. NETSHARE-09 checks both the inactive-share request and the
+active-share TCP probing rule, and NETSHARE-09 step 3 checks that both bundled
+copies keep the same files, references, and embedded assets.
 
 ### Mandatory verification for changes
 

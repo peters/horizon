@@ -231,11 +231,42 @@ with the home with **Full access**.
    `horizon home network stop` prints `No network share is active.`, and the
    same `curl` command fails because the proxy replies `0x02`.
 
+### 6.9 NETSHARE-09 — Agent discovery of the shared network (manual)
+
+This manual task checks the `horizon-sync` skill. It needs a home and an away
+device that can share its network.
+
+1. With the share off, ask an agent that uses the `horizon-sync` skill which
+   devices are on your local network.
+
+   Result: The agent first runs `horizon home network`. It sees
+   `Network share: inactive`, does not probe a LAN of the home or another
+   computer, and asks you to open the Horizon app on the away device, go to
+   **Home → Local network**, switch on **Share this network**, and keep the app
+   open. After you do this and answer, the agent runs `horizon home network`
+   again before it connects.
+
+2. With the share on, ask the agent to find devices on the shared network.
+
+   Result: The agent uses the ranges and the proxy address printed by
+   `horizon home network`. It opens TCP connections through the SOCKS5 proxy in
+   batches of at most 16 streams, closes each socket after the probe, and does
+   not use ICMP echo or UDP. It reports the addresses, ports and names that
+   answered and does not treat a missing common port as proof that a device is
+   absent.
+
+3. Run `python3 -B scripts/check-horizon-mcp-skills.py`.
+
+   Result: Both bundled skill copies have the same files, references, and
+   embedded assets.
+
 ## 7. Pass criteria
 
 - Tasks `6.1` through `6.7` pass with zero failed tests.
 - Task `6.8` passes when a real away device that can share its network is
   available.
+- Task `6.9` passes with the bundled `horizon-sync` skill and an away device
+  that can share its network.
 - `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync`
   passes, so the other sync requirements have no regression.
 
