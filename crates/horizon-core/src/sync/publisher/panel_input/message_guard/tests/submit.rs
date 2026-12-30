@@ -14,7 +14,7 @@ const CLAUDE_STATUS: &str = screen!("terminal/claude-status-overlay");
 pub(super) const CODEX_COMMAND: &str = screen!("terminal/codex-perm-command-open");
 
 const NO_FIELD: &str = "the home cannot read a message in the input field of this program; nothing was typed";
-const NO_PROOF_SCREEN: &str = "the home cannot read the input field of this program now; nothing was typed";
+pub(super) const NO_PROOF_SCREEN: &str = "the home cannot read the input field of this program now; nothing was typed";
 pub(super) const NO_PROOF_TEXT: &str = "the home cannot compare this text with the input field; nothing was typed";
 pub(super) const AGENT_ENDED: &str = "the agent ended before the Enter";
 pub(super) const SOMEBODY_TYPED: &str =

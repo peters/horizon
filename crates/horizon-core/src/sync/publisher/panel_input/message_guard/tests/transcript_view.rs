@@ -1,8 +1,12 @@
 //! The detailed transcript view of Codex and Claude Code takes no text from an away device (SYNC-220).
+use horizon_conversation::AgentKind;
+use horizon_conversation::reader::input_field::AgentInputField;
+
 use super::marked_text::from_device;
 use super::permission::{CLAUDE_TRANSCRIPT_VIEW, CODEX_TRANSCRIPT_VIEW};
 use super::submit::message;
 use super::*;
+use crate::panel::conversation::permission_decision::LiveAgentScreen;
 use crate::sync::publisher::panel_input::message_guard::detailed_view::{ENTER_NOT_SENT, NOT_TYPED, TOOK_CHARACTER};
 
 /// How long the Enter of a refused text belongs to it.
@@ -43,8 +47,15 @@ pub(super) fn codex_view_on_ordinary_screen((rows, columns): (usize, usize), foo
     )
 }
 
+/// A message box in the text of the view, directly above its last row.
+pub(super) fn claude_view_with_box(draft: &str) -> String {
+    CLAUDE_FIELD
+        .replace("DRAFT", draft)
+        .replace("  ? for shortcuts", "  Showing detailed transcript · ctrl+o to toggle")
+}
+
 /// The view of each agent, and the empty input field after the person closed it.
-fn views() -> [(PanelKind, String, String); 8] {
+fn views() -> [(PanelKind, String, String); 9] {
     let claude_field = CLAUDE_FIELD.replace("DRAFT", "");
     let codex_field = format!("{SHOW_CURSOR}{}", CODEX_FIELD.replace("DRAFT", ""));
     [
@@ -83,6 +94,7 @@ fn views() -> [(PanelKind, String, String); 8] {
             CLAUDE_TRANSCRIPT_VIEW.replace("dialog waiting", "working"),
             claude_field.clone(),
         ),
+        (PanelKind::Claude, claude_view_with_box(""), claude_field.clone()),
         (PanelKind::Claude, CLAUDE_TRANSCRIPT_VIEW.to_owned(), claude_field),
     ]
 }
@@ -306,6 +318,20 @@ fn sync_submitted_message_in_the_view_goes_back_untyped() {
         assert_eq!(home.send(PASTE), refused(NOT_TYPED));
         assert_eq!(home.send(b"\r"), refused(NOT_TYPED));
         assert_eq!(home.writes(), b"");
+    }
+}
+
+/// Without the last row of the view, the same box is the input field.
+#[test]
+fn sync_box_in_the_view_is_not_the_input_field() {
+    let view = claude_view_with_box("");
+    let field = CLAUDE_FIELD.replace("DRAFT", "");
+    for (screen, is_field) in [(&view, false), (&field, true)] {
+        let home = Home::new(PanelKind::Claude, screen);
+        let live = LiveAgentScreen::read(AgentKind::Claude, &home.terminal.sync_handle());
+        assert_eq!(live.shows_transcript_view, !is_field, "{screen}");
+        assert_eq!(live.field == AgentInputField::Empty, is_field, "{screen}");
+        assert_eq!(live.field == AgentInputField::Unavailable, !is_field, "{screen}");
     }
 }
 

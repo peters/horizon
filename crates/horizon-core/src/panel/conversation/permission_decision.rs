@@ -116,11 +116,17 @@ impl LiveAgentScreen {
             .as_ref()
             .and_then(|document| document.permission_prompt.as_ref());
         let draft_has_keys = prompt.is_some_and(|prompt| draft_has_the_keys(kind, prompt, &field));
+        // A box in the rows of the view is not the input field, which the view covers.
+        let field = if shows_view {
+            AgentInputField::Unavailable
+        } else {
+            field
+        };
         Self {
             document,
             state,
             field,
-            field_is_free,
+            field_is_free: field_is_free && !shows_view,
             dialog_waits_below_view: dialog_waits,
             shows_transcript_view: shows_view,
             command_menu,

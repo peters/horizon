@@ -2541,8 +2541,10 @@ reason. An own answer, a `ReplyText`, a digit with a name and a decision have th
 own checks. A reason of those checks comes before the reason of this rule.
 
 A reply to a question in plain text (`SYNC-239`) goes only into an input field that the
-home can read. The home cannot read one in the view. So it types nothing, and the
-result is `PromptStale`. When the view opens after the text, no Enter goes out, and
+home can read. While the view is open, the home reads no input field, also when the
+text of the view has a message box in it. So it types nothing, and the
+result is `PromptStale`, or `SubmitUnavailable` when the rows above such a box still
+show the question. When the view opens after the text, no Enter goes out, and
 the result is `NotSubmitted`.
 
 The home reads the exact rows of the live screen for Codex, and for Claude Code when the
@@ -2583,7 +2585,8 @@ the same text goes out after the view closed. `sync_keys_always_reach_the_view`,
 view at 32 to 200 columns.
 `sync_text_passes_after_the_view_of_codex_closed_on_the_ordinary_screen` shows a clear
 screen, a view that is only in the scrollback, and a title that stays above the input
-field or above a shell. `sync_view_gets_no_own_answer` and `sync_submitted_message_in_the_view_goes_back_untyped`
+field or above a shell. `sync_box_in_the_view_is_not_the_input_field` shows a message box
+in the text of the view. `sync_view_gets_no_own_answer` and `sync_submitted_message_in_the_view_goes_back_untyped`
 show the other paths. The tests in `panel/conversation/transcript_view.rs` cover the
 rows of Codex at different widths with known and unknown footers, and the cursor in each
 row. Step 17 of

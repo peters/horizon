@@ -3,10 +3,10 @@ use horizon_sync_protocol::QuestionReply;
 
 use super::permission::{CLAUDE_TRANSCRIPT_VIEW, CODEX_TRANSCRIPT_VIEW};
 use super::submit::{
-    CODEX_COMMAND, LONG_AFTER, NO_PROOF_TEXT, NOT_SHOWN, SETTLE_TIME, SOMEBODY_TYPED, delivered, ended, not_submitted,
-    paste, paste_and_enter, recorded,
+    CODEX_COMMAND, LONG_AFTER, NO_PROOF_SCREEN, NO_PROOF_TEXT, NOT_SHOWN, SETTLE_TIME, SOMEBODY_TYPED, delivered,
+    ended, not_submitted, paste, paste_and_enter, recorded,
 };
-use super::transcript_view::{CODEX_KEYS, codex_view_on_ordinary_screen};
+use super::transcript_view::{CODEX_KEYS, claude_view_with_box, codex_view_on_ordinary_screen};
 use super::*;
 use crate::SYNC_PROMPT_LABEL_PERMISSION;
 use crate::agent_work::sync_why::plain_question_id;
@@ -262,6 +262,11 @@ fn sync_plain_question_reply_is_not_typed_into_the_detailed_view() {
         (PanelKind::Claude, claude("")),
         (PanelKind::Claude, claude("working · ")),
         (PanelKind::Claude, claude("dialog waiting · ")),
+        (PanelKind::Claude, claude_view_with_box("").replace("All done.", &text)),
+        (
+            PanelKind::Claude,
+            claude_view_with_box("Yes").replace("All done.", &text),
+        ),
         (
             PanelKind::Codex,
             CODEX_TRANSCRIPT_VIEW.replace("Running make tide", &text),
@@ -272,12 +277,14 @@ fn sync_plain_question_reply_is_not_typed_into_the_detailed_view() {
         ),
     ] {
         assert!(view.contains(&text));
+        // The rows above a message box in the view still show the question.
+        let result = if view.contains('❯') {
+            ended(InputOutcome::SubmitUnavailable, NO_PROOF_SCREEN)
+        } else {
+            ended(InputOutcome::PromptStale, QUESTION_STALE)
+        };
         let mut home = Home::new(kind, &view);
-        assert_eq!(
-            home.submit(&question_reply(&id, "Yes")),
-            Some(ended(InputOutcome::PromptStale, QUESTION_STALE)),
-            "{view}"
-        );
+        assert_eq!(home.submit(&question_reply(&id, "Yes")), Some(result), "{view}");
         assert!(home.writes().is_empty(), "{view}");
 
         // The view opens between the text and its Enter.
