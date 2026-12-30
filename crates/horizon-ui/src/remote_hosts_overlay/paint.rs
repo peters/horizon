@@ -7,7 +7,7 @@ use horizon_core::{
 };
 
 use super::controls::{RowMenuChoice, render_row_menu};
-use super::desktop::{DesktopAccess, button_rect, render_button};
+use super::desktop::{DesktopAccess, OverlayMode, button_rect, render_button};
 use super::layout::{Columns, HEADER_ROW_HEIGHT, ROW_HEIGHT};
 use crate::text::single_line_job;
 use crate::theme;
@@ -33,6 +33,7 @@ pub(super) struct HostRowRenderContext<'a> {
     pub(super) columns: &'a Columns,
     pub(super) now_secs: i64,
     pub(super) desktop: DesktopAccess,
+    pub(super) mode: OverlayMode,
 }
 
 struct HostRowLayout {
@@ -83,7 +84,8 @@ pub(super) fn render_host_row(ui: &mut Ui, row: &HostRowRenderContext<'_>) -> Ho
     paint_row_background(ui, layout.row, interaction, row.is_selected);
     paint_host_row_contents(ui, &layout, row);
     let at_row = row.is_selected || ui.rect_contains_pointer(layout.row);
-    if let Some(choice) = render_button(ui, layout.row, host_row_id(row.host), row.desktop, at_row) {
+    let button = row.desktop.button(row.mode, at_row);
+    if let Some(choice) = button.and_then(|button| render_button(ui, layout.row, host_row_id(row.host), button)) {
         interaction.select = true;
         interaction.menu = Some(choice);
     }

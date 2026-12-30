@@ -21,7 +21,7 @@ use self::controls::{
     normalize_destination, render_destination_picker, render_mode_toggle,
 };
 pub(crate) use self::desktop::sign_in_user;
-use self::desktop::{Answer, DesktopAccess, render_question, target_of};
+use self::desktop::{Answer, DesktopAccess, OverlayMode, render_question, target_of};
 use self::layout::{
     Columns, DESTINATION_ROW_HEIGHT, INPUT_HEIGHT, OverlayLayout, columns, current_epoch_secs, overlay_layout,
 };
@@ -39,7 +39,7 @@ pub struct RemoteHostsOverlay {
     opened_at: Instant,
     /// Whether the filter has had focus since the overlay opened.
     focused: bool,
-    mode: RemoteConnectMode,
+    mode: OverlayMode,
     destination: WorkspaceChoice,
     /// The host whose desktop the person is about to allow.
     desktop_question: Option<ExpandedHostId>,
@@ -62,21 +62,6 @@ impl RemoteConnectMode {
         match self {
             Self::Ssh => "SSH",
             Self::Vnc => "VNC",
-        }
-    }
-
-    #[must_use]
-    pub const fn toggled(self) -> Self {
-        match self {
-            Self::Ssh => Self::Vnc,
-            Self::Vnc => Self::Ssh,
-        }
-    }
-
-    const fn hint(self) -> &'static str {
-        match self {
-            Self::Ssh => "Open a terminal on the host over SSH (Tab switches)",
-            Self::Vnc => "View the host's desktop over VNC through an SSH tunnel (Tab switches)",
         }
     }
 }
@@ -150,6 +135,8 @@ pub enum RemoteHostsOverlayAction {
     AllowDesktop {
         host: Box<RemoteHost>,
         user: String,
+        /// The workspace that receives the panel after the check.
+        destination: WorkspaceChoice,
     },
     RemoveDesktop {
         target: ManagedTargetId,
@@ -264,7 +251,7 @@ impl RemoteHostsOverlay {
             expanded_host: None,
             opened_at: Instant::now(),
             focused: false,
-            mode: RemoteConnectMode::default(),
+            mode: OverlayMode::default(),
             destination: WorkspaceChoice::default(),
             desktop_question: None,
             notice: None,
@@ -407,7 +394,7 @@ impl RemoteHostsOverlay {
         {
             return action;
         }
-        if let Some(action) = self.handle_keyboard(ctx, render.catalog, render.filtered, render.frame) {
+        if let Some(action) = self.handle_keyboard(ctx, render) {
             return action;
         }
 
@@ -441,7 +428,7 @@ impl RemoteHostsOverlay {
         match self.render_results(ui, &columns, render) {
             Some(RowRequest::Connect(index)) => {
                 let host = &render.catalog.hosts[render.filtered[index]];
-                self.open_action(host)
+                self.open_action(host, render.desktops, render.checking_desktop)
             }
             Some(RowRequest::Menu(index, choice)) => {
                 let host = &render.catalog.hosts[render.filtered[index]];
@@ -465,6 +452,7 @@ impl RemoteHostsOverlay {
                 RemoteHostsOverlayAction::AllowDesktop {
                     user: sign_in_user(&self.current_overrides().connection(host)),
                     host: Box::new(host.clone()),
+                    destination: self.destination.clone(),
                 }
             }
             None => RemoteHostsOverlayAction::None,
@@ -478,8 +466,30 @@ impl RemoteHostsOverlay {
         parse_query(&self.query).0
     }
 
-    fn open_action(&self, host: &RemoteHost) -> RemoteHostsOverlayAction {
-        connect_action(host, self.current_overrides(), self.mode, self.destination.clone())
+    fn open_action(
+        &mut self,
+        host: &RemoteHost,
+        desktops: &[AllowedDesktop],
+        checking: Option<&str>,
+    ) -> RemoteHostsOverlayAction {
+        let connect = |mode| connect_action(host, self.current_overrides(), mode, self.destination.clone());
+        if self.mode == OverlayMode::Ssh {
+            return connect(RemoteConnectMode::Ssh);
+        }
+        match DesktopAccess::of(host, desktops, checking) {
+            DesktopAccess::Unavailable => connect(RemoteConnectMode::Vnc),
+            DesktopAccess::Checking => RemoteHostsOverlayAction::None,
+            DesktopAccess::CanAllow => {
+                self.desktop_question = Some(ExpandedHostId::from(host));
+                RemoteHostsOverlayAction::None
+            }
+            DesktopAccess::Allowed => target_of(host, desktops).map_or(RemoteHostsOverlayAction::None, |target| {
+                RemoteHostsOverlayAction::OpenDesktop {
+                    target: target.clone(),
+                    destination: self.destination.clone(),
+                }
+            }),
+        }
     }
 
     fn menu_action(&self, host: &RemoteHost, choice: RowMenuChoice) -> RemoteHostsOverlayAction {
@@ -549,7 +559,9 @@ impl RemoteHostsOverlay {
                 .strong(),
         );
         child.add_space(6.0);
-        render_mode_toggle(&mut child, &mut self.mode);
+        if render_mode_toggle(&mut child, &mut self.mode) {
+            self.desktop_question = None;
+        }
         child.add_space(4.0);
         child.label(
             RichText::new(" > ")
@@ -557,7 +569,7 @@ impl RemoteHostsOverlay {
                 .color(theme::ACCENT()),
         );
 
-        let reserved_right = if frame.compact_header { 330.0 } else { 640.0 };
+        let reserved_right = if frame.compact_header { 350.0 } else { 660.0 };
         let response = child.add(
             egui::TextEdit::singleline(&mut self.query)
                 .font(FontId::monospace(14.0))
@@ -572,7 +584,7 @@ impl RemoteHostsOverlay {
                 .margin(Margin::ZERO),
         );
         focus_once(&response, &mut self.focused);
-        // Tab switches SSH/VNC instead of moving focus out of the filter.
+        // Tab switches SSH/Desktop instead of moving focus out of the filter.
         child.memory_mut(|memory| {
             memory.set_focus_lock_filter(
                 response.id,
@@ -657,10 +669,14 @@ impl RemoteHostsOverlay {
     fn handle_keyboard(
         &mut self,
         ctx: &Context,
-        catalog: &RemoteHostCatalog,
-        filtered: &[usize],
-        frame: &FrameContext<'_>,
+        render: &OverlayRenderContext<'_, '_>,
     ) -> Option<RemoteHostsOverlayAction> {
+        let OverlayRenderContext {
+            catalog,
+            filtered,
+            frame,
+            ..
+        } = *render;
         // Alt is the destination modifier: Tab stays on the mode toggle and
         // the plain arrows keep moving through the host rows. Each press
         // carries its own modifiers, so a held Alt never leaks into the rows.
@@ -700,6 +716,7 @@ impl RemoteHostsOverlay {
         }
         if tab {
             self.mode = self.mode.toggled();
+            self.desktop_question = None;
         }
         if alt_down || alt_up {
             cycle_destination(&mut self.destination, frame.destinations, alt_down);
@@ -734,7 +751,7 @@ impl RemoteHostsOverlay {
             let filtered = filtered_indices(&catalog.hosts, filter_query);
             if !filtered.is_empty() {
                 let host = &catalog.hosts[filtered[self.selected.min(filtered.len() - 1)]];
-                return Some(self.open_action(host));
+                return Some(self.open_action(host, render.desktops, render.checking_desktop));
             }
         }
 
@@ -780,6 +797,7 @@ impl RemoteHostsOverlay {
                             columns,
                             now_secs: render.frame.now_secs,
                             desktop: DesktopAccess::of(host, render.desktops, render.checking_desktop),
+                            mode: self.mode,
                         },
                     );
                     if interaction.select {
@@ -860,7 +878,7 @@ mod tests {
 
     use super::controls::RowMenuChoice;
     use super::{
-        KeyPresses, NOTICE_DURATION, RemoteConnectMode, RemoteHostsOverlay, RemoteHostsOverlayAction,
+        KeyPresses, NOTICE_DURATION, OverlayMode, RemoteConnectMode, RemoteHostsOverlay, RemoteHostsOverlayAction,
         RemoteHostsOverlayInputs, WorkspaceChoice, WorkspaceOption,
     };
     use crate::test_egui::DiscardTextures;
@@ -1321,11 +1339,11 @@ mod tests {
     fn enter_opens_the_selected_host_with_the_current_mode_and_destination() {
         let host = remote_host("live-a", 22429);
         let mut overlay = RemoteHostsOverlay::new();
-        overlay.mode = RemoteConnectMode::Vnc;
+        overlay.mode = OverlayMode::Desktop;
         overlay.destination = WorkspaceChoice::Existing(WorkspaceId(4));
 
         overlay.query = "ops@live:5901".into();
-        match overlay.open_action(&host) {
+        match overlay.open_action(&host, &[], None) {
             RemoteHostsOverlayAction::Open {
                 label,
                 connection,
@@ -1393,7 +1411,7 @@ mod tests {
         };
         let workspaces = Vec::new();
         let mut overlay = RemoteHostsOverlay::new();
-        overlay.mode = RemoteConnectMode::Vnc;
+        overlay.mode = OverlayMode::Desktop;
         // One frame so the filter takes focus, then the pasted text and Enter
         // arrive together: "live-b" narrows the list to the second host and
         // ":5901" must reach the action, not the next frame.
@@ -1541,11 +1559,11 @@ mod tests {
     }
 
     #[test]
-    fn tab_toggles_between_ssh_and_vnc() {
-        assert_eq!(RemoteConnectMode::default(), RemoteConnectMode::Ssh);
-        assert_eq!(RemoteConnectMode::Ssh.toggled(), RemoteConnectMode::Vnc);
-        assert_eq!(RemoteConnectMode::Vnc.toggled(), RemoteConnectMode::Ssh);
-        assert_eq!(RemoteConnectMode::Vnc.label(), "VNC");
+    fn tab_toggles_between_ssh_and_desktop() {
+        assert_eq!(OverlayMode::default(), OverlayMode::Ssh);
+        assert_eq!(OverlayMode::Ssh.toggled(), OverlayMode::Desktop);
+        assert_eq!(OverlayMode::Desktop.toggled(), OverlayMode::Ssh);
+        assert_eq!(OverlayMode::Desktop.label(), "Desktop");
     }
 
     #[test]

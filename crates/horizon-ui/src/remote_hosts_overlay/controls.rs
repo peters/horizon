@@ -1,8 +1,8 @@
-//! Overlay controls: the SSH/VNC mode toggle, the destination workspace
+//! Overlay controls: the SSH/Desktop mode toggle, the destination workspace
 //! picker and the per-host context menu.
 use egui::{Button, CornerRadius, FontId, Popup, PopupKind, Response, RichText, Ui, Vec2};
 
-use super::desktop::DesktopAccess;
+use super::desktop::{DesktopAccess, OverlayMode};
 use super::{RemoteConnectMode, WorkspaceChoice, WorkspaceOption};
 use crate::theme;
 
@@ -279,10 +279,10 @@ pub(super) fn cycle_destination(destination: &mut WorkspaceChoice, entries: &[De
     destination.clone_from(&entries[next].choice);
 }
 
-pub(super) fn render_mode_toggle(ui: &mut Ui, mode: &mut RemoteConnectMode) -> bool {
+pub(super) fn render_mode_toggle(ui: &mut Ui, mode: &mut OverlayMode) -> bool {
     let mut changed = false;
     ui.spacing_mut().item_spacing.x = 2.0;
-    for candidate in [RemoteConnectMode::Ssh, RemoteConnectMode::Vnc] {
+    for candidate in [OverlayMode::Ssh, OverlayMode::Desktop] {
         let selected = *mode == candidate;
         let (fill, color) = if selected {
             (theme::ACCENT(), theme::BG())

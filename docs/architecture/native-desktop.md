@@ -564,7 +564,12 @@ Horizon then does these steps on a worker:
 3. Sign in with the options of a real session. The private network must
    authenticate the home. Check for Linux, the processor type of the home and
    `gnome-shell`. The check changes nothing on the computer.
-4. Rename the folder to the target ID. When a step fails, delete the folder
+4. Connect to TCP port 33589 on the Tailscale IPv4 address of the computer.
+   The picture does not go through SSH, so SSH access is not sufficient. The
+   helper listens only during a session. Thus a refused connection passes,
+   and no reply in five seconds fails. This check covers the home, not each
+   away device.
+5. Rename the folder to the target ID. When a step fails, delete the folder
    and give the reason. Never replace a target that exists.
 
 The target ID is the label in lower case. Two computers can get the same ID.
@@ -585,6 +590,26 @@ when the desktop is ready. The person asked for the picture in this window, so
 **Open here** is not necessary. The overlay offers **Allow desktop** on the
 selected row and on the row below the pointer, because a network can have
 hundreds of computers.
+
+The overlay has two modes: **SSH** and **Desktop**. **Desktop** replaces the
+VNC mode, because VNC needs a server on the computer and does not open a
+locked screen. In this mode, Enter or a click on a row does the same as the
+button of the row:
+
+- **Open desktop** for an allowed computer.
+- **Allow desktop** for a computer that can get the permission. This only
+  shows the question.
+- **Open VNC** for each other computer. VNC also stays in the menu of each
+  row, for a computer that fails the check.
+
+The private network does not tell the processor of a computer. If the tags
+name only a different processor, offer VNC at once. If no tag names a
+processor, or the tags disagree, step 3 decides.
+
+**Allow and open** gives the permission and then opens the desktop. The person
+asked for both with one button. If the person closes the overlay during the
+check, keep the permission but do not open the desktop. An open desktop
+unlocks a screen, and the person does not look at the list anymore.
 
 ## Verification
 
@@ -621,7 +646,11 @@ open until the permission ends. A computer that fails the check must leave no
 folder. A computer without a confirmed key, a name in use and a target with
 its own key must be refused. Run the tests in `remote_hosts_overlay::desktop`
 and `remote_hosts::desktops`. Enter and Escape must not give a permission. A
-second press of **Open desktop** must not start a second session. Run
+second press of **Open desktop** must not start a second session. In
+**Desktop** mode, Enter must open an allowed computer, show the question for a
+new computer, and open VNC for each other computer. A new permission must
+open the computer only while the overlay is open. A computer that refuses the
+desktop port must pass the port check, and a silent address must fail it. Run
 `home_desktops_lists_allows_and_removes`. Do the
 [allow desktop procedure](../testing/procedures/allow-desktop.md).
 

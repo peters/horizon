@@ -20,11 +20,34 @@ You need the `ssh` program and a login that works for the host.
    Result: The Remote Hosts overlay opens.
 
 2. Type a part of the host name, for example `build`.
-3. Push Tab to change between **SSH** and **VNC**. **SSH** is the default.
+3. Push Tab to change between **SSH** and **Desktop**. **SSH** is the default.
 4. In the **in** list, select the workspace for the new panel.
 5. Push Enter.
 
-   Result: SSH mode opens a terminal. VNC mode opens a [Device panel](#open-a-device-panel).
+   Result: SSH mode opens a terminal. Desktop mode opens the
+   [screen of the host](#open-the-screen-of-a-host).
+
+### Open the screen of a host
+
+In **Desktop** mode, the button at the end of the row tells what Enter or a click does.
+
+| Button | Function |
+|---|---|
+| **Open desktop** | Opens the screen in Horizon, also when it is locked. |
+| **Allow desktop** | Asks you one time for permission. |
+| **Open VNC** | Opens a [Device panel](#open-a-device-panel) through SSH. |
+
+> **CAUTION:** THE PERMISSION IS FOR ALL YOUR DEVICES WITH FULL ACCESS. They can then see
+> and control the host until you select **Stop allowing desktop** in the right-click menu.
+
+After **Allow and open**, Horizon examines the host and opens its screen. If you close the
+overlay before the end, Horizon keeps the permission but does not open the screen. If a
+step fails, Horizon shows the reason and keeps no permission.
+
+The host and your computer need Linux on the same type of processor. The host needs
+Tailscale SSH and a user who is signed in to GNOME 50 on Wayland. The network must permit
+TCP port 33589 from your devices to the host. **Open VNC** shows for a host that is not on
+your Tailscale network, has a different system, or has a tag for a different processor.
 
 ### Where the hosts come from
 
@@ -67,6 +90,7 @@ hostname, system (OS), source, status, tags and IP addresses.
 | **Open Claude Code in tmux**, **Open Codex in tmux** | Starts the agent in a tmux session on the host. |
 | **Place workspace here** | Puts the workspace in the **in** list on this host. |
 | **Pin to Machines**, **Remove from Machines** | Adds the host to `machines.json`, or removes it. |
+| **Open desktop**, **Allow desktop**, **Stop allowing desktop** | Opens the screen, or changes its permission. |
 | **Save SSH shortcut**, **Save VNC shortcut** | Saves a preset with the name `SSH: <host>` or `VNC: <host>`. |
 
 A saved shortcut replaces a preset with the same name. You can then open the host from the
@@ -236,7 +260,7 @@ need an open network port. The SSH login must work without a password prompt.
 
 | Method | Procedure |
 |---|---|
-| Remote Hosts | Trust the host key with one SSH connection. Then open the host in **VNC** mode. |
+| Remote Hosts | Trust the host key with one SSH connection. Then right-click the host and select **Open over VNC**. |
 | Preset | In **Settings** > **Presets**, click **New preset**. Select the kind **Device**. Type the **VNC address**. Click **Save**. Open the preset from the command palette. |
 | Agent | Ask Claude Code, Codex, Agy or Grok in the workspace to open the desktop. The agent uses the `device_panel` MCP tool. |
 

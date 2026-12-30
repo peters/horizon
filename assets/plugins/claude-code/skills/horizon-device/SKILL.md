@@ -116,13 +116,16 @@ request of the owner. See `docs/testing/procedures/unattended-desktop.md`
 in the source checkout.
 
 The owner registers a computer in **Remote Hosts**: select the row, then
-**Allow desktop**. On a home without a window, the owner runs
+**Allow desktop** and **Allow and open**. The **Desktop** mode of that list
+opens an allowed computer with Enter, and uses VNC for a computer that cannot
+get the permission. On a home without a window, the owner runs
 `horizon home desktops allow <computer> [--user <name>]` in a terminal and
 answers the question. Give the owner this instruction. Never run the command
 or answer the question for the owner: all devices with **Full access** get
 control of that computer. `horizon home desktops` prints the exact aliases.
 The home and the computer need Linux on the same processor type, and the
-computer needs Tailscale SSH. `horizon home desktops remove <alias>` ends the
+computer needs Tailscale SSH. The network must permit TCP port 33589 from the
+home to the computer. `horizon home desktops remove <alias>` ends the
 permission.
 
 ### Personal viewer connections

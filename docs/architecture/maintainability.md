@@ -606,7 +606,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `panels/resize.rs` and `panels/resize/tests.rs` own the screen-sized resize
     grip (six corner dots on a 32-point hit target) and its input sublayer.
   - `remote_hosts_overlay`: overlay state/input shell with query/filter,
-    layout, row/header paint helpers and the SSH/VNC mode plus destination
+    layout, row/header paint helpers and the SSH/Desktop mode plus destination
     workspace controls split into `remote_hosts_overlay/`, plus the per-host
     context menu; the overlay only reports an `Open`, `SetDefaultWorkspace`
     or `SaveShortcut` action

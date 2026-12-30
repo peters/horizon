@@ -112,7 +112,11 @@ impl HorizonApp {
                 self.dismiss_remote_hosts_overlay(ctx);
                 self.open_desktop_here(ctx, &target, &destination);
             }
-            RemoteHostsOverlayAction::AllowDesktop { host, user } => self.allow_desktop_async(ctx, *host, user),
+            RemoteHostsOverlayAction::AllowDesktop {
+                host,
+                user,
+                destination,
+            } => self.allow_desktop_async(ctx, *host, user, destination),
             RemoteHostsOverlayAction::RemoveDesktop { target } => self.remove_desktop_async(ctx, target),
             RemoteHostsOverlayAction::SetDefaultWorkspace(name) => {
                 let notice = if self.set_remote_hosts_default_workspace(&name) {
