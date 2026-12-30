@@ -1,0 +1,349 @@
+//! The detailed transcript view of Codex and Claude Code takes no text from an away device (SYNC-220).
+use super::marked_text::from_device;
+use super::permission::{CLAUDE_TRANSCRIPT_VIEW, CODEX_TRANSCRIPT_VIEW};
+use super::submit::message;
+use super::*;
+use crate::sync::publisher::panel_input::message_guard::detailed_view::{ENTER_NOT_SENT, NOT_TYPED, TOOK_CHARACTER};
+
+/// How long the Enter of a refused text belongs to it.
+const NEXT_INPUT: Duration = Duration::from_millis(250);
+const LATE: Duration = Duration::from_secs(4);
+
+pub(super) const CODEX_KEYS: [&str; 4] = [
+    "⌃space select",
+    " ↑/↓ to scroll · pgup/pgdn to page · home/end to jump",
+    " q close · f3 find · esc browse prompts",
+    "",
+];
+const CODEX_SCROLLED_UP: [&str; 4] = ["New activity · end latest", "", "", ""];
+
+/// The view that Codex draws with `--no-alt-screen`: the older rows go into the scrollback, and each row of the
+/// ordinary screen belongs to the view.
+pub(super) fn codex_view_on_ordinary_screen((rows, columns): (usize, usize), footer: [&str; 4]) -> String {
+    let title = format!("/ T R A N S C R I P T{}", " /".repeat(columns / 2 - 11));
+    let older = "\n".repeat(rows);
+    let footer = footer
+        .map(|row| row.chars().take(columns).collect::<String>())
+        .join("\n");
+    format!(
+        "• Older row\n{older}\x1b[H{title}\n\n› Run the tide\n\n• Running make tide\n\x1b[{};1H{footer}\x1b[0m",
+        rows - 3
+    )
+}
+
+/// The view of each agent, and the empty input field after the person closed it.
+fn views() -> [(PanelKind, String, String); 6] {
+    let claude_field = CLAUDE_FIELD.replace("DRAFT", "");
+    let codex_field = CODEX_FIELD.replace("DRAFT", "");
+    [
+        (
+            PanelKind::Codex,
+            codex_view_on_ordinary_screen((60, 200), CODEX_KEYS),
+            codex_field.clone(),
+        ),
+        (
+            PanelKind::Codex,
+            codex_view_on_ordinary_screen((60, 200), CODEX_SCROLLED_UP),
+            codex_field.clone(),
+        ),
+        (
+            PanelKind::Codex,
+            CODEX_TRANSCRIPT_VIEW.to_owned(),
+            format!("\x1b[?1049l{codex_field}"),
+        ),
+        (
+            PanelKind::Claude,
+            CLAUDE_TRANSCRIPT_VIEW.replace("dialog waiting · ", ""),
+            claude_field.clone(),
+        ),
+        (
+            PanelKind::Claude,
+            CLAUDE_TRANSCRIPT_VIEW.replace("dialog waiting", "working"),
+            claude_field.clone(),
+        ),
+        (PanelKind::Claude, CLAUDE_TRANSCRIPT_VIEW.to_owned(), claude_field),
+    ]
+}
+
+#[test]
+fn sync_view_gets_no_text_and_no_enter() {
+    for (kind, view, field) in views() {
+        for (text, marked) in [(PASTE, false), (b"Fig and plum", false), (PASTE, true)] {
+            for marked_enter in [false, marked] {
+                let mut home = Home::new(kind, &view);
+                assert_eq!(home.input(&raw(text, marked)), refused(NOT_TYPED), "{kind:?}: {view}");
+                home.wait(NEXT_INPUT);
+                assert_eq!(home.input(&raw(b"\r", marked_enter)), refused(NOT_TYPED));
+                assert_eq!(home.writes(), b"", "{kind:?} {text:?} {marked}");
+
+                home.show(&field);
+                assert_eq!(home.input(&raw(text, marked)), Ok(()), "the view closed");
+                assert_eq!(home.input(&raw(b"\r", marked_enter)), Ok(()));
+                assert_eq!(home.writes(), [text, b"\r"].concat());
+            }
+        }
+    }
+}
+
+/// The text did not go out, so its Enter alone must not go to the field that opens.
+#[test]
+fn sync_enter_of_a_refused_text_stays_out_after_the_view_closed() {
+    for (kind, view, field) in views() {
+        for marked in [false, true] {
+            let mut home = Home::new(kind, &view);
+            assert_eq!(home.input(&raw(PASTE, marked)), refused(NOT_TYPED));
+            home.show(&field);
+            assert_eq!(home.send(b"\r"), refused(NOT_TYPED), "{kind:?} {marked}");
+            assert_eq!(home.writes(), b"");
+        }
+    }
+}
+
+#[test]
+fn sync_view_gets_no_part_of_a_text_in_more_than_one_input() {
+    let parts: [&[&[u8]]; 3] = [
+        &[b"\x1b[200~Fig and ", b"plum", b" now\x1b[201~"],
+        &[b"\x1b[200~Fig\x1b[20", b"1~"],
+        &[b"\x1b[200~Fig", b"\t", b"\x1b[201~"],
+    ];
+    for (kind, view, field) in views() {
+        for marked in [false, true] {
+            for parts in parts {
+                let mut home = Home::new(kind, &view);
+                for (index, part) in parts.iter().enumerate() {
+                    assert_eq!(home.input(&raw(part, marked)), refused(NOT_TYPED), "{kind:?} {part:?}");
+                    home.wait(NEXT_INPUT);
+                    if index == 0 {
+                        home.show(&field);
+                    }
+                }
+                assert_eq!(home.send(b"\r"), refused(NOT_TYPED));
+                assert_eq!(home.writes(), b"");
+            }
+        }
+    }
+}
+
+/// The number of an own-answer row can come with the text.
+#[test]
+fn sync_view_gets_no_own_answer() {
+    for (kind, view, _) in views() {
+        for (marked, reason) in [(false, CHANGED), (true, NOT_TYPED)] {
+            let mut home = Home::new(kind, &view);
+            assert_eq!(home.input(&raw(KEY_AND_PASTE, marked)), refused(reason), "{kind:?}");
+            assert_eq!(home.send(b"\r"), refused(reason));
+            assert_eq!(home.writes(), b"");
+        }
+    }
+}
+
+/// A person scrolls and closes the view with keys.
+#[test]
+fn sync_keys_always_reach_the_view() {
+    let keys: [&[u8]; 15] = [
+        b"q",
+        b"/",
+        b" ",
+        b"\x1b",
+        b"\x03",
+        b"\x14",
+        b"\x0f",
+        b"\x05",
+        b"\t",
+        b"\r",
+        b"\x1b[A",
+        b"\x1b[B",
+        b"\x1b[5~",
+        b"\x1b[6~",
+        b"\x1b[<64;1;1M",
+    ];
+    for (kind, view, _) in views() {
+        for marked in [false, true] {
+            for key in keys {
+                let mut home = Home::new(kind, &view);
+                assert_eq!(home.input(&raw(key, marked)), Ok(()), "{kind:?} {key:?} {marked}");
+                assert_eq!(home.writes(), key);
+            }
+        }
+        // A refused text holds back only its own Enter.
+        for key in keys.into_iter().filter(|key| *key != b"\r") {
+            let mut home = Home::new(kind, &view);
+            assert_eq!(home.input(&raw(PASTE, true)), refused(NOT_TYPED));
+            assert_eq!(home.input(&raw(key, true)), Ok(()), "{kind:?} {key:?}");
+            assert_eq!(home.input(&raw(b"\r", true)), Ok(()), "the key ended the pair");
+            assert_eq!(home.writes(), [key, b"\r"].concat());
+        }
+    }
+}
+
+/// One character can be a key of the view or a message.
+#[test]
+fn sync_enter_behind_one_character_stays_out_of_the_view() {
+    for (kind, view, field) in views() {
+        let mut home = Home::new(kind, &view);
+        assert_eq!(home.send(b"y"), Ok(()));
+        assert_eq!(home.send(b"\r"), refused(TOOK_CHARACTER), "{kind:?}");
+        assert_eq!(home.send(b"\r"), Ok(()), "a second Enter is a key");
+
+        let mut home = Home::new(kind, &field);
+        assert_eq!(home.send(b"y"), Ok(()));
+        home.show(&view);
+        assert_eq!(home.send(b"\r"), refused(ENTER_NOT_SENT), "{kind:?}");
+        assert_eq!(home.writes(), b"y");
+    }
+}
+
+/// The text is already in the field, or the view took a part of it.
+#[test]
+fn sync_enter_stays_out_when_the_view_opened_after_the_text() {
+    for (kind, view, field) in views() {
+        for (text, marked) in [(PASTE, false), (b"Fig and plum", false), (PASTE, true)] {
+            let mut home = Home::new(kind, &field);
+            assert_eq!(home.input(&raw(text, marked)), Ok(()));
+            home.show(&view);
+            home.wait(LATE);
+            let reason = if marked && view.contains("dialog waiting") {
+                crate::panel::conversation::permission_decision::PROMPT_OUT_OF_VIEW
+            } else {
+                ENTER_NOT_SENT
+            };
+            assert_eq!(home.send(b"\r"), refused(reason), "{kind:?} {marked}: {view}");
+            assert_eq!(home.writes(), text);
+            assert!(home.held.active_pastes.is_empty(), "a model change waits for no Enter");
+        }
+        // Without its end mark the agent would read the next keys as text.
+        for marked in [false, true] {
+            let mut home = Home::new(kind, &field);
+            assert_eq!(home.input(&raw(b"\x1b[200~Fig ", marked)), Ok(()));
+            home.show(&view);
+            assert_eq!(home.input(&raw(b"and plum\x1b[201~", marked)), Ok(()), "{kind:?}");
+            assert!(home.send(b"\r").is_err());
+            assert_eq!(home.writes(), b"\x1b[200~Fig and plum\x1b[201~");
+        }
+    }
+}
+
+#[test]
+fn sync_two_devices_do_not_share_a_refusal_in_the_view() {
+    for (kind, view, field) in views() {
+        for marked in [false, true] {
+            let mut home = Home::new(kind, &view);
+            assert_eq!(home.input(&raw(PASTE, marked)), refused(NOT_TYPED));
+            home.show(&field);
+            // The other device types a complete message between the text and the Enter of the first one.
+            for bytes in [PASTE, b"\r"] {
+                assert_eq!(home.input(&from_device("away-2", raw(bytes, marked))), Ok(()));
+            }
+            assert_eq!(home.send(b"\r"), refused(NOT_TYPED), "{kind:?} {marked}");
+            assert_eq!(home.writes(), [PASTE, b"\r"].concat());
+        }
+    }
+}
+
+/// Only the rows that the agent draws for the view count.
+#[test]
+fn sync_text_passes_on_a_screen_that_is_not_the_view() {
+    let codex_quote = format!(
+        "\x1b[?1049h• Notes\n{}",
+        CODEX_TRANSCRIPT_VIEW.replace("\x1b[?1049h", "")
+    );
+    let claude_view = CLAUDE_TRANSCRIPT_VIEW.replace("dialog waiting · ", "");
+    let claude_quote = format!("{claude_view}\n{}", CLAUDE_FIELD.replace("DRAFT", ""));
+    for (kind, screen) in [
+        (PanelKind::Codex, codex_quote.as_str()),
+        (
+            PanelKind::Codex,
+            "\x1b[?1049h/ T R A N S C R I P T /\n\n• Running make tide\n",
+        ),
+        (PanelKind::Codex, "\x1b[?1049h\x1b[2m• \x1b[0mAll done.\n"),
+        (PanelKind::Codex, &claude_view),
+        (PanelKind::Claude, &claude_quote),
+        (PanelKind::Claude, "\x1b[?1049h  notes.txt\n\n  1 row\n"),
+        (PanelKind::Claude, CODEX_TRANSCRIPT_VIEW),
+        (PanelKind::Shell, CODEX_TRANSCRIPT_VIEW),
+        (PanelKind::Shell, &claude_view),
+    ] {
+        for marked in [false, true] {
+            let mut home = Home::new(kind, screen);
+            assert_eq!(home.input(&raw(PASTE, marked)), Ok(()), "{kind:?}: {screen}");
+            assert_eq!(home.input(&raw(b"\r", marked)), Ok(()));
+            assert_eq!(home.writes(), [PASTE, b"\r"].concat());
+        }
+    }
+}
+
+/// The device then sends the text and its Enter as two inputs, and the home refuses those.
+#[test]
+fn sync_submitted_message_in_the_view_goes_back_untyped() {
+    for (kind, view, _) in views() {
+        let mut home = Home::new(kind, &view);
+        let now = home.now;
+        let result = evaluate_panel_input(&message("Fig"), Some(&home.panel), 1_000, &mut home.held, false, now);
+        assert_eq!(result.outcome, InputOutcome::SubmitUnavailable, "{kind:?}");
+        assert!(result.delayed_submit.is_none());
+        assert_eq!(home.send(PASTE), refused(NOT_TYPED));
+        assert_eq!(home.send(b"\r"), refused(NOT_TYPED));
+        assert_eq!(home.writes(), b"");
+    }
+}
+
+/// Codex draws the view again for the new size. An away device can have about 45 columns.
+#[test]
+fn sync_view_of_codex_on_the_ordinary_screen_follows_the_size_of_the_panel() {
+    for (rows, columns) in [(30_u16, 45_u16), (24, 32), (12, 60), (50, 101)] {
+        for footer in [CODEX_KEYS, CODEX_SCROLLED_UP] {
+            for marked in [false, true] {
+                let size = (usize::from(rows), usize::from(columns));
+                let view = codex_view_on_ordinary_screen(size, footer);
+                let mut home = Home::new(PanelKind::Codex, &codex_view_on_ordinary_screen((60, 200), footer));
+                home.terminal.resize_test_grid(rows, columns);
+                home.show(&view);
+                assert_eq!(home.input(&raw(PASTE, marked)), refused(NOT_TYPED), "{size:?} {view}");
+                assert_eq!(home.input(&raw(b"\r", marked)), refused(NOT_TYPED));
+                assert_eq!(home.writes(), b"");
+
+                home.show(&CODEX_FIELD.replace("DRAFT", ""));
+                assert_eq!(home.input(&raw(PASTE, marked)), Ok(()), "the view closed: {size:?}");
+                assert_eq!(home.input(&raw(b"\r", marked)), Ok(()));
+                assert_eq!(home.writes(), [PASTE, b"\r"].concat());
+            }
+        }
+    }
+}
+
+/// Rows of the view that stay after it closed do not count.
+#[test]
+fn sync_text_passes_after_the_view_of_codex_closed_on_the_ordinary_screen() {
+    let view = codex_view_on_ordinary_screen((60, 200), CODEX_KEYS);
+    let field = CODEX_FIELD.replace("DRAFT", "");
+    for marked in [false, true] {
+        for closed in [Closed::Cleared, Closed::InScrollback, Closed::RowsStay] {
+            let mut home = Home::new(PanelKind::Codex, &view);
+            assert_eq!(home.input(&raw(PASTE, marked)), refused(NOT_TYPED));
+            home.wait(LATE);
+            match closed {
+                Closed::Cleared => home.show(&field),
+                Closed::InScrollback => home.clear_and_show(&field),
+                // The title is still the first row, and the field is below the older rows.
+                Closed::RowsStay => {
+                    let field = field.replace('\n', "\r\n");
+                    home.terminal
+                        .feed_test_bytes(format!("\x1b[54;1H\x1b[J{field}").as_bytes());
+                    home.terminal.sync_handle().output_wake.bump_generation();
+                    let rows = home.terminal.last_lines_text(60);
+                    assert!(rows.contains("T R A N S C R I P T"), "{rows}");
+                }
+            }
+            assert_eq!(home.input(&raw(PASTE, marked)), Ok(()), "{closed:?} {marked}");
+            assert_eq!(home.input(&raw(b"\r", marked)), Ok(()));
+            assert_eq!(home.writes(), [PASTE, b"\r"].concat());
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Closed {
+    Cleared,
+    InScrollback,
+    RowsStay,
+}

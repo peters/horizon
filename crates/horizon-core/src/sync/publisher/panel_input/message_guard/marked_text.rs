@@ -3,7 +3,10 @@
 //! The mark says that a person sees the terminal, so the text passes as terminal input. An Enter without the mark says
 //! only "send that text". A slow link can bring it after the agent opened a permission prompt or a question, and there
 //! it chooses the marked option, which nobody chose. The home therefore reads the live screen before this Enter. An
-//! Enter with the mark is a key that a person pressed at the terminal, so it always passes.
+//! Enter with the mark is a key that a person pressed at the terminal, so it passes.
+//!
+//! The detailed transcript view of an agent loses a paste. The home refuses a paste that starts there, with its other
+//! chunks and its Enter (SYNC-220).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -13,18 +16,21 @@ use horizon_conversation::{AgentKind, ComposerError, QuestionCardForm};
 use horizon_sync_protocol::{ClientInput, ClientInputPayload};
 
 use super::{
-    HeldPanelInputs, MAX_OPEN_MESSAGES, MESSAGE_ENTER_WINDOW, PasteEndKind, SenderKey, classify_paste_chunk_end,
-    live_agent, update_paste_tail,
+    HeldPanelInputs, InputTime, MAX_OPEN_MESSAGES, MESSAGE_ENTER_WINDOW, PasteEndKind, SenderKey,
+    classify_paste_chunk_end, detailed_view, live_agent, update_paste_tail,
 };
 use crate::PanelAgentState;
 use crate::panel::conversation::permission_decision::LiveAgentScreen;
 use crate::sync::SyncPanelRegistration;
+use crate::sync::publisher::panel_input::RefusedPastePhase;
 
 /// How much of a marked paste came.
 enum Progress {
     /// The end mark did not come. A chunk can end inside that mark, so these are the last bytes.
     Open(Vec<u8>),
     Complete,
+    /// The home refused the start, so [`HeldPanelInputs::refused_pastes`] knows the rest.
+    Refused,
 }
 
 /// A marked paste that waits for its Enter.
@@ -33,6 +39,16 @@ struct MarkedText {
     question: Option<QuestionCardForm>,
     progress: Progress,
     expires_at: Instant,
+}
+
+impl MarkedText {
+    fn refused(now: Instant) -> Self {
+        Self {
+            question: None,
+            progress: Progress::Refused,
+            expires_at: now + MESSAGE_ENTER_WINDOW,
+        }
+    }
 }
 
 /// The marked pastes that wait for their Enter, by panel and device.
@@ -52,7 +68,7 @@ impl MarkedTexts {
     }
 }
 
-/// Return the reason when `input` is the Enter of a marked paste and must not go to `panel` now. Each input of the
+/// Return the reason when `input` is a part or the Enter of a marked paste and must not go to `panel` now. Each input of the
 /// device comes through here, because any other input ends the pair of text and Enter.
 pub(in super::super) fn refusal(
     input: &ClientInput,
@@ -67,14 +83,32 @@ pub(in super::super) fn refusal(
         return None;
     };
     if input.direct_terminal_input {
+        let time = InputTime {
+            arrived: now,
+            sent_at_ms: input.created_at_ms,
+        };
+        let was_refused = text
+            .as_ref()
+            .is_some_and(|text| matches!(text.progress, Progress::Refused));
+        if was_refused && let Some(reason) = refusal_behind_refused_start(held, &key, bytes, time) {
+            held.messages.marked.keep(key, MarkedText::refused(now), now);
+            return Some(reason);
+        }
         let started = if is_paste_start(bytes) {
             // The screen of a panel without an agent has no prompt, so nothing is kept for it.
             let (_, screen) = live_agent(panel?, terminal?)?;
+            if screen.shows_transcript_view {
+                let reason = detailed_view::NOT_TYPED.to_owned();
+                held.messages.open.remove(&key);
+                held.record_refused_paste(&key.0, &key.1, bytes, reason.clone(), time);
+                held.messages.marked.keep(key, MarkedText::refused(now), now);
+                return Some(reason);
+            }
             Some((open_question(screen.state), Vec::new()))
         } else {
             text.and_then(|text| match text.progress {
                 Progress::Open(tail) => Some((text.question, tail)),
-                Progress::Complete => None,
+                Progress::Complete | Progress::Refused => None,
             })
         };
         let (question, tail) = started?;
@@ -93,6 +127,25 @@ pub(in super::super) fn refusal(
     held.active_pastes
         .retain(|panel, paste| *panel != key.0 || paste.device_id != key.1);
     Some(reason)
+}
+
+/// The reason when `bytes` are the next chunk or the Enter of the marked paste that the home refused. Any other key
+/// passes and ends the pair.
+fn refusal_behind_refused_start(
+    held: &mut HeldPanelInputs,
+    key: &SenderKey,
+    bytes: &[u8],
+    time: InputTime,
+) -> Option<String> {
+    let is_complete = held
+        .refused_pastes
+        .get(key)
+        .is_some_and(|paste| matches!(paste.phase, RefusedPastePhase::AwaitingEnter));
+    if is_complete && bytes != SUBMIT_ENTER_BYTES {
+        held.refused_pastes.remove(key);
+        return None;
+    }
+    held.check_refused_paste_continuation(&key.0, &key.1, bytes, time)
 }
 
 /// A paste can have the number of the own-answer row before it.
@@ -133,6 +186,9 @@ fn enter_refusal(kind: AgentKind, screen: &LiveAgentScreen, at_text: Option<Ques
     }
     if let PanelAgentState::PermissionOpen(_) = screen.state {
         return screen.state.send_blocked_error().map(|error| error.to_string());
+    }
+    if screen.shows_transcript_view {
+        return Some(detailed_view::ENTER_NOT_SENT.to_owned());
     }
     let question = open_question(screen.state)?;
     let was_open = at_text.is_some_and(|before| was_open_before(kind, before, question));

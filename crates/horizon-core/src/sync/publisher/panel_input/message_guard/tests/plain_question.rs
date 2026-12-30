@@ -1,10 +1,12 @@
 //! Plain-text question replies against the live screens of Claude Code and Codex (SYNC-239).
 use horizon_sync_protocol::QuestionReply;
 
+use super::permission::{CLAUDE_TRANSCRIPT_VIEW, CODEX_TRANSCRIPT_VIEW};
 use super::submit::{
-    CODEX_COMMAND, LONG_AFTER, NO_PROOF_TEXT, SETTLE_TIME, SOMEBODY_TYPED, delivered, ended, not_submitted, paste,
-    paste_and_enter, recorded,
+    CODEX_COMMAND, LONG_AFTER, NO_PROOF_TEXT, NOT_SHOWN, SETTLE_TIME, SOMEBODY_TYPED, delivered, ended, not_submitted,
+    paste, paste_and_enter, recorded,
 };
+use super::transcript_view::{CODEX_KEYS, codex_view_on_ordinary_screen};
 use super::*;
 use crate::SYNC_PROMPT_LABEL_PERMISSION;
 use crate::agent_work::sync_why::plain_question_id;
@@ -243,5 +245,46 @@ fn sync_plain_question_reply_types_nothing_when_input_count_changes() {
         home.terminal.write_input(b"y");
         assert_eq!(home.pass(SETTLE_TIME), [not_submitted(SOMEBODY_TYPED)], "{kind:?}");
         assert_eq!(home.writes(), paste("Yes"), "{kind:?}");
+    }
+}
+
+/// The detailed transcript view shows the question, but it covers the input field (SYNC-220).
+#[test]
+fn sync_plain_question_reply_is_not_typed_into_the_detailed_view() {
+    let id = plain_question_id(SLUG, QUESTION);
+    let text = body(QUESTION);
+    let claude = |label: &str| {
+        CLAUDE_TRANSCRIPT_VIEW
+            .replace("Bash(make tide)\n  ⎿  Waiting…", &text)
+            .replace("dialog waiting · ", label)
+    };
+    for (kind, view) in [
+        (PanelKind::Claude, claude("")),
+        (PanelKind::Claude, claude("working · ")),
+        (PanelKind::Claude, claude("dialog waiting · ")),
+        (
+            PanelKind::Codex,
+            CODEX_TRANSCRIPT_VIEW.replace("Running make tide", &text),
+        ),
+        (
+            PanelKind::Codex,
+            codex_view_on_ordinary_screen((60, 200), CODEX_KEYS).replace("Running make tide", &text),
+        ),
+    ] {
+        assert!(view.contains(&text));
+        let mut home = Home::new(kind, &view);
+        assert_eq!(
+            home.submit(&question_reply(&id, "Yes")),
+            Some(ended(InputOutcome::PromptStale, QUESTION_STALE)),
+            "{view}"
+        );
+        assert!(home.writes().is_empty(), "{view}");
+
+        // The view opens between the text and its Enter.
+        let mut home = Home::new(kind, &screen(kind, &text, ""));
+        assert_eq!(home.submit(&question_reply(&id, "Yes")), None, "{view}");
+        home.show(&view);
+        assert_eq!(home.pass(LONG_AFTER), [not_submitted(NOT_SHOWN)], "{view}");
+        assert_eq!(home.writes(), paste("Yes"), "{view}");
     }
 }

@@ -1,4 +1,4 @@
-//! One look at the live screen for a decision menu.
+//! One look at the live screen for a decision menu, and the rows of the live screen.
 
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,13 @@ pub(crate) struct PromptScreen {
     pub(crate) rows: Vec<String>,
     pub(crate) columns: usize,
     pub(crate) title: String,
+}
+
+/// The rows of the live screen from its first to its last row, without its history.
+pub(crate) struct ScreenRows {
+    pub(crate) rows: Vec<String>,
+    pub(crate) columns: usize,
+    pub(crate) is_alternate: bool,
 }
 
 pub(crate) enum PromptLook {
@@ -52,8 +59,16 @@ fn look(term: &FairMutex<Term<TerminalEventProxy>>, wake: &OutputWakeState, limi
 
 /// The live screen, not the part of the history that a person looks at.
 fn rows(term: &Term<TerminalEventProxy>) -> Option<Vec<String>> {
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return None;
+    }
+    readable_rows(term, MAX_CELLS)
+}
+
+/// The rows of the active screen. `None`: the screen has ambiguous text or more than `max_cells` cells.
+fn readable_rows(term: &Term<TerminalEventProxy>, max_cells: usize) -> Option<Vec<String>> {
     let grid = term.grid();
-    if term.mode().contains(TermMode::ALT_SCREEN) || grid.columns().saturating_mul(grid.screen_lines()) > MAX_CELLS {
+    if grid.columns().saturating_mul(grid.screen_lines()) > max_cells {
         return None;
     }
     let mut lines = Vec::with_capacity(grid.screen_lines());
@@ -99,6 +114,16 @@ impl SyncTerminalHandle {
     /// A look that waits at most `limit` for the grid.
     pub(crate) fn prompt_look(&self, limit: Duration) -> PromptLook {
         look(self.grid(), &self.output_wake, limit)
+    }
+
+    /// The rows of the ordinary or the alternate screen, whichever is open. `None`: its rows are not readable.
+    pub(crate) fn live_screen_rows(&self) -> Option<ScreenRows> {
+        let term = self.grid().lock();
+        Some(ScreenRows {
+            rows: readable_rows(&term, crate::CONVERSATION_MAX_LOCK_CELLS)?,
+            columns: term.grid().columns(),
+            is_alternate: term.mode().contains(TermMode::ALT_SCREEN),
+        })
     }
 
     pub(crate) fn prompt_inputs(&self) -> (u64, u64) {
@@ -149,6 +174,26 @@ mod tests {
         faster.feed_static_bytes(b"\x1b]0;New\x07");
         faster.keep_title("Old");
         assert_eq!(title(&faster), "New");
+    }
+
+    #[test]
+    fn the_live_rows_are_those_of_the_open_screen_without_its_history() {
+        fn read(handle: &SyncTerminalHandle) -> (Vec<String>, usize, bool) {
+            let screen = handle.live_screen_rows().expect("the rows are readable");
+            let rows = screen.rows.iter().map(|row| row.trim_end().to_owned()).collect();
+            (rows, screen.columns, screen.is_alternate)
+        }
+        let terminal = terminal(b"history\r\none\r\ntwo\r\nthree\r\n");
+        let handle = terminal.sync_handle();
+        let ordinary = (["one", "two", "three", ""].map(str::to_owned).to_vec(), 20, false);
+        assert_eq!(read(&handle), ordinary);
+        terminal.feed_static_bytes(b"\x1b[?1049h\x1b[Htitle\r\nrow");
+        let alternate = (["title", "row", "", ""].map(str::to_owned).to_vec(), 20, true);
+        assert_eq!(read(&handle), alternate);
+        terminal.feed_static_bytes(b"\x1b[8msecret");
+        assert!(handle.live_screen_rows().is_none(), "hidden text is not readable");
+        terminal.feed_static_bytes(b"\x1b[?1049l");
+        assert_eq!(read(&handle), ordinary);
     }
 
     #[test]

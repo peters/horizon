@@ -9,6 +9,7 @@
 //! must not reach an agent that clears its context, because the command would then stand in its field. One character
 //! alone can be a key of a prompt, so it always passes, and the Enter behind it gets what a message would get. Terminal-view
 //! input passes too, but an Enter without the mark of its text does not reach a prompt that opened (`marked_text.rs`).
+//! No text reaches the detailed transcript view of an agent, which would lose it (`detailed_view.rs`).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -36,6 +37,7 @@ const CLEARS_CONTEXT: &str = "the agent clears its context, so a stop has no eff
 /// The key that goes from the own-answer row of a multi-select question to its Submit row.
 pub(super) const SUBMIT_ROW_KEY: &[u8] = b"\t";
 
+mod detailed_view;
 pub(super) mod marked_text;
 mod one_character;
 
@@ -276,7 +278,9 @@ pub(super) fn refusal(
         }
         _ => return None,
     };
-    let (kind, state, field) = live_screen(panel?, terminal?)?;
+    let (kind, screen) = live_agent(panel?, terminal?)?;
+    let shows_view = screen.shows_transcript_view;
+    let LiveAgentScreen { state, field, .. } = screen;
     let starts_message = match part {
         Part::PasteStart { .. } => true,
         // A device can send one line in more than one input. Its own text is then in the field.
@@ -292,11 +296,18 @@ pub(super) fn refusal(
         AgentInputField::Unavailable
     };
     if let Part::OneCharacter(character) = part {
-        let message = one_character::message(character, (kind, state), &field, now);
+        let mut message = one_character::message(character, (kind, state), &field, now);
+        if shows_view {
+            message.enter_refusal = message.enter_refusal.or(Some(detailed_view::TOOK_CHARACTER));
+        }
         held.messages.keep(key, message, now);
         return None;
     }
-    match check(part, open.as_ref(), (kind, state), &field, now) {
+    let in_view = shows_view
+        .then(|| detailed_view::refusal(part, starts_message))
+        .flatten();
+    let checked = check(part, open.as_ref(), (kind, state), &field, now);
+    match checked.and_then(|answer| in_view.map_or(Ok(answer), |reason| Err(reason.to_owned()))) {
         Ok(answer) => {
             if part == Part::Enter {
                 held.messages.note_enter(&key.0, now);

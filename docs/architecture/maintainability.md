@@ -387,7 +387,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   rollover resets, and deduplicated `ClientInput` / `PromptAction` routing on the
   `horizon-sync-pub` thread. In `sync/publisher/panel_input/`, `message_guard.rs` owns the
   check of a message against the live screen, `message_guard/marked_text.rs` owns the check of the
-  Enter behind marked text, `panel_action.rs` gives browser and device actions to their panel,
+  Enter behind marked text, `message_guard/detailed_view.rs` owns the reasons for a text into the
+  detailed transcript view of an agent, which `panel/conversation/transcript_view.rs` finds on the
+  screen, `panel_action.rs` gives browser and device actions to their panel,
   `text_submit.rs` owns a message that comes with
   its Enter in one input, `placeholder.rs` compares the placeholder of a long paste or of a
   picture with its text, and `delayed_enter.rs` owns the one bounded list of the texts that

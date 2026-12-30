@@ -2400,7 +2400,8 @@ desktop sets it on each chunk of such input through
 `Terminal::write_input` leave it clear. The home skips the composer guard
 for marked raw bytes and writes them as direct terminal input, as it does
 for typed characters. A marked paste does not pair a later Enter with a
-composer paste, and a marked Enter always passes. The protocol clears the mark on other payloads. The mark
+composer paste, and a marked Enter passes. The one exception is a marked
+paste into the detailed transcript view of an agent (`SYNC-220`). The protocol clears the mark on other payloads. The mark
 gives no authority: role checks, the outbox lifetime and the other input
 checks stay the same. An older client, an older hub or the phone app sends
 no mark, so the home keeps the byte classification for their input. An
@@ -2442,7 +2443,9 @@ than 60 seconds later, the home reads the live screen directly before the write.
   the text.
 - Claude Code shows `dialog waiting` in its detailed view when a dialog is open
   below it. The home refuses the Enter there.
-- All other screens pass: no prompt, an overlay, a full-screen program and a
+- The detailed view without these words, and the view of Codex, have the rule of
+  `SYNC-220`: the home refuses the Enter there too.
+- All other screens pass: no prompt, an overlay, another full-screen program and a
   screen that the home cannot read. A sign-in code goes into an overlay.
 - A refused Enter ends the pair and writes no byte. The next Enter is a key.
 - Each other input of the device in the panel ends the pair. Input of another
@@ -2456,8 +2459,7 @@ its Enter. This rule causes no read for other keys and for panels without an age
 
 Limits: the text itself goes to the terminal without a check, so an open prompt can
 receive it. The home cannot see a prompt that the agent did not paint yet. A menu
-that is only in the scrollback counts as an overlay, and the Enter passes there. The
-detailed view of Codex says nothing about a prompt below it, so the Enter passes. A
+that is only in the scrollback counts as an overlay, and the Enter passes there. A
 menu of Claude Code or Codex that the reader does not know counts as a new question,
 and the Enter is refused one time. When a person leaves a marked paste unsent and
 then sends an Enter without the mark as a key, the home checks it too.
@@ -2476,6 +2478,104 @@ screens of the three agents.
 `sync_two_devices_on_one_panel_keep_their_own_marked_text` are the boundaries.
 Step 16 of [CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is the
 procedure.
+
+**No text goes into the detailed transcript view (`SYNC-220`).** Codex opens this
+view with `Ctrl+T` and Claude Code with `Ctrl+O`. The view covers the input field and
+reads only its own keys. An away device sent a message while the view was open at the
+home. The home gave `SubmitUnavailable` for the message in one input, so the device
+sent the text and the Enter as two inputs. The home wrote both, because it lets a text
+pass on a screen without a readable input field. The view dropped them. The result was
+`Delivered`, the text was in no place, and the person got no notice.
+
+Decision: the home refuses a text only when the live screen is certainly this view.
+`panel/conversation/transcript_view.rs` finds it from the rows that the program draws:
+
+- Codex, the title: the first row of the live screen is `/ T R A N S C R I P T`, and
+  slashes fill the row to its last column. On the alternate screen this is sufficient.
+- Codex, the footer: with `--no-alt-screen`, Codex draws the view on the ordinary
+  screen. The default presets of Horizon use this option. The conversation is on the
+  same screen, so the last four rows must also be those of the view. They are a status
+  row, two rows with keys (`to scroll`, `close`) and an empty row. After a scroll up,
+  while the agent works, and in find and selection, only the status row has text. It
+  then ends with the action of a key, for example `latest`, or starts with a known
+  word, for example `New activity`. While the person goes through the prompts, the last
+  row starts with `Browsing`. A person can change the keys, so the home compares only
+  the words of the program.
+- Claude Code: the row directly below the last horizontal line starts with
+  `Showing detailed`, also after `working` or `dialog waiting`. No other text is below
+  that row.
+
+An unreadable input field or the alternate screen alone is not a reason. A sign-in
+screen, an editor and an agent that always uses the alternate screen must get their
+text. The words in a reply, in a file or in the scrollback are not at these places.
+`message_guard/detailed_view.rs` and `message_guard/marked_text.rs` have these rules:
+
+- The home refuses the start of a text, all its other parts and its Enter. It writes
+  no byte. The outcome is `Refused`, so the device gives the text back to the person.
+  `detail` says that nothing was typed and that the person must close the view.
+- The rule is also for a paste with the mark of `SYNC-167`, because the view loses it
+  in the same way. A device sends a long text with this mark.
+- The Enter of a refused text stays out also when the view closed before it came. The
+  pair of the two is the pair of each refused text: 1 second, on the clock of the home
+  or of the device. After a marked paste, another key ends the pair.
+- When the text went out before the view opened, an Enter without the mark is refused.
+  `detail` then says that the person must check the input field. The other parts of an
+  open paste pass, because without its end mark the agent reads the next keys as text.
+- One character passes, because it can be a key of the view. The home refuses the
+  unmarked Enter behind it one time.
+- Each other key and each other marked input passes. A person must be able to scroll
+  and to close the view.
+
+The other paths keep their results. A message with `submit` gets `SubmitUnavailable`,
+and a device of each version then sends two inputs, which the home refuses with the
+reason. An own answer, a `ReplyText`, a digit with a name and a decision have their
+own checks. A reason of those checks comes before the reason of this rule.
+
+A reply to a question in plain text (`SYNC-239`) goes only into an input field that the
+home can read. The home cannot read one in the view. So it types nothing, and the
+result is `PromptStale`. When the view opens after the text, no Enter goes out, and
+the result is `NotSubmitted`.
+
+The home reads the exact rows of the live screen for Codex, and for Claude Code when the
+alternate screen is open. The scrollback is not in these rows. When the view closes on
+the ordinary screen, Codex clears the screen and draws its input field again, so a text
+passes. Rows of the view that stay above an input field do not count, because the footer
+is gone. The read is one more short lock of the terminal, on a worker thread, with the
+limit of cells of the conversation reader. There is no new field and no capability.
+
+Limits:
+
+- Codex in a panel of less than 22 columns cuts its title. The home does not know the
+  view there, and the text passes as before. The same is true after the size of the
+  panel changed, until Codex draws the view again.
+- On the ordinary screen, the home knows the footer of Codex 0.180.0. When another
+  version uses other words or other rows, the text passes as before. The same is true
+  while the only row of the footer is a notice, for example after a copy.
+- Claude Code cuts its row in a narrow panel. When less than `Showing detailed` is
+  left and no dialog waits, the text passes as before.
+- Other full-screen views of these agents, for example the diff view of Codex, are not
+  in this rule.
+- The home does not know the view when its screen has hidden or ambiguous characters.
+- The home refuses a paste into the search field of the view. Typed characters pass.
+- An Enter that comes more than 1 second after a refused text, on both clocks, is a
+  key.
+
+Verification: `message_guard/tests/transcript_view.rs` uses a terminal with synthetic
+screens of the two agents. `sync_view_gets_no_text_and_no_enter`,
+`sync_enter_of_a_refused_text_stays_out_after_the_view_closed`,
+`sync_view_gets_no_part_of_a_text_in_more_than_one_input` and
+`sync_enter_stays_out_when_the_view_opened_after_the_text` show the refusals, and that
+the same text goes out after the view closed. `sync_keys_always_reach_the_view`,
+`sync_text_passes_on_a_screen_that_is_not_the_view` and
+`sync_two_devices_do_not_share_a_refusal_in_the_view` are the boundaries.
+`sync_view_of_codex_on_the_ordinary_screen_follows_the_size_of_the_panel` shows the
+view at 32 to 200 columns.
+`sync_text_passes_after_the_view_of_codex_closed_on_the_ordinary_screen` shows a clear
+screen, a view that is only in the scrollback, and a title that stays above the input
+field. `sync_view_gets_no_own_answer` and `sync_submitted_message_in_the_view_goes_back_untyped`
+show the other paths. The tests in `panel/conversation/transcript_view.rs` cover the
+rows and each footer of Codex at different widths. Step 17 of
+[CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is the procedure.
 
 #### Decisions on a live screen (`SYNC-28`, `CONV-130`)
 
@@ -5640,6 +5740,7 @@ and the scenario for one input in
   `sync_plain_question_reply_refuses_non_empty_input_field`,
   `sync_plain_question_reply_rejects_commands_and_unsupported_agents`,
   `sync_plain_question_reply_types_nothing_when_input_count_changes`,
+  `sync_plain_question_reply_is_not_typed_into_the_detailed_view`,
   `sync_question_reply_decodes_empty_in_older_peer_and_types_nothing`, and
   `hub_relays_plain_question_and_reply_and_enforces_role_and_capability` cover
   the failure, role, and compatibility cases.

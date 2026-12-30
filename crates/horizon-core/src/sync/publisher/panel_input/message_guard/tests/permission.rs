@@ -29,7 +29,14 @@ pub(super) const CLAUDE_TRANSCRIPT_VIEW: &str = concat!(
     "────────────────────────────────────────\n",
     "  dialog waiting · Showing detailed transcript · ctrl+o to toggle\n"
 );
-pub(super) const CODEX_TRANSCRIPT_VIEW: &str = "\x1b[?1049h/ T R A N S C R I P T /\n\n• Running make tide\n";
+/// The slashes go to the end of a panel of 200 columns.
+pub(super) const CODEX_TRANSCRIPT_VIEW: &str = concat!(
+    "\x1b[?1049h/ T R A N S C R I P T",
+    " / / / / / / / / / / / / / / / / / / / / / / / / / / / / / /",
+    " / / / / / / / / / / / / / / / / / / / / / / / / / / / / / /",
+    " / / / / / / / / / / / / / / / / / / / / / / / / / / / / /\n\n",
+    "• Running make tide\n"
+);
 pub(super) const CLAUDE_CUT_MENU: &str =
     " Do you want to proceed?\n ❯ 1. Yes\n ↑ 12 more lines\n tab to amend · esc to cancel\n";
 const CLAUDE_MENU: &str = concat!(
