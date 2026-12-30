@@ -1,4 +1,4 @@
-//! A foreground viewer competes for the same single grant as a paired viewer.
+//! A foreground viewer holds a grant beside the grants of the paired viewers.
 //! No hub, persisted credentials, codec download or automatic retry.
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -11,7 +11,7 @@ use horizon_sync_protocol::{MAX_DEVICE_H264_FPS, MIN_DEVICE_FPS};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use super::{DirectDesktopHandle, DirectGrant, Outcome, Phase};
+use super::{DirectDesktopHandle, DirectGrant, DirectWatcher, Outcome};
 use crate::HorizonHome;
 use crate::device::{DeviceEventWaker, DeviceFrame, DeviceInputCommand, DirectOffer, DirectViewer};
 use crate::sync::{DeviceMirrorConfig, device_video::library::current_target_library};
@@ -64,13 +64,8 @@ impl State {
         let viewer = self.viewer.as_ref()?;
         let grant = self.grant.as_ref()?;
         // The helper can revoke before the management thread processes the wake.
-        let session = grant.session.lock();
-        let lease = session.grant.as_ref()?;
-        (lease.id == grant.id
-            && lease.deadline > Instant::now()
-            && matches!(lease.phase, Phase::Active | Phase::Renew | Phase::Renewing(_))
-            && !viewer.stopped())
-        .then_some(viewer)
+        let live = grant.session.lock().grant(grant.id).is_some_and(|lease| lease.live());
+        (live && !viewer.stopped()).then_some(viewer)
     }
 }
 
@@ -210,7 +205,7 @@ impl Shared {
             if state.closed {
                 return;
             }
-            state.grant = handle.open(&digest, self.control, Arc::clone(&signal));
+            state.grant = handle.open(&digest, self.control, DirectWatcher::Here, Arc::clone(&signal));
         }
         let mut pending = None;
         loop {
@@ -374,13 +369,17 @@ mod tests {
     }
 
     #[test]
-    fn sync_direct_desktop_local_watch_requires_picture_and_releases_exclusive_slot() {
+    fn sync_direct_desktop_local_watch_requires_picture_and_leaves_room_for_other_viewers() {
         for control in [true, false] {
             let mut f = Fixture::open(control);
-            assert!(f.owner.handle().open(&[2; 32], false, Arc::new(|| {})).is_none());
+            let device = DirectWatcher::Device("Laptop".into());
+            let other = f.owner.handle().open(&[2; 32], false, device, Arc::new(|| {})).unwrap();
+            assert_eq!(f.read(), format!("OPEN 2 view {}", "02".repeat(32)));
             let mode = if control { "control" } else { "view" };
             writeln!(f.peer.get_mut(), "OFFER 1 100.64.0.2 {mode} {}", "0c".repeat(32)).unwrap();
             assert_eq!(f.read(), "RENEW 1");
+            assert!(f.owner.handle().watched_here());
+            assert!(f.owner.viewers().is_empty(), "the other device waits for the helper");
             let input = || DeviceInputCommand::Text("sample".into());
             assert!(!f.local.input(input()));
             assert!(f.local.0.publish(2, 2, vec![255; 16]));
@@ -394,7 +393,8 @@ mod tests {
             assert!(!f.local.input(input()));
             assert!(!f.local.0.publish(2, 2, vec![255; 16]));
             assert_eq!(f.read(), "CLOSE 1");
-            assert!(f.owner.handle().open(&[3; 32], false, Arc::new(|| {})).is_some());
+            assert!(!f.owner.handle().watched_here());
+            assert!(other.take_reply().is_none(), "the grant of the other device continues");
             f.stop();
         }
     }

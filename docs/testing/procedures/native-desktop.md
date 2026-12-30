@@ -15,7 +15,7 @@ owner: peters
 Check SYNC-207. A paired viewer must get a complete image from one
 explicit output. The viewer must have no input to that desktop.
 Check SYNC-210 and SYNC-216 separately. A stopped desktop must leave
-no picture or input on the away desktop. Only one viewer can hold a
+no picture or input on the away desktop. Several viewers can hold a
 direct grant. Check SYNC-218 with an older publisher. A retired
 conversation desktop must stay offline beside a working foreground share.
 
@@ -163,8 +163,8 @@ It needs no display, network change or desktop worker.
    proof lengths fail. A mixed watch keeps only the other panels.
 2. Examine the result of the tests for access and renewal.
 
-   Result: Only the requester gets the reply. A second viewer cannot
-   take the grant. A viewer with **View & approve** can request a view.
+   Result: Only the requester gets the reply. A second viewer gets its own
+   grant and cannot end the first one. A viewer with **View & approve** can request a view.
    It cannot request control. A renewal without a reply cannot extend
    the 12-second limit.
 3. Examine the revoke, replacement, storage and blocked writer tests.
@@ -176,7 +176,7 @@ It needs no display, network change or desktop worker.
 These tests cover the protocol and the hub. They do not prove a direct
 TLS connection, video delivery or input on a target.
 
-### 6.7 DESK-07 — Check exclusive viewing on a direct panel
+### 6.7 DESK-07 — Check viewers on a direct panel
 
 1. Run the tests on the isolated build machine.
 
@@ -202,21 +202,21 @@ TLS connection, video delivery or input on a target.
    Result: The ID starts with `desktop-direct-`. The panel offers
    **Open here**. Inspection supplies no image.
 
-4. Select **Open here**. Try to open the same panel on the paired viewer.
+4. Select **Open here**. Open the same panel on the paired viewer.
    On an away desktop, select **Open here** in the panel.
 
-   Result: Only the local panel has a picture. The paired device cannot
-   use a relay to bypass the active grant.
+   Result: Both panels have a picture. The local panel shows the name of
+   the paired device.
 
 5. Leave the panel on the paired device. Hide the local panel.
 6. Change the test document on the target. Reopen the local panel.
 
    Result: The local picture stays clear. The panel offers **Open here** again.
 
-7. Open the panel on the paired device. Examine the local panel.
+7. Examine the panel on the paired device.
 
-   Result: Only the paired device shows the changed document.
-   **Open here** is unavailable while that viewer holds the grant.
+   Result: The paired device shows the changed document. **Open here**
+   stays available in the local panel.
 
 8. Select **Stop sharing** in the owner panel.
 

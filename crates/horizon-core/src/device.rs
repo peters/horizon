@@ -17,7 +17,7 @@ pub use attended::{
     AllowDesktopError, DesktopTarget, DirectDesktop, DirectDesktopHandle, DirectDesktopProgress, LocalDirectDesktop,
     LocalDirectVideo, ManagedTargetId, allow_desktop, disallow_desktop,
 };
-pub(crate) use attended::{AllowedTarget, DirectGrant, allowed_targets};
+pub(crate) use attended::{AllowedTarget, DirectGrant, DirectWatcher, allowed_targets};
 #[cfg(target_os = "linux")]
 pub use desktop::DesktopSource;
 pub use frame_slot::{

@@ -67,7 +67,7 @@ pub(crate) fn sub_hello_capabilities(browser_video: bool, conversation_sync: boo
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
         CAPABILITY_DEVICE_FRAMES_V1.into(),
         horizon_sync_protocol::CAPABILITY_DIRECT_DESKTOP_V1.into(),
-        horizon_sync_protocol::CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1.into(),
+        horizon_sync_protocol::CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1.into(),
         CAPABILITY_FOLDER_LIST_V1.into(),
         horizon_sync_protocol::CAPABILITY_PAIRED_DEVICES_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),

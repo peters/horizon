@@ -10,26 +10,23 @@ fn desktop() -> DevicePanelState {
 }
 
 #[test]
-fn sync_direct_desktop_owner_controls_reserve_open_here_for_an_available_share() {
+fn sync_direct_desktop_owner_controls_offer_open_here_for_an_available_share() {
     let device = desktop();
-    let controls = |connected, granted, local| {
+    let controls = |connected, local| {
         let owner = DirectDesktopProgress {
             connected,
             control: connected,
-            granted,
         };
         accesskit_labels(|ui| {
             assert!(owner_controls(ui, &device, true, Some(owner), local).is_none());
         })
     };
-    let pending = controls(false, false, false);
+    let pending = controls(false, false);
     assert!(!pending.iter().any(|(name, _)| name == "Open here"));
     assert!(pending.contains(&("Stop sharing".into(), false)));
-    let available = controls(true, false, false);
+    let available = controls(true, false);
     assert!(available.contains(&("Open here".into(), false)));
-    let remote = controls(true, true, false);
-    assert!(remote.contains(&("Open here".into(), true)));
-    let local = controls(true, true, true);
+    let local = controls(true, true);
     assert!(local.contains(&("Close here".into(), false)));
     assert!(local.contains(&("Stop sharing".into(), false)));
     assert!(!local.iter().any(|(name, _)| name == "Open here"));

@@ -11,7 +11,7 @@ use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_FILES_V1, CAPABILITY_CONVERSATION_HISTORY_V1, CAPABILITY_CONVERSATION_PICTURES_V1,
     CAPABILITY_CONVERSATION_RESUME_V1, CAPABILITY_CONVERSATION_V1, CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1,
     CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1, CAPABILITY_DEVICE_VIDEO_V1,
-    CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1, CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_FOLDER_LIST_V1,
+    CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1, CAPABILITY_FOLDER_LIST_V1,
     CAPABILITY_GITHUB_REFERENCES_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_INPUT_SUBMIT_V1,
     CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PAIRED_DEVICES_V1,
     CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
@@ -96,17 +96,17 @@ pub(super) fn negotiate_capabilities(
     if peer_caps.contains(CAPABILITY_GITHUB_REFERENCES_V1) && caps.len() < welcome_limit {
         caps.push(CAPABILITY_GITHUB_REFERENCES_V1.into());
     }
-    if peer_caps.contains(CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1)
+    if peer_caps.contains(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1)
         && caps.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_V1)
         && caps.len() < welcome_limit
     {
-        caps.push(CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1.into());
+        caps.push(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1.into());
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(override_caps) = welcome_override {
         caps = override_caps.to_vec();
     }
-    for name in [CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1] {
+    for name in [CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1] {
         if !caps.iter().any(|c| c == name) {
             peer_caps.remove(name);
         }
@@ -276,16 +276,16 @@ mod tests {
         for name in [CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_GITHUB_REFERENCES_V1] {
             assert!(longer.iter().any(|c| c == name), "{name}");
         }
-        assert!(!longer.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1));
+        assert!(!longer.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
 
-        direct.capabilities.push(CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1.into());
+        direct.capabilities.push(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1.into());
         let (longest, peer) = negotiate_capabilities(&hub_node, &direct, "store-1", None, None);
         assert!(longest.len() <= MAX_WELCOME_CAPABILITIES);
-        assert!(longest.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1));
-        assert!(peer.contains(CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1));
+        assert!(longest.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
+        assert!(peer.contains(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
         direct.capabilities.retain(|c| c != CAPABILITY_DIRECT_DESKTOP_V1);
         let (without_base, peer) = negotiate_capabilities(&hub_node, &direct, "store-1", None, None);
-        assert!(!without_base.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1));
-        assert!(!peer.contains(CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1));
+        assert!(!without_base.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
+        assert!(!peer.contains(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
     }
 }

@@ -50,7 +50,7 @@ impl DeviceUiState {
             self.release_mirror_input(mirror);
             let view = mirror.direct_view();
             let msg = match (desktop.is_some(), meta.connected) {
-                (true, _) if view != DirectView::Relayed => direct_view_text(&view),
+                (true, _) if view != DirectView::Relayed => direct_view_text(view, &mirror.direct_viewers()),
                 (true, false) => "The screen is hidden and control is off.".into(),
                 (true, true) => "Waiting for a fresh desktop image…".into(),
                 (false, true) => "Waiting for device frames from home…".into(),
@@ -144,7 +144,7 @@ impl DeviceUiState {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.add(Label::new(RichText::new(title).size(15.0).strong()).truncate());
-                if matches!(mirror.direct_view(), DirectView::Closed | DirectView::Ended(_)) {
+                if matches!(mirror.direct_view(), DirectView::Closed | DirectView::Ended) {
                     return;
                 }
                 let (dot_color, status_text) = if meta.connected {

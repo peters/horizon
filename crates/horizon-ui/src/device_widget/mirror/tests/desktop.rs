@@ -162,7 +162,7 @@ fn synced_desktop_texture_requires_a_connected_source_and_a_fresh_frame() {
 }
 
 #[test]
-fn synced_direct_desktop_offers_open_here_before_it_takes_the_viewer_slot() {
+fn synced_direct_desktop_offers_open_here_before_it_connects() {
     const DIRECT: &str = "desktop-direct-11111111-1111-4111-8111-111111111111";
     let tmp = tempfile::tempdir().expect("private store");
     let mut sub = SyncSubscriber::start(SyncSubscriberConfig::new(
@@ -205,12 +205,12 @@ fn synced_direct_desktop_offers_open_here_before_it_takes_the_viewer_slot() {
     };
     frame(Vec::new());
     let closed = frame(Vec::new());
-    assert!(closed.contains_key(direct_view_text(&DirectView::Closed).as_ref()));
+    assert!(closed.contains_key(direct_view_text(DirectView::Closed, &[]).as_ref()));
     assert!(!closed.contains_key("Disconnected"));
     frame(click(closed["Open here"]));
     assert_eq!(mirror.direct_view(), DirectView::Open);
     let opening = frame(Vec::new());
-    assert!(opening.contains_key(direct_view_text(&DirectView::Open).as_ref()));
+    assert!(opening.contains_key(direct_view_text(DirectView::Open, &[]).as_ref()));
     frame(click(opening["Close here"]));
     assert_eq!(mirror.direct_view(), DirectView::Closed);
     assert!(sub.shutdown(Duration::from_secs(2)));

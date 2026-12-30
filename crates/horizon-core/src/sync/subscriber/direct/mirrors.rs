@@ -150,23 +150,23 @@ pub(super) fn clear(mem: &mut SubscriberMem, key: &PanelKey, wakes: &mut Wakes) 
     }
 }
 
-pub(super) fn use_take_over(mem: &mut SubscriberMem, key: &PanelKey) -> bool {
-    let mut used = false;
+pub(super) fn end_view(mem: &mut SubscriberMem, key: &PanelKey) {
     if let Some(slot) = mem.device_mirrors.get_mut(key) {
-        // Read each handle: one request serves all mirrors of the panel.
         for handle in live_device_handles(slot) {
-            used |= handle.use_take_over();
+            handle.end_direct_view();
         }
     }
-    used
 }
 
-pub(super) fn end_view(mem: &mut SubscriberMem, key: &PanelKey, viewer: Option<&str>) {
-    if let Some(slot) = mem.device_mirrors.get_mut(key) {
-        for handle in live_device_handles(slot) {
-            handle.end_direct_view(viewer);
-        }
-    }
+/// The mirrors that show another list of devices now.
+pub(super) fn set_viewers(mem: &mut SubscriberMem, key: &PanelKey, names: &[String]) -> Wakes {
+    let mut handles = mem
+        .device_mirrors
+        .get_mut(key)
+        .map(live_device_handles)
+        .unwrap_or_default();
+    handles.retain(|handle| handle.set_direct_viewers(names));
+    handles
 }
 
 fn send_action(shared: &SharedSub, key: &PanelKey, source: &WeakDeviceMirrorHandle, action: &DeviceAction) -> bool {

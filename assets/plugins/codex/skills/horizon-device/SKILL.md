@@ -207,13 +207,14 @@ Wait for the first decoded picture before input. A direct control session
 accepts the first click after the viewer acknowledges that picture.
 A pause requires a new picture and acknowledgment.
 
-Only one viewer can connect at a time. On a graphical Home select
-**Open here** to see the picture. **Close here** or hiding the local
-panel releases the local slot. On a paired phone, open the linked
-panel in the conversation. On an away desktop, select **Open here** in
-the panel. A visible panel there does not take the slot by itself.
-If another device has the desktop open, the panel shows its name. A
-**Full access** device can select **Take over**.
+Several devices can show the desktop at the same time, at most eight. On a
+graphical Home select **Open here** to see the picture. **Close here** or
+hiding the local panel ends only the local picture. On a paired phone, open
+the linked panel in the conversation. On an away desktop, select **Open
+here** in the panel. A visible panel there does not open the picture by
+itself, because the slowest viewer sets the picture rate for all viewers.
+The panel shows the names of the other connected devices. An older helper
+permits only one viewer. Ask the owner to update it.
 **Stop sharing** ends the share for everyone. Inspection cannot start
 a viewer. A connected owner panel alone does not prove a live picture.
 

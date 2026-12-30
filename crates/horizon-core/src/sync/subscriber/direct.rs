@@ -7,10 +7,9 @@ use std::time::{Duration, Instant};
 
 use crypto_box::aead::{OsRng, rand_core::RngCore};
 use horizon_sync_protocol::{
-    CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1, CAPABILITY_DIRECT_DESKTOP_V1, DIRECT_DESKTOP_LEASE,
-    DIRECT_DESKTOP_RENEW_INTERVAL, DevicePanelMeta, DeviceRole, DirectDesktopOperation as Operation,
-    DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply, DirectDesktopRequest as Request, EnvelopePayload,
-    is_direct_desktop_ipv4,
+    CAPABILITY_DIRECT_DESKTOP_V1, DIRECT_DESKTOP_LEASE, DIRECT_DESKTOP_RENEW_INTERVAL, DevicePanelMeta, DeviceRole,
+    DirectDesktopOperation as Operation, DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply,
+    DirectDesktopRequest as Request, EnvelopePayload, is_direct_desktop_ipv4,
 };
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -23,7 +22,6 @@ use crate::device::{DirectOffer, DirectViewer};
 pub(super) struct Watches {
     owner: Weak<SharedSub>,
     enabled: bool,
-    take_over: bool,
     dirty: bool,
     last_id: u64,
     desired: HashMap<PanelKey, u32>,
@@ -75,7 +73,6 @@ impl Grant {
 impl Watches {
     pub(super) fn connected(&mut self, caps: &[String]) {
         self.enabled = caps.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_V1);
-        self.take_over = caps.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1);
         self.dirty = self.enabled && !self.desired.is_empty();
     }
 
@@ -157,7 +154,7 @@ fn finish(mem: &mut SubscriberMem, key: &PanelKey, send_close: bool, wakes: &mut
     }
     // A lost Home connection opens the desktop again after a reconnect. Each other end is final.
     if mem.direct.enabled && mem.direct.desired.contains_key(key) {
-        mirrors::end_view(mem, key, None);
+        mirrors::end_view(mem, key);
     }
     mirrors::clear(mem, key, wakes);
 }
@@ -236,10 +233,7 @@ fn outbound(mem: &mut SubscriberMem, now: Instant) -> (Vec<Request>, Wakes) {
         let full = mem.granted_role == Some(DeviceRole::Full);
         for key in wanted {
             let Some(meta) = current(mem, &key) else { continue };
-            let take_over = mirrors::use_take_over(mem, &key) && full && mem.direct.take_over;
-            if let Some(req) = mem.direct.open(key, meta, full, now) {
-                commands.push(Request { take_over, ..req });
-            }
+            commands.extend(mem.direct.open(key, meta, full, now));
         }
     }
     (commands, wakes)
@@ -345,12 +339,12 @@ pub(super) fn reply(shared: &SharedSub, reply: &Reply, video_rt: &BrowserVideoRu
             _ => false,
         }
     {
+        let wakes = mirrors::set_viewers(&mut mem, &key, &reply.viewer_names);
+        drop(mem);
+        notify(wakes);
         return true;
     }
-    let mut wakes = Vec::new();
-    if terminal && !reply.viewer_name.is_empty() {
-        mirrors::end_view(&mut mem, &key, Some(&reply.viewer_name));
-    }
+    let mut wakes = mirrors::set_viewers(&mut mem, &key, &reply.viewer_names);
     finish(&mut mem, &key, !terminal, &mut wakes);
     drop(mem);
     notify(wakes);

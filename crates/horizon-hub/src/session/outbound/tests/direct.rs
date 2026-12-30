@@ -1,8 +1,8 @@
 use horizon_sync_protocol::{
-    CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1, CAPABILITY_DIRECT_DESKTOP_V1, ClientInput, ClientInputPayload,
+    CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1, ClientInput, ClientInputPayload,
     DIRECT_DESKTOP_LEASE, DIRECT_DESKTOP_RENEW_INTERVAL, DeviceAction, DeviceActionKind, DeviceKeyAction,
     DevicePanelMeta, DirectDesktopOperation as Operation, DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply,
-    DirectDesktopRequest as Request,
+    DirectDesktopRequest as Request, MAX_DIRECT_DESKTOP_VIEWERS,
 };
 
 use super::*;
@@ -85,7 +85,7 @@ fn operation(op: Operation) -> Request {
         operation: op as i32,
         proof_sha256: if op == Operation::Open { vec![1; 32] } else { Vec::new() },
         control: op == Operation::Open,
-        take_over: false,
+        viewer_name: String::new(),
     }
 }
 
@@ -144,11 +144,9 @@ fn sync_direct_desktop_binds_both_connections_and_requires_a_renewal_reply() {
     let now = Instant::now();
     let id = start(&f, now);
     f.state(|st| {
-        assert!(request(st, OTHER, operation(Operation::Open), now));
         assert!(!reply(st, OTHER, response(id, Outcome::Ready), now));
         assert!(reply(st, HOME, response(id + 1, Outcome::Ready), now));
     });
-    received(&f, OTHER, Outcome::Unavailable);
     assert!(f.step().is_empty());
     assert!(drain(&f, HOME).is_empty());
     f.state(|st| assert!(reply(st, HOME, response(id, Outcome::Ready), now)));
@@ -361,67 +359,96 @@ fn sync_direct_desktop_upgrade_refuses_queued_desktop_actions_and_preserves_ordi
     assert_eq!(sent, [3]);
 }
 
+fn named(id: u64, outcome: Outcome, names: &[&str]) -> Vec<EnvelopePayload> {
+    vec![EnvelopePayload::DirectDesktopReply(Reply {
+        viewer_names: names.iter().map(|&name| name.into()).collect(),
+        ..response(id, outcome)
+    })]
+}
+
 #[test]
-fn sync_direct_desktop_take_over_needs_a_request_full_access_and_a_negotiated_viewer() {
+fn sync_direct_desktop_several_devices_view_at_the_same_time_and_see_who_is_connected() {
     let f = desktop();
     let now = Instant::now();
-    let named = |id, outcome, name: &str| {
-        vec![EnvelopePayload::DirectDesktopReply(Reply {
-            viewer_name: name.into(),
-            ..response(id, outcome)
-        })]
-    };
-    let attempt = |request_id, take_over, control| {
-        let open = Request {
-            request_id,
-            take_over,
-            control,
-            ..operation(Operation::Open)
-        };
-        f.state(|st| assert!(request(st, OTHER, open, now)));
-    };
-    f.state(|st| st.sessions.get_mut(&CLIENT).expect("viewer").display_name = "Laptop".into());
-    let first = start(&f, now);
-
-    // A viewer without the capability gets no name and cannot take over.
-    attempt(1, true, true);
-    assert_eq!(drain(&f, OTHER), named(1, Outcome::Unavailable, ""));
     f.state(|st| {
-        for id in [CLIENT, OTHER] {
-            let caps = &mut st.sessions.get_mut(&id).expect("viewer").capabilities;
-            caps.insert(CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1.into());
+        for (id, name) in [(CLIENT, "Laptop"), (OTHER, "Phone"), (HOME, "Home")] {
+            let slot = st.sessions.get_mut(&id).expect("session");
+            slot.display_name = name.into();
+            slot.capabilities.insert(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1.into());
         }
     });
-    attempt(2, false, true);
-    assert_eq!(drain(&f, OTHER), named(2, Outcome::Unavailable, "Laptop"));
-    f.state(|st| st.sessions.get_mut(&OTHER).expect("viewer").role = DeviceRole::ViewAndApprove);
-    attempt(3, true, false);
-    assert_eq!(drain(&f, OTHER), named(3, Outcome::Unavailable, "Laptop"));
-    assert!(drain(&f, HOME).is_empty());
-    assert!(f.step().is_empty());
-
-    f.state(|st| st.sessions.get_mut(&OTHER).expect("viewer").role = DeviceRole::Full);
-    attempt(4, true, true);
-    assert_eq!(f.step(), named(VIEWER_ID, Outcome::Closed, "other"));
-    let sent = std::iter::from_fn(|| Some(drain(&f, HOME)).filter(|v| !v.is_empty()))
-        .flatten()
-        .map(|payload| match payload {
-            EnvelopePayload::DirectDesktopRequest(r) => r,
-            other => panic!("unexpected {other:?}"),
-        })
-        .collect::<Vec<_>>();
-    let [close, open] = sent.as_slice() else {
-        panic!("expected the end of the old grant and one new request")
+    let ask = |cid, name: &str| {
+        // A device cannot choose the name that the Home sees.
+        let open = Request {
+            viewer_name: "Somebody else".into(),
+            ..operation(Operation::Open)
+        };
+        f.state(|st| assert!(request(st, cid, open, now)));
+        let step = drain(&f, HOME);
+        let [EnvelopePayload::DirectDesktopRequest(open)] = step.as_slice() else {
+            panic!("expected one request")
+        };
+        assert_eq!(open.viewer_name, name);
+        open.request_id
     };
-    assert_eq!((close.operation(), close.request_id), (Operation::Close, first));
-    assert_eq!((open.operation(), open.take_over), (Operation::Open, false));
+    let laptop = ask(CLIENT, "Laptop");
+    let phone = ask(OTHER, "Phone");
+    let answer = |id, outcome, home_views, at| {
+        let msg = Reply {
+            viewer_names: vec!["Not from the hub".into()],
+            home_views,
+            ..response(id, outcome)
+        };
+        f.state(|st| assert!(reply(st, HOME, msg, at)));
+    };
+    answer(laptop, Outcome::Ready, false, now);
+    assert_eq!(f.step(), named(VIEWER_ID, Outcome::Ready, &[]));
+    answer(phone, Outcome::Ready, true, now);
+    assert_eq!(drain(&f, OTHER), named(VIEWER_ID, Outcome::Ready, &["Laptop", "Home"]));
+
+    let renew = now + DIRECT_DESKTOP_RENEW_INTERVAL;
+    f.state(|st| assert!(request(st, CLIENT, operation(Operation::Renew), renew)));
+    assert_eq!(forwarded(&f, Operation::Renew), laptop);
+    answer(laptop, Outcome::Renewed, false, renew);
+    assert_eq!(f.step(), named(VIEWER_ID, Outcome::Renewed, &["Phone"]));
+
+    // One end does not touch the other grant, and a device holds one grant for each desktop.
     f.state(|st| {
-        assert!(reply(st, HOME, response(first, Outcome::Closed), now));
-        assert!(reply(st, HOME, response(open.request_id, Outcome::Ready), now));
+        let again = Request {
+            request_id: VIEWER_ID + 1,
+            ..operation(Operation::Open)
+        };
+        assert!(request(st, CLIENT, again, renew));
+        assert!(request(st, OTHER, operation(Operation::Close), renew));
     });
-    assert_eq!(
-        drain(&f, OTHER),
-        vec![EnvelopePayload::DirectDesktopReply(response(4, Outcome::Ready))]
-    );
-    assert!(f.step().is_empty());
+    assert_eq!(f.step(), named(VIEWER_ID + 1, Outcome::Unavailable, &["Phone"]));
+    received(&f, OTHER, Outcome::Closed);
+    assert_eq!(forwarded(&f, Operation::Close), phone);
+    let later = renew + DIRECT_DESKTOP_RENEW_INTERVAL;
+    f.state(|st| assert!(request(st, CLIENT, operation(Operation::Renew), later)));
+    assert_eq!(forwarded(&f, Operation::Renew), laptop);
+}
+
+#[test]
+fn sync_direct_desktop_an_older_device_gets_no_names_and_the_number_of_viewers_has_a_limit() {
+    let f = desktop();
+    let now = Instant::now();
+    let first = start(&f, now);
+    f.state(|st| {
+        assert!(reply(st, HOME, response(first, Outcome::Ready), now));
+        for extra in 1..=u64::try_from(MAX_DIRECT_DESKTOP_VIEWERS).expect("small") {
+            let id = OTHER + extra;
+            add_session(st, id, &format!("viewer-{extra}"), None);
+            assert!(request(st, id, operation(Operation::Open), now));
+        }
+    });
+    received(&f, CLIENT, Outcome::Ready);
+    let mut opens = 0;
+    while !drain(&f, HOME).is_empty() {
+        opens += 1;
+    }
+    assert!(opens > 0);
+    let last = OTHER + u64::try_from(MAX_DIRECT_DESKTOP_VIEWERS).expect("small");
+    received(&f, last, Outcome::Unavailable);
+    assert!(drain(&f, last - 1).is_empty());
 }

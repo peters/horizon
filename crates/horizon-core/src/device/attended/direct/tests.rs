@@ -97,7 +97,12 @@ fn sync_direct_desktop_requires_exact_profile_and_permission() {
     ] {
         let mut f = Fixture::new(managed, control);
         assert!(!f.desktop.progress().control);
-        assert!(f.desktop.handle().open(&[1; 32], false, Arc::new(|| {})).is_none());
+        assert!(
+            f.desktop
+                .handle()
+                .open(&[1; 32], false, device(), Arc::new(|| {}))
+                .is_none()
+        );
         f.send(response);
         f.wait();
         f.join.join().unwrap();
@@ -158,7 +163,11 @@ fn sync_direct_desktop_rejects_bad_endpoints_and_non_management_lines() {
         "x".repeat(129),
     ] {
         let mut f = Fixture::approved();
-        let grant = f.desktop.handle().open(&[1; 32], false, Arc::new(|| {})).unwrap();
+        let grant = f
+            .desktop
+            .handle()
+            .open(&[1; 32], false, device(), Arc::new(|| {}))
+            .unwrap();
         f.expect(&format!("OPEN 1 view {}", "01".repeat(32)));
         f.send(&line);
         f.wait();
@@ -168,27 +177,46 @@ fn sync_direct_desktop_rejects_bad_endpoints_and_non_management_lines() {
     }
 }
 
+fn device() -> DirectWatcher {
+    DirectWatcher::Device("Laptop".into())
+}
+
 #[test]
-fn sync_direct_desktop_only_one_bounded_view_grant_expires_without_renewal() {
+fn sync_direct_desktop_bounded_view_grant_expires_without_renewal_and_the_other_continues() {
     let mut f = Fixture::approved();
     let handle = f.desktop.handle();
-    assert!(handle.open(&[1; 32], true, Arc::new(|| {})).is_none());
-    assert!(handle.open(&[1; 31], false, Arc::new(|| {})).is_none());
-    let grant = handle.open(&[1; 32], false, Arc::new(|| {})).unwrap();
-    assert!(handle.open(&[2; 32], false, Arc::new(|| {})).is_none());
+    let open = |proof: &[u8], control| handle.open(proof, control, device(), Arc::new(|| {}));
+    assert!(open(&[1; 32], true).is_none());
+    assert!(open(&[1; 31], false).is_none());
+    let grant = open(&[1; 32], false).unwrap();
+    let other = handle
+        .open(&[2; 32], false, DirectWatcher::Device(String::new()), Arc::new(|| {}))
+        .unwrap();
     assert!(!grant.renew());
     f.expect(&format!("OPEN 1 view {}", "01".repeat(32)));
-    f.send(&format!("OFFER 1 100.64.0.2 view {}", "f1".repeat(32)));
-    f.wait();
-    assert!(f.desktop.progress().granted);
+    f.expect(&format!("OPEN 2 view {}", "02".repeat(32)));
+    for id in 1..=2 {
+        f.send(&format!("OFFER {id} 100.64.0.2 view {}", "f1".repeat(32)));
+        f.wait();
+    }
+    assert_eq!(f.desktop.viewers(), ["Laptop", "Another device"]);
+    assert!(!handle.watched_here());
     assert!(!grant.renew());
-    assert_eq!(grant.take_reply().unwrap().outcome(), Outcome::Ready);
-    f.desktop.0.lock().grant.as_mut().unwrap().deadline = Instant::now();
+    for grant in [&grant, &other] {
+        assert_eq!(grant.take_reply().unwrap().outcome(), Outcome::Ready);
+    }
+    f.desktop.0.lock().grant(1).unwrap().deadline = Instant::now();
     f.desktop.0.signal();
     f.expect("CLOSE 1");
     assert!(!grant.renew());
     assert_eq!(grant.take_reply().unwrap().outcome(), Outcome::Closed);
-    assert!(!f.desktop.progress().granted);
+    assert_eq!(f.desktop.viewers(), ["Another device"]);
+    assert!(other.renew());
+    f.expect("RENEW 2");
+    let rest = (3..=MAX_DIRECT_DESKTOP_VIEWERS + 1).map(|_| open(&[3; 32], false));
+    let rest: Vec<_> = rest.collect();
+    assert!(rest.iter().all(Option::is_some));
+    assert!(open(&[3; 32], false).is_none(), "the number of viewers has a limit");
     f.desktop.close();
     f.join.join().unwrap();
 }

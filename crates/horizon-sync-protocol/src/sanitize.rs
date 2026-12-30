@@ -28,7 +28,7 @@ use crate::device::{
     sanitize_device_action, sanitize_device_frame, sanitize_device_frame_ack, sanitize_device_panel_meta,
     sanitize_device_watch, sanitize_device_watch_demand,
 };
-use crate::direct_desktop::{sanitize_direct_reply, validate_direct_request};
+use crate::direct_desktop::{sanitize_direct_reply, sanitize_direct_request};
 use crate::folder_list::{sanitize_folder_list_reply, sanitize_folder_list_request};
 use crate::github_references::{sanitize_github_reference_reply, sanitize_github_reference_request};
 use crate::home_health::{sanitize_home_health, sanitize_pong_node_health};
@@ -368,8 +368,8 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         EnvelopePayload::DeviceWatchDemand(m) => EnvelopePayload::DeviceWatchDemand(sanitize_device_watch_demand(m)?),
         EnvelopePayload::DeviceFrame(m) => EnvelopePayload::DeviceFrame(sanitize_device_frame(m)?),
         EnvelopePayload::DeviceFrameAck(m) => EnvelopePayload::DeviceFrameAck(sanitize_device_frame_ack(m)?),
-        EnvelopePayload::DirectDesktopRequest(m) => {
-            validate_direct_request(&m)?;
+        EnvelopePayload::DirectDesktopRequest(mut m) => {
+            sanitize_direct_request(&mut m)?;
             EnvelopePayload::DirectDesktopRequest(m)
         }
         EnvelopePayload::DirectDesktopReply(mut m) => {

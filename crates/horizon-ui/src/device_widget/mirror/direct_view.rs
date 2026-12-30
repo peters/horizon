@@ -1,58 +1,51 @@
-//! The choice to show a direct desktop on this device. Only one device can show it at a time.
+//! The choice to show a direct desktop on this device, and the other devices that show it.
 use std::borrow::Cow;
 
-use egui::{Button, Ui};
-use horizon_core::sync::SyncDeviceRole;
+use egui::{Button, RichText, Ui};
 use horizon_core::{DirectView, SyncDeviceMirrorHandle};
 
 use super::DeviceUiState;
+use crate::theme;
 
-pub(super) fn direct_view_text(view: &DirectView) -> Cow<'static, str> {
+pub(super) fn direct_view_text(view: DirectView, others: &[String]) -> Cow<'static, str> {
     match view {
-        DirectView::Open | DirectView::TakeOver => "Opening the direct connection…".into(),
-        DirectView::Ended(Some(viewer)) => format!("Open on {viewer}. Only one device can show it at a time.").into(),
-        DirectView::Ended(None) => {
-            "This desktop is not open here now. The connection ended, or another device has the desktop open.".into()
+        DirectView::Open => "Opening the direct connection…".into(),
+        DirectView::Ended if !others.is_empty() => {
+            "This desktop is not open here now. An older desktop helper accepts only one device.".into()
         }
+        DirectView::Ended => "This desktop is not open here now. The connection ended or was refused.".into(),
         DirectView::Closed | DirectView::Relayed => {
-            "Open here to see this desktop. Only one device can show it at a time.".into()
+            "Open here to see this desktop. Several devices can show it at the same time.".into()
         }
     }
 }
 
 impl DeviceUiState {
     pub(super) fn direct_view_row(&mut self, ui: &mut Ui, mirror: &SyncDeviceMirrorHandle, interactive: bool) {
-        let clicked = |ui: &mut Ui, label| ui.add_enabled(interactive, Button::new(label)).clicked();
-        let changed = match mirror.direct_view() {
-            DirectView::Relayed => false,
-            DirectView::Open | DirectView::TakeOver => {
-                let close = clicked(ui, "Close here");
-                if close {
+        let view = mirror.direct_view();
+        if view == DirectView::Relayed {
+            return;
+        }
+        let open = view == DirectView::Open;
+        ui.horizontal_wrapped(|ui| {
+            let label = if open { "Close here" } else { "Open here" };
+            if ui.add_enabled(interactive, Button::new(label)).clicked() {
+                if open {
                     self.release_mirror_input(mirror);
                     let _ = mirror.set_interactive(false);
                     mirror.close_direct_view();
-                }
-                close
-            }
-            // The home gives a name only when it can also end the view of that device.
-            DirectView::Ended(Some(_)) if mirror.role() == SyncDeviceRole::Full => {
-                let take_over = clicked(ui, "Take over");
-                if take_over {
-                    mirror.take_over_direct_view();
-                }
-                take_over
-            }
-            DirectView::Closed | DirectView::Ended(_) => {
-                let open = clicked(ui, "Open here");
-                if open {
+                } else {
                     mirror.open_direct_view();
                 }
-                open
+                ui.ctx().request_repaint();
             }
-        };
-        if changed {
-            ui.ctx().request_repaint();
-        }
+            let others = mirror.direct_viewers();
+            if !others.is_empty() {
+                let also = if open { "Also connected" } else { "Connected" };
+                let text = format!("{also}: {}", others.join(", "));
+                ui.label(RichText::new(text).size(12.0).color(theme::FG_SOFT()));
+            }
+        });
     }
 }
 
@@ -61,9 +54,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn synced_direct_desktop_names_the_device_that_shows_it() {
-        let named = direct_view_text(&DirectView::Ended(Some("Office laptop".into())));
-        assert_eq!(named, "Open on Office laptop. Only one device can show it at a time.");
-        assert_ne!(named, direct_view_text(&DirectView::Ended(None)));
+    fn synced_direct_desktop_explains_a_refusal_when_another_device_is_connected() {
+        let alone = direct_view_text(DirectView::Ended, &[]);
+        let other = direct_view_text(DirectView::Ended, &["Office laptop".into()]);
+        assert!(other.contains("accepts only one device"));
+        assert_ne!(alone, other);
     }
 }

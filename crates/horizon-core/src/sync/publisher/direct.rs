@@ -3,24 +3,26 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use horizon_sync_protocol::{
-    CAPABILITY_DIRECT_DESKTOP_V1, DirectDesktopOperation as Operation, DirectDesktopOutcome as Outcome,
-    DirectDesktopReply as Reply, DirectDesktopRequest as Request, EnvelopePayload, PanelKind, PanelSummary,
-    is_direct_desktop_id,
+    CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1, DirectDesktopOperation as Operation,
+    DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply, DirectDesktopRequest as Request, EnvelopePayload,
+    PanelKind, PanelSummary, is_direct_desktop_id,
 };
 
 use super::{PublisherSlot, SessionCtx, send_payload};
-use crate::device::{DirectDesktopHandle, DirectGrant};
+use crate::device::{DirectDesktopHandle, DirectGrant, DirectWatcher};
 use crate::terminal::SyncWakeFn;
 
 #[derive(Default)]
 pub(super) struct Grants {
     pub(super) enabled: bool,
+    names: bool,
     last_open: u64,
-    active: HashMap<String, Binding>,
+    /// The key is the request ID. Several devices can view one panel.
+    active: HashMap<u64, Binding>,
 }
 
 struct Binding {
-    request_id: u64,
+    panel: String,
     control: bool,
     grant: DirectGrant,
 }
@@ -48,8 +50,10 @@ fn source(slot: &PublisherSlot, panel: &str, control: bool) -> Option<DirectDesk
 
 impl Grants {
     pub(super) fn welcome(&mut self, capabilities: &[String]) {
+        let has = |name| capabilities.iter().any(|c| c == name);
         *self = Self {
-            enabled: capabilities.iter().any(|c| c == CAPABILITY_DIRECT_DESKTOP_V1),
+            enabled: has(CAPABILITY_DIRECT_DESKTOP_V1),
+            names: has(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1),
             ..Self::default()
         };
     }
@@ -61,22 +65,22 @@ impl Grants {
                 return false;
             }
             self.last_open = req.request_id;
-            if self.active.contains_key(panel)
-                || !published
-                    .iter()
-                    .any(|p| p.panel_id == *panel && permits(p, req.control))
+            if !published
+                .iter()
+                .any(|p| p.panel_id == *panel && permits(p, req.control))
             {
                 return false;
             }
-            let Some(grant) =
-                source(slot, panel, req.control).and_then(|h| h.open(&req.proof_sha256, req.control, Arc::clone(wake)))
+            let watcher = DirectWatcher::Device(req.viewer_name.clone());
+            let Some(grant) = source(slot, panel, req.control)
+                .and_then(|h| h.open(&req.proof_sha256, req.control, watcher, Arc::clone(wake)))
             else {
                 return false;
             };
             self.active.insert(
-                panel.clone(),
+                req.request_id,
                 Binding {
-                    request_id: req.request_id,
+                    panel: panel.clone(),
                     control: req.control,
                     grant,
                 },
@@ -85,7 +89,7 @@ impl Grants {
         }
 
         let close = req.operation() == Operation::Close;
-        let Some(binding) = self.active.get(panel).filter(|b| b.request_id == req.request_id) else {
+        let Some(binding) = self.active.get(&req.request_id).filter(|b| b.panel == *panel) else {
             // The helper or the viewer can end first. A late close cannot affect a replacement.
             return close;
         };
@@ -96,15 +100,17 @@ impl Grants {
         {
             return true;
         }
-        self.active.remove(panel);
+        self.active.remove(&req.request_id);
         close
     }
 
     fn replies(&mut self, node: &str, slot: &PublisherSlot) -> Vec<Reply> {
         let mut replies = Vec::new();
-        self.active.retain(|panel, binding| {
-            let live = source(slot, panel, binding.control).is_some_and(|h| binding.grant.belongs_to(&h));
-            let mut reply = if live {
+        let names = self.names;
+        self.active.retain(|request_id, binding| {
+            let panel = &binding.panel;
+            let owner = source(slot, panel, binding.control).filter(|h| binding.grant.belongs_to(h));
+            let mut reply = if owner.is_some() {
                 let Some(reply) = binding.grant.take_reply() else {
                     return true;
                 };
@@ -118,7 +124,8 @@ impl Grants {
             let keep = matches!(reply.outcome(), Outcome::Ready | Outcome::Renewed);
             node.clone_into(&mut reply.node_id);
             reply.panel_id.clone_from(panel);
-            reply.request_id = binding.request_id;
+            reply.request_id = *request_id;
+            reply.home_views = keep && names && owner.is_some_and(|h| h.watched_here());
             replies.push(reply);
             keep
         });

@@ -8,8 +8,10 @@ use crate::{
 };
 
 pub const CAPABILITY_DIRECT_DESKTOP_V1: &str = "direct-desktop-v1";
-/// The peer accepts `viewer_name`, and the hub accepts `take_over`.
-pub const CAPABILITY_DIRECT_DESKTOP_TAKE_OVER_V1: &str = "direct-desktop-take-over-v1";
+/// The peer accepts the names of the devices that have a desktop open.
+pub const CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1: &str = "direct-desktop-viewers-v1";
+/// Devices that can have one desktop open at the same time, with the Home.
+pub const MAX_DIRECT_DESKTOP_VIEWERS: usize = 8;
 pub const DIRECT_DESKTOP_PORT: u16 = 33589;
 pub const DIRECT_DESKTOP_LEASE: Duration = Duration::from_secs(12);
 pub const DIRECT_DESKTOP_RENEW_INTERVAL: Duration = Duration::from_secs(3);
@@ -35,12 +37,13 @@ fn target(node: &str, panel: &str, id: u64) -> Result<(), Invalid> {
     ensure(id != 0, Invalid::InvalidPayload("direct_desktop.request_id"))
 }
 
-pub(crate) fn validate_direct_request(req: &DirectDesktopRequest) -> Result<(), Invalid> {
+pub(crate) fn sanitize_direct_request(req: &mut DirectDesktopRequest) -> Result<(), Invalid> {
+    req.viewer_name = sanitize_label(&req.viewer_name, MAX_LABEL_CHARS);
     target(&req.node_id, &req.panel_id, req.request_id)?;
     let valid = match req.operation() {
         DirectDesktopOperation::Open => req.proof_sha256.len() == 32,
         DirectDesktopOperation::Close | DirectDesktopOperation::Renew => {
-            req.proof_sha256.is_empty() && !req.control && !req.take_over
+            req.proof_sha256.is_empty() && !req.control && req.viewer_name.is_empty()
         }
         DirectDesktopOperation::Unspecified => false,
     };
@@ -48,19 +51,21 @@ pub(crate) fn validate_direct_request(req: &DirectDesktopRequest) -> Result<(), 
 }
 
 pub(crate) fn sanitize_direct_reply(reply: &mut DirectDesktopReply) -> Result<(), Invalid> {
-    reply.viewer_name = sanitize_label(&reply.viewer_name, MAX_LABEL_CHARS);
+    reply.viewer_names.truncate(MAX_DIRECT_DESKTOP_VIEWERS);
+    for name in &mut reply.viewer_names {
+        *name = sanitize_label(name, MAX_LABEL_CHARS);
+    }
+    reply.viewer_names.retain(|name| !name.is_empty());
     target(&reply.node_id, &reply.panel_id, reply.request_id)?;
     let valid = match reply.outcome() {
         DirectDesktopOutcome::Ready => {
-            reply.viewer_name.is_empty()
-                && reply.certificate_sha256.len() == 32
-                && reply.ipv4.parse::<Ipv4Addr>().is_ok_and(is_direct_desktop_ipv4)
+            reply.certificate_sha256.len() == 32 && reply.ipv4.parse::<Ipv4Addr>().is_ok_and(is_direct_desktop_ipv4)
         }
         DirectDesktopOutcome::Renewed | DirectDesktopOutcome::Unavailable | DirectDesktopOutcome::Closed => {
             reply.ipv4.is_empty()
                 && reply.certificate_sha256.is_empty()
                 && !reply.control
-                && (reply.viewer_name.is_empty() || reply.outcome() != DirectDesktopOutcome::Renewed)
+                && (!reply.home_views || reply.outcome() == DirectDesktopOutcome::Renewed)
         }
         DirectDesktopOutcome::Unspecified => false,
     };

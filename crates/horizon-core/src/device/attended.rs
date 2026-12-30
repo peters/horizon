@@ -8,8 +8,8 @@ mod unattended;
 use super::{DeviceEventWaker, DeviceInputCommand};
 use crate::ssh::SshConnection;
 
-pub(crate) use direct::DirectGrant;
 pub use direct::{DirectDesktop, DirectDesktopHandle, DirectDesktopProgress, LocalDirectDesktop, LocalDirectVideo};
+pub(crate) use direct::{DirectGrant, DirectWatcher};
 pub use managed::{AllowDesktopError, ManagedTargetId, allow_desktop, disallow_desktop};
 pub(crate) use managed::{AllowedTarget, allowed_targets};
 

@@ -223,11 +223,10 @@ must own the live node and must publish a connected Device.
 Require a unique grant ID for each attempt. Match both connection IDs,
 the node, the panel and the grant ID before delivery.
 
-A request can end the grant of another viewer only with **Full access**,
-the negotiated capability and an explicit `take_over`. Do not forward
-this field. Tell the name of the current or new viewer only to a peer
-that can open the same panel and negotiated the capability. Never use
-a name from the publisher.
+A request can end only a grant of its own connection. Permit at most
+eight grants per panel. Tell the names of the connected viewers only to
+a peer that can open the same panel and negotiated the capability.
+Never use a name from a viewer or a publisher. Take it from the pairing.
 
 Keep the grant, endpoint and digests out of logs, the board and SQLite.
 Rate limit attempts per device. Discard queued grants and renewals

@@ -603,10 +603,7 @@ fn opens_device_here(panel: Option<&Panel>, drawn: bool) -> bool {
     if !drawn {
         mirror.close_direct_view();
     }
-    matches!(
-        mirror.direct_view(),
-        DirectView::Relayed | DirectView::Open | DirectView::TakeOver
-    )
+    matches!(mirror.direct_view(), DirectView::Relayed | DirectView::Open)
 }
 
 fn apply_sync_subscriptions(

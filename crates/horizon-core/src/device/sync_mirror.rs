@@ -16,20 +16,17 @@ use crate::sync::SyncDeviceHandle;
 /// Callback forwarding validated [`DeviceAction`] commands into `SyncSubscriber`'s bounded outbox.
 pub type SyncDeviceActionSink = Arc<dyn Fn(DeviceAction) -> bool + Send + Sync>;
 
-/// What the person asked for on this device. A direct desktop has one viewer at a time,
-/// so a mirror that is only visible must not take the place of another device.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What the person asked for on this device. The slowest viewer sets the picture rate for all
+/// viewers of a direct desktop, so a mirror that is only visible must not open it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DirectView {
     /// The panel has no direct connection of its own.
     #[default]
     Relayed,
     Closed,
     Open,
-    /// Open once in place of the device that has the desktop. A later attempt is an ordinary one.
-    TakeOver,
     /// The connection was refused or ended. Only a new request opens it again.
-    /// The name is that of the device that has the desktop open, if the home gave one.
-    Ended(Option<String>),
+    Ended,
 }
 
 struct SyncDeviceMirrorInner {
@@ -39,6 +36,8 @@ struct SyncDeviceMirrorInner {
     desktop_stream: AtomicBool,
     interactive_enabled: AtomicBool,
     direct_view: Mutex<DirectView>,
+    /// The other devices that have the desktop open, as the Home reported them last.
+    direct_viewers: Mutex<Vec<String>>,
     action_sink: Mutex<Option<SyncDeviceActionSink>>,
     dirty: AtomicBool,
 }
@@ -84,6 +83,7 @@ impl SyncDeviceMirrorHandle {
             desktop_stream: AtomicBool::new(false),
             interactive_enabled: AtomicBool::new(false),
             direct_view: Mutex::default(),
+            direct_viewers: Mutex::default(),
             action_sink: Mutex::new(None),
             dirty: AtomicBool::new(true),
         }))
@@ -121,16 +121,12 @@ impl SyncDeviceMirrorHandle {
 
     #[must_use]
     pub fn direct_view(&self) -> DirectView {
-        self.0
-            .direct_view
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        *self.0.direct_view.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn change_direct_view(&self, change: impl FnOnce(DirectView) -> DirectView) {
         let mut view = self.0.direct_view.lock().unwrap_or_else(PoisonError::into_inner);
-        *view = change(std::mem::take(&mut *view));
+        *view = change(*view);
     }
 
     /// A second registration keeps the choice of the person.
@@ -149,37 +145,35 @@ impl SyncDeviceMirrorHandle {
         });
     }
 
-    /// Open the direct desktop here and end the picture on the device that has it.
-    pub fn take_over_direct_view(&self) {
-        self.change_direct_view(|view| match view {
-            DirectView::Relayed => DirectView::Relayed,
-            _ => DirectView::TakeOver,
-        });
-    }
-
-    /// True one time after [`Self::take_over_direct_view`], so a reconnect cannot take the desktop again.
-    pub(crate) fn use_take_over(&self) -> bool {
-        let mut used = false;
-        self.change_direct_view(|view| {
-            used = view == DirectView::TakeOver;
-            if used { DirectView::Open } else { view }
-        });
-        used
-    }
-
-    /// Give the direct desktop back, so that another device can open it.
+    /// End the picture on this device. The other devices keep theirs.
     pub fn close_direct_view(&self) {
         self.change_direct_view(|view| match view {
-            DirectView::Open | DirectView::TakeOver => DirectView::Closed,
+            DirectView::Open => DirectView::Closed,
+            other => other,
+        });
+        self.set_direct_viewers(&[]);
+    }
+
+    pub(crate) fn end_direct_view(&self) {
+        self.change_direct_view(|view| match view {
+            DirectView::Open => DirectView::Ended,
             other => other,
         });
     }
 
-    pub(crate) fn end_direct_view(&self, viewer: Option<&str>) {
-        self.change_direct_view(|view| match view {
-            DirectView::Open | DirectView::TakeOver => DirectView::Ended(viewer.map(str::to_owned)),
-            other => other,
-        });
+    #[must_use]
+    pub fn direct_viewers(&self) -> Vec<String> {
+        let names = self.0.direct_viewers.lock().unwrap_or_else(PoisonError::into_inner);
+        names.clone()
+    }
+
+    pub(crate) fn set_direct_viewers(&self, names: &[String]) -> bool {
+        let mut current = self.0.direct_viewers.lock().unwrap_or_else(PoisonError::into_inner);
+        let changed = *current != names;
+        if changed {
+            *current = names.to_vec();
+        }
+        changed
     }
 
     #[must_use]

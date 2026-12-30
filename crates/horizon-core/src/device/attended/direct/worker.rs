@@ -109,40 +109,47 @@ fn service(session: &Session, mut stream: &UnixStream, now: Instant) -> Result<O
     if state.stopped {
         return Err(Failure::Closed);
     }
-    if let Some(id) = state.grant.as_ref().filter(|g| g.deadline <= now).map(|g| g.id) {
+    let expired: Vec<_> = state
+        .grants
+        .iter()
+        .filter(|g| g.deadline <= now)
+        .map(|g| g.id)
+        .collect();
+    if !expired.is_empty() {
         drop(state);
-        session.release(id);
+        for id in expired {
+            session.release(id);
+        }
         state = session.lock();
         if state.stopped {
             return Err(Failure::Closed);
         }
     }
     let mut send = |text: &str| stream.write_all(text.as_bytes()).map_err(|_| Failure::Closed);
-    if let Some(id) = state.closing.take() {
+    for id in std::mem::take(&mut state.closing) {
         send(&format!("CLOSE {id}\n"))?;
     }
-    let Some(grant) = state.grant.as_mut() else {
-        return Ok(None);
-    };
-    let id = grant.id;
-    match &grant.phase {
-        Phase::Open(digest) => {
-            use std::fmt::Write as _;
-            let mut line = format!("OPEN {id} {} ", mode(grant.control));
-            for byte in digest {
-                write!(line, "{byte:02x}").map_err(|_| Failure::Worker)?;
+    for grant in &mut state.grants {
+        let id = grant.id;
+        match &grant.phase {
+            Phase::Open(digest) => {
+                use std::fmt::Write as _;
+                let mut line = format!("OPEN {id} {} ", mode(grant.control));
+                for byte in digest {
+                    write!(line, "{byte:02x}").map_err(|_| Failure::Worker)?;
+                }
+                line.push('\n');
+                send(&line)?;
+                grant.phase = Phase::Opening;
             }
-            line.push('\n');
-            send(&line)?;
-            grant.phase = Phase::Opening;
+            Phase::Renew => {
+                send(&format!("RENEW {id}\n"))?;
+                grant.phase = Phase::Renewing(now);
+            }
+            _ => {}
         }
-        Phase::Renew => {
-            send(&format!("RENEW {id}\n"))?;
-            grant.phase = Phase::Renewing(now);
-        }
-        _ => {}
     }
-    Ok(Some(grant.deadline))
+    Ok(state.grants.iter().map(|grant| grant.deadline).min())
 }
 
 fn parse(line: &str) -> Option<Reply> {
@@ -193,7 +200,7 @@ fn accept(session: &Session, reply: Reply) -> Result<(), Failure> {
         return Err(Failure::Protocol);
     }
     // A close and the preceding response can cross. Ignore replies for an abandoned grant.
-    let Some(grant) = state.grant.as_mut().filter(|g| g.id == reply.request_id) else {
+    let Some(grant) = state.grant(reply.request_id) else {
         return Ok(());
     };
     let now = Instant::now();

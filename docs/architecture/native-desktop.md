@@ -59,7 +59,7 @@ requested mode after approval. Keep the managed profile separate.
 
 Both `desktop` and `managed_desktop` create a
 [direct Device](device-sync.md#direct-desktop-activation-sync-216).
-SSH carries only setup, grant and shutdown records. Give one viewer
+SSH carries only setup, grant and shutdown records. Give each viewer
 a temporary connection to the helper's numeric Tailscale IPv4 address
 on TCP port 33589. Check the TLS certificate pin before sending the
 viewer proof. The helper must check the proof before it accepts commands.
@@ -80,7 +80,7 @@ It uses only an installed, verified OpenH264 library in that Home.
 viewer cannot download a codec. Both formats keep the same direct
 path for frames and input.
 
-An open owner panel consumes no viewer slot by itself. Select
+An open owner panel does not start a viewer by itself. Select
 **Open here** to watch locally. A headless Home can supply grants to
 paired viewers. **Close here** or a hidden local panel releases the local grant,
 held controls and image. **Stop sharing** ends the share for all viewers.
@@ -231,14 +231,15 @@ Do not start a second worker or use the image transport if a check fails.
 
 Use ASCII lines with LF. After selection, require `READY direct-v1 MODE`
 or `READY managed-direct-v1 MODE`. MODE is `view` or `control`. A viewer
-can request a lower permission. Use these commands for one viewer.
+can request a lower permission. Use these commands for each viewer.
 
 - `OPEN ID MODE DIGEST` requests one temporary listener. ID is a nonzero
   unsigned 64-bit decimal number. DIGEST is 64 hex digits. It is the
   SHA-256 digest of a random 32-byte proof that the viewer keeps.
 - `OFFER ID IPV4 MODE PIN` gives the numeric tunnel address and the
   SHA-256 digest of the DER leaf certificate in hex. A failure gives
-  `UNAVAILABLE ID`. A second viewer cannot replace the first.
+  `UNAVAILABLE ID`. A new viewer never replaces another viewer.
+  Refuse a grant above [the limit of eight](#several-viewers-of-one-desktop).
 - Send `RENEW ID` every three seconds. Require `RENEWED ID`. Stop after
   12 seconds without renewal. Use `CLOSE ID` to end the grant.
   `CLOSED ID` ends it. Discard a message for an old ID.
@@ -256,13 +257,15 @@ Use a fresh certificate and TLS 1.3 without session tickets. The viewer
 checks the pin before it sends its proof. The first 32 application bytes
 are the proof. A failed check gives no data. Admit one correct proof
 within nine seconds. Limit pending handshakes to four and each handshake
-to three seconds. Close the listener and all other connections on success.
+to three seconds. Close the listener and all other handshakes when no
+grant waits for a proof. Grants that wait at the same time share one
+listener and one certificate. The proof selects the grant.
 
 The worker sends `READY MODE`. A viewer without a video decoder must
 send `format jpeg` once before the first rate. Send `rate N` to start
 or change the rate, from 1 to 60 pictures per second. Send `rate 0` to
 pause. The worker releases input and sends `PAUSED` after all old
-pictures. Keep this boundary even if the viewer changes. Use `stop`
+pictures. Send `PAUSED` only to a viewer that asked for a pause. Use `stop`
 to end a grant. A new viewer must use a new proof.
 
 A picture starts with `H264 WIDTH HEIGHT LENGTH SEQ` or
@@ -303,6 +306,33 @@ wake the network worker. A fast acknowledgment can otherwise reach the
 input check before the delivery record. Never hold the input lock while
 waiting for queue capacity. The pipe output records delivery only after
 the full write.
+
+### Several viewers of one desktop
+
+Several devices often show the same desktop, for example a computer and
+a phone. Thus a direct share permits eight viewers at the same time. No
+viewer can end the picture of another viewer. Capture and encode the
+screen one time for all viewers, because a second capture needs a second
+approval and more processor time. These rules follow from one stream:
+
+- A new viewer needs a complete picture. Restart the encoder to get one.
+  The other viewers get no `PAUSED`, but they can see a short stop.
+- The slowest viewer sets the picture rate for all viewers. Use the lowest
+  rate that an active viewer can receive. Thus an away desktop that only
+  shows the board must not open the desktop by itself.
+- If one active viewer has no video decoder, send JPEG to all viewers.
+- A viewer that is more than 600 ms late gets no more pictures until it is
+  up to date. It then gets a complete picture, at most each five seconds.
+  A viewer that does not reply for four seconds loses its grant. The other
+  viewers continue.
+- Each viewer has its own proof, permission, sequence numbers and input
+  check. Each viewer with control can send input, and the last input wins.
+  When a viewer leaves with a key or a button down, restart the capture.
+  This releases the input.
+
+An older helper permits one viewer. It answers `UNAVAILABLE` to a second
+`OPEN`, and the first viewer continues. The personal pairing profile also
+permits only one viewer, because it has no Home that shows who is connected.
 
 ### Remember control on GNOME Wayland
 
@@ -507,7 +537,7 @@ layout. Leave the other panels, keyboard focus and camera in place.
 Use the workspace layout when it is automatic. Use a fresh direct
 desktop ID and the existing owner metadata. A paired viewer can open
 the desktop from that conversation. The link controls placement. Any
-authorized viewer can request the screen. Only one can watch at a time.
+authorized viewer can request the screen. Several can watch at a time.
 
 A request for control makes interaction available only after the
 target permits it. The viewer must choose control. Agents cannot
@@ -689,6 +719,12 @@ first reply and none in a pause. Run
 `jpeg_only_viewer_cannot_send_input_and_the_next_viewer_can_select_video`.
 A viewer that offers the statistics protocol must get a `STATS` line. A
 viewer that does not offer it must get only the lines that it knows.
+
+Run `cargo nextest run -p horizon-desktop-host -- several source` for
+[several viewers](#several-viewers-of-one-desktop). In the normal case, a
+second viewer starts with a complete picture and the first one continues.
+In the boundary cases, a slow viewer does not stop the other, a viewer that
+leaves releases its button, and a ninth viewer gets a refusal.
 
 Run [DESK-07](../testing/procedures/native-desktop.md) and
 `sync_direct_desktop_requires_exact_profile_and_permission`.

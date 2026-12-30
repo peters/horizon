@@ -80,7 +80,7 @@ check the exact SSH readiness profile and mode. Never accept a legacy
 reply or treat a request as approval. A direct handle can grant one
 connection. It cannot read images or send input. Opening a conversation,
 inspecting the panel or publishing metadata cannot start a local viewer.
-**Open here** must use the same exclusive grant as a paired viewer.
+**Open here** must use a grant with the same checks as a paired viewer.
 Hiding the local viewer must clear its picture and release the grant.
 
 A retired `desktop-stream-<uuid>` panel can identify an older share.
@@ -167,7 +167,9 @@ Fail closed on stale grants, a bad length or sequence number, a missing
 pause marker or a lost worker. Apply the same frame and command limits
 to each viewer. A slow viewer cannot queue more than four unacknowledged
 pictures. Drop queued input and release held buttons on loss of access.
-Never forward data from one viewer to a new viewer. These controls
+Several viewers get the same pictures, but each needs its own proof and
+permission. Never forward input or a proof from one viewer to another.
+Give a new viewer only pictures from after its proof. These controls
 do not prevent denial of service or recording by an authorized viewer.
 
 ## Managed desktop on GNOME 50
@@ -238,7 +240,7 @@ can close the panel. Closing that conversation ends the session.
 Do not restore the panel from the session store.
 
 The ownership link does not limit access to the conversation. All
-authorized paired viewers can request the screen. Only one can watch
+authorized paired viewers can request the screen. Several can watch
 at a time. A viewer with Full access can
 choose control only after a control grant. Keep control off by default.
 Deny agent capture and local reconnection for these panels and their

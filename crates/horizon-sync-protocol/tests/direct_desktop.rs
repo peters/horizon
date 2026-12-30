@@ -3,8 +3,9 @@ use horizon_sync_protocol::{
     ClientInput, ClientInputPayload, DeviceAction, DeviceActionKind, DeviceFrame, DeviceFrameAck, DeviceFrameFormat,
     DeviceKeyAction, DeviceWatch, DeviceWatchDemand, DeviceWatchTarget, DirectDesktopOperation as Operation,
     DirectDesktopOutcome as Outcome, DirectDesktopReply as Reply, DirectDesktopRequest as Request,
-    EnvelopePayload as Payload, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope, is_attended_desktop_id,
-    is_conversation_desktop_id, is_desktop_stream_panel, is_direct_desktop_id, is_direct_desktop_ipv4,
+    EnvelopePayload as Payload, MAX_DIRECT_DESKTOP_VIEWERS, SyncEnvelope, decode_and_sanitize_envelope,
+    encode_envelope, is_attended_desktop_id, is_conversation_desktop_id, is_desktop_stream_panel, is_direct_desktop_id,
+    is_direct_desktop_ipv4,
 };
 
 const RETIRED: &str = "desktop-stream-0aef348b-2395-4513-bab8-c987123456ef";
@@ -68,11 +69,11 @@ fn sync_direct_desktop_request_limits_proof_digest_and_role_to_open() {
         operation: Operation::Open as i32,
         control: true,
         proof_sha256: vec![42; 32],
-        take_over: false,
+        viewer_name: String::new(),
     };
     valid(Payload::DirectDesktopRequest(open.clone()));
     valid(Payload::DirectDesktopRequest(Request {
-        take_over: true,
+        viewer_name: "Laptop".into(),
         ..open.clone()
     }));
     for invalid in [
@@ -120,11 +121,11 @@ fn sync_direct_desktop_request_limits_proof_digest_and_role_to_open() {
         assert!(clean(Payload::DirectDesktopRequest(later.clone())).is_none());
         later.proof_sha256.clear();
         valid(Payload::DirectDesktopRequest(later.clone()));
-        for (control, take_over) in [(true, false), (false, true)] {
+        for (control, name) in [(true, ""), (false, "Laptop")] {
             assert!(
                 clean(Payload::DirectDesktopRequest(Request {
                     control,
-                    take_over,
+                    viewer_name: name.into(),
                     ..later.clone()
                 }))
                 .is_none()
@@ -143,7 +144,8 @@ fn sync_direct_desktop_only_ready_can_carry_a_pinned_endpoint() {
         ipv4: "100.64.0.2".into(),
         certificate_sha256: vec![1; 32],
         control: true,
-        viewer_name: String::new(),
+        viewer_names: vec!["Laptop".into()],
+        home_views: true,
     };
     valid(Payload::DirectDesktopReply(ready.clone()));
     for address in [
@@ -190,6 +192,7 @@ fn sync_direct_desktop_only_ready_can_carry_a_pinned_endpoint() {
         let mut later = Reply {
             outcome: outcome as i32,
             control: false,
+            home_views: outcome == Outcome::Renewed,
             ..ready.clone()
         };
         assert!(clean(Payload::DirectDesktopReply(later.clone())).is_none());
@@ -304,24 +307,30 @@ fn relay_payloads(id: &str) -> [Payload; 7] {
 }
 
 #[test]
-fn sync_direct_desktop_only_a_refusal_or_an_end_can_name_the_viewer() {
-    let named = |outcome: Outcome, name: &str| {
+fn sync_direct_desktop_names_of_viewers_are_clean_bounded_and_the_home_shows_only_in_a_live_grant() {
+    let named = |outcome: Outcome, names: Vec<String>, home_views| {
         clean(Payload::DirectDesktopReply(Reply {
             node_id: "node".into(),
             panel_id: PANEL.into(),
             request_id: 3,
             outcome: outcome as i32,
-            viewer_name: name.into(),
+            viewer_names: names,
+            home_views,
             ..Default::default()
         }))
     };
-    for outcome in [Outcome::Unavailable, Outcome::Closed] {
-        let Some(Payload::DirectDesktopReply(reply)) = named(outcome, " My\u{1b}[31m laptop\n") else {
-            panic!("a name is permitted")
+    let many = vec![" My\u{1b}[31m laptop\n".to_owned(); 20];
+    for outcome in [Outcome::Unavailable, Outcome::Renewed] {
+        let Some(Payload::DirectDesktopReply(reply)) = named(outcome, many.clone(), false) else {
+            panic!("names are permitted")
         };
-        assert_eq!(reply.viewer_name, "My[31m laptop");
+        assert_eq!(reply.viewer_names, vec!["My[31m laptop"; MAX_DIRECT_DESKTOP_VIEWERS]);
     }
-    assert!(named(Outcome::Renewed, "").is_some());
-    assert!(named(Outcome::Renewed, "Laptop").is_none());
-    assert!(named(Outcome::Ready, "Laptop").is_none());
+    let Some(Payload::DirectDesktopReply(reply)) = named(Outcome::Renewed, vec!["\n".into()], true) else {
+        panic!("the Home can show its own desktop")
+    };
+    assert!(reply.viewer_names.is_empty() && reply.home_views);
+    for outcome in [Outcome::Unavailable, Outcome::Closed] {
+        assert!(named(outcome, Vec::new(), true).is_none());
+    }
 }

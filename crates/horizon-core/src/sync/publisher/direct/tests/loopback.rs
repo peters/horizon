@@ -132,7 +132,7 @@ fn sync_direct_desktop_hub_revocation_reaches_approved_managed_helper() {
     });
     assert!(hub.revoke_device("viewer").unwrap());
     helper.expect("CLOSE 1");
-    assert!(!helper.desktop.progress().granted);
+    assert!(helper.desktop.viewers().is_empty());
     assert!(publisher.shutdown(std::time::Duration::from_secs(2)));
     helper.stop();
     hub.stop();
