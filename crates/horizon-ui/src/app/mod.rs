@@ -347,6 +347,7 @@ pub struct HorizonApp {
     remote_hosts_refresh_rx: Option<Receiver<horizon_core::Result<RemoteHostCatalog>>>,
     remote_hosts_refresh_in_flight: bool,
     remote_hosts_last_refresh: Option<Instant>,
+    allowed_desktops: remote_hosts::AllowedDesktops,
     machine_forwards: machine_forwards::MachinePortForwardsController,
     machine_watch: machine_watch::MachineWatchController,
     sync: sync::SyncController,

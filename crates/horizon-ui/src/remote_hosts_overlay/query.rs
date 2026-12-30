@@ -216,16 +216,7 @@ mod tests {
                 assert_eq!(destination, WorkspaceChoice::Default);
                 assert_eq!(vnc_port, Some(5901), "the launch side decides whether the port matters");
             }
-            RemoteHostsOverlayAction::None
-            | RemoteHostsOverlayAction::Cancelled
-            | RemoteHostsOverlayAction::OpenTmux { .. }
-            | RemoteHostsOverlayAction::PlaceWorkspace { .. }
-            | RemoteHostsOverlayAction::PinMachine { .. }
-            | RemoteHostsOverlayAction::RemoveMachine { .. }
-            | RemoteHostsOverlayAction::SetDefaultWorkspace(_)
-            | RemoteHostsOverlayAction::SaveShortcut { .. } => {
-                panic!("expected an open action")
-            }
+            other => panic!("expected an open action, not {other:?}"),
         }
     }
 

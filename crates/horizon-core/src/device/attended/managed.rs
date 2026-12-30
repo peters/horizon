@@ -1,4 +1,6 @@
 //! Resolve one operator-provisioned alias on the desktop worker. No routes come from a request.
+mod allow;
+
 use std::fs::File;
 use std::io::{self, Read};
 use std::net::Ipv4Addr;
@@ -9,6 +11,7 @@ use std::process::Command;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rustix::fs::{Mode, OFlags, open};
 
+pub use self::allow::{AllowDesktopError, allow_desktop, disallow_desktop};
 use super::{Failure, Profile, unattended::Helper};
 use crate::HorizonHome;
 
@@ -123,7 +126,7 @@ pub(crate) fn allowed_targets(home: &HorizonHome) -> Vec<AllowedTarget> {
         .filter_map(|entry| {
             let id = ManagedTargetId::parse(entry.ok()?.file_name().to_str()?).ok()?;
             command_for(home, &id, true).ok()?;
-            let text = read_text(&private_directory(home, &id).ok()?.join("target")).ok()?;
+            let text = read_text(&private_directory(home, id.as_str()).ok()?.join("target")).ok()?;
             let host = Destination::parse(&text, true)?.host.to_owned();
             Some(AllowedTarget { id, host })
         })
@@ -133,7 +136,7 @@ pub(crate) fn allowed_targets(home: &HorizonHome) -> Vec<AllowedTarget> {
     targets
 }
 
-fn private_directory(home: &HorizonHome, id: &ManagedTargetId) -> io::Result<PathBuf> {
+fn private_directory(home: &HorizonHome, name: &str) -> io::Result<PathBuf> {
     let root = home.root();
     let uid = crate::current_effective_uid();
     let meta = root.symlink_metadata()?;
@@ -153,7 +156,7 @@ fn private_directory(home: &HorizonHome, id: &ManagedTargetId) -> io::Result<Pat
         }
     }
     let base = root.join(TARGETS);
-    let target = base.join(id.as_str());
+    let target = base.join(name);
     for path in [&base, &target] {
         let meta = path.symlink_metadata()?;
         if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o7777 != 0o700 {
@@ -219,12 +222,15 @@ pub(super) fn ssh_command(
     Ok((command, profile))
 }
 
-/// An unattended route has no remote command yet, because that depends on the helper.
 fn command_for(home: &HorizonHome, id: &ManagedTargetId, control: bool) -> io::Result<(Command, Profile)> {
-    let dir = private_directory(home, id)?;
+    command_in(private_directory(home, id.as_str())?, id.as_str(), control)
+}
+
+/// An unattended route has no remote command yet, because that depends on the helper.
+fn command_in(dir: PathBuf, id: &str, control: bool) -> io::Result<(Command, Profile)> {
     let text = read_text(&dir.join("target"))?;
     let destination = Destination::parse(&text, control).ok_or(io::ErrorKind::InvalidData)?;
-    let alias = format!("horizon-managed-{}", id.as_str());
+    let alias = format!("horizon-managed-{id}");
     if !single_pin(&read_text(&dir.join("known_hosts"))?, &alias) {
         return Err(io::ErrorKind::InvalidData.into());
     }

@@ -1,62 +1,23 @@
 //! The managed desktops that a home offers to its away devices, and the request of a device to open one.
 
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::{Duration, Instant};
-
 use egui::Context;
+use horizon_core::RemoteHostStatus;
 use horizon_core::sync::{SyncDesktopReach, SyncDesktopTarget, SyncInputOutcome, SyncOpenDesktopAction};
-use horizon_core::{
-    AllowedDesktop, BackgroundWork, DesktopTarget, DeviceInput, ManagedTargetId, PanelId, PanelKind, PanelOptions,
-    PeriodicGate, RemoteHostStatus, WorkSource,
-};
 
+use super::super::SyncController;
 use crate::app::HorizonApp;
 
-const REFRESH_INTERVAL: Duration = Duration::from_mins(1);
-
-/// The last list of allowed computers. A worker reads it, because it needs files and the private network.
-#[derive(Default)]
-pub(in crate::app::sync) struct AllowedDesktops {
-    list: Vec<AllowedDesktop>,
-    refresh: Option<Receiver<Vec<AllowedDesktop>>>,
-    gate: PeriodicGate,
-    work: BackgroundWork,
+impl SyncController {
+    /// Whether an away device can see the board of this process.
+    pub(in crate::app) fn publishes_board(&self) -> bool {
+        self.home_service.is_some() || self.pub_sub.0.is_some()
+    }
 }
 
 impl HorizonApp {
-    pub(super) fn refresh_allowed_desktops(&mut self, ctx: &Context) {
-        if self.sync.home_service.is_none() && self.sync.pub_sub.0.is_none() {
-            return;
-        }
-        let state = &mut self.sync.allowed_desktops;
-        if let Some(refresh) = &state.refresh {
-            match refresh.try_recv() {
-                Ok(list) => state.list = list,
-                Err(TryRecvError::Empty) => return,
-                Err(TryRecvError::Disconnected) => {}
-            }
-            state.refresh = None;
-        }
-        if !state.gate.due(&state.work, Instant::now(), REFRESH_INTERVAL) {
-            return;
-        }
-        let (tx, rx) = channel();
-        let home = self.session_store.home().clone();
-        let ctx = ctx.clone();
-        let started = state.work.spawn(WorkSource::Sync, "allowed-desktops", move |ticket| {
-            let list = horizon_core::allowed_desktops(&home);
-            ticket.finish(|| tx.send(list).is_ok(), || ctx.request_repaint());
-        });
-        match started {
-            Ok(()) => state.refresh = Some(rx),
-            Err(error) => tracing::warn!(%error, "cannot read the allowed desktops"),
-        }
-    }
-
     pub(in crate::app::sync) fn collect_sync_desktops(&self) -> Vec<SyncDesktopTarget> {
-        self.sync
-            .allowed_desktops
-            .list
+        self.allowed_desktops
+            .list()
             .iter()
             .map(|desktop| SyncDesktopTarget {
                 target_id: desktop.id.as_str().to_owned(),
@@ -79,27 +40,12 @@ impl HorizonApp {
             .collect()
     }
 
-    /// The panels of one computer, and whether each has a session that did not end.
-    fn managed_desktop_panels<'a>(&'a self, target: &'a ManagedTargetId) -> impl Iterator<Item = (PanelId, bool)> + 'a {
-        self.board.panels.iter().filter_map(move |panel| {
-            let device = panel.device()?;
-            matches!(&device.desktop_target, Some(DesktopTarget::Managed(id)) if id == target).then(|| {
-                let state = self.panel_render_caches.device_ui_state.get(&panel.id);
-                (
-                    panel.id,
-                    state.is_some_and(|state| state.direct_desktop_handle().is_some()),
-                )
-            })
-        })
-    }
-
     /// Opens one allowed computer for the person at an away device. The operator gave the access when they made the
     /// target. The request can name a target of the list only, never a route.
     pub(super) fn exec_open_desktop(&mut self, ctx: &Context, a: &SyncOpenDesktopAction) -> (SyncInputOutcome, String) {
         let known = self
-            .sync
             .allowed_desktops
-            .list
+            .list()
             .iter()
             .find(|desktop| desktop.id.as_str() == a.target_id);
         let Some(target) = known.map(|desktop| desktop.id.clone()) else {
@@ -111,43 +57,21 @@ impl HorizonApp {
         if self.board.panel_id_by_local_id(&a.panel_id).is_some() {
             return (SyncInputOutcome::Delivered, String::new());
         }
-        let Some(ended) = ended_panels(self.managed_desktop_panels(&target)) else {
-            return (SyncInputOutcome::Refused, "This computer is already open".into());
-        };
-        for id in ended {
-            self.close_panel(id);
-        }
-        let options = PanelOptions {
-            name: Some(target.as_str().to_owned()),
-            kind: PanelKind::Device,
-            local_id: Some(a.panel_id.clone()),
-            device_managed_target: Some(target),
-            device_input: DeviceInput::Accepted,
-            ..PanelOptions::default()
-        };
         let workspace = self.resolve_active_local_workspace(ctx, None);
-        match self.start_desktop_viewer(ctx, options, workspace) {
-            Ok(_) => (SyncInputOutcome::Delivered, String::new()),
-            Err(error) => (SyncInputOutcome::Refused, error.to_string()),
+        match self.start_allowed_desktop(ctx, target, a.panel_id.clone(), workspace) {
+            Some(Ok(_)) => (SyncInputOutcome::Delivered, String::new()),
+            Some(Err(error)) => (SyncInputOutcome::Refused, error.to_string()),
+            None => (SyncInputOutcome::Refused, "This computer is already open".into()),
         }
     }
 }
 
-/// The panels that a new session replaces, or `None` while one session is live. A computer has one session at a time.
-fn ended_panels(mut panels: impl Iterator<Item = (PanelId, bool)>) -> Option<Vec<PanelId>> {
-    panels.try_fold(Vec::new(), |mut ended, (id, live)| {
-        (!live).then(|| {
-            ended.push(id);
-            ended
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use horizon_core::sync::{SyncBoardAction, SyncBoardActionKind};
+    use horizon_core::{AllowedDesktop, DeviceInput, ManagedTargetId, PanelKind, PanelOptions};
 
     use super::*;
     use crate::app::test_support::test_app;
@@ -156,8 +80,9 @@ mod tests {
     const SECOND: &str = "desktop-direct-22222222-2222-4222-8222-222222222222";
 
     fn allow(app: &mut HorizonApp, name: &str, status: RemoteHostStatus, last_seen_secs: Option<i64>) {
-        app.sync.allowed_desktops.list.push(AllowedDesktop {
+        app.allowed_desktops.push_for_test(AllowedDesktop {
             id: ManagedTargetId::parse(name).expect("name"),
+            host: format!("{name}.example.test"),
             status,
             last_seen_secs,
         });
@@ -226,17 +151,6 @@ mod tests {
         let outcome = open(&mut app, &ctx, "workshop-not-real", SECOND);
         assert_eq!(outcome, SyncInputOutcome::Delivered);
         assert_eq!(desktops(&app), [SECOND], "a session that ended leaves no panel");
-    }
-
-    #[test]
-    fn sync_open_desktop_never_replaces_a_live_session() {
-        let ended = |id| (PanelId(id), false);
-        assert_eq!(ended_panels([].into_iter()), Some(Vec::new()));
-        assert_eq!(
-            ended_panels([ended(1), ended(2)].into_iter()),
-            Some(vec![PanelId(1), PanelId(2)])
-        );
-        assert_eq!(ended_panels([ended(1), (PanelId(2), true)].into_iter()), None);
     }
 
     #[test]

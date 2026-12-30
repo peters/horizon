@@ -470,6 +470,8 @@ struct TailscalePeer {
     tags: Vec<String>,
     #[serde(rename = "TailscaleIPs")]
     tailscale_ips: Vec<String>,
+    #[serde(rename = "sshHostKeys")]
+    ssh_host_keys: Vec<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -482,6 +484,14 @@ pub(crate) struct TailscaleNode {
     pub(crate) hostname: Option<String>,
     pub(crate) tags: Vec<String>,
     pub(crate) ips: Vec<String>,
+    /// Public keys that the coordination server confirms. Empty without Tailscale SSH.
+    pub(crate) ssh_host_keys: Vec<String>,
+}
+
+impl TailscaleNode {
+    pub(crate) fn answers_to(&self, host: &str) -> bool {
+        self.target_host.eq_ignore_ascii_case(host) || self.ips.iter().any(|ip| ip == host)
+    }
 }
 
 pub(crate) fn discover_tailscale_nodes() -> Result<Vec<TailscaleNode>> {
@@ -557,6 +567,7 @@ impl TailscalePeer {
                 .into_iter()
                 .filter_map(|ip| non_empty_string(&ip))
                 .collect(),
+            ssh_host_keys: self.ssh_host_keys,
         })
     }
 }
@@ -799,6 +810,7 @@ mod tests {
                 hostname: None,
                 tags: vec!["cuda".to_string()],
                 ips: vec!["100.106.71.89".to_string()],
+                ssh_host_keys: Vec::new(),
             }],
         );
 
@@ -930,6 +942,7 @@ mod tests {
                 hostname: None,
                 tags: vec!["cuda".to_string()],
                 ips: vec!["100.106.71.89".to_string()],
+                ssh_host_keys: Vec::new(),
             }],
         );
         let host = catalog.find("gpu-box").expect("gpu-box found");
@@ -986,6 +999,7 @@ mod tests {
                 hostname: Some("dev-host".to_string()),
                 tags: vec!["gpu".to_string()],
                 ips: vec!["10.0.0.5".to_string()],
+                ssh_host_keys: Vec::new(),
             }],
         );
         assert_eq!(catalog.hosts.len(), 1);

@@ -1,14 +1,24 @@
 //! The computers that the operator of this home allowed for managed desktops, with their reach on the private network.
 use crate::device::{AllowedTarget, allowed_targets};
 use crate::remote_hosts::{TailscaleNode, discover_tailscale_nodes};
-use crate::{HorizonHome, ManagedTargetId, RemoteHostStatus};
+use crate::{HorizonHome, ManagedTargetId, RemoteHost, RemoteHostStatus};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AllowedDesktop {
     pub id: ManagedTargetId,
+    /// The host of the route. Do not send it to a device.
+    pub host: String,
     pub status: RemoteHostStatus,
     /// Unix seconds. Only for an offline computer.
     pub last_seen_secs: Option<i64>,
+}
+
+impl AllowedDesktop {
+    /// Whether this permission is for the computer that `host` names.
+    #[must_use]
+    pub fn is_for(&self, host: &RemoteHost) -> bool {
+        self.host.eq_ignore_ascii_case(host.target()) || host.ips.contains(&self.host)
+    }
 }
 
 /// Reads the allowed computers and asks the private network for their state. It reads files and can start a process,
@@ -30,12 +40,11 @@ fn with_reach(targets: Vec<AllowedTarget>, nodes: &[TailscaleNode]) -> Vec<Allow
     targets
         .into_iter()
         .map(|AllowedTarget { id, host }| {
-            let node = nodes
-                .iter()
-                .find(|node| node.target_host.eq_ignore_ascii_case(&host) || node.ips.contains(&host));
+            let node = nodes.iter().find(|node| node.answers_to(&host));
             let status = node.map_or(RemoteHostStatus::Unknown, |node| node.status);
             AllowedDesktop {
                 id,
+                host,
                 status,
                 last_seen_secs: node
                     .filter(|_| status == RemoteHostStatus::Offline)

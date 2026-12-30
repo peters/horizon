@@ -120,7 +120,6 @@ pub(super) struct SyncController {
     home_fit_leases: HashMap<PanelId, actions::HomeFitLease>,
     model_switches: Vec<actions::ModelSwitchJob>,
     model_waits: actions::ModelWaits,
-    allowed_desktops: actions::AllowedDesktops,
     away_model_switches: HashMap<PanelId, actions::PendingAwayModelSwitch>,
     local_agent_models: Option<horizon_core::sync::AgentModelCache>,
     pub(in crate::app) local_model_changes: HashMap<PanelId, horizon_core::ModelChangeState>,

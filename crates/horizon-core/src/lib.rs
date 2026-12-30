@@ -95,10 +95,10 @@ pub use config::{
 #[cfg(target_os = "linux")]
 pub use device::DesktopSource;
 pub use device::{
-    DesktopTarget, DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInput, DeviceInputCommand,
-    DeviceInputDispatcher, DeviceLiveFn, DevicePanelState, DeviceSessionBridge, DeviceViewTarget, DirectDesktop,
-    DirectDesktopHandle, DirectDesktopProgress, LocalDirectDesktop, LocalDirectVideo, ManagedTargetId,
-    SyncDeviceActionSink, SyncDeviceMirrorHandle,
+    AllowDesktopError, DesktopTarget, DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInput,
+    DeviceInputCommand, DeviceInputDispatcher, DeviceLiveFn, DevicePanelState, DeviceSessionBridge, DeviceViewTarget,
+    DirectDesktop, DirectDesktopHandle, DirectDesktopProgress, LocalDirectDesktop, LocalDirectVideo, ManagedTargetId,
+    SyncDeviceActionSink, SyncDeviceMirrorHandle, allow_desktop, disallow_desktop,
 };
 pub use error::{Error, Result};
 pub use folder_id::{folder_identity, lexical_folder_identity, same_folder};

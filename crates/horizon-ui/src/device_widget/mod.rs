@@ -57,6 +57,8 @@ pub(crate) struct DeviceUiState {
     pub(crate) local_video: Option<horizon_core::LocalDirectVideo>,
     local_viewer: Option<horizon_core::LocalDirectDesktop>,
     local_view_failed: bool,
+    /// The person asked for the picture in this window before the desktop was ready.
+    pub(crate) open_when_ready: bool,
     /// Last `sync_demanded_fps` value applied to `session` (`0` = no watcher).
     applied_sync_demanded_fps: u32,
     /// Last full desktop from the worker. View controls crop/scale this locally.

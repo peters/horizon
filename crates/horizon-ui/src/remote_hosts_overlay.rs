@@ -1,4 +1,5 @@
 mod controls;
+mod desktop;
 mod layout;
 mod paint;
 mod query;
@@ -9,13 +10,18 @@ use egui::{
     Align, Color32, Context, CornerRadius, EventFilter, FontId, Id, Layout, Margin, Order, Rect, RichText, ScrollArea,
     Sense, Stroke, StrokeKind, UiBuilder, Vec2,
 };
-use horizon_core::{RemoteHost, RemoteHostCatalog, RemoteHostConnectionSummary, SshConnection, WorkspaceId};
+use horizon_core::{
+    AllowedDesktop, ManagedTargetId, RemoteHost, RemoteHostCatalog, RemoteHostConnectionSummary, SshConnection,
+    WorkspaceId,
+};
 
 pub use self::controls::RemoteTmuxPreset;
 use self::controls::{
     DestinationEntry, DestinationPickerAction, RowMenuChoice, cycle_destination, destination_entries,
     normalize_destination, render_destination_picker, render_mode_toggle,
 };
+pub(crate) use self::desktop::sign_in_user;
+use self::desktop::{Answer, DesktopAccess, render_question, target_of};
 use self::layout::{
     Columns, DESTINATION_ROW_HEIGHT, INPUT_HEIGHT, OverlayLayout, columns, current_epoch_secs, overlay_layout,
 };
@@ -35,6 +41,8 @@ pub struct RemoteHostsOverlay {
     focused: bool,
     mode: RemoteConnectMode,
     destination: WorkspaceChoice,
+    /// The host whose desktop the person is about to allow.
+    desktop_question: Option<ExpandedHostId>,
     /// Short-lived feedback shown in place of the host count.
     notice: Option<(String, Instant)>,
 }
@@ -96,6 +104,9 @@ pub struct RemoteHostsOverlayInputs<'a> {
     pub next_refresh_secs: Option<u64>,
     pub workspaces: &'a [WorkspaceOption],
     pub default_workspace: &'a str,
+    pub desktops: &'a [AllowedDesktop],
+    /// The label of the host that a worker checks before it is allowed.
+    pub checking_desktop: Option<&'a str>,
 }
 
 #[derive(Debug)]
@@ -131,6 +142,18 @@ pub enum RemoteHostsOverlayAction {
     RemoveMachine {
         label: String,
     },
+    OpenDesktop {
+        target: ManagedTargetId,
+        destination: WorkspaceChoice,
+    },
+    /// The person agreed that all devices with full access can open this desktop.
+    AllowDesktop {
+        host: Box<RemoteHost>,
+        user: String,
+    },
+    RemoveDesktop {
+        target: ManagedTargetId,
+    },
     /// The picked workspace should become the configured default, by name.
     SetDefaultWorkspace(String),
     /// Store the host as a preset so any workspace can add it later.
@@ -147,6 +170,7 @@ pub enum RemoteHostsOverlayAction {
 enum RowRequest {
     Connect(usize),
     Menu(usize, RowMenuChoice),
+    AllowDesktop(usize),
 }
 
 /// Alt+D and Alt+P are commands here, but the platform also reports them as
@@ -219,6 +243,8 @@ struct FrameContext<'a> {
 struct OverlayRenderContext<'a, 'b> {
     catalog: &'a RemoteHostCatalog,
     connection_summaries: &'a [RemoteHostConnectionSummary],
+    desktops: &'a [AllowedDesktop],
+    checking_desktop: Option<&'a str>,
     filtered: &'a [usize],
     layout: &'a OverlayLayout,
     frame: &'b FrameContext<'a>,
@@ -240,6 +266,7 @@ impl RemoteHostsOverlay {
             focused: false,
             mode: RemoteConnectMode::default(),
             destination: WorkspaceChoice::default(),
+            desktop_question: None,
             notice: None,
         }
     }
@@ -290,6 +317,8 @@ impl RemoteHostsOverlay {
         let render = OverlayRenderContext {
             catalog: inputs.catalog,
             connection_summaries: inputs.connection_summaries,
+            desktops: inputs.desktops,
+            checking_desktop: inputs.checking_desktop,
             filtered: &filtered,
             layout: &layout,
             frame: &frame,
@@ -416,7 +445,27 @@ impl RemoteHostsOverlay {
             }
             Some(RowRequest::Menu(index, choice)) => {
                 let host = &render.catalog.hosts[render.filtered[index]];
-                self.menu_action(host, choice)
+                match (choice, target_of(host, render.desktops)) {
+                    (RowMenuChoice::AllowDesktop, _) => {
+                        self.desktop_question = Some(ExpandedHostId::from(host));
+                        RemoteHostsOverlayAction::None
+                    }
+                    (RowMenuChoice::OpenDesktop, Some(target)) => RemoteHostsOverlayAction::OpenDesktop {
+                        target: target.clone(),
+                        destination: self.destination.clone(),
+                    },
+                    (RowMenuChoice::RemoveDesktop, Some(target)) => {
+                        RemoteHostsOverlayAction::RemoveDesktop { target: target.clone() }
+                    }
+                    _ => self.menu_action(host, choice),
+                }
+            }
+            Some(RowRequest::AllowDesktop(index)) => {
+                let host = &render.catalog.hosts[render.filtered[index]];
+                RemoteHostsOverlayAction::AllowDesktop {
+                    user: sign_in_user(&self.current_overrides().connection(host)),
+                    host: Box::new(host.clone()),
+                }
             }
             None => RemoteHostsOverlayAction::None,
         }
@@ -460,6 +509,10 @@ impl RemoteHostsOverlay {
                 mode,
                 vnc_port: overrides.vnc_port,
             },
+            // These need the list of allowed desktops.
+            RowMenuChoice::OpenDesktop | RowMenuChoice::AllowDesktop | RowMenuChoice::RemoveDesktop => {
+                RemoteHostsOverlayAction::None
+            }
         }
     }
 
@@ -639,7 +692,11 @@ impl RemoteHostsOverlay {
         } = keys;
 
         if escape {
-            return Some(RemoteHostsOverlayAction::Cancelled);
+            // The first press ends the question, not the overlay.
+            return match self.desktop_question.take() {
+                Some(_) => None,
+                None => Some(RemoteHostsOverlayAction::Cancelled),
+            };
         }
         if tab {
             self.mode = self.mode.toggled();
@@ -669,7 +726,8 @@ impl RemoteHostsOverlay {
         if down && !filtered.is_empty() && self.selected < filtered.len() - 1 {
             self.selected += 1;
         }
-        if enter {
+        // A permission needs its own button, so Enter must not do something else here.
+        if enter && self.desktop_question.is_none() {
             // Text typed in this same frame has already changed the query, so
             // filter again rather than trusting the list the frame started with.
             let (_, filter_query) = parse_query(&self.query);
@@ -721,6 +779,7 @@ impl RemoteHostsOverlay {
                             is_expanded,
                             columns,
                             now_secs: render.frame.now_secs,
+                            desktop: DesktopAccess::of(host, render.desktops, render.checking_desktop),
                         },
                     );
                     if interaction.select {
@@ -734,6 +793,20 @@ impl RemoteHostsOverlay {
                     }
                     if let Some(choice) = interaction.menu {
                         request = Some(RowRequest::Menu(filtered_idx, choice));
+                    }
+                    if self
+                        .desktop_question
+                        .as_ref()
+                        .is_some_and(|asked| *asked == ExpandedHostId::from(host))
+                    {
+                        let user = sign_in_user(&self.current_overrides().connection(host));
+                        if let Some(answer) = render_question(ui, render.layout.inner.width() - 4.0, host, &user) {
+                            self.desktop_question = None;
+                            if answer == Answer::Allow {
+                                request = Some(RowRequest::AllowDesktop(filtered_idx));
+                            }
+                        }
+                        ui.add_space(6.0);
                     }
                     if is_expanded {
                         render_host_details(
@@ -843,6 +916,8 @@ mod tests {
                             next_refresh_secs: None,
                             workspaces,
                             default_workspace: "Remote Sessions",
+                            desktops: &[],
+                            checking_desktop: None,
                         },
                     );
                     top_layer = probe.and_then(|pos| ui.ctx().layer_id_at(pos));
@@ -1046,14 +1121,7 @@ mod tests {
                 assert_eq!(mode, RemoteConnectMode::Vnc);
                 assert_eq!(vnc_port, None);
             }
-            RemoteHostsOverlayAction::None
-            | RemoteHostsOverlayAction::Cancelled
-            | RemoteHostsOverlayAction::Open { .. }
-            | RemoteHostsOverlayAction::OpenTmux { .. }
-            | RemoteHostsOverlayAction::PlaceWorkspace { .. }
-            | RemoteHostsOverlayAction::PinMachine { .. }
-            | RemoteHostsOverlayAction::RemoveMachine { .. }
-            | RemoteHostsOverlayAction::SetDefaultWorkspace(_) => panic!("expected a shortcut action"),
+            other => panic!("expected a shortcut action, not {other:?}"),
         }
         let output = show_overlay(&ctx, &mut overlay, &catalog, &workspaces, Vec::new());
         let seen: Vec<_> = {
@@ -1272,14 +1340,7 @@ mod tests {
                 assert_eq!(destination, WorkspaceChoice::Existing(WorkspaceId(4)));
                 assert_eq!(vnc_port, Some(5901));
             }
-            RemoteHostsOverlayAction::None
-            | RemoteHostsOverlayAction::Cancelled
-            | RemoteHostsOverlayAction::OpenTmux { .. }
-            | RemoteHostsOverlayAction::PlaceWorkspace { .. }
-            | RemoteHostsOverlayAction::PinMachine { .. }
-            | RemoteHostsOverlayAction::RemoveMachine { .. }
-            | RemoteHostsOverlayAction::SetDefaultWorkspace(_)
-            | RemoteHostsOverlayAction::SaveShortcut { .. } => panic!("expected an open action"),
+            other => panic!("expected an open action, not {other:?}"),
         }
     }
 
@@ -1359,14 +1420,7 @@ mod tests {
                 assert_eq!(connection.user.as_deref(), Some("ops"));
                 assert_eq!(vnc_port, Some(5901));
             }
-            RemoteHostsOverlayAction::None
-            | RemoteHostsOverlayAction::Cancelled
-            | RemoteHostsOverlayAction::OpenTmux { .. }
-            | RemoteHostsOverlayAction::PlaceWorkspace { .. }
-            | RemoteHostsOverlayAction::PinMachine { .. }
-            | RemoteHostsOverlayAction::RemoveMachine { .. }
-            | RemoteHostsOverlayAction::SetDefaultWorkspace(_)
-            | RemoteHostsOverlayAction::SaveShortcut { .. } => panic!("expected an open action"),
+            other => panic!("expected an open action, not {other:?}"),
         }
     }
 
@@ -1390,14 +1444,7 @@ mod tests {
                 assert_eq!(mode, RemoteConnectMode::Vnc);
                 assert_eq!(vnc_port, Some(5902), "the typed port travels with the shortcut");
             }
-            RemoteHostsOverlayAction::None
-            | RemoteHostsOverlayAction::Cancelled
-            | RemoteHostsOverlayAction::Open { .. }
-            | RemoteHostsOverlayAction::OpenTmux { .. }
-            | RemoteHostsOverlayAction::PlaceWorkspace { .. }
-            | RemoteHostsOverlayAction::PinMachine { .. }
-            | RemoteHostsOverlayAction::RemoveMachine { .. }
-            | RemoteHostsOverlayAction::SetDefaultWorkspace(_) => panic!("expected a shortcut action"),
+            other => panic!("expected a shortcut action, not {other:?}"),
         }
         overlay.query.clear();
         match overlay.menu_action(&host, RowMenuChoice::Open(RemoteConnectMode::Vnc)) {
@@ -1409,14 +1456,7 @@ mod tests {
                 );
                 assert_eq!(destination, WorkspaceChoice::Existing(WorkspaceId(3)));
             }
-            RemoteHostsOverlayAction::None
-            | RemoteHostsOverlayAction::Cancelled
-            | RemoteHostsOverlayAction::OpenTmux { .. }
-            | RemoteHostsOverlayAction::PlaceWorkspace { .. }
-            | RemoteHostsOverlayAction::PinMachine { .. }
-            | RemoteHostsOverlayAction::RemoveMachine { .. }
-            | RemoteHostsOverlayAction::SetDefaultWorkspace(_)
-            | RemoteHostsOverlayAction::SaveShortcut { .. } => panic!("expected an open action"),
+            other => panic!("expected an open action, not {other:?}"),
         }
     }
 

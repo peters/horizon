@@ -323,7 +323,11 @@ impl HorizonApp {
         ctx.request_repaint();
     }
 
-    fn resolve_remote_destination(&mut self, ctx: &egui::Context, destination: &WorkspaceChoice) -> WorkspaceId {
+    pub(super) fn resolve_remote_destination(
+        &mut self,
+        ctx: &egui::Context,
+        destination: &WorkspaceChoice,
+    ) -> WorkspaceId {
         // Only ordinary local workspaces can hold a new panel; a legacy remote
         // workspace would turn it into a restore-failure view.
         if let WorkspaceChoice::Existing(id) = destination
