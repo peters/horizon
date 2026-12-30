@@ -17,7 +17,7 @@ JetBrains Mono does not have this problem. Its row below the dot has no ink at a
 3. Keep the horizontal subpixel positions of the toolkit for all faces. Without them, the space between letters becomes uneven.
 4. The example galleries use `interface_face` also, so that a gallery picture shows the same text as the application.
 5. Do not use 13.5 points for Inter. At that size, hinting gave clear dots, but without hinting half of the stem ink is below the dot. The panel titles and the other text that had 13.5 points now have 14 points.
-6. Use 12.5 points for the dense text of the interface that had 12 points, and 11 points for the text in lower case that had 10 points. These sizes have clear dots without hinting, and the text is also a little larger. Captions in capital letters stay at 10 points, because they have no dots.
+6. Use 12.5 points for the dense text of the interface that had 12 points, and 11 points for the text in lower case that had 10 points. These sizes have clear dots without hinting, and the text is also a little larger. Captions in capital letters stay at 10 points, because they have no dots. Text beside a control keeps its own width: it goes to the next line or ends in an ellipsis before it touches the control.
 
 ### Limits
 
@@ -54,4 +54,5 @@ cargo nextest run -p horizon-ui -- typeface::tests
 | ITR-1 | Rules 1, 5 and 6. At 11, 12.5, 13 and 14 points, in Regular, Medium and Semibold, the row below the dot of an `i` has less than 30% of the ink of the stem. With hinting the test fails at 12.5 and 13 points. At 13.5 points it fails without hinting. | `the_dot_of_an_interface_i_stays_apart_from_its_stem` |
 | ITR-2 | Rule 2 (boundary). At 10, 11.5, 13 and 14 points, the row below the dot of a terminal `i` has less than 10% of the ink of the stem. | `the_dot_of_a_terminal_i_stays_apart_from_its_stem` |
 | ITR-3 | Rules 1 and 2. The two Inter faces have no hinting, and the terminal faces keep the default. | `interface_faces_are_not_hinted_and_terminal_faces_are` |
+| ITR-5 | Rule 6 (boundary). The longest time of a paired device shows in full, on its own line if necessary, a long device name ends in an ellipsis, and the two texts stay clear of **Revoke**. | `the_text_of_a_device_row_stays_clear_of_revoke` |
 | ITR-4 | End-to-end desktop check in the dark and the light theme. | [Interface text test procedure](../testing/procedures/interface-text.md), tasks IT-01 to IT-04 |
