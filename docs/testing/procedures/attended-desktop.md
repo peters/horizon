@@ -312,6 +312,10 @@ input. They need no display access or change to the network policy.
    loses its grant.
    Check `rate_returns_to_the_request_after_a_short_dip_of_the_route`.
    The rate returns to 30 after a two second interruption.
+   Check `report_gives_the_active_rate_and_the_mean_reply_once_a_second`.
+   A still screen keeps the last delay. A pause gives no report. In the
+   test of step 2, the first viewer does not offer the statistics
+   protocol and gets no `STATS` line. The second viewer gets one.
 4. Check `direct_endpoint_excludes_tunnel_service_and_other_interfaces`.
    A service address and a LAN address must fail the address check.
    Run HOST-05 again. Check the JPEG-only test on each platform.

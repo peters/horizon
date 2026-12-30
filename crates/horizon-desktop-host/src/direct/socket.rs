@@ -17,6 +17,9 @@ const PORT: u16 = 33589;
 const HANDSHAKE: Duration = Duration::from_secs(3);
 const MAX_CANDIDATES: usize = 4;
 pub(super) const PROOF_SIZE: usize = 32;
+/// A viewer that offers this TLS protocol gets `STATS` lines. A viewer or a host
+/// without it keeps the channel unchanged, so neither side must know the other's version.
+pub(super) const STATS_PROTOCOL: &[u8] = b"horizon-desktop-stats/1";
 
 fn transport_error(_: impl std::fmt::Display) -> io::Error {
     io::Error::other("desktop transport unavailable")
@@ -82,6 +85,7 @@ impl Identity {
             .map_err(transport_error)?;
         config.send_tls13_tickets = 0;
         config.max_tls13_tickets = 0;
+        config.alpn_protocols = vec![STATS_PROTOCOL.to_vec()];
         Ok(Arc::new(config))
     }
 }
@@ -225,6 +229,10 @@ impl Peer {
         let received: [u8; PROOF_SIZE] = Sha256::digest(self.proof.as_ref()).into();
         self.proof.fill(0);
         Ok(Some(received))
+    }
+
+    pub fn wants_stats(&self) -> bool {
+        self.tls.alpn_protocol() == Some(STATS_PROTOCOL)
     }
 
     pub fn pending(&self) -> bool {

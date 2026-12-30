@@ -51,13 +51,22 @@ pub(super) fn client(
     addr: SocketAddr,
     cert: CertificateDer<'static>,
 ) -> BufReader<StreamOwned<ClientConnection, TcpStream>> {
+    client_for(addr, cert, &[])
+}
+
+fn client_for(
+    addr: SocketAddr,
+    cert: CertificateDer<'static>,
+    protocols: &[&[u8]],
+) -> BufReader<StreamOwned<ClientConnection, TcpStream>> {
     let mut roots = RootCertStore::empty();
     roots.add(cert).unwrap();
-    let config = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+    let mut config = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .unwrap()
         .with_root_certificates(roots)
         .with_no_client_auth();
+    config.alpn_protocols = protocols.iter().map(|name| name.to_vec()).collect();
     let client = ClientConnection::new(Arc::new(config), "desktop.invalid".try_into().unwrap()).unwrap();
     let sock = TcpStream::connect_timeout(&addr, TIMEOUT).unwrap();
     sock.set_read_timeout(Some(TIMEOUT)).unwrap();
@@ -284,7 +293,9 @@ fn jpeg_only_viewer_cannot_send_input_and_the_next_viewer_can_select_video() {
             let source = &mut fake;
             thread::scope(|watch| {
                 let viewer=watch.spawn(move || {
-                    let mut peer=client(address,cert);
+                    // Only the second viewer knows the statistics. The first must never get a line of them.
+                    let protocols: &[&[u8]] = if id==1 { &[] } else { &[socket::STATS_PROTOCOL] };
+                    let mut peer=client_for(address,cert,protocols);
                     send(&mut peer,&PROOF);
                     assert_eq!(receive(&mut peer),"READY view\n");
                     if id==1 {
@@ -307,7 +318,11 @@ fn jpeg_only_viewer_cannot_send_input_and_the_next_viewer_can_select_video() {
                         source.write_all(b"FRAME 2 2\n0123456789abcdefPAUSED\nH264 2 2 14\n\x00\x00\x01\x67\x42\x00\x00\x01\x68\x01\x00\x00\x01\x65").unwrap();
                         assert_eq!(receive(&mut peer),"H264 2 2 14 1\n");
                         peer.read_exact(&mut [0;14]).unwrap();
-                        send(&mut peer,b"ack 1\nformat jpeg\n");
+                        send(&mut peer,b"ack 1\n");
+                        let stats=receive(&mut peer);
+                        let delay=stats.strip_prefix("STATS 30 ").unwrap().trim_end();
+                        assert!(delay.parse::<u64>().unwrap() < 5000, "{stats}");
+                        send(&mut peer,b"format jpeg\n");
                         assert_eq!(receive(local),"rate 0\n");
                     }
                     assert!(!matches!(peer.read(&mut [0;1]), Ok(n) if n>0));
