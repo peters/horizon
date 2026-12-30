@@ -1296,6 +1296,11 @@ enabled.
   `horizon_conversation::is_valid_embed_path_syntax` (rejecting empty values,
   control, bidi, line-separator, and invisible characters, URL schemes, and UNC
   paths).
+- **Start page notice (`SYNC-246`).** The receiver uses the untrusted
+  `start_page` flag only with `NoConversationForm` for a subscribed panel. It
+  selects fixed text and an empty document with stream epoch `0`. That
+  document starts no request for a picture, a file or an older page. A
+  fallback without the flag or a full document replaces it.
 - **Permission prompt notice.** The receiver uses the untrusted
   `approval_open` flag only with `Unavailable` for a subscribed panel.
   It selects fixed text on the away device. The flag cannot enable input,

@@ -3,23 +3,29 @@
 use horizon_conversation::ConversationDocument;
 use horizon_sync_protocol::{ConversationFallback, ConversationFallbackReason, EnvelopePayload};
 
-/// Both fields count when the publisher suppresses a repeated fallback.
+/// All fields count when the publisher suppresses a repeated fallback.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct SentFallback {
     reason: ConversationFallbackReason,
     approval_open: bool,
+    start_page: bool,
 }
 
 impl SentFallback {
-    pub(super) fn for_document(doc: &ConversationDocument) -> Option<Self> {
+    /// `start_page`: the same read proved that the agent is ready for its first message.
+    pub(super) fn for_document(doc: &ConversationDocument, start_page: bool) -> Option<Self> {
         if !doc.has_conversation_form {
-            return Some(ConversationFallbackReason::NoConversationForm.into());
+            return Some(Self {
+                start_page,
+                ..ConversationFallbackReason::NoConversationForm.into()
+            });
         }
         // The conversation stream cannot carry a prompt. Older peers know Unavailable
         // and can still show the prompt in the terminal mirror.
         doc.permission_prompt.as_ref().map(|prompt| Self {
             reason: ConversationFallbackReason::Unavailable,
             approval_open: !prompt.is_terminal_question(),
+            start_page: false,
         })
     }
 }
@@ -29,6 +35,7 @@ impl From<ConversationFallbackReason> for SentFallback {
         Self {
             reason,
             approval_open: false,
+            start_page: false,
         }
     }
 }
@@ -40,7 +47,11 @@ pub(super) fn fallback_payload(
     stream_epoch: u64,
     fallback: impl Into<SentFallback>,
 ) -> EnvelopePayload {
-    let SentFallback { reason, approval_open } = fallback.into();
+    let SentFallback {
+        reason,
+        approval_open,
+        start_page,
+    } = fallback.into();
     EnvelopePayload::ConversationFallback(ConversationFallback {
         node_id: node_id.to_owned(),
         panel_id: panel_id.to_owned(),
@@ -48,5 +59,6 @@ pub(super) fn fallback_payload(
         reason: reason as i32,
         stream_epoch,
         approval_open,
+        start_page,
     })
 }

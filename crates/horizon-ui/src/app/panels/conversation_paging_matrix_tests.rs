@@ -5,6 +5,7 @@ mod divider;
 mod find;
 mod held_thumb;
 mod home_to_top;
+mod start_page;
 
 use std::time::{Duration, Instant};
 

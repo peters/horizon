@@ -63,6 +63,10 @@ Check the other protocol results.
   in `horizon-core`. Two subscribers see a clear flag for a complete open
   question, a set flag for permission and a clear flag on return. The
   first document after the form closes keeps the epoch.
+- The receiver accepts `start_page = true` only with `NoConversationForm`
+  (`SYNC-246`). An older client ignores the flag. Run
+  `sync_start_page_goes_to_the_away_device_and_ends_with_a_sign_in_or_the_first_turn`
+  in `horizon-core`.
 
 ### CONVO-SYNC-02: Hub RAM-only relay, isolation, direction, per-device limits, and loss-free queue bounds
 
@@ -254,6 +258,10 @@ Conversation view with at least 600 turns.
 4. Enable the feature again. Do [CV-136](conversation-view.md#67-away-devices).
    Check the approval notice while the prompt is open. Check that the
    notice goes away when the prompt closes.
+5. Open a new Claude Code panel on the home and send no message. Confirm that
+   the away desktop shows **No messages** with the composer (`SYNC-246`).
+   Send a message from the away desktop. Confirm that the message and the
+   reply replace the page, and that the terminal mirror does not show.
 
 ### CONVO-SYNC-06: Composer bytes and Enter delay
 

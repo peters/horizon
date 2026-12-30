@@ -2180,9 +2180,18 @@ An older peer can reject a new reason, so the home keeps the existing
 reason and adds a Boolean field. An older client ignores it. An older
 home omits it and an older hub can drop it. In both cases the away
 desktop reads `false` and directs the person to check the terminal. The publisher compares
-both fields for each subscriber so a change of the flag alone causes one
+the reason and each flag for each subscriber so a change of a flag alone causes one
 update. When the prompt closes, the home resumes with a `ConversationFull`
 in the same `stream_epoch`.
+
+A new agent that is ready for its first message has no conversation, but an
+away desktop must not show its terminal (`SYNC-246`, `CONV-343`). The home
+sends reason `NoConversationForm` with `start_page = true` (field `7`). A new
+reason or an empty `ConversationFull` is not safe for an older peer: it can
+reject the reason, and it shows an empty panel for the document. The flag
+keeps the terminal mirror there. The receiver holds an empty document without
+a stream epoch, so it sends no resume position and gets the first turn as a
+full document. The flag gives no access, and the input rules do not change.
 
 Composer submissions planned by
 `horizon_conversation::composer::plan_submit_bytes` travel over existing

@@ -154,7 +154,7 @@ impl PanelConversationState {
     fn prepare_to_hold(&mut self) -> Option<usize> {
         let last = self.history.newest()?;
         if self.alternate_screen
-            || SentFallback::for_document(last).is_some()
+            || SentFallback::for_document(last, false).is_some()
             || matches!(self.older_history.served, ServedPages::WithAssets)
         {
             return None;

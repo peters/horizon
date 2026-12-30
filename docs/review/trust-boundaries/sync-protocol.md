@@ -670,6 +670,12 @@ protocol version `2` capability `conversation-v1`.
   with reason `Unavailable`. An older peer ignores the field. A missing
   field means `false`. Validation cannot establish that a prompt is open.
 
+- **Start page notice (`SYNC-246`).** The untrusted Boolean field
+  `ConversationFallback.start_page` (field `7`) carries no terminal text.
+  `sanitize_conversation_fallback` accepts `true` only with reason
+  `NoConversationForm`. An older peer ignores the field. A missing field
+  means `false`.
+
 - **Divider mark (`SYNC-163`).** The home controls `ConversationBlock.divider`
   (field `6`) and the label. For full documents, delta upserts and history
   pages, `sanitize_block` accepts a true flag only on an agent block with

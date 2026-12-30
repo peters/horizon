@@ -910,6 +910,11 @@ home`) only when `features.conversation_view` is enabled.
   reason for each subscriber to prevent repeated notices. When the prompt
   closes, the publisher resumes with a `ConversationFull` in the same
   `stream_epoch`.
+- **Start page notice (`SYNC-246`).** The reader decides from untrusted
+  terminal output that an agent is ready for its first message. A program can
+  draw such a screen. The result is only a fixed text on the away device in
+  place of the terminal mirror, and **Terminal** stays one click away. The
+  flag carries no terminal text and does not change the input checks.
 - **Prompt suggestion (`SYNC-171`).** The home reads `controls.prompt_suggestion`
   from the same bounded worker pass that builds the live tail and publishes it
   only when the document has conversation form and `derive_agent_state` is

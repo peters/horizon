@@ -1589,6 +1589,9 @@ message ConversationFallback {
   // True when the reason is UNAVAILABLE because the agent of the panel asks for an approval
   // that this protocol version does not carry. An older peer ignores the field.
   bool approval_open = 6;
+  // True when the reason is NO_CONVERSATION_FORM because the agent is ready for its first message.
+  // An older peer ignores the field and shows the terminal.
+  bool start_page = 7;
 }
 
 // Delivery outcome carried on `ConversationHistoryPage`.
