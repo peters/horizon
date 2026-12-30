@@ -44,6 +44,7 @@ mod refused_delivery;
 mod scroll_anchor_idle;
 mod send_while_scrolled_up;
 mod shortened_question;
+mod start_page;
 mod stop_guard_matrix;
 mod stop_recovery;
 mod stop_recovery_timing;

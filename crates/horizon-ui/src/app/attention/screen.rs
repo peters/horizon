@@ -55,7 +55,8 @@ pub(super) fn reconcile_panel_screen(
     if title_wait {
         return states.reconcile_title_screen(panel, now);
     }
-    let Some(doc) = panel.conversation().current() else {
+    // An agent without a message has nothing to report.
+    let Some(doc) = (panel.conversation().current()).filter(|doc| doc.has_conversation_form) else {
         return false;
     };
     let observation = TerminalStateObservation {

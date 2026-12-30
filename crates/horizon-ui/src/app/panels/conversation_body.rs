@@ -49,6 +49,7 @@ mod input;
 mod kept_draft;
 mod live_state;
 mod pending;
+mod start_page;
 
 use composer::{
     COMPOSER_BOTTOM_MARGIN, COMPOSER_TOP_GAP, ComposerShowInput, clamp_reserved_composer_height,
@@ -654,6 +655,9 @@ pub(super) fn show_conversation_body(
             },
         )
         .inner;
+    if sending.is_none() {
+        start_page::show(ui, find_pre.list_rect, &conv_columns, panel, &render_doc, agent_state);
+    }
     if person_goes_to_block || conv_output.user_scrolled_this_frame || conversation_view.is_scroll_animating() {
         composer.deliveries.keep_view();
     }

@@ -29,6 +29,7 @@ mod process_life;
 mod question_plan;
 mod reading_position;
 mod sent_pictures;
+mod start_page;
 mod stop_recovery;
 mod suggestion_redraw;
 mod transitions;

@@ -20,6 +20,7 @@ pub mod prompt_suggestion;
 pub mod raw;
 mod split_words;
 pub(crate) mod stability;
+pub mod start_screen;
 pub(crate) mod timing;
 pub(crate) mod wrap;
 
