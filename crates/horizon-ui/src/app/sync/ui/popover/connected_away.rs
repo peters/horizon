@@ -276,7 +276,7 @@ fn apply_away_action(app: &mut HorizonApp, ctx: &Context, local_nid: &str, confi
         AwayAction::TogglePredictiveEcho => {
             let mut next = app.template_config.clone();
             next.sync.predictive_echo = !next.sync.predictive_echo;
-            app.sync.cfg_gen.1 = Some(next.sync.fingerprint());
+            app.sync.cfg_gen.1 = Some(next.sync_runtime_fingerprint());
             app.template_config = next.clone();
             app.settings_io.save_config(app.config_path.clone(), next);
         }

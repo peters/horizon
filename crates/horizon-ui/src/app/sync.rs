@@ -403,7 +403,7 @@ impl SyncController {
     fn dispatch_configure(&mut self, cfg: &Config, pairing: Option<Zeroizing<String>>, ctx: &Context) {
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
         self.home.clear_inflight_flags();
-        (self.cfg_gen.1, self.flags[2], self.cursors.1) = (Some(cfg.sync.fingerprint()), false, None);
+        (self.cfg_gen.1, self.flags[2], self.cursors.1) = (Some(cfg.sync_runtime_fingerprint()), false, None);
         self.fallback_pub_dispatched = false;
         self.pending_identity_persist = None;
         (
@@ -857,7 +857,7 @@ impl HorizonApp {
         if self.sync.session_key.as_ref() != Some(&s_key) {
             self.reset_sync_session_state(s_key);
         }
-        let fp = cfg.sync.fingerprint();
+        let fp = cfg.sync_runtime_fingerprint();
         if self.sync.away.pending_pair.is_none() && self.sync.cfg_gen.1 != Some(fp) {
             if !active_cfg || (cfg.sync.mode == SyncMode::Off && !cfg.sync.subscribe_remote) {
                 self.sync.clear_mirrors(&mut self.board);
@@ -881,7 +881,7 @@ impl HorizonApp {
             if next.sync.device_id.trim().is_empty() {
                 next.sync.device_id = did;
             }
-            self.sync.cfg_gen.1 = Some(next.sync.fingerprint());
+            self.sync.cfg_gen.1 = Some(next.sync_runtime_fingerprint());
             self.template_config = next.clone();
             self.sync.draft = SyncDraft::from_config(&next);
             self.settings_io.save_config(self.config_path.clone(), next);

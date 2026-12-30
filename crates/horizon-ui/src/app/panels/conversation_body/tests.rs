@@ -409,7 +409,7 @@ fn sync_mirrored_exit_cancels_pending_enter_before_terminal_refresh() {
     );
     app.template_config.sync.mode = SyncMode::Away;
     app.sync
-        .set_test_subscriber_with_fp(sub, app.template_config.sync.fingerprint());
+        .set_test_subscriber_with_fp(sub, app.template_config.sync_runtime_fingerprint());
     let id = wait_for_live_mirror(&ctx, &mut app);
     let now = Instant::now();
     assert_eq!(

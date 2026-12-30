@@ -622,7 +622,8 @@ fn show_remote_conversation_list(
         // ready yet: paint the failed state in the reserved box with the typed reason
         // instead of a bare resting placeholder.
         image_caches.remove(&panel_id);
-        let reason = if sub.hub_supports_conversation_pictures() {
+        // Only a connected home can lack the support; without a connection nothing is known.
+        let reason = if sub.hub_supports_conversation_pictures() || !sub.is_online() {
             ImageLoadFailure::StreamNotReady
         } else {
             ImageLoadFailure::UnsupportedByHome

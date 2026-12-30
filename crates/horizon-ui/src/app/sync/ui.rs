@@ -419,7 +419,7 @@ impl HorizonApp {
                 if !dev_env && next.sync.device_id.trim().is_empty() {
                     next.sync.device_id = did;
                 }
-                self.sync.cfg_gen.1 = Some(next.sync.fingerprint());
+                self.sync.cfg_gen.1 = Some(next.sync_runtime_fingerprint());
                 self.template_config = next.clone();
                 self.sync.draft = SyncDraft::from_config(&next);
                 self.settings_io.save_config(self.config_path.clone(), next);

@@ -179,6 +179,8 @@ pub(in crate::app::sync) struct HomeUiState {
     #[cfg(target_os = "linux")]
     pub(super) desktop: Option<super::desktop::DesktopShare>,
     pub(super) start_gen: Option<u64>,
+    /// Whether the home that started last sends conversations. A home declares it one time.
+    pub(super) sends_conversations: Option<bool>,
     pub(super) code_gen: Option<u64>,
     pub(super) refresh_gen: Option<u64>,
     pub(super) probe_gen: Option<u64>,

@@ -71,7 +71,7 @@ impl SyncController {
         sub: horizon_core::sync::SyncSubscriber,
         summary: horizon_core::sync::SyncBoardSummary,
     ) {
-        self.cfg_gen.1 = Some(cfg.sync.fingerprint());
+        self.cfg_gen.1 = Some(cfg.sync_runtime_fingerprint());
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
         self.flags[0] = false;
         self.pub_sub.1 = Some(sub);
