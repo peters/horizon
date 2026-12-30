@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use horizon_hub::{HubConfig, HubHandle, PushTargetRequest, build_bearer_ws_request, start_hub};
 use horizon_sync_protocol::{
     CAPABILITY_FOLDER_LIST_V1, CAPABILITY_PUSH_TARGET_V1, DeviceRole, EnvelopePayload, Hello, PROTOCOL_VERSION,
-    PushTargetClear, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
+    PushAlertCommand, PushAlertCommandKind, PushAlertPullRequest, PushAlertState, PushTargetClear, SyncEnvelope,
+    decode_and_sanitize_envelope, encode_envelope,
 };
 use tungstenite::client::client_with_config;
 use tungstenite::{Message, WebSocket};
@@ -20,6 +21,10 @@ fn send(ws: &mut Ws, payload: EnvelopePayload) {
 }
 
 fn connect(hub: &HubHandle, token: &str, device_id: &str, capabilities: &[&str]) -> Ws {
+    connect_with_role(hub, token, device_id, DeviceRole::ViewAndApprove, capabilities)
+}
+
+fn connect_with_role(hub: &HubHandle, token: &str, device_id: &str, role: DeviceRole, capabilities: &[&str]) -> Ws {
     let url = format!("ws://{}/sync", hub.local_addr());
     let request = build_bearer_ws_request(&url, token).expect("request");
     let stream = TcpStream::connect(hub.local_addr()).expect("connect");
@@ -29,7 +34,7 @@ fn connect(hub: &HubHandle, token: &str, device_id: &str, capabilities: &[&str])
         protocol_version: PROTOCOL_VERSION,
         device_id: device_id.into(),
         display_name: "Away".into(),
-        role: DeviceRole::ViewAndApprove as i32,
+        role: role as i32,
         capabilities: capabilities.iter().map(|cap| (*cap).to_owned()).collect(),
         ..Default::default()
     };
@@ -110,4 +115,98 @@ fn a_session_that_only_refreshes_push_state_is_online_but_not_present() {
         hub.away_device_present(Some("away-2"))
     });
     drop(earlier);
+}
+
+#[test]
+fn full_and_view_and_approve_devices_send_watch_commands_and_receive_state_broadcast() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("bind"), dir.path().join("hub.sqlite"));
+    let (tx, calls) = mpsc::sync_channel(16);
+    cfg.push_target = Some(("home-1".into(), tx));
+    let hub = start_hub(&cfg).expect("start hub");
+    let open = |id: &str, role: DeviceRole| -> Ws {
+        let tok = hub
+            .with_store(|s| s.issue_device(id, "Away", role, "", 1_000))
+            .expect("issue")
+            .bearer_token;
+        connect_with_role(&hub, tok.as_str(), id, role, &[CAPABILITY_PUSH_TARGET_V1])
+    };
+    let mut full_ws = open("away-full", DeviceRole::Full);
+    let mut view_ws = open("away-view", DeviceRole::ViewAndApprove);
+
+    let next_cmd = || loop {
+        let call = calls.recv_timeout(Duration::from_secs(5)).expect("call");
+        if matches!(call.request(), PushTargetRequest::Command(_)) {
+            return call;
+        }
+        call.finish(PushAlertState {
+            node_id: "home-1".into(),
+            watches_pull_requests: true,
+            ..Default::default()
+        });
+    };
+    let recv_matching = |ws: &mut Ws, pred: &dyn Fn(&PushAlertState) -> bool| -> PushAlertState {
+        for _ in 0..32 {
+            if let Message::Binary(bytes) = ws.read().expect("read")
+                && let Some(EnvelopePayload::PushAlertState(state)) =
+                    decode_and_sanitize_envelope(&bytes).expect("decode").payload
+                && pred(&state)
+            {
+                return state;
+            }
+        }
+        panic!("missing expected PushAlertState");
+    };
+
+    let watch = PushAlertCommand {
+        node_id: "home-1".into(),
+        request_id: "req-w1".into(),
+        kind: PushAlertCommandKind::WatchPullRequest as i32,
+        repository: "example/app".into(),
+        number: 7,
+        ..Default::default()
+    };
+    send(&mut view_ws, EnvelopePayload::PushAlertCommand(watch.clone()));
+    let view_call = next_cmd();
+    assert_eq!(view_call.device_id(), "away-view");
+    assert_eq!(view_call.request(), &PushTargetRequest::Command(watch));
+    let watched = PushAlertState {
+        node_id: "home-1".into(),
+        acked_request_ids: vec!["req-w1".into()],
+        watched_pull_requests: vec![PushAlertPullRequest {
+            repository: "example/app".into(),
+            number: 7,
+        }],
+        watches_pull_requests: true,
+        ..Default::default()
+    };
+    view_call.finish(watched.clone());
+    assert_eq!(hub.broadcast_push_alert_state(&watched), 2);
+    let seen_by_full = recv_matching(&mut full_ws, &|s| s.watched_pull_requests.len() == 1);
+    assert!(seen_by_full.watches_pull_requests && seen_by_full.watched_pull_requests[0].number == 7);
+
+    let unwatch = PushAlertCommand {
+        node_id: "home-1".into(),
+        request_id: "req-u1".into(),
+        kind: PushAlertCommandKind::UnwatchPullRequest as i32,
+        repository: "example/app".into(),
+        number: 7,
+        ..Default::default()
+    };
+    send(&mut full_ws, EnvelopePayload::PushAlertCommand(unwatch.clone()));
+    let full_call = next_cmd();
+    assert_eq!(full_call.device_id(), "away-full");
+    assert_eq!(full_call.request(), &PushTargetRequest::Command(unwatch));
+    let cleared = PushAlertState {
+        node_id: "home-1".into(),
+        acked_request_ids: vec!["req-w1".into(), "req-u1".into()],
+        watches_pull_requests: true,
+        ..Default::default()
+    };
+    full_call.finish(cleared.clone());
+    assert_eq!(hub.broadcast_push_alert_state(&cleared), 2);
+    let seen_by_view = recv_matching(&mut view_ws, &|s| {
+        s.watched_pull_requests.is_empty() && s.acked_request_ids.iter().any(|id| id == "req-u1")
+    });
+    assert!(seen_by_view.watches_pull_requests);
 }

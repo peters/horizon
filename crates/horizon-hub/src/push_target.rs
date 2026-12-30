@@ -444,6 +444,8 @@ mod tests {
             scope_kind: PushSnoozeScopeKind::Home as i32,
             scope_id: String::new(),
             until_unix_secs: 0,
+            repository: String::new(),
+            number: 0,
         })
     }
 

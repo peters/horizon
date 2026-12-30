@@ -112,6 +112,11 @@ pub struct GhCall<T> {
 pub type RepoList = GhCall<Vec<GhRepo>>;
 
 impl<T> GhCall<T> {
+    #[cfg(test)]
+    pub(crate) fn from_channel(rx: mpsc::Receiver<Result<T, GhError>>, cancel: Arc<AtomicBool>) -> Self {
+        Self { rx, cancel }
+    }
+
     /// Non-blocking poll suitable for the UI thread.
     ///
     /// # Errors

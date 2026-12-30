@@ -17,12 +17,6 @@ pub struct PlainQuestion {
     pub asks: [u8; 32],
 }
 
-/// Optional structured subject carried inside a sealed outbound push alert.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PushSubject {
-    Question { question_id: String, panel_id: String },
-}
-
 /// Durable metadata for an unhandled plain-text agent question (text is never stored).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredPlainQuestion {

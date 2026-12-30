@@ -10,6 +10,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
 use super::relay::{PushTarget, RelayError, home_key_id_b64u, signing_public_key_b64u};
+use super::watch::WatchedPullRequest;
 use super::{MAX_UNHANDLED, PushAlertSnapshot};
 
 pub const MAX_PENDING_DELIVERIES: usize = 256;
@@ -39,6 +40,8 @@ pub struct PersistedPushState {
     pub handled_open_prompt_ids: Vec<(String, String)>,
     #[serde(default)]
     pub seen_command_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watched_pull_requests: Vec<WatchedPullRequest>,
 }
 
 impl PersistedPushState {
@@ -61,6 +64,7 @@ impl PersistedPushState {
             pending_deliveries: Vec::new(),
             handled_open_prompt_ids: Vec::new(),
             seen_command_ids: Vec::new(),
+            watched_pull_requests: Vec::new(),
         })
     }
 
