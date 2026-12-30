@@ -95,7 +95,7 @@ Values are the exact `Color32::from_rgb` constants in `theme.rs`.
 |---|---|---|---|
 | `FG` | `#E4E9F4` | `#1A1E26` | Primary text, titles, focus outlines, selected text |
 | `FG_SOFT` | `#AEB9CD` | `#505964` | Secondary text, unselected titles, control labels |
-| `FG_DIM` | `#707D96` | `#7C8693` | Tertiary text: captions, hints, placeholders, disabled-looking chrome |
+| `FG_DIM` | `#7A88A4` | `#636B76` | Tertiary text: captions, hints, placeholders, disabled-looking chrome |
 | `ACCENT` (as text) | `#6A90FF` | `#3A56D4` | Links (`hyperlink_color`), emphasized inline actions |
 
 ### Accent, borders and canvas decoration
@@ -274,7 +274,7 @@ resulting hex values below are computed from the token values above.
 | Unfocused panel border | `BORDER_SUBTLE` | `#273042` | `#DBD4C7` |
 | Terminal selection | `alpha(ACCENT, 76)` over `PANEL_BG`, text `FG` | | |
 | Checked checkbox fill (dialog) | solid `ACCENT`, `BG` check mark | `#6A90FF` | `#3A56D4` |
-| Conversation muted text (`muted_text`) | `blend(FG_DIM, FG_SOFT, 0.40)` dark; `blend(FG_DIM, FG_SOFT, 0.66)` light | `#8995AC` | `#5F6874` |
+| Conversation muted text (`muted_text`) | `blend(FG_DIM, FG_SOFT, 0.40)` dark; `blend(FG_DIM, FG_SOFT, 0.66)` light | `#8F9CB4` | `#565F6A` |
 
 The messages above a `Conversation cleared` line have an opacity of 0.60 (dark)
 or 0.65 (light), from `cleared_opacity`. Body text keeps 4.5:1 with these values.
@@ -302,7 +302,7 @@ indicators. A ratio below 4.5 is marked with `*`.
 |---|---|---|---|---|---|
 | `FG` | 16.28 | 15.65 | 15.13 | 14.15 | 16.19 |
 | `FG_SOFT` | 10.02 | 9.63 | 9.31 | 8.70 | 9.96 |
-| `FG_DIM` | 4.78 | 4.59 | 4.44 `*` | 4.15 `*` | 4.75 |
+| `FG_DIM` | 5.55 | 5.34 | 5.16 | 4.82 | 5.52 |
 | `ACCENT` | 6.65 | 6.39 | 6.18 | 5.77 | 6.61 |
 | `PALETTE_GREEN` | 13.33 | 12.81 | 12.38 | 11.58 | 13.25 |
 | `PALETTE_YELLOW` | 11.37 | 10.93 | 10.56 | 9.88 | 11.30 |
@@ -317,7 +317,7 @@ indicators. A ratio below 4.5 is marked with `*`.
 |---|---|---|---|---|---|
 | `FG` | 14.68 | 15.73 | 16.13 | 14.17 | 15.07 |
 | `FG_SOFT` | 6.25 | 6.70 | 6.87 | 6.03 | 6.41 |
-| `FG_DIM` | 3.25 `*` | 3.48 `*` | 3.57 `*` | 3.13 `*` | 3.33 `*` |
+| `FG_DIM` | 4.74 | 5.08 | 5.21 | 4.58 | 4.86 |
 | `ACCENT` | 5.33 | 5.72 | 5.86 | 5.15 | 5.47 |
 | `PALETTE_GREEN` | 4.05 `*` | 4.34 `*` | 4.44 `*` | 3.91 `*` | 4.15 `*` |
 | `PALETTE_YELLOW` | 4.52 | 4.84 | 4.96 | 4.36 `*` | 4.64 |
@@ -330,9 +330,8 @@ What this means:
 
 - `FG` and `FG_SOFT` pass 4.5:1 on every surface in both themes. Use `FG_SOFT`,
   not `FG_DIM`, for any secondary text a person needs to read to finish a task.
-- `FG_DIM` is a de-emphasis tier, not a readable-text tier. It reaches 4.5:1
-  only on the darkest dark surfaces and never in light mode (3.1 to 3.6). Keep
-  it to captions, hints, placeholders and decorative labels whose loss would not
+- `FG_DIM` passes 4.5:1 on every surface in the two themes, but not on a tinted
+  or selected fill. It is the de-emphasis tier. Keep it to captions, hints, placeholders and decorative labels whose loss would not
   block a task, and pair it with a clearer control (an icon, an outline) when
   the item is interactive. Do not use it for a value, an error or a required
   instruction.
@@ -353,14 +352,14 @@ What this means:
 | `FG` on solid `ACCENT` (do not use) | 2.45 `*` | 2.75 `*` |
 | `FG` on danger button fill | 9.38 | 9.88 |
 | `FG` on selected tab fill (`blend .20`) | 10.37 | 10.72 |
-| `FG_DIM` unselected tab label on `BG_ELEVATED` | 4.59 | 3.48 `*` |
+| `FG_DIM` unselected tab label on `BG_ELEVATED` | 5.34 | 5.08 |
 | `FG` on selected list row (`blend .28`) | 8.88 | 9.51 |
 | `FG_SOFT` on selected list row (`blend .28`) | 5.47 | 4.05 `*` |
 | `FG` on active search toggle (`blend .35`) | 7.79 | 8.55 |
-| `FG` / `FG_SOFT` / `FG_DIM` on selected worker card | 11.51 / 7.08 / 3.38 `*` | 11.69 / 4.98 / 2.59 `*` |
+| `FG` / `FG_SOFT` / `FG_DIM` on selected worker card | 11.51 / 7.08 / 3.92 `*` | 11.69 / 4.98 / 3.78 `*` |
 | `FG_SOFT` on hovered widget fill (`blend .16`) | 6.80 | 4.83 |
 | `ACCENT` text on `+ Add` button fill (`blend .08`) | 5.17 | 4.61 |
-| `FG` / `FG_DIM` on a menu search field (`BG`) | 16.28 / 4.78 | 14.68 / 3.25 `*` |
+| `FG` / `FG_DIM` on a menu search field (`BG`) | 16.28 / 5.55 | 14.68 / 4.74 |
 | Menu search focus outline `alpha(ACCENT, 200)` on `BG` | 4.44 | 3.58 |
 | `FG` on terminal selection (`alpha(ACCENT, 76)` over `PANEL_BG`) | 9.28 | 10.31 |
 
@@ -369,12 +368,9 @@ Rules that follow:
 - On a solid `ACCENT` fill, the label is `BG` (dark ink in dark mode, paper in
   light mode). `FG` fails there in both themes.
 - On accent-tinted selected states, use `FG` for the selected label. In light
-  mode `FG_SOFT` drops to 4.05 on a selected row and `FG_DIM` to 2.59 on a
+  mode `FG_SOFT` drops to 4.05 on a selected row and `FG_DIM` to 3.78 on a
   selected card, so promote text to a stronger token when a row becomes
   selected (the command palette already does this).
-- An unselected tab label in light mode (`FG_DIM`, 3.48) is below 4.5: the tab
-  bar relies on size, position and the selected tab's fill and outline. Do not
-  copy that pattern to labels that carry unique information.
 
 ### Non-text contrast
 
@@ -811,8 +807,7 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   (`FG_SOFT` on hover). Checked: solid `ACCENT` with a 2 px `BG` check mark.
   Disabled uses `FG_DIM` in place of `ACCENT`.
 - **Section card** (settings): `PANEL_BG`, 1 px `BORDER_SUBTLE`, radius 12,
-  11 pt strong uppercase heading in `FG_SOFT` (because `FG_DIM` on `PANEL_BG`
-  is below 4.5:1 in both themes) with an optional right-aligned action or tag
+  11 pt strong uppercase heading in `FG_SOFT` with an optional right-aligned action or tag
   slot. Setting rows use 14 x 18 padding (12 x 14 in narrow mode) with 1 px
   `BORDER_SUBTLE` dividers between rows, 13 pt strong `FG` label and 12 pt
   wrapped `FG_SOFT` description on the left, and the control right-aligned or

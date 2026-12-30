@@ -251,8 +251,7 @@ fn paint_view_toggle(
     painter.add(Shape::mesh(build_segment_glow_mesh(glow_rect, segment_color)));
     painter.rect_filled(segment_rect, 0.0, segment_color);
 
-    // FG_DIM on PANEL_BG_ALT is below 4.5:1 in both themes (4.15 dark, 3.13 light),
-    // so inactive tab labels use FG_SOFT (8.70 dark, 6.03 light).
+    // Inactive tab labels are controls, so they use FG_SOFT and not the de-emphasis tier FG_DIM.
     let conv_color = if shown_view == PanelView::Conversation || state.conv_hovered {
         theme::FG()
     } else {
