@@ -15,6 +15,7 @@ The layout of a panel must not depend on the exact zoom. A text that wraps at a 
 3. Wait until the zoom has rested for 150 ms. During a zoom gesture, the transform scales the pictures as before. Without this rule, each step of a gesture would add all glyphs again to the glyph atlas.
 4. Use a maximum of 4 ms for new layouts in one pass. The remaining text gets its sharp pictures in the next passes. Keep each result while its text is visible, so that a still board makes no new layout.
 5. Keep the original pictures when the scaled layout does not have the same rows, the same number of glyphs and the same width. Blurred text is better than text at an incorrect position.
+6. Release the results of a window when it closes. A closed window has no more passes, so each pass of the main window compares the stored windows with the open windows.
 
 ### Limits
 
@@ -38,4 +39,5 @@ cargo nextest run -p horizon-ui -- zoomed_text
 | ZTX-2 | Rule 2. From 50% to 200% zoom, each row keeps its position, size and background, and each glyph starts on a whole pixel row. | `sharp_text_keeps_its_rows_backgrounds_and_pixel_grid` |
 | ZTX-3 | Limit (boundary). At 100% zoom the drawn text is the original layout. | `text_at_full_size_is_not_replaced` |
 | ZTX-4 | Rule 5 and limits (failure). An empty text, a text of 4.2 pixels and a text of 112 pixels are not replaced. A truncated line keeps its characters. | `text_that_cannot_be_replaced_keeps_its_pictures` and `a_truncated_line_stays_sharp_or_keeps_its_text` |
-| ZTX-5 | End-to-end desktop check at several zoom levels, and during a zoom gesture. | [Zoomed text test procedure](../testing/procedures/zoomed-text.md), tasks ZT-01 to ZT-03 |
+| ZTX-5 | Rule 6. The results of a detached window stay while it is open. The first pass of the main window after it closes releases them. | `a_closed_window_releases_its_text` |
+| ZTX-6 | End-to-end desktop check at several zoom levels, and during a zoom gesture. | [Zoomed text test procedure](../testing/procedures/zoomed-text.md), tasks ZT-01 to ZT-03 |

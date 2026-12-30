@@ -60,7 +60,17 @@ impl egui::Plugin for ZoomedText {
 
     fn on_end_pass(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        if ctx.viewport_id() == ViewportId::ROOT {
+            self.forget_closed_viewports(&ctx);
+        }
         self.viewports.entry(ctx.viewport_id()).or_default().sharpen(&ctx);
+    }
+}
+
+impl ZoomedText {
+    /// A closed window has no more passes, so it cannot release its own text.
+    fn forget_closed_viewports(&mut self, ctx: &Context) {
+        ctx.input(|input| self.viewports.retain(|id, _| input.raw.viewports.contains_key(id)));
     }
 }
 

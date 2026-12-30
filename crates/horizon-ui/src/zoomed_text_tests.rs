@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use egui::emath::TSTransform;
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{Color32, Context, FontId, FullOutput, Galley, RawInput, Rect, Shape, TextFormat, pos2, vec2};
+use egui::{
+    Color32, Context, FontId, FullOutput, Galley, RawInput, Rect, Shape, TextFormat, ViewportId, ViewportInfo, pos2,
+    vec2,
+};
 
 use super::{SETTLE_SECS, ZoomedText, sharp_galley};
 use crate::app::bootstrap::configure_fonts;
@@ -25,7 +28,14 @@ fn paragraph(width: f32) -> LayoutJob {
 
 /// One pass at `time` that draws the paragraph on a layer with `zoom`.
 fn pass(ctx: &Context, time: f64, zoom: f32) -> FullOutput {
+    pass_in(ctx, ViewportId::ROOT, &[ViewportId::ROOT], time, zoom)
+}
+
+/// The same pass in the window `viewport`, while the windows in `open` exist.
+fn pass_in(ctx: &Context, viewport: ViewportId, open: &[ViewportId], time: f64, zoom: f32) -> FullOutput {
     let input = RawInput {
+        viewport_id: viewport,
+        viewports: open.iter().map(|id| (*id, ViewportInfo::default())).collect(),
         time: Some(time),
         screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0))),
         ..RawInput::default()
@@ -93,6 +103,25 @@ fn text_gets_sharp_pictures_after_the_zoom_rests() {
             "a zoom that changes scales the pictures again"
         );
     }
+}
+
+#[test]
+fn a_closed_window_releases_its_text() {
+    let ctx = context();
+    let detached = ViewportId::from_hash_of("detached");
+    let open = [ViewportId::ROOT, detached];
+    let kept = || {
+        ctx.with_plugin::<ZoomedText, _>(|plugin| plugin.viewports.get(&detached).map(|text| text.galleys.len()))
+            .expect("the plugin is installed")
+    };
+    for time in [0.0, 1.0, 1.05 + SETTLE_SECS] {
+        let _ = pass_in(&ctx, detached, &open, time, 0.8);
+    }
+    let _ = pass_in(&ctx, ViewportId::ROOT, &open, 2.0, 1.0);
+    assert_eq!(kept(), Some(1), "an open window keeps its sharp text");
+
+    let _ = pass(&ctx, 3.0, 1.0);
+    assert_eq!(kept(), None, "a closed window keeps nothing");
 }
 
 #[test]
