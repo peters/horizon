@@ -51,7 +51,7 @@ cargo nextest run -p horizon-ui -- typeface::tests
 
 | ID | Rule and expected result | Check |
 |---|---|---|
-| ITR-1 | Rules 1 and 5. At 12.5, 13 and 14 points, in Regular, Medium and Semibold, the row below the dot of an `i` has less than 30% of the ink of the stem. With hinting the test fails at 12.5 and 13 points. At 13.5 points it fails without hinting. | `the_dot_of_an_interface_i_stays_apart_from_its_stem` |
+| ITR-1 | Rules 1, 5 and 6. At 11, 12.5, 13 and 14 points, in Regular, Medium and Semibold, the row below the dot of an `i` has less than 30% of the ink of the stem. With hinting the test fails at 12.5 and 13 points. At 13.5 points it fails without hinting. | `the_dot_of_an_interface_i_stays_apart_from_its_stem` |
 | ITR-2 | Rule 2 (boundary). At 10, 11.5, 13 and 14 points, the row below the dot of a terminal `i` has less than 10% of the ink of the stem. | `the_dot_of_a_terminal_i_stays_apart_from_its_stem` |
 | ITR-3 | Rules 1 and 2. The two Inter faces have no hinting, and the terminal faces keep the default. | `interface_faces_are_not_hinted_and_terminal_faces_are` |
 | ITR-4 | End-to-end desktop check in the dark and the light theme. | [Interface text test procedure](../testing/procedures/interface-text.md), tasks IT-01 to IT-04 |

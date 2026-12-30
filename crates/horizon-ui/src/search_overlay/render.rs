@@ -242,7 +242,7 @@ pub(super) fn render_match_row(
     let title_width = if data.panel_title.is_empty() {
         0.0
     } else {
-        estimate_text_width(data.panel_title, 12.0) + 10.0
+        estimate_text_width(data.panel_title, 12.5) + 10.0
     };
     let detail_x = label_x + title_width;
     let max_detail_x = row_rect.max.x - badge_width(data.match_count_label) - 6.0;

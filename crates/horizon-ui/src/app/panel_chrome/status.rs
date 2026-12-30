@@ -18,7 +18,7 @@ const WORKING_RING_STROKE: f32 = 1.5;
 const WORKING_TURN_SECONDS: f32 = 1.1;
 const WORKING_TRACK_ALPHA: u8 = 70;
 const STATUS_FONT_SIZE: f32 = 12.5;
-const NEEDS_YOU_FONT_SIZE: f32 = 12.5;
+pub(super) const NEEDS_YOU_FONT_SIZE: f32 = 12.5;
 
 /// Picks the higher-contrast ink (`BG` or `FG`) for text and diamond inside the
 /// filled `Needs you` chip.

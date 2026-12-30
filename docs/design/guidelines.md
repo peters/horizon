@@ -722,7 +722,7 @@ backdrop dimming:
 
 - Frame: `PANEL_BG`, radius 14, 1 px `ACCENT` alpha 60 outline, plus a 1.5 px
   alpha 18 ring at radius 15. 600 wide, at most 12 rows, inner padding 12 x 10.
-- Header: `Aa` and `.*` toggles (22 high, radius 5, 10 label; active fill
+- Header: `Aa` and `.*` toggles (22 high, radius 5, 11 label; active fill
   `blend(PANEL_BG_ALT, ACCENT, 0.35)` with `FG`, inactive `BG_ELEVATED` with
   `FG_DIM`), then an 11 `FG_DIM` status line.
 - Rows 32 high, radius 6, with a 24 high section header in 9.5 monospace
@@ -957,7 +957,7 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
 - Panel Goal line: when an agent panel (local or away mirror) has a non-empty
   brief `Goal`, a 26 px strip sits directly under the titlebar with a 1 px
   `BORDER_SUBTLE` bottom rule. The strip shows the `Goal` label in `FG_DIM`
-  (12 px) and one truncated plain-text line in `FG_SOFT` (12.5 px), with the full
+  and one truncated plain-text line in `FG_SOFT`, both 12.5 px, with the full
   text in a hover tooltip. Single-line galleys are cached per panel by text,
   width, scale, font size, and color. A panel without a `Goal` omits the strip
   and keeps its full terminal height. In Conversation view, when
@@ -1122,7 +1122,7 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   agent panel shows its 13 px attention mark from the shared table in its place.
 - Panel titlebar and sidebar "Move to Workspace" menus focus a search field
   once on open. Names filter case-insensitively; a bounded scroll list keeps
-  other menu actions reachable as the workspace count grows. Rows use 12 pt
+  other menu actions reachable as the workspace count grows. Rows use 12.5 pt
   `FG_SOFT` labels, `FG` for the keyboard selection, and workspace-colored dots.
   The current workspace has a disabled row labeled "(current)". Arrow keys
   select eligible destinations, Enter moves the panel, and Escape cancels.
