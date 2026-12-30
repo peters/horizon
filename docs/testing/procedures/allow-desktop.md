@@ -118,6 +118,10 @@ ALLOW-02 and ALLOW-05.
    Result: The overlay closes. No panel opens. The next time that you open
    the overlay, the row of `lab` shows **Open desktop**.
 
+5. Do step 4 again, but open the overlay again before the check ends.
+
+   Result: The overlay stays open. No panel opens.
+
 ### 6.4 ALLOW-04 — Open the desktop
 
 1. Lock the screen of `lab`. Click **Open desktop**.

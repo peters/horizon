@@ -53,6 +53,13 @@ impl AllowedDesktops {
         self.change.as_ref().map(|change| change.label.as_str())
     }
 
+    /// The person closed the list in which they asked for the desktop. A new list must not open it.
+    pub(super) fn forget_open(&mut self) {
+        if let Some(change) = &mut self.change {
+            change.destination = None;
+        }
+    }
+
     #[cfg(test)]
     pub(in crate::app) fn push_for_test(&mut self, desktop: AllowedDesktop) {
         self.list.push(desktop);
@@ -372,6 +379,39 @@ mod tests {
         app.end_desktop_change(&ctx, finished());
         assert_eq!(app.managed_desktop_panels(&target).count(), 1);
         assert!(app.remote_hosts_overlay.is_none());
+    }
+
+    #[test]
+    fn a_list_that_the_person_closed_and_opened_again_does_not_open_the_computer() {
+        let (_temp, mut app) = test_app();
+        let ctx = Context::default();
+        let target = ManagedTargetId::parse("workshop-not-real").expect("name");
+        // No worker of this test reads the network.
+        app.remote_hosts_refresh_in_flight = true;
+        for (closes, panels) in [(true, 0), (false, 1)] {
+            app.remote_hosts_overlay = None;
+            app.toggle_remote_hosts_overlay(&ctx);
+            let (tx, result) = channel();
+            app.allowed_desktops.change = Some(Change {
+                label: "workshop".into(),
+                destination: Some(WorkspaceChoice::Default),
+                result,
+            });
+            if closes {
+                app.toggle_remote_hosts_overlay(&ctx);
+                app.toggle_remote_hosts_overlay(&ctx);
+            }
+            tx.send(Changed {
+                notice: "done".into(),
+                allowed: Some(target.clone()),
+                list: Vec::new(),
+            })
+            .expect("result");
+            let finished = app.allowed_desktops.finish_change().expect("the end of the change");
+            app.end_desktop_change(&ctx, finished);
+            assert_eq!(app.managed_desktop_panels(&target).count(), panels);
+            assert_eq!(app.remote_hosts_overlay.is_some(), closes);
+        }
     }
 
     #[test]

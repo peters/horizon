@@ -608,8 +608,9 @@ processor, or the tags disagree, step 3 decides.
 
 **Allow and open** gives the permission and then opens the desktop. The person
 asked for both with one button. If the person closes the overlay during the
-check, keep the permission but do not open the desktop. An open desktop
-unlocks a screen, and the person does not look at the list anymore.
+check, keep the permission but do not open the desktop, also when the person
+opens the overlay again before the check ends. An open desktop unlocks a
+screen, and the person ended that request.
 
 ## Verification
 
@@ -649,7 +650,7 @@ and `remote_hosts::desktops`. Enter and Escape must not give a permission. A
 second press of **Open desktop** must not start a second session. In
 **Desktop** mode, Enter must open an allowed computer, show the question for a
 new computer, and open VNC for each other computer. A new permission must
-open the computer only while the overlay is open. A computer that refuses the
+open the computer only while the same overlay is open. A computer that refuses the
 desktop port must pass the port check, and a silent address must fail it. Run
 `home_desktops_lists_allows_and_removes`. Do the
 [allow desktop procedure](../testing/procedures/allow-desktop.md).
