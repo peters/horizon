@@ -139,6 +139,8 @@ pub const CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1: &str = "panel-file-upload-any-v1"
 pub const CAPABILITY_PANEL_FILE_FETCH_V1: &str = "panel-file-fetch-v1";
 /// A home node and away device support MP4 and `QuickTime` video previews on panel file fetches.
 pub const CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1: &str = "panel-file-fetch-video-v1";
+/// A home node and away device support UTF-8 text files on panel file fetches.
+pub const CAPABILITY_PANEL_FILE_FETCH_TEXT_V1: &str = "panel-file-fetch-text-v1";
 /// A home node searches GitHub repositories via its own `gh` and clones them on request of a Full access away device.
 pub const CAPABILITY_REPO_CLONE_V1: &str = "repo-clone-v1";
 /// A home node lists the pull requests of the person signed in to its own `gh` for a Full access away device.

@@ -6,8 +6,8 @@
 //! out of them.
 //!
 //! The folders of coding agents (`.claude`, `.codex` and the like) are not in the list. An agent keeps and prints
-//! pictures there, and that is the main use of the fetch. The sign-in files in those folders are not pictures or
-//! PDF files, so the type check refuses them.
+//! pictures there, and that is the main use of the fetch. The sign-in files in those folders are text, so
+//! [`refused_text`] holds a stricter rule for text files.
 
 use std::path::{Component, Path};
 
@@ -120,9 +120,165 @@ pub(crate) fn refused_below_home(rel: &Path) -> Option<&'static str> {
     })
 }
 
+/// Names of text files that hold a secret by custom. A name that ends with `*` agrees with each name that starts so.
+const SECRET_TEXT_NAMES: &[&str] = &[
+    "credential*",
+    "secret*",
+    "service-account*",
+    "service_account*",
+    "auth.json",
+];
+/// A name of [`SECRET_TEXT_NAMES`] counts only for a data file, so `credentials.rs` in a project stays readable.
+const DATA_EXTENSIONS: &[&str] = &[
+    "json",
+    "yaml",
+    "yml",
+    "toml",
+    "txt",
+    "ini",
+    "conf",
+    "cfg",
+    "env",
+    "csv",
+    "xml",
+    "properties",
+    "bak",
+];
+const SECRET_TEXT_EXTENSIONS: &[&str] = &["pem", "key", "p8", "ppk", "tfstate", "tfvars", "kdbx", "ovpn"];
+const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown"];
+
+/// Text that a private key of a common format has in its first lines.
+const PRIVATE_KEY_MARKS: &[&[u8]] = &[
+    // PEM and OpenSSH, of each kind.
+    b"PRIVATE KEY-----",
+    // OpenPGP.
+    b"PRIVATE KEY BLOCK-----",
+    // SSH2.
+    b"PRIVATE KEY ----",
+    b"PuTTY-User-Key-File-",
+    // age.
+    b"AGE-SECRET-KEY-",
+];
+
+/// The reason why the home does not serve a text file, or `None` when it can serve it.
+///
+/// `rel` is the real path below the served root, after each link is resolved. `below_home` tells that the root is
+/// the home folder. Programs keep their sign-in files as text in hidden folders, and `Library` is the hidden
+/// folder of a Mac. Thus only Markdown, which agents write as notes, comes out of those. The other checks refuse
+/// a file that has the name or the content of a key in any folder.
+pub(crate) fn refused_text(rel: &Path, below_home: bool, first_bytes: &[u8]) -> Option<&'static str> {
+    let Some(name) = rel.file_name().and_then(|name| name.to_str()) else {
+        return Some("unreadable_path");
+    };
+    let has_extension = |list: &[&str]| {
+        rel.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| list.iter().any(|known| ext.eq_ignore_ascii_case(known)))
+    };
+    if !has_extension(MARKDOWN_EXTENSIONS) {
+        let in_library = below_home
+            && rel
+                .iter()
+                .next()
+                .is_some_and(|first| first.eq_ignore_ascii_case("Library"));
+        let is_hidden = |part: &std::ffi::OsStr| part.as_encoded_bytes().starts_with(b".") && part != ".github";
+        if in_library || rel.iter().any(is_hidden) {
+            return Some("hidden_text");
+        }
+        let is_data = rel.extension().is_none() || has_extension(DATA_EXTENSIONS);
+        let has_secret_name = is_data && SECRET_TEXT_NAMES.iter().any(|known| agrees(known, name));
+        if has_secret_name || has_extension(SECRET_TEXT_EXTENSIONS) {
+            return Some("secret_text_name");
+        }
+    }
+    let holds_key = PRIVATE_KEY_MARKS
+        .iter()
+        .any(|mark| first_bytes.windows(mark.len()).any(|part| part == *mark));
+    holds_key.then_some("private_key_text")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn text(path: &str, below_home: bool) -> Option<&'static str> {
+        refused_text(Path::new(path), below_home, b"hello\n")
+    }
+
+    #[test]
+    fn sync_file_text_rule_keeps_sign_in_files_closed() {
+        for path in [
+            ".claude.json",
+            ".claude/.credentials.json",
+            ".claude/projects/p/session.jsonl",
+            ".codex/auth.json",
+            ".gemini/oauth_creds.json",
+            ".npmrc",
+            ".cargo/credentials.toml",
+            ".config/app/settings.json",
+            "Library/Application Support/Code/settings.json",
+            "library/Preferences/a.txt",
+            "project/.env",
+            "project/.env.production",
+            "project/.git/config",
+        ] {
+            assert_eq!(text(path, true), Some("hidden_text"), "{path}");
+        }
+        for path in [
+            "project/credentials.json",
+            "project/Secrets.yaml",
+            "project/credentials",
+            "project/service-account-prod.json",
+            "project/auth.json",
+            "project/server.key",
+            "project/AuthKey.P8",
+            "project/terraform.tfstate",
+        ] {
+            assert_eq!(text(path, false), Some("secret_text_name"), "{path}");
+        }
+        for first_line in [
+            "-----BEGIN PRIVATE KEY-----",
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----",
+            "-----BEGIN OPENSSH PRIVATE KEY-----",
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+            "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----",
+            "PuTTY-User-Key-File-3: ssh-ed25519",
+            "AGE-SECRET-KEY-1SYNTHETIC",
+        ] {
+            let key = format!("{first_line}\nabc\n");
+            for path in ["project/backup.asc", "project/id_deploy", "project/notes.md"] {
+                assert_eq!(
+                    refused_text(Path::new(path), true, key.as_bytes()),
+                    Some("private_key_text"),
+                    "{path}: {first_line}"
+                );
+            }
+        }
+        let public = b"-----BEGIN PGP PUBLIC KEY BLOCK-----\nabc\n";
+        assert_eq!(refused_text(Path::new("project/release.asc"), true, public), None);
+    }
+
+    #[test]
+    fn sync_file_text_rule_lets_notes_source_and_logs_through() {
+        for path in [
+            "project/README.md",
+            "project/notes.txt",
+            "project/data.csv",
+            "project/src/main.rs",
+            "project/src/credentials.rs",
+            "project/docs/secrets.html",
+            "project/Makefile",
+            "project/.github/workflows/ci.yml",
+            // Agents keep their notes and plans in their own folders.
+            ".claude/projects/p/memory/MEMORY.md",
+            ".claude/plans/survey.markdown",
+            "project/.work/report.md",
+        ] {
+            assert_eq!(text(path, true), None, "{path}");
+        }
+        // Only the home folder of a Mac has the system folder `Library`.
+        assert_eq!(text("Library/index.txt", false), None);
+    }
 
     fn group(path: &str) -> Option<&'static str> {
         refused_below_home(Path::new(path))

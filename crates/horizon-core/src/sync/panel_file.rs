@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use self::document::PanelDocumentPaths;
-use super::panel_file_refuse::refused_below_home;
+use super::panel_file_refuse::{refused_below_home, refused_text};
 use super::panel_file_worker::{PanelFileOpenJob, PendingPanelFileOpens, ReadyPanelFileOpen};
 use super::panel_upload::{
     PanelUploads, UploadKeeper, UploadLimits, UploadRoots, UploadScope, node_folder, open_directory, panel_folder,
@@ -16,9 +16,9 @@ use super::panel_upload::{
 };
 use crate::terminal::{SyncTerminalHandle, SyncWakeFn};
 use horizon_sync_protocol::{
-    CLIENT_INFO_UNKNOWN, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck,
-    PanelFileDiscard, PanelFileDiscardReply, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply,
-    detect_panel_file_fetch_media_type, panel_file_terminal_chunk, validate_panel_file_path,
+    CLIENT_INFO_UNKNOWN, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PANEL_FILE_MEDIA_TEXT, PanelFileChunk,
+    PanelFileChunkAck, PanelFileDiscard, PanelFileDiscardReply, PanelFileFetchTypes, PanelFileOutcome,
+    PanelFileRequest, PanelFileUploadReply, panel_file_terminal_chunk, validate_panel_file_path,
 };
 use rustix::fs::{Mode, OFlags, openat};
 use rustix::process::getuid;
@@ -192,7 +192,7 @@ pub(crate) struct PanelFileOpenContext {
 /// Home-node manager for bounded, back-pressured panel file transfers.
 pub(crate) struct PanelFileNodeService {
     policy: PanelFilePolicy,
-    allow_video: bool,
+    fetch_types: PanelFileFetchTypes,
     active: HashMap<u64, OpenPanelFile>,
     pending_opens: PendingPanelFileOpens,
     uploads: PanelUploads,
@@ -210,7 +210,7 @@ impl PanelFileNodeService {
     pub(crate) fn new(policy: PanelFilePolicy) -> Self {
         Self {
             policy,
-            allow_video: false,
+            fetch_types: PanelFileFetchTypes::default(),
             active: HashMap::new(),
             pending_opens: PendingPanelFileOpens::default(),
             uploads: PanelUploads::default(),
@@ -224,7 +224,7 @@ impl PanelFileNodeService {
     }
 
     pub(crate) fn clear(&mut self) {
-        self.allow_video = false;
+        self.fetch_types = PanelFileFetchTypes::default();
         self.active.clear();
         self.pending_opens.clear();
         self.uploads.clear();
@@ -232,9 +232,8 @@ impl PanelFileNodeService {
 
     pub(crate) fn on_welcome(&mut self, capabilities: &[String]) {
         self.clear();
-        self.allow_video = capabilities
-            .iter()
-            .any(|cap| cap == horizon_sync_protocol::CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1);
+        self.fetch_types =
+            PanelFileFetchTypes::from_capabilities(|wanted| capabilities.iter().any(|cap| cap == wanted));
     }
 
     pub(crate) fn has_pending_opens(&self) -> bool {
@@ -284,7 +283,7 @@ impl PanelFileNodeService {
         self.pending_opens.submit(PanelFileOpenJob {
             policy: self.policy.clone(),
             req,
-            allow_video: self.allow_video,
+            fetch_types: self.fetch_types,
             terminal,
             cwd: scoped_cwd,
             document,
@@ -368,17 +367,17 @@ impl PanelFileNodeService {
     }
 
     #[cfg(test)]
-    pub(crate) fn handle_request_with_video(
+    pub(crate) fn handle_request_with_types(
         &mut self,
         req: &PanelFileRequest,
         allow_enabled: bool,
-        allow_video: bool,
+        fetch_types: PanelFileFetchTypes,
         panel_has_path: bool,
     ) -> PanelFileChunk {
-        self.request_with_client_and_video(
+        self.request_with_client_and_types(
             req,
             allow_enabled,
-            allow_video,
+            fetch_types,
             panel_has_path,
             None,
             &PanelFileClientMeta::unknown(),
@@ -405,15 +404,22 @@ impl PanelFileNodeService {
         cwd: Option<&Path>,
         client: &PanelFileClientMeta,
     ) -> PanelFileChunk {
-        self.request_with_client_and_video(req, allow_enabled, false, panel_has_path, cwd, client)
+        self.request_with_client_and_types(
+            req,
+            allow_enabled,
+            PanelFileFetchTypes::default(),
+            panel_has_path,
+            cwd,
+            client,
+        )
     }
 
     #[cfg(test)]
-    fn request_with_client_and_video(
+    fn request_with_client_and_types(
         &mut self,
         req: &PanelFileRequest,
         allow_enabled: bool,
-        allow_video: bool,
+        fetch_types: PanelFileFetchTypes,
         panel_has_path: bool,
         cwd: Option<&Path>,
         client: &PanelFileClientMeta,
@@ -429,7 +435,7 @@ impl PanelFileNodeService {
         if self.active.contains_key(&req.request_id) {
             return log_and_refuse(req, scoped, client, "duplicate_request_id");
         }
-        match open_validated_panel_file_with_video(&self.policy, req, allow_video, panel_has_path, cwd, client) {
+        match open_validated_panel_file_with_types(&self.policy, req, fetch_types, panel_has_path, cwd, client) {
             Ok((first_chunk, maybe_open)) => {
                 if let Some(open) = maybe_open {
                     self.active.insert(req.request_id, open);
@@ -463,13 +469,13 @@ pub(super) fn open_validated_panel_file(
     cwd: Option<&Path>,
     client: &PanelFileClientMeta,
 ) -> Result<(PanelFileChunk, Option<OpenPanelFile>), &'static str> {
-    open_validated_panel_file_with_video(policy, req, false, panel_has_path, cwd, client)
+    open_validated_panel_file_with_types(policy, req, PanelFileFetchTypes::default(), panel_has_path, cwd, client)
 }
 
-pub(super) fn open_validated_panel_file_with_video(
+pub(super) fn open_validated_panel_file_with_types(
     policy: &PanelFilePolicy,
     req: &PanelFileRequest,
-    allow_video: bool,
+    fetch_types: PanelFileFetchTypes,
     panel_has_path: bool,
     cwd: Option<&Path>,
     client: &PanelFileClientMeta,
@@ -508,9 +514,24 @@ pub(super) fn open_validated_panel_file_with_video(
         .unwrap_or(policy.chunk_bytes)
         .min(policy.chunk_bytes);
     let first_data = read_exact_bounded(&mut file, first_target).map_err(|_| "read_failed")?;
-    let Some(media_type) = detect_panel_file_fetch_media_type(&first_data, allow_video) else {
+    let Some(media_type) = fetch_types.detect(&first_data) else {
         return Err("unsupported_media_type");
     };
+    // A file that a device sent to this panel is in a hidden cache folder, but it is not a file of a program.
+    let is_own_upload = matches!(
+        uploads.scope(&root_dir.join(&rel_path), &req.node_id, &req.panel_id),
+        UploadScope::Own(..)
+    );
+    if media_type == PANEL_FILE_MEDIA_TEXT && !is_own_upload {
+        let below_home = policy
+            .home_dir
+            .as_deref()
+            .and_then(|home| std::fs::canonicalize(home).ok())
+            .is_some_and(|home| home == root_dir);
+        if let Some(reason) = refused_text(&rel_path, below_home, &first_data) {
+            return Err(reason);
+        }
+    }
     let last = (first_data.len() as u64) >= total_size;
     if last && file.metadata().map_or(true, |m| m.len() != total_size) {
         return Err("size_changed");
@@ -902,14 +923,22 @@ mod tests {
         {
             let path = home.join(name);
             fs::write(&path, content).expect("write video");
-            let refused =
-                svc.handle_request_with_video(&mk_req(10 + idx as u64, path.to_string_lossy()), true, false, true);
+            let refused = svc.handle_request_with_types(
+                &mk_req(10 + idx as u64, path.to_string_lossy()),
+                true,
+                PanelFileFetchTypes::default(),
+                true,
+            );
             assert_eq!(refused.outcome, PanelFileOutcome::Refused as i32);
             assert!(refused.media_type.is_empty());
             assert!(refused.last);
 
-            let first =
-                svc.handle_request_with_video(&mk_req(15 + idx as u64, path.to_string_lossy()), true, true, true);
+            let first = svc.handle_request_with_types(
+                &mk_req(15 + idx as u64, path.to_string_lossy()),
+                true,
+                PanelFileFetchTypes::ALL,
+                true,
+            );
             let (outcome, mime, bytes) = drain_file(&mut svc, first);
             assert_eq!(outcome, PanelFileOutcome::Ok);
             assert_eq!(mime, expected_mime);
@@ -934,6 +963,79 @@ mod tests {
         assert_eq!(outcome, PanelFileOutcome::Ok);
         assert_eq!(mime, PANEL_FILE_MEDIA_PNG);
         assert_eq!(bytes, PNG_BYTES);
+    }
+
+    #[test]
+    fn serves_text_only_when_negotiated_and_keeps_sign_in_files_closed() {
+        let (_base, home, temp, _outside) = setup_roots();
+        let mut svc = PanelFileNodeService::new(
+            PanelFilePolicy::new(Some(home.clone()), Some(temp.clone())).with_limits(MAX_PANEL_FILE_BYTES, 64),
+        );
+        fs::create_dir_all(home.join(".claude")).expect("hidden folder");
+        // The first part ends inside a character.
+        let long = format!("{}ø and the rest of the file\n", "a".repeat(63));
+        for (idx, (path, content)) in [
+            (home.join("notes.md"), "# Notes\n"),
+            (home.join("table.csv"), "a,b\n1,2\n"),
+            (home.join("page.html"), "<html></html>"),
+            (home.join("long.log"), long.as_str()),
+            (home.join(".claude/plan.md"), "- step\n"),
+            (temp.join("out.txt"), "done\n"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fs::write(&path, content).expect("write text");
+            let req = mk_req(1 + idx as u64, path.to_string_lossy());
+            let refused = svc.handle_request(&req, true, true);
+            assert_eq!(
+                refused,
+                uniform_refusal("home-1", "panel-1", req.request_id),
+                "{path:?}"
+            );
+
+            let first = svc.handle_request_with_types(&req, true, PanelFileFetchTypes::ALL, true);
+            let (outcome, mime, bytes) = drain_file(&mut svc, first);
+            assert_eq!(outcome, PanelFileOutcome::Ok, "{path:?}");
+            assert_eq!(mime, PANEL_FILE_MEDIA_TEXT);
+            assert_eq!(bytes, content.as_bytes());
+        }
+
+        // A text file that a device sent to this panel is served from the hidden upload folder.
+        let sent = svc
+            .policy()
+            .upload_dir
+            .clone()
+            .expect("upload folder")
+            .join(node_folder("home-1").expect("node folder"))
+            .join(panel_folder("home-1", "panel-1").expect("panel folder"))
+            .join("0b0f4c1e-6d6a-4c53-9a58-3c7f0a1b2c3d.txt");
+        fs::create_dir_all(sent.parent().expect("parent")).expect("create upload folder");
+        fs::write(&sent, "sent\n").expect("write upload");
+        let first = svc.handle_request_with_types(
+            &mk_req(80, sent.to_string_lossy()),
+            true,
+            PanelFileFetchTypes::ALL,
+            true,
+        );
+        assert_eq!(first.outcome, PanelFileOutcome::Ok as i32);
+
+        fs::write(home.join(".claude/.credentials.json"), "{}").expect("sign-in file");
+        std::os::unix::fs::symlink(home.join(".claude/.credentials.json"), home.join("link.md")).expect("link");
+        fs::write(home.join(".env"), "TOKEN=synthetic\n").expect("env file");
+        fs::write(home.join("binary.md"), b"a\0b").expect("binary file");
+        fs::write(home.join("latin1.txt"), b"bl\xe5 dag").expect("other encoding");
+        for name in [
+            ".claude/.credentials.json",
+            "link.md",
+            ".env",
+            "binary.md",
+            "latin1.txt",
+        ] {
+            let req = mk_req(90, home.join(name).to_string_lossy());
+            let refused = svc.handle_request_with_types(&req, true, PanelFileFetchTypes::ALL, true);
+            assert_eq!(refused, uniform_refusal("home-1", "panel-1", 90), "{name}");
+        }
     }
 
     #[test]

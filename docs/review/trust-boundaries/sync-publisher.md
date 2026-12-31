@@ -386,8 +386,9 @@ input.
      that is the main use of the fetch. These folders also hold the sign-in
      files of the agent. Four checks guard those files: the first bytes must
      be those of a PNG, JPEG, GIF, WebP, PDF, or negotiated MP4/QuickTime video
-     file (a JSON or text file of
-     credentials is refused by its type), the panel must show the full path,
+     file, or the file must pass the rule for negotiated text (check 5, which
+     refuses a JSON or text file of credentials in a hidden folder), the panel
+     must show the full path,
      the file must be a regular file of the home user, and it must be
      `20 MiB` or smaller.
      The check uses the real path after `canonicalize`, so a link cannot give
@@ -395,9 +396,10 @@ input.
      the entry and all that is below it. A path with a part that is not a
      text name is refused. The list cannot name each program that keeps a
      secret in the home folder. The limit that stays for such a folder is the
-     type check: the home sends only a file whose first bytes are those of a
-     PNG, JPEG, GIF, WebP, PDF, or negotiated MP4/QuickTime video file, and only when the panel shows its full
-     path.
+     type check and the rule for text: the home sends only a file whose first
+     bytes are those of a PNG, JPEG, GIF, WebP, PDF, or negotiated
+     MP4/QuickTime video file, or negotiated text that passes check 5, and
+     only when the panel shows its full path.
   3. Before opening the path, `std::fs::symlink_metadata` on the canonical path
      confirms that the target is a regular file, so the node never opens a
      device, a socket, or a FIFO.
@@ -409,8 +411,16 @@ input.
      `1..=20 MiB` (`MAX_PANEL_FILE_BYTES`).
   5. The leading bytes read from that open descriptor match PNG, JPEG, GIF,
      WebP, or PDF — or MP4/QuickTime video only when `panel-file-fetch-video-v1`
-     is negotiated (`detect_panel_file_fetch_media_type`). The file name is
-     never trusted.
+     is negotiated, or UTF-8 text without a NUL byte only when
+     `panel-file-fetch-text-v1` is negotiated (`PanelFileFetchTypes::detect`).
+     A file name never makes a file acceptable. For text, `refused_text` then
+     refuses more: a hidden file or folder in the real path and `Library` of
+     the home folder (Markdown is permitted there), a name that holds a secret
+     by custom, and the mark of a private key (`PRIVATE_KEY_MARKS`) in the first
+     part. A complete upload of the same panel is exempt. The
+     [decision for text](../../architecture/panel-file-text.md) gives the
+     reasons. A token in a file with an ordinary name in a visible folder is
+     not found.
   6. Later chunks of at most `256 KiB` (`MAX_PANEL_FILE_CHUNK_BYTES`) read from
      that same open `File` handle only after each `PanelFileChunkAck`, with at
      most `16` active transfers and a `30 s` idle sweep.
@@ -762,8 +772,8 @@ output and can hold secrets.
 - **Wall-clock skew affects TTL checks.** `evaluate_node_input` compares
   `created_at_ms + ttl_ms` against local `current_unix_millis`.
 - **An agent that writes text to a panel can expose allowed files under the home, working, or temporary folder.**
-  When `allow_panel_file_fetch` is on, any program that prints an image or PDF
-  path to a panel makes that file (up to `20 MiB`, outside the refuse list of
+  When `allow_panel_file_fetch` is on, any program that prints an image, PDF,
+  video or text path to a panel makes that file (up to `20 MiB`, outside the refuse list of
   the home folder) fetchable and previewable by a paired `DeviceRole::Full`
   away device. A joined path in the conversation document has the same effect, and
   the conversation then also shows the picture to each paired device that reads

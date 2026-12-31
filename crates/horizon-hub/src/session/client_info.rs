@@ -14,11 +14,11 @@ use horizon_sync_protocol::{
     CAPABILITY_DIRECT_DESKTOP_V1, CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1, CAPABILITY_FOLDER_LIST_V1,
     CAPABILITY_GITHUB_REFERENCES_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_INPUT_SUBMIT_V1,
     CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PAIRED_DEVICES_V1,
-    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
-    CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
-    CAPABILITY_PANEL_RESTART_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1,
-    CAPABILITY_REPO_CLONE_V1, CLIENT_INFO_UNKNOWN, DeviceRole, Hello, MAX_CAPABILITIES, MAX_CLIENT_SOFTWARE_BYTES,
-    MAX_CLIENT_VERSION_BYTES, MAX_WELCOME_CAPABILITIES, has_conversation_files_capabilities,
+    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_TEXT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
+    CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
+    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1,
+    CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, CLIENT_INFO_UNKNOWN, DeviceRole, Hello, MAX_CAPABILITIES,
+    MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES, MAX_WELCOME_CAPABILITIES, has_conversation_files_capabilities,
     sanitize_client_info_for_log,
 };
 
@@ -102,6 +102,10 @@ pub(super) fn negotiate_capabilities(
         && caps.len() < MAX_WELCOME_CAPABILITIES
     {
         caps.push(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1.into());
+    }
+    // This one is newer than the longer list too. It comes last, so it takes the place of no other name.
+    if peer_caps.contains(CAPABILITY_PANEL_FILE_FETCH_TEXT_V1) && caps.len() < MAX_WELCOME_CAPABILITIES {
+        caps.push(CAPABILITY_PANEL_FILE_FETCH_TEXT_V1.into());
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(override_caps) = welcome_override {
@@ -279,6 +283,12 @@ mod tests {
         assert_eq!(full.len(), MAX_CAPABILITIES + 1);
         assert!(peer.contains(CAPABILITY_DIRECT_DESKTOP_V1));
         assert!(peer.contains(CAPABILITY_DIRECT_DESKTOP_VIEWERS_V1));
+
+        // The name for text files comes after all other names and takes the place of none.
+        publisher.capabilities.push(CAPABILITY_PANEL_FILE_FETCH_TEXT_V1.into());
+        let (with_text, _) = negotiate_capabilities(&hub_node, &publisher, "store-1", Some("node"), None);
+        assert_eq!(with_text[..full.len()], full[..]);
+        assert_eq!(with_text[full.len()..], [CAPABILITY_PANEL_FILE_FETCH_TEXT_V1]);
 
         // Each build that names the paired device list accepts a longer `Welcome`, so nothing gives way there.
         direct.capabilities.push(CAPABILITY_PAIRED_DEVICES_V1.into());

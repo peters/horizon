@@ -1107,7 +1107,7 @@ message InputStatus {
   string detail = 4;
 }
 
-// Away-device request to fetch an allowed image or PDF file named in a panel's output.
+// Away-device request to fetch an allowed file named in a panel's output.
 message PanelFileRequest {
   string node_id = 1;
   string panel_id = 2;

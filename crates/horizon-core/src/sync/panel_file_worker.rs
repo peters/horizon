@@ -10,11 +10,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use horizon_sync_protocol::{PanelFileChunk, PanelFileOutcome, PanelFileRequest, panel_file_terminal_chunk};
+use horizon_sync_protocol::{
+    PanelFileChunk, PanelFileFetchTypes, PanelFileOutcome, PanelFileRequest, panel_file_terminal_chunk,
+};
 
 use super::panel_file::document::PanelDocumentPaths;
 use super::panel_file::{
-    OpenPanelFile, PanelFileClientMeta, PanelFilePolicy, log_and_refuse, open_validated_panel_file_with_video,
+    OpenPanelFile, PanelFileClientMeta, PanelFilePolicy, log_and_refuse, open_validated_panel_file_with_types,
     path_scope_label,
 };
 use crate::terminal::{SyncTerminalHandle, SyncWakeFn};
@@ -56,7 +58,7 @@ pub(crate) struct PendingPanelFileOpens {
 pub(crate) struct PanelFileOpenJob {
     pub(crate) policy: PanelFilePolicy,
     pub(crate) req: PanelFileRequest,
-    pub(crate) allow_video: bool,
+    pub(crate) fetch_types: PanelFileFetchTypes,
     pub(crate) terminal: SyncTerminalHandle,
     pub(crate) cwd: Option<PathBuf>,
     pub(crate) document: Option<PanelDocumentPaths>,
@@ -92,7 +94,7 @@ impl PendingPanelFileOpens {
         let PanelFileOpenJob {
             policy,
             req,
-            allow_video,
+            fetch_types,
             terminal,
             cwd,
             document,
@@ -120,10 +122,10 @@ impl PendingPanelFileOpens {
                 let _guard = ActiveWorkerGuard(guard_counter);
                 let panel_has_path = terminal.contains_output_text(&req.path)
                     || document.is_some_and(|document| document.names(&req.path, policy.home_dir.as_deref()));
-                let outcome = match open_validated_panel_file_with_video(
+                let outcome = match open_validated_panel_file_with_types(
                     &policy,
                     &req,
-                    allow_video,
+                    fetch_types,
                     panel_has_path,
                     cwd.as_deref(),
                     &worker_client,

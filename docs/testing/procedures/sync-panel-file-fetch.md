@@ -47,8 +47,8 @@ mixed-version peers working.
 
    Result: All `panel_file` tests pass. `PanelFileRequest`, `PanelFileChunk`
    (including `PanelFileOutcome::Disabled`), `PanelFileChunkAck`,
-   `panel-file-fetch-v1`, and `panel-file-fetch-video-v1` round-trip and reject
-   invalid bounds and magic bytes (including audio-only `M4A `, `heic`, and
+   `panel-file-fetch-v1`, `panel-file-fetch-video-v1`, and
+   `panel-file-fetch-text-v1` round-trip and reject invalid bounds and magic bytes (including audio-only `M4A `, `heic`, and
    short `ftyp` headers).
 
 ### 5.2 `PFILE-02`: Home node path, owner, special file, content, size, and swap rules
@@ -64,7 +64,11 @@ mixed-version peers working.
    negotiated) under the home folder or the user temporary folder succeed when
    their exact path occurs as a whole path token in panel output. Without
    `panel-file-fetch-video-v1`, MP4 and QuickTime files are refused cleanly
-   with `PanelFileOutcome::Refused` and an empty `media_type`. A path that occurs only
+   with `PanelFileOutcome::Refused` and an empty `media_type`. UTF-8 text files
+   succeed only when `panel-file-fetch-text-v1` is negotiated. A sign-in file in
+   a hidden folder, a link to it with a Markdown name, `.env`, a file with the
+   name or the content of a key, and a binary file with a Markdown name are
+   refused also then. A path that occurs only
    as the end part of a longer path or as the start of a longer file name is
    refused. A path that a program wrapped on 2 to 8 rows succeeds in the
    measured shapes of two coding agents; a folder at the end of a row with a
@@ -88,8 +92,9 @@ mixed-version peers working.
 
    Result: The hub relays chunks (including `PanelFileOutcome::Disabled`) for a
    **Full access** device with zero SQLite growth, relays MP4/QuickTime chunks
-   only when both the home and away device declare `panel-file-fetch-video-v1`
-   (converting unnegotiated video chunks to `PanelFileOutcome::Refused` without
+   only when both the home and away device declare `panel-file-fetch-video-v1`,
+   and text chunks only when both declare `panel-file-fetch-text-v1`
+   (converting unnegotiated video and text chunks to `PanelFileOutcome::Refused` without
    dropping either session), refuses **View & approve** and revoked devices,
    refuses requests to an older node without `panel-file-fetch-v1`, enforces
    one active transfer and a rate limit per device, and times out stalled
@@ -116,14 +121,14 @@ mixed-version peers working.
 4. Run `cargo nextest run -p horizon-core --lib sync_preview_serves_sibling_worktree_and_temp_files_for_working_folder_panel sync_preview_and_fetch_share_root_matrix`.
 5. Run `cargo nextest run -p horizon-hub --test panel_file_relay hub_allows_long_active_upload_past_old_total_timeout_and_times_out_idle_upload`.
 6. Check that the home returns an empty path before the last chunk and the correct file after it. Check the file and folder permissions (`0700` folder, `0600` saved file, never executable). Check that an MP4, a ZIP, and a file with no extension upload under generated names with the original extension rule (`1..=10` ASCII alphanumeric lowercased, else none), that a file over `2 GiB` is refused with `TooLarge`, that an older home without `panel-file-upload-any-v1` returns `HomeTooOld`, and that a file that changes length during transfer stops with `FileChanged`. A device with **View & approve** gets a refusal. A disabled home returns `Disabled`.
-7. Check that the working-folder file, a sibling file below the home folder, a file in the user temporary folder, and the uploaded file open. A file outside the allowed roots, a path on the refuse list, a path with `..`, an escaping symbolic link, and the private upload of another panel must give a uniform refusal. Fetch and preview keep their `20 MiB` image and PDF allowlist.
+7. Check that the working-folder file, a sibling file below the home folder, a file in the user temporary folder, and the uploaded file open. A file outside the allowed roots, a path on the refuse list, a path with `..`, an escaping symbolic link, and the private upload of another panel must give a uniform refusal. Fetch and preview keep their `20 MiB` limit and their list of types.
 8. Check that the saved path is below `horizon/panel-files` in the cache folder of the test home user, and that the test home folder has no `.horizon-panel-files` folder.
 
 ### 5.7 PFILE-07 Upload folder and refuse list
 
-1. Run `cargo nextest run -p horizon-core -- sync_upload sync_file_refuse_list serves_dot_folders`.
+1. Run `cargo nextest run -p horizon-core -- sync_upload sync_file_refuse_list sync_file_text_rule serves_dot_folders`.
 
-   Result: All tests pass. The upload folder is private and in the cache folder of the user. An upload older than 7 days leaves the folder when the next upload arrives, and a newer file stays. A file that does not fit in the `4 GiB` size limit, the `1024` entry limit, or the `1 GiB` free-space reserve is refused with `RateLimited`. The folder of a panel that left the home goes away after the grace time, and a folder with a foreign file stays. The folder of earlier versions empties itself by age. Each group of the refuse list refuses its paths, and a different dot folder is served. A picture in the folder of a coding agent is served, and a JSON file there is refused by its type. A request gets a complete upload of its own panel only.
+   Result: All tests pass. The upload folder is private and in the cache folder of the user. An upload older than 7 days leaves the folder when the next upload arrives, and a newer file stays. A file that does not fit in the `4 GiB` size limit, the `1024` entry limit, or the `1 GiB` free-space reserve is refused with `RateLimited`. The folder of a panel that left the home goes away after the grace time, and a folder with a foreign file stays. The folder of earlier versions empties itself by age. Each group of the refuse list refuses its paths, and a different dot folder is served. A picture in the folder of a coding agent is served, and a JSON file there is refused by the rule for text. A request gets a complete upload of its own panel only.
 
 For a cross-machine run, use the candidate home and an away device that declares the transfer capability. Use a test panel and a sample image or PDF.
 
