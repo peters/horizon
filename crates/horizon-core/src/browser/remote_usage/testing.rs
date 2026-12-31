@@ -155,7 +155,9 @@ impl TestAccess {
         match self.access {
             Access::NotConnected => "Connect an account on the computer that runs the test.",
             Access::CredentialsMissing => "Give the test computer access to the selected account.",
-            Access::Locked => "Unlock the keyring on the test computer, then check again.",
+            Access::Locked => {
+                "Unlock the credential store (browser_credentials unlock, horizon browser-credentials unlock, or Settings > Browsers), then check again."
+            }
             Access::StoreUnavailable => "Choose a store available on the test computer.",
             Access::Denied => "Check that this account can use this product.",
             Access::Unsupported => "Check the provider and its service address.",

@@ -144,11 +144,32 @@ fn errors_keep_the_last_sample_and_disconnected_workers_recover() {
     monitor.poll_pending();
     assert_eq!(monitor.sample, Some(sample));
     assert_eq!(monitor.error, Some(UsageError::AccessDenied));
+    assert_eq!(
+        monitor.error_message().as_deref(),
+        Some(UsageError::AccessDenied.to_string().as_str())
+    );
+    let (sender, receiver) = channel();
+    monitor.pending = Some(receiver);
+    let current_profile = profile();
+    let user_ref = CredentialReference::from("user");
+    sender
+        .send(Err(UsageFetchError::Credential {
+            error: ResolveError::for_profile(&current_profile, &user_ref, RemoteCredentialError::Locked),
+            collection: Some("login".into()),
+        }))
+        .expect("locked failure");
+    monitor.poll_pending();
+    let locked_msg = monitor.error_message().expect("locked error message");
+    assert!(
+        locked_msg.contains("locked") && locked_msg.contains("`login`") && locked_msg.contains("browser_credentials"),
+        "{locked_msg}"
+    );
     let (sender, receiver) = channel();
     monitor.pending = Some(receiver);
     drop(sender);
     monitor.poll_pending();
     assert_eq!(monitor.error, Some(UsageError::Unavailable));
+    assert!(monitor.locked_collection.is_none());
     assert!(!monitor.refreshing());
 }
 

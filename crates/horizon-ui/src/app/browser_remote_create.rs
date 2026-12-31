@@ -18,7 +18,7 @@ use horizon_core::browser::remote_slots;
 use horizon_core::browser::{BackendKind, RemoteRequestError, RemoteSessionRequest, build_remote_session_request};
 use horizon_core::remote_browser_credential::{
     CredentialStores, CredentialWorkbench, ReadCredentialStore, RemoteCredentialError, RemoteCredentialStore,
-    ResolveError,
+    ResolveError, locked_unlock_hint,
 };
 
 use super::HorizonApp;
@@ -55,13 +55,21 @@ impl CreateRefusal {
     /// The refusal of a credential that could not be resolved. The same code
     /// and text describe a value the request resolved directly and one the
     /// workbench read, so where the value was read never changes the answer.
-    pub(super) fn for_credential(error: &ResolveError) -> Self {
+    /// When the error is [`RemoteCredentialError::Locked`], the message names
+    /// the locked OS credential store collection and unlock actions.
+    pub(super) fn for_credential(error: &ResolveError, locked_collection: Option<&str>) -> Self {
+        if error.error == RemoteCredentialError::Locked {
+            let collection_suffix = locked_collection
+                .map(|name| format!(" (collection `{name}`)"))
+                .unwrap_or_default();
+            return Self {
+                code: "credentials_not_ready",
+                message: format!("{error}{collection_suffix}; {}", locked_unlock_hint(locked_collection)),
+            };
+        }
         if matches!(
             error.error,
-            RemoteCredentialError::Missing
-                | RemoteCredentialError::Locked
-                | RemoteCredentialError::StoreUnavailable
-                | RemoteCredentialError::Checking
+            RemoteCredentialError::Missing | RemoteCredentialError::StoreUnavailable | RemoteCredentialError::Checking
         ) {
             Self {
                 code: "credentials_not_ready",
@@ -117,7 +125,9 @@ pub(super) fn plan_remote_create(
             code: "target_invalid",
             message: error.to_string(),
         },
-        RemoteRequestError::Credential { error, .. } => CreateRefusal::for_credential(&error),
+        RemoteRequestError::Credential { error, .. } => {
+            CreateRefusal::for_credential(&error, workbench.locked_collection())
+        }
         RemoteRequestError::Header { .. } => CreateRefusal {
             code: "credentials_invalid",
             message: error.to_string(),

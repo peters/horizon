@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/browser/remote_panel.rs,crates/horizon-core/src/browser/remote_session.rs,crates/horizon-core/src/browser/remote_profile/**,crates/horizon-ui/src/app/browser_remote_create.rs,crates/horizon-ui/src/app/browser_remote_credentials.rs,crates/horizon-ui/src/app/browser_remote_slots.rs,crates/horizon-ui/src/app/browser_create_dispatch.rs,crates/horizon-ui/src/app/browser_create_lifecycle.rs,crates/horizon-ui/src/app/browser_recovery.rs,crates/horizon-ui/src/app/settings/remote_recovery.rs"
+applyTo: "crates/horizon-core/src/browser/remote_panel.rs,crates/horizon-core/src/browser/remote_session.rs,crates/horizon-core/src/browser/remote_profile/**,crates/horizon-core/src/browser/manifest/credentials.rs,crates/horizon-core/src/remote_browser_credential/**,crates/horizon-ui/src/app/browser_remote_create.rs,crates/horizon-ui/src/app/browser_remote_credentials.rs,crates/horizon-ui/src/app/browser_remote_slots.rs,crates/horizon-ui/src/app/browser_create_dispatch.rs,crates/horizon-ui/src/app/browser_create_lifecycle.rs,crates/horizon-ui/src/app/browser_recovery.rs,crates/horizon-ui/src/app/settings/remote_recovery.rs,crates/horizon-ui/src/app/browser_credentials_requests.rs,crates/horizon-ui/src/mcp/credentials_dispatch.rs"
 ---
 
 # Trust boundary of remote browser sessions and BrowserStack Local
@@ -54,6 +54,21 @@ architecture contract is in
   closes the unpublished panel so a late `POST /session` answer triggers an exact
   `DELETE /session/{id}` without a second `POST /session`. Capacity stays held
   until the provider reports exact release or session absence.
+- **Credential readiness and unlock stay value-free, explicit, and bounded.**
+  `browser_credentials` (`status` and `unlock`), `horizon browser-credentials`,
+  and Settings never accept or return passwords, endpoints, or secret bytes.
+  Input parsers reject unknown JSON fields (`deny_unknown_fields`). Collection
+  names from Secret Service object paths allow at most 64 printable ASCII
+  characters without `/` or backticks. Background checks and `browser_create`
+  never open a system unlock prompt automatically. Only an explicit unlock
+  request runs `Service.Unlock` and `Prompt.Prompt("")` on one D-Bus
+  connection, coalesced to one active prompt and bounded to 5 s to 300 s with
+  `Prompt.Dismiss()` on timeout.
+- **Private host coordination queue for `browser_credentials`.** Queue files
+  live under `runtime/browser-credentials-requests/` with `0600` permissions,
+  actor and `host_instance` checks, a queue limit (`MAX_PENDING_REQUESTS`),
+  and atomic claim and result writes. Offline fallback reads the settings
+  store with `Config::read` and writes nothing.
 
 ## What the guarantees do not cover
 

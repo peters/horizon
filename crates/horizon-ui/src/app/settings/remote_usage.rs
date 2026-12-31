@@ -87,8 +87,8 @@ pub(super) fn render_row(
                 .wrap(),
             );
         }
-        if let Some(error) = monitor.error {
-            ui.add(egui::Label::new(RichText::new(error.to_string()).size(12.5).color(theme::PALETTE_RED())).wrap());
+        if let Some(error) = monitor.error_message() {
+            ui.add(egui::Label::new(RichText::new(error).size(12.5).color(theme::PALETTE_RED())).wrap());
         }
         ui.add_space(4.0);
         ui.add(egui::Label::new(RichText::new(SHARED_USAGE_NOTE).size(12.5).color(theme::FG_SOFT())).wrap());

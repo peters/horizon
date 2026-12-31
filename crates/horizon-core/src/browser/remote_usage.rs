@@ -13,7 +13,7 @@ use browserctl_core::remote::{
 use crate::remote_browser_credential::{
     CredentialLocator, CredentialStores, CredentialWorkbench, KeyringCredentialStore, ProviderAuthorization,
     RemoteCredentialError, RemoteCredentialStore, ResolveError, Sealed, SecretSink, SessionCredentialStore,
-    StoreOpener, os_store_references, resolve_authorization, test_access::TEST_PROFILE,
+    StoreOpener, locked_unlock_hint, os_store_references, resolve_authorization, test_access::TEST_PROFILE,
 };
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
@@ -68,6 +68,7 @@ pub struct ProviderUsageMonitor {
     pub sample: Option<(ProviderUsage, Instant)>,
     pub error: Option<UsageError>,
     credential_error: Option<ResolveError>,
+    locked_collection: Option<String>,
 }
 
 impl ProviderUsageMonitor {
@@ -92,6 +93,12 @@ impl ProviderUsageMonitor {
     #[must_use]
     pub fn error_message(&self) -> Option<String> {
         match (self.error, &self.credential_error) {
+            (Some(UsageError::Credentials), Some(detail)) if detail.error == RemoteCredentialError::Locked => {
+                Some(format!(
+                    "Shared usage requires available provider credentials ({detail}); {}.",
+                    locked_unlock_hint(self.locked_collection.as_deref())
+                ))
+            }
             (Some(UsageError::Credentials), Some(detail)) => Some(format!(
                 "Shared usage requires available provider credentials ({detail})."
             )),
@@ -136,12 +143,16 @@ impl ProviderUsageMonitor {
         let Some(adapter) = UsageAdapter::for_profile(profile) else {
             self.error = Some(UsageError::Unsupported);
             self.credential_error = None;
+            self.locked_collection = None;
             return;
         };
         let prepared = match PreparedUsage::prepare_detailed(profile, credentials) {
             Ok(prepared) => prepared,
             Err(detail) => {
                 self.error = Some(UsageError::Credentials);
+                self.locked_collection = (detail.error == RemoteCredentialError::Locked)
+                    .then(|| credentials.locked_collection().map(str::to_string))
+                    .flatten();
                 self.credential_error = Some(detail);
                 return;
             }
@@ -154,6 +165,7 @@ impl ProviderUsageMonitor {
             Err(error) => {
                 self.error = Some(error);
                 self.credential_error = None;
+                self.locked_collection = None;
             }
         }
     }
@@ -185,14 +197,17 @@ impl ProviderUsageMonitor {
                 self.sample = Some(sample);
                 self.error = None;
                 self.credential_error = None;
+                self.locked_collection = None;
             }
-            Err(UsageFetchError::Credential(detail)) => {
+            Err(UsageFetchError::Credential { error, collection }) => {
                 self.error = Some(UsageError::Credentials);
-                self.credential_error = Some(detail);
+                self.credential_error = Some(error);
+                self.locked_collection = collection;
             }
             Err(UsageFetchError::Usage(error)) => {
                 self.error = Some(error);
                 self.credential_error = None;
+                self.locked_collection = None;
             }
         }
     }
@@ -200,7 +215,10 @@ impl ProviderUsageMonitor {
 
 #[derive(Debug)]
 enum UsageFetchError {
-    Credential(ResolveError),
+    Credential {
+        error: ResolveError,
+        collection: Option<String>,
+    },
     Usage(UsageError),
 }
 
@@ -270,23 +288,26 @@ impl PreparedUsage {
     }
 
     pub(super) fn authorization_detailed(mut self) -> Result<ProviderAuthorization, ResolveError> {
-        self.resolve_detailed()
+        self.resolve_detailed().map_err(|(error, _)| error)
     }
 
     fn resolve(&mut self) -> Result<ProviderAuthorization, RemoteCredentialError> {
-        self.resolve_detailed().map_err(|failure| failure.error)
+        self.resolve_detailed().map_err(|(failure, _)| failure.error)
     }
 
-    fn resolve_detailed(&mut self) -> Result<ProviderAuthorization, ResolveError> {
+    fn resolve_detailed(&mut self) -> Result<ProviderAuthorization, (ResolveError, Option<String>)> {
         let keychain = match self.keychain.take().map(|open| open()).transpose() {
             Ok(keychain) => keychain,
             Err(error) => {
+                let collection = (error == RemoteCredentialError::Locked)
+                    .then(KeyringCredentialStore::platform_locked_collection)
+                    .flatten();
                 let reference = os_store_references(&self.profile)
                     .into_iter()
                     .next()
                     .or_else(|| self.profile.authentication.references().into_iter().next().cloned())
                     .unwrap_or_else(|| CredentialReference::from("credentials"));
-                return Err(ResolveError::for_profile(&self.profile, &reference, error));
+                return Err((ResolveError::for_profile(&self.profile, &reference, error), collection));
             }
         };
         resolve_authorization(
@@ -298,7 +319,13 @@ impl PreparedUsage {
                 environment: Some(&self.memory),
                 os_keychain: keychain.as_deref().map(|store| -> &dyn RemoteCredentialStore { store }),
             },
-        )?
+        )
+        .map_err(|failure| {
+            let collection = (failure.error == RemoteCredentialError::Locked)
+                .then(|| keychain.as_deref().and_then(RemoteCredentialStore::locked_collection))
+                .flatten();
+            (failure, collection)
+        })?
         .ok_or_else(|| {
             let reference = self
                 .profile
@@ -308,23 +335,28 @@ impl PreparedUsage {
                 .next()
                 .cloned()
                 .unwrap_or_else(|| CredentialReference::from("credentials"));
-            ResolveError::for_profile(&self.profile, &reference, RemoteCredentialError::Missing)
+            (
+                ResolveError::for_profile(&self.profile, &reference, RemoteCredentialError::Missing),
+                None,
+            )
         })
     }
 
     #[cfg(test)]
     fn fetch(self, adapter: UsageAdapter) -> Result<ProviderUsage, UsageError> {
         self.fetch_detailed(adapter).map_err(|failure| match failure {
-            UsageFetchError::Credential(_) => UsageError::Credentials,
+            UsageFetchError::Credential { .. } => UsageError::Credentials,
             UsageFetchError::Usage(error) => error,
         })
     }
 
-    fn fetch_detailed(self, adapter: UsageAdapter) -> Result<ProviderUsage, UsageFetchError> {
+    fn fetch_detailed(mut self, adapter: UsageAdapter) -> Result<ProviderUsage, UsageFetchError> {
         if !adapter.authorizes_origin(&self.profile.endpoint.origin()) {
             return Err(UsageFetchError::Usage(UsageError::Unsupported));
         }
-        let authorization = self.authorization_detailed().map_err(UsageFetchError::Credential)?;
+        let authorization = self
+            .resolve_detailed()
+            .map_err(|(error, collection)| UsageFetchError::Credential { error, collection })?;
         if !adapter.authorizes_origin(authorization.origin()) {
             return Err(UsageFetchError::Usage(UsageError::Credentials));
         }

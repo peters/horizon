@@ -39,6 +39,7 @@ struct AppBootstrap {
     action_commands_cache: Vec<CommandEntry>,
     output_wake: horizon_core::OutputWake,
     undrawn: super::undrawn::Undrawn,
+    remote_browser_credentials: CredentialWorkbench,
     named_secrets: NamedSecretWorkbench,
     settings_io: super::settings_io::SettingsIo,
 }
@@ -127,6 +128,7 @@ impl HorizonApp {
         let undrawn = super::undrawn::Undrawn::default();
         let output_wake = undrawn.wake(egui_ctx);
         board.attach_output_wake(&output_wake);
+        let remote_browser_credentials = spawn_remote_browser_credentials(config, egui_ctx);
         let named_secrets = spawn_named_secrets(config, session_store.home(), egui_ctx);
         let settings_io = super::settings_io::SettingsIo::with_context(egui_ctx);
 
@@ -141,6 +143,7 @@ impl HorizonApp {
             action_commands_cache,
             output_wake,
             undrawn,
+            remote_browser_credentials,
             named_secrets,
             settings_io,
         };
@@ -171,6 +174,7 @@ impl HorizonApp {
             action_commands_cache,
             output_wake,
             undrawn,
+            remote_browser_credentials,
             named_secrets,
             settings_io,
         }: AppBootstrap,
@@ -190,7 +194,7 @@ impl HorizonApp {
             workspace_colors: Vec::new(),
             panel_render_caches: PanelRenderCaches::default(),
             device_claim: super::device_requests::claim::DeviceClaimState::default(),
-            machine_claim: super::machine_requests::MachineClaimState::default(), browser_profile_claim: super::browser_profile_requests::BrowserProfileClaimState::default(), browser_route_claim: super::browser_route_requests::BrowserRouteClaimState::default(), sync_sim_claim: super::sync_sim_requests::SyncSimClaimState::default(), notify_claim: super::notify_requests::NotifyClaimState::default(),
+            machine_claim: super::machine_requests::MachineClaimState::default(), browser_profile_claim: super::browser_profile_requests::BrowserProfileClaimState::default(), browser_route_claim: super::browser_route_requests::BrowserRouteClaimState::default(), browser_credentials_claim: super::browser_credentials_requests::BrowserCredentialsClaimState::default(), sync_sim_claim: super::sync_sim_requests::SyncSimClaimState::default(), notify_claim: super::notify_requests::NotifyClaimState::default(),
             canvas_grid_cache: CanvasGridCache::default(),
             canvas_backdrop_cache: super::canvas_backdrop::BackdropCache::default(),
             frame_stats: FrameStats::default(),
@@ -236,7 +240,7 @@ impl HorizonApp {
             device_mirror_status: super::device_mirror_status::DeviceMirrorSnapshot::default(), reconnects: super::reconnect::ReconnectWaits::default(), panel_restarts: super::panel_restarts::PanelRestarts::default(), panel_starts: super::panel_starts::PanelStarts::default(),
             last_panel_output_at: Some(Instant::now()), browser_create_host: BrowserCreateHostState::default(),
             settings: None, settings_io, remote_desktop: super::settings::RemoteDesktop::default(), pending_reload_request: None,
-            remote_browser_credentials: spawn_remote_browser_credentials(config),
+            remote_browser_credentials,
             named_secrets,
             session_manager: None,
             canvas_gesture: super::canvas_gesture::CanvasGesture::default(), pending_preset_pick: None,
@@ -278,9 +282,12 @@ impl HorizonApp {
     }
 }
 
-fn spawn_remote_browser_credentials(config: &Config) -> CredentialWorkbench {
-    let mut workbench = CredentialWorkbench::spawn_platform();
+fn spawn_remote_browser_credentials(config: &Config, egui_ctx: &Context) -> CredentialWorkbench {
+    let ctx = egui_ctx.clone();
+    let wake = Arc::new(move || ctx.request_repaint());
+    let mut workbench = CredentialWorkbench::spawn_platform_with_wake(wake);
     workbench.load_environment_bindings(&config.browser.remote);
+    workbench.track_remote_config(&config.browser.remote);
     workbench
 }
 

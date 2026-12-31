@@ -313,35 +313,18 @@ fn run_host_tools_if_requested() -> bool {
         print_app_build();
         return true;
     }
-    let mut args = std::env::args_os().skip(1);
-    let input = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
-        Some("app-test") => {
-            let args = args.map(|arg| arg.into_string().ok()).collect::<Option<Vec<_>>>();
-            let Some(request) = args.as_deref().and_then(mcp::parse_app) else {
-                eprintln!(
-                    "usage: horizon app-test inspect|devices android|ios, propose android|ios PHONE VERSION ACCESSIBILITY_ID, or status"
-                );
-                std::process::exit(2);
-            };
-            Some(request)
-        }
-        Some("test-capabilities") if args.next().is_none() => None,
-        Some("test-capabilities") => {
-            eprintln!("usage: horizon test-capabilities");
-            std::process::exit(2);
-        }
-        _ => return false,
+    let Some(command) = mcp::parse_host_tool_command(std::env::args_os().skip(1)) else {
+        return false;
     };
     let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build();
-    let output = runtime.ok().and_then(|runtime| match input {
-        Some(input) => serde_json::to_string(&runtime.block_on(mcp::app_test(input))).ok(),
-        None => serde_json::to_string(&runtime.block_on(mcp::check_tests())).ok(),
-    });
+    let output = runtime
+        .ok()
+        .and_then(|runtime| runtime.block_on(mcp::run_host_tool(command)));
     if let Some(json) = output {
         println!("{json}");
         return true;
     }
-    eprintln!("The test check could not run.");
+    eprintln!("The host tool command could not run.");
     std::process::exit(1);
 }
 
@@ -784,6 +767,7 @@ const CLI_USAGE: &str =
        horizon [--config <path>] home [code [--view-and-approve] | devices | revoke <device> | stop | restart --drain <duration> | join <link>]
        horizon recovery setup | approve
        horizon test-capabilities
+       horizon browser-credentials status [--provider <name>] | unlock [--timeout-millis <ms>]
        horizon app-build android|ios
        horizon app-test inspect|devices android|ios
        horizon app-test propose android|ios PHONE VERSION ACCESSIBILITY_ID

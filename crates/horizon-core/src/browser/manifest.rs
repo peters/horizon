@@ -2,6 +2,7 @@
 //! Horizon's native VNC Device panel and casting coordination queues.
 
 pub mod cast;
+pub mod credentials;
 pub mod device;
 pub mod live_host;
 pub mod machine;

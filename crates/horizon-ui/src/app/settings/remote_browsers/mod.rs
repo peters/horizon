@@ -34,12 +34,13 @@ pub(super) fn render(
     allocations.poll();
     let summaries = allocations.summaries(None);
 
+    let generation_before = workbench.generation();
     workbench.poll();
     // A store can relock while this tab is idle. The re-probe happens on a read,
     // so the frame that shows the bound must come, or a locked store would show
     // as present until the pointer moved.
     let notices = workbench.take_notices();
-    if !notices.is_empty() {
+    if !notices.is_empty() || workbench.generation() != generation_before {
         usage.clear();
     }
     inputs.absorb(notices);
@@ -86,7 +87,7 @@ pub(super) fn render(
         changed |= credentials::bind_reference(config, &provider, &reference, store);
     }
 
-    let refresh = checking.then_some(std::time::Duration::from_millis(100));
+    let refresh = (checking || workbench.is_unlocking()).then_some(std::time::Duration::from_millis(100));
     if let Some(due) = workbench.next_revalidation_in().into_iter().chain(refresh).min() {
         ui.ctx().request_repaint_after(due);
     }

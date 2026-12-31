@@ -15,11 +15,13 @@ mod environment;
 mod fake;
 mod keyring_store;
 mod resolved;
+pub(crate) mod secret_service_dbus;
 mod session;
 mod workbench;
 pub use workbench::test_access;
 
 use std::fmt;
+use std::time::Duration;
 
 use browserctl_control::remote_authorization::{CredentialValueError, authorization_header, header_safe_value};
 use browserctl_core::remote::{
@@ -29,14 +31,79 @@ use browserctl_core::remote::{
 use zeroize::Zeroizing;
 
 pub use environment::EnvironmentCredentialStore;
-pub use fake::FakeCredentialStore;
+pub use fake::{FakeCredentialStore, FakeUnlockMode};
 pub use keyring_store::{KEYRING_SERVICE, KeyringCredentialStore, KeyringStoreAvailability};
 pub use resolved::ReadCredentialStore;
 pub use session::SessionCredentialStore;
 pub use workbench::{
-    CredentialValueReply, CredentialWorkbench, KeychainState, NoticeKind, SharedStore, StoreOpener, WorkbenchNotice,
-    credential_destination,
+    CredentialValueReply, CredentialWorkbench, KeychainState, NoticeKind, SharedStore, StoreOpener, StoreUnlocker,
+    UnlockState, WorkbenchNotice, credential_destination,
 };
+
+/// Default bounded wait for an interactive OS credential store unlock prompt.
+pub const DEFAULT_UNLOCK_TIMEOUT: Duration = Duration::from_secs(120);
+/// Minimum caller-supplied unlock wait.
+pub const MIN_UNLOCK_TIMEOUT: Duration = Duration::from_secs(5);
+/// Maximum caller-supplied unlock wait.
+pub const MAX_UNLOCK_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Clamp a caller-supplied unlock timeout (in milliseconds) to safe bounds.
+#[must_use]
+pub fn bounded_unlock_timeout(timeout_millis: Option<u64>) -> Duration {
+    let millis = timeout_millis.unwrap_or_else(|| u64::try_from(DEFAULT_UNLOCK_TIMEOUT.as_millis()).unwrap_or(120_000));
+    let min = u64::try_from(MIN_UNLOCK_TIMEOUT.as_millis()).unwrap_or(5_000);
+    let max = u64::try_from(MAX_UNLOCK_TIMEOUT.as_millis()).unwrap_or(300_000);
+    Duration::from_millis(millis.clamp(min, max))
+}
+
+/// Outcome of asking the OS credential store to unlock its locked collection.
+/// Never carries secret values.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum UnlockOutcome {
+    /// The locked collection unlocked (or was already unlocked).
+    Unlocked {
+        collection: Option<String>,
+        already_unlocked: bool,
+    },
+    /// The system unlock prompt was dismissed or cancelled.
+    Dismissed { collection: Option<String> },
+    /// The unlock prompt did not finish before the timeout elapsed.
+    TimedOut { collection: Option<String> },
+    /// This platform or store does not support programmatic unlock prompts.
+    Unsupported,
+    /// The OS store could not be reached or failed while unlocking.
+    Unavailable(RemoteCredentialError),
+}
+
+impl UnlockOutcome {
+    #[must_use]
+    pub const fn is_unlocked(&self) -> bool {
+        matches!(self, Self::Unlocked { .. })
+    }
+
+    #[must_use]
+    pub fn collection(&self) -> Option<&str> {
+        match self {
+            Self::Unlocked { collection, .. } | Self::Dismissed { collection } | Self::TimedOut { collection } => {
+                collection.as_deref()
+            }
+            Self::Unsupported | Self::Unavailable(_) => None,
+        }
+    }
+}
+
+/// Format an actionable locked-store hint naming the locked collection (when
+/// known) and the supported unlock actions across MCP, CLI, and Settings.
+#[must_use]
+pub fn locked_unlock_hint(collection: Option<&str>) -> String {
+    let target = collection.map_or_else(
+        || "the OS credential store".to_string(),
+        |name| format!("the `{name}` collection"),
+    );
+    format!(
+        "unlock {target} with `browser_credentials` (operation `unlock`), `horizon browser-credentials unlock`, or Settings > Browsers > Unlock credential store"
+    )
+}
 
 pub use browserctl_control::remote_authorization::MAX_SECRET_BYTES;
 
@@ -96,6 +163,17 @@ pub trait RemoteCredentialStore: Sealed {
     /// # Errors
     /// Locked store, missing item, platform failure, or sink failure.
     fn with_secret(&self, locator: &CredentialLocator, sink: &mut dyn SecretSink) -> Result<(), RemoteCredentialError>;
+
+    /// Safe name of the locked collection, when known (for example `login` on
+    /// Linux Secret Service). Returns `None` when unlocked or unsupported.
+    fn locked_collection(&self) -> Option<String> {
+        None
+    }
+
+    /// Ask the store to unlock its locked collection, bounded by `timeout`.
+    fn unlock(&mut self, _timeout: Duration) -> UnlockOutcome {
+        UnlockOutcome::Unsupported
+    }
 }
 
 /// Typed, value-free failure.

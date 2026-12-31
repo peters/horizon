@@ -173,6 +173,9 @@ impl DeviceRequestBridge {
         installed.app.settle_device_reveals_without_frame();
         installed
             .app
+            .drain_browser_credentials_requests(self.root_override.as_deref());
+        installed
+            .app
             .drain_notify_requests(&installed.ctx, self.root_override.as_deref());
         #[cfg(target_os = "linux")]
         installed
@@ -481,6 +484,10 @@ fn device_requests_pending(root: Option<&Path>) -> std::io::Result<bool> {
         Some(root) => manifest::notify::has_pending_at(root, host),
         None => manifest::notify::has_pending_at(&manifest::notify::default_root(), host),
     };
+    let credentials_pending = match root {
+        Some(root) => manifest::credentials::has_pending_at(root, host),
+        None => manifest::credentials::has_pending_at(&manifest::credentials::default_root(), host),
+    };
     #[cfg(target_os = "linux")]
     let cast_pending = match root {
         Some(root) => manifest::cast::has_pending_at(root, host),
@@ -493,6 +500,7 @@ fn device_requests_pending(root: Option<&Path>) -> std::io::Result<bool> {
         screenshot_pending,
         machine_pending,
         notify_pending,
+        credentials_pending,
         cast_pending,
     ])
 }

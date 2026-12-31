@@ -9,6 +9,7 @@ mod browser_connectors;
 mod browser_create_dispatch;
 mod browser_create_failure;
 mod browser_create_lifecycle;
+mod browser_credentials_requests;
 mod browser_duplicate;
 mod browser_file_chooser;
 mod browser_host_io;
@@ -295,6 +296,7 @@ pub struct HorizonApp {
     /// Claimed `browser_profile` MCP requests, background profile jobs, and pending answers.
     pub(in crate::app) browser_profile_claim: browser_profile_requests::BrowserProfileClaimState,
     pub(in crate::app) browser_route_claim: browser_route_requests::BrowserRouteClaimState,
+    pub(in crate::app) browser_credentials_claim: browser_credentials_requests::BrowserCredentialsClaimState,
     pub(in crate::app) sync_sim_claim: sync_sim_requests::SyncSimClaimState,
     pub(in crate::app) notify_claim: notify_requests::NotifyClaimState,
     canvas_grid_cache: CanvasGridCache,

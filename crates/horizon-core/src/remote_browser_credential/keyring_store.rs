@@ -1,12 +1,15 @@
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use browserctl_core::remote::CredentialStoreKind;
 use keyring_core::{CredentialStore, Entry, Error as KeyringError};
 
 use zeroize::Zeroizing;
 
-use super::{CredentialLocator, RemoteCredentialError, RemoteCredentialStore, Sealed, SecretSink, validate_secret};
+use super::{
+    CredentialLocator, RemoteCredentialError, RemoteCredentialStore, Sealed, SecretSink, UnlockOutcome, validate_secret,
+};
 
 /// Service name for every remote-provider item, distinct from any routine
 /// login items so the two features can never read each other's entries.
@@ -78,6 +81,27 @@ impl KeyringCredentialStore {
         }
     }
 
+    /// Whether this platform supports triggering a programmatic unlock prompt
+    /// (Linux Secret Service `Unlock` + `Prompt`).
+    #[must_use]
+    pub const fn supports_platform_unlock() -> bool {
+        cfg!(target_os = "linux")
+    }
+
+    /// Ask the platform OS credential store to unlock its locked collection,
+    /// using an independent D-Bus connection on Linux so other store reads are
+    /// never blocked behind an open prompt.
+    #[must_use]
+    pub fn unlock_platform(timeout: Duration) -> UnlockOutcome {
+        platform::unlock(timeout)
+    }
+
+    /// Safe name of the locked collection on this platform, if any.
+    #[must_use]
+    pub fn platform_locked_collection() -> Option<String> {
+        platform::locked_collection()
+    }
+
     fn user(locator: &CredentialLocator) -> Result<String, RemoteCredentialError> {
         let slot = locator.slot.as_deref().ok_or(RemoteCredentialError::Missing)?;
         Ok(format!("{}|{slot}", locator.origin))
@@ -129,6 +153,22 @@ impl RemoteCredentialStore for KeyringCredentialStore {
         }
         let value = Zeroizing::new(self.entry(locator)?.get_secret().map_err(|error| map_error(&error))?);
         sink.accept(&value)
+    }
+
+    fn locked_collection(&self) -> Option<String> {
+        if self.reopen.is_some() {
+            platform::locked_collection()
+        } else {
+            None
+        }
+    }
+
+    fn unlock(&mut self, timeout: Duration) -> UnlockOutcome {
+        if self.reopen.is_some() {
+            platform::unlock(timeout)
+        } else {
+            UnlockOutcome::Unsupported
+        }
     }
 }
 
@@ -196,15 +236,27 @@ fn is_locked_keychain_error(error: &(dyn std::error::Error + 'static)) -> bool {
 #[cfg(target_os = "linux")]
 mod platform {
     use std::collections::HashMap;
+    use std::time::Duration;
 
     use secret_service::{EncryptionType, blocking::SecretService};
 
-    use super::{Arc, CredentialStore, KEYRING_SERVICE, RemoteCredentialError, SecretSink, Zeroizing, map_error};
+    use super::super::secret_service_dbus;
+    use super::{
+        Arc, CredentialStore, KEYRING_SERVICE, RemoteCredentialError, SecretSink, UnlockOutcome, Zeroizing, map_error,
+    };
 
     pub(super) fn open() -> Result<Arc<CredentialStore>, RemoteCredentialError> {
         zbus_secret_service_keyring_store::Store::new()
             .map(|store| store as Arc<CredentialStore>)
             .map_err(|error| map_error(&error))
+    }
+
+    pub(super) fn locked_collection() -> Option<String> {
+        secret_service_dbus::locked_collection()
+    }
+
+    pub(super) fn unlock(timeout: Duration) -> UnlockOutcome {
+        secret_service_dbus::unlock_locked_collections(timeout)
     }
 
     /// Ask the Secret Service which items match, without unlocking any: a
@@ -256,12 +308,22 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{Arc, CredentialStore, RemoteCredentialError, map_error};
+    use std::time::Duration;
+
+    use super::{Arc, CredentialStore, RemoteCredentialError, UnlockOutcome, map_error};
 
     pub(super) fn open() -> Result<Arc<CredentialStore>, RemoteCredentialError> {
         apple_native_keyring_store::keychain::Store::new()
             .map(|store| store as Arc<CredentialStore>)
             .map_err(|error| map_error(&error))
+    }
+
+    pub(super) fn locked_collection() -> Option<String> {
+        None
+    }
+
+    pub(super) fn unlock(_timeout: Duration) -> UnlockOutcome {
+        UnlockOutcome::Unsupported
     }
 
     /// The keychain search loads attributes only, never item data.
@@ -270,10 +332,20 @@ mod platform {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod platform {
-    use super::{Arc, CredentialStore, RemoteCredentialError};
+    use std::time::Duration;
+
+    use super::{Arc, CredentialStore, RemoteCredentialError, UnlockOutcome};
 
     pub(super) fn open() -> Result<Arc<CredentialStore>, RemoteCredentialError> {
         Err(RemoteCredentialError::StoreUnavailable)
+    }
+
+    pub(super) fn locked_collection() -> Option<String> {
+        None
+    }
+
+    pub(super) fn unlock(_timeout: Duration) -> UnlockOutcome {
+        UnlockOutcome::Unsupported
     }
 
     pub(super) fn probe(_store: &CredentialStore, _user: &str) -> Result<bool, RemoteCredentialError> {

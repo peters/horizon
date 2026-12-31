@@ -12,8 +12,8 @@ use horizon_core::browser::remote::{
     CredentialBinding, CredentialReference, CredentialStoreKind, RemoteProviderProfile,
 };
 use horizon_core::remote_browser_credential::{
-    CredentialReadiness, CredentialState, CredentialWorkbench, KeychainState, NoticeKind, RemoteCredentialError,
-    WorkbenchNotice, credential_destination,
+    CredentialReadiness, CredentialState, CredentialWorkbench, DEFAULT_UNLOCK_TIMEOUT, KeychainState, NoticeKind,
+    RemoteCredentialError, UnlockOutcome, UnlockState, WorkbenchNotice, credential_destination,
 };
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -176,10 +176,21 @@ pub(super) fn bind_reference(
 
 pub(super) fn render_stores_card(ui: &mut Ui, workbench: &mut CredentialWorkbench) {
     widgets::card(ui, "CREDENTIAL STORES", None, |ui, scope| {
-        let (tag_label, tag_color, error_note) = match workbench.keychain_state() {
-            KeychainState::Opening => ("Checking", theme::FG_SOFT(), None),
-            KeychainState::Available => ("Available", theme::PALETTE_GREEN(), None),
-            KeychainState::Unavailable(error) => ("Unavailable", theme::PALETTE_YELLOW(), Some(error.to_string())),
+        let locked = workbench.is_store_locked();
+        let unlocking = workbench.is_unlocking();
+        let locked_collection = workbench.locked_collection().map(str::to_string);
+        let (tag_label, tag_color, error_note) = if locked {
+            let note = locked_collection.as_deref().map_or_else(
+                || "The OS credential store is locked.".to_string(),
+                |name| format!("Collection `{name}` is locked."),
+            );
+            ("Locked", theme::PALETTE_RED(), Some(note))
+        } else {
+            match workbench.keychain_state() {
+                KeychainState::Opening => ("Checking", theme::FG_SOFT(), None),
+                KeychainState::Available => ("Available", theme::PALETTE_GREEN(), None),
+                KeychainState::Unavailable(error) => ("Unavailable", theme::PALETTE_YELLOW(), Some(error.to_string())),
+            }
         };
         scope.setting_row(
             ui,
@@ -192,6 +203,33 @@ pub(super) fn render_stores_card(ui: &mut Ui, workbench: &mut CredentialWorkbenc
             },
         );
 
+        if (locked || unlocking) && workbench.can_unlock() {
+            let prompt_desc = if unlocking {
+                "Waiting for the system unlock prompt…"
+            } else {
+                "Open the system prompt to unlock stored remote browser credentials."
+            };
+            scope.setting_row(ui, "Credential store lock", prompt_desc, None, 196.0, |ui| {
+                let label = if unlocking {
+                    "Unlocking…"
+                } else {
+                    "Unlock credential store"
+                };
+                if widgets::primary_button(ui, label, !unlocking).clicked() {
+                    let _ = workbench.request_unlock(DEFAULT_UNLOCK_TIMEOUT);
+                }
+            });
+        }
+
+        if let UnlockState::Finished(outcome) = workbench.unlock_state()
+            && (!outcome.is_unlocked() || !locked)
+        {
+            let (text, color) = unlock_outcome_line(outcome);
+            scope.body_row(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(text).color(color).size(12.5)).wrap());
+            });
+        }
+
         let count = workbench.session_value_count();
         let count_desc = format!("Held in memory until Horizon exits: {count}");
         scope.setting_row(ui, "Session-only values", &count_desc, None, 88.0, |ui| {
@@ -202,6 +240,48 @@ pub(super) fn render_stores_card(ui: &mut Ui, workbench: &mut CredentialWorkbenc
 
         scope.note_row(ui, STORES_NOTE);
     });
+}
+
+fn unlock_outcome_line(outcome: &UnlockOutcome) -> (String, egui::Color32) {
+    match outcome {
+        UnlockOutcome::Unlocked {
+            already_unlocked: true, ..
+        } => (
+            "OS credential store is already unlocked.".to_string(),
+            theme::PALETTE_GREEN(),
+        ),
+        UnlockOutcome::Unlocked {
+            collection: Some(name),
+            already_unlocked: false,
+        } => (
+            format!("Unlocked OS credential store collection `{name}`."),
+            theme::PALETTE_GREEN(),
+        ),
+        UnlockOutcome::Unlocked {
+            collection: None,
+            already_unlocked: false,
+        } => ("OS credential store unlocked.".to_string(), theme::PALETTE_GREEN()),
+        UnlockOutcome::Dismissed { collection: Some(name) } => (
+            format!("Unlock prompt for collection `{name}` was dismissed."),
+            theme::PALETTE_RED(),
+        ),
+        UnlockOutcome::Dismissed { collection: None } => {
+            ("Unlock prompt was dismissed.".to_string(), theme::PALETTE_RED())
+        }
+        UnlockOutcome::TimedOut { collection: Some(name) } => (
+            format!("Unlock prompt for collection `{name}` timed out."),
+            theme::PALETTE_RED(),
+        ),
+        UnlockOutcome::TimedOut { collection: None } => ("Unlock prompt timed out.".to_string(), theme::PALETTE_RED()),
+        UnlockOutcome::Unsupported => (
+            "Programmatic unlock is not supported on this platform.".to_string(),
+            theme::PALETTE_YELLOW(),
+        ),
+        UnlockOutcome::Unavailable(error) => (
+            format!("Could not unlock OS credential store: {error}."),
+            theme::PALETTE_RED(),
+        ),
+    }
 }
 
 pub(super) fn render_reference_row(

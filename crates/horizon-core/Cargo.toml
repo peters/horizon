@@ -77,6 +77,9 @@ security-framework.workspace = true
 horizon-desktop.workspace = true
 zbus-secret-service-keyring-store.workspace = true
 secret-service.workspace = true
+zbus.workspace = true
+async-io.workspace = true
+futures-lite.workspace = true
 
 [dev-dependencies]
 browserctl-core = { workspace = true, features = ["test-support"] }

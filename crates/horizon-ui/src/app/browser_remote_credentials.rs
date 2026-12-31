@@ -101,7 +101,12 @@ impl HorizonApp {
         let reply = match self.remote_browser_credentials.request_value(&profile, &reference) {
             Ok(reply) => reply,
             Err(error) => {
-                let refusal = credential_refusal(&profile, &reference, error);
+                let refusal = credential_refusal(
+                    &profile,
+                    &reference,
+                    error,
+                    self.remote_browser_credentials.locked_collection(),
+                );
                 self.refuse_remote_create(&pending, &refusal);
                 return;
             }
@@ -181,7 +186,16 @@ impl HorizonApp {
         match value {
             Ok(value) => read.values.insert(read.reference.clone(), value),
             Err(error) => {
-                return RemoteCredentialStep::Refused(credential_refusal(&read.profile, &read.reference, error));
+                if error == RemoteCredentialError::Locked {
+                    // Drain the `LockStatus` event emitted by the worker before `answers.send(Err(Locked))`.
+                    self.remote_browser_credentials.poll();
+                }
+                return RemoteCredentialStep::Refused(credential_refusal(
+                    &read.profile,
+                    &read.reference,
+                    error,
+                    self.remote_browser_credentials.locked_collection(),
+                ));
             }
         }
         let Some(next) = read.remaining.pop_front() else {
@@ -193,7 +207,12 @@ impl HorizonApp {
                 read.reply = reply;
                 RemoteCredentialStep::Waiting
             }
-            Err(error) => RemoteCredentialStep::Refused(credential_refusal(&read.profile, &next, error)),
+            Err(error) => RemoteCredentialStep::Refused(credential_refusal(
+                &read.profile,
+                &next,
+                error,
+                self.remote_browser_credentials.locked_collection(),
+            )),
         }
     }
 }
@@ -214,8 +233,9 @@ fn credential_refusal(
     profile: &RemoteProviderProfile,
     reference: &CredentialReference,
     error: RemoteCredentialError,
+    locked_collection: Option<&str>,
 ) -> CreateRefusal {
-    CreateRefusal::for_credential(&ResolveError::for_profile(profile, reference, error))
+    CreateRefusal::for_credential(&ResolveError::for_profile(profile, reference, error), locked_collection)
 }
 
 #[cfg(test)]
@@ -359,7 +379,13 @@ mod tests {
             let mut read = reading_key(&mut app);
 
             let error = read_answer(&mut read.reply).expect_err("the store cannot answer this read");
-            let refusal = credential_refusal(&read.profile, &read.reference, error);
+            app.remote_browser_credentials.poll();
+            let refusal = credential_refusal(
+                &read.profile,
+                &read.reference,
+                error,
+                app.remote_browser_credentials.locked_collection(),
+            );
             assert_eq!(refusal.code, "credentials_not_ready");
             assert!(
                 refusal.message.contains("credential `key`"),
@@ -371,6 +397,19 @@ mod tests {
                 "it names the reason: {}",
                 refusal.message
             );
+            if reason == RemoteCredentialError::Locked {
+                assert!(
+                    refusal.message.contains("`login`"),
+                    "locked refusal names the locked collection: {}",
+                    refusal.message
+                );
+                assert!(
+                    refusal.message.contains("browser_credentials")
+                        && refusal.message.contains("Unlock credential store"),
+                    "locked refusal names the unlock actions: {}",
+                    refusal.message
+                );
+            }
             assert!(
                 !refusal.message.contains("tok-en"),
                 "no value leaks: {}",
@@ -586,5 +625,53 @@ mod tests {
             panels,
             "a read of a replaced board opens no panel on the one that stands now"
         );
+    }
+
+    #[test]
+    fn locked_store_refuses_with_collection_and_unlock_hint_then_succeeds_after_unlock() {
+        let (_temp, mut app) = test_app();
+        let mut config = os_config();
+        config
+            .browser
+            .remote
+            .providers
+            .get_mut("grid")
+            .expect("provider")
+            .adapter = horizon_core::browser::remote::RemoteAdapterKind::Browserstack;
+        app.template_config = config;
+        app.remote_browser_credentials = os_workbench(locked_store());
+        wait_for_os_store(&mut app);
+
+        let (first_request, actor) = remote_request(&mut app);
+        let panels = app.board.panels.len();
+        app.begin_remote_create(first_request.clone(), actor, Instant::now());
+        pump_until(&mut app, |app| app.browser_create_host.pending.is_empty());
+        app.settle_browser_host_io();
+        assert_eq!(app.board.panels.len(), panels, "locked store opens no panel");
+
+        let first_result = manifest::take_create_result(&first_request.request_id, &first_request.actor)
+            .expect("read refusal")
+            .expect("refusal written");
+        let manifest::BrowserCreateOutcome::Failed { code, message } = first_result.outcome else {
+            panic!("expected refusal, got {:?}", first_result.outcome);
+        };
+        assert_eq!(code, "credentials_not_ready");
+        assert!(message.contains("`login`"), "must name locked collection: {message}");
+        assert!(
+            message.contains("browser_credentials") && message.contains("Unlock credential store"),
+            "must name unlock actions: {message}"
+        );
+        assert!(!message.contains("tok-en"), "must never leak secret: {message}");
+
+        // Unlock the store through the workbench, then retry create.
+        let unlock_rx = app.remote_browser_credentials.request_unlock(Duration::from_secs(5));
+        pump_until(&mut app, |app| !app.remote_browser_credentials.is_busy());
+        let unlocked = unlock_rx.try_recv().expect("unlock finished");
+        assert!(unlocked.is_unlocked(), "{unlocked:?}");
+
+        let (second_request, second_actor) = remote_request(&mut app);
+        app.begin_remote_create(second_request, second_actor, Instant::now());
+        pump_until(&mut app, |app| app.board.panels.len() > panels);
+        app.settle_browser_host_io();
     }
 }

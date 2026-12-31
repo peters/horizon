@@ -14,6 +14,7 @@ OPERATIONS = [
     ('crates/horizon-core/src/browser/manifest/device.rs', 'Operation', 'horizon-device', set(), 'device_panel'),
     ('crates/horizon-core/src/browser/manifest/device.rs', 'VideoAction', 'horizon-device', set(), 'device_panel video'),
     ('crates/horizon-core/src/browser/manifest/machine.rs', 'MachineOperation', 'horizon-machines', set(), 'machine'),
+    ('crates/horizon-core/src/browser/manifest/credentials.rs', 'CredentialsOperation', 'horizon-browser', set(), 'browser_credentials'),
     ('crates/horizon-core/src/browser/manifest/profile.rs', 'BrowserProfileOperation', 'horizon-browser', set(), 'browser_profile'),
     ('crates/horizon-core/src/browser/manifest/route.rs', 'RouteOperation', 'horizon-browser', set(), 'browser_route'),
     ('crates/horizon-core/src/browser/manifest/sync_sim.rs', 'SimulatedLinkOperation', 'horizon-sync', set(), 'sync_simulated_link'),
@@ -117,7 +118,7 @@ def check():
                 skill = 'horizon-device'
             elif name == 'machine':
                 skill = 'horizon-machines'
-            elif name in ('browser_profile', 'browser_route'):
+            elif name in ('browser_credentials', 'browser_profile', 'browser_route'):
                 skill = 'horizon-browser'
             elif name in ('sync_simulated_link', 'notify_person'):
                 skill = 'horizon-sync'
