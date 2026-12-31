@@ -105,7 +105,7 @@ pub(super) fn show(
     previews: &[String],
     interactive: bool,
 ) -> Rect {
-    show_with_remove(ui, id, area, columns, previews, interactive, None, &mut None)
+    show_with_remove(ui, id, area, columns, previews, interactive, &[], &mut None)
 }
 
 #[expect(
@@ -119,8 +119,8 @@ pub(super) fn show_with_remove(
     columns: &ViewColumns,
     previews: &[String],
     interactive: bool,
-    removable_from: Option<usize>,
-    removed_queue_index: &mut Option<usize>,
+    removable_ids: &[Option<u64>],
+    removed_queue_id: &mut Option<u64>,
 ) -> Rect {
     let Some(first) = previews.first() else {
         if ui.data(|data| data.get_temp::<f32>(id)).is_some() {
@@ -183,8 +183,8 @@ pub(super) fn show_with_remove(
             previews,
             interactive,
             columns.layout.body_size,
-            removable_from,
-            removed_queue_index,
+            removable_ids,
+            removed_queue_id,
         );
         if (previous - measured).abs() > 0.5 {
             ui.data_mut(|data| data.insert_temp(id, measured));
@@ -200,8 +200,8 @@ fn show_rows(
     lines: &[String],
     interactive: bool,
     size: f32,
-    removable_from: Option<usize>,
-    removed_queue_index: &mut Option<usize>,
+    removable_ids: &[Option<u64>],
+    removed_queue_id: &mut Option<u64>,
 ) -> f32 {
     let source = if interactive {
         ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL
@@ -217,13 +217,13 @@ fn show_rows(
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = (size * 0.35).round_ui();
             for (index, line) in lines.iter().enumerate() {
-                let queue_idx = removable_from.and_then(|start| index.checked_sub(start));
+                let queue_id = removable_ids.get(index).copied().flatten();
                 ui.horizontal_top(|ui| {
                     let marker = RichText::new(format!("  {}.", index + 1))
                         .size(size)
                         .color(theme::FG_SOFT());
                     ui.add(Label::new(marker).selectable(false));
-                    let remove_width = if interactive && queue_idx.is_some() {
+                    let remove_width = if interactive && queue_id.is_some() {
                         size * 2.0
                     } else {
                         0.0
@@ -236,12 +236,12 @@ fn show_rows(
                                 .selectable(false),
                         );
                     });
-                    if let Some(q_idx) = queue_idx
+                    if let Some(qid) = queue_id
                         && interactive
                     {
                         let btn = egui::Button::new(RichText::new("×").size(size).color(theme::FG_SOFT())).frame(false);
                         if ui.add(btn).on_hover_text("Remove queued message").clicked() {
-                            *removed_queue_index = Some(q_idx);
+                            *removed_queue_id = Some(qid);
                         }
                     }
                 });

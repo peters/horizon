@@ -574,15 +574,14 @@ pub(super) fn show_conversation_body(
             composer.request_focus();
         }
     }
-    let home_queue_len = if is_remote {
-        0
+    let removable_ids: Vec<Option<u64>> = if is_remote {
+        Vec::new()
     } else {
-        panel
-            .message_queue()
-            .map_or(0, horizon_core::PanelMessageQueueHandle::len)
+        (0..queued.len())
+            .map(|row| panel.conversation().removable_home_queue_id_for_row(row))
+            .collect()
     };
-    let removable_from = (home_queue_len > 0 && queued.len() >= home_queue_len).then(|| queued.len() - home_queue_len);
-    let mut removed_queue_index = None;
+    let mut removed_queue_id = None;
     find_pre.list_rect = pending::show_with_remove(
         ui,
         ui.scope_id()
@@ -591,11 +590,11 @@ pub(super) fn show_conversation_body(
         &conv_columns,
         queued,
         conv_options.pointer_interactive,
-        removable_from,
-        &mut removed_queue_index,
+        &removable_ids,
+        &mut removed_queue_id,
     );
-    if let Some(q_idx) = removed_queue_index
-        && let Some(removed) = panel.remove_queued_message_at(q_idx)
+    if let Some(qid) = removed_queue_id
+        && let Some(removed) = panel.remove_queued_message_by_id(qid)
     {
         if let Some(draft) = removed.local_draft {
             composer.restore_draft_if_empty(draft);

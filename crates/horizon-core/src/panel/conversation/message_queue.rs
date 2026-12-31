@@ -22,7 +22,7 @@ use crate::panel::PanelId;
 const QUEUE_NEXT_TURN_GRACE: Duration = Duration::from_millis(250);
 
 /// Maximum messages held per panel in the home message queue.
-pub const MAX_QUEUED_PANEL_MESSAGES: usize = DocumentLimits::MAX_QUEUED_PREVIEWS;
+pub const MAX_QUEUED_PANEL_MESSAGES: usize = 16;
 
 /// Why a message could not be added to [`PanelMessageQueueHandle`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +143,18 @@ impl PanelMessageQueueHandle {
             .collect()
     }
 
+    /// Atomic snapshot of `(id, preview)` pairs in FIFO order.
+    #[must_use]
+    pub fn id_preview_pairs(&self) -> Vec<(u64, String)> {
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .items
+            .iter()
+            .map(|item| (item.id, item.preview.clone()))
+            .collect()
+    }
+
     /// Enqueue a validated ordinary message in FIFO order.
     ///
     /// # Errors
@@ -218,6 +230,23 @@ impl PanelMessageQueueHandle {
         let removed = {
             let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let item = guard.items.remove(index);
+            if item.is_some() {
+                self.revision.fetch_add(1, Ordering::AcqRel);
+            }
+            item
+        };
+        if removed.is_some() {
+            self.notify();
+        }
+        removed
+    }
+
+    /// Remove and return the queued message whose unique `id` matches `expected_id`.
+    pub fn remove_by_id(&self, expected_id: u64) -> Option<QueuedPanelMessage> {
+        let removed = {
+            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            let pos = guard.items.iter().position(|item| item.id == expected_id)?;
+            let item = guard.items.remove(pos);
             if item.is_some() {
                 self.revision.fetch_add(1, Ordering::AcqRel);
             }
@@ -456,6 +485,9 @@ mod tests {
         let first = queue.pop_front_if(id1).expect("pop first");
         assert_eq!(first.text, "First queued message");
         assert_eq!(queue.peek_front().map(|m| m.id), Some(id2));
+        let removed_second = queue.remove_by_id(id2).expect("remove by id after front pop");
+        assert_eq!(removed_second.text, "Second\nline message");
+        assert_eq!(queue.remove_by_id(id2), None);
 
         let _ = queue.take_all();
         assert!(queue.is_empty());

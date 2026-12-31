@@ -405,6 +405,16 @@ impl Panel {
         removed
     }
 
+    /// Remove the queued message matching `expected_id`, refreshing `queued_previews`.
+    pub fn remove_queued_message_by_id(&mut self, expected_id: u64) -> Option<QueuedPanelMessage> {
+        let queue = self.message_queue()?.clone();
+        let removed = queue.remove_by_id(expected_id);
+        if removed.is_some() {
+            let _ = self.conversation.sync_home_queue(&queue);
+        }
+        removed
+    }
+
     /// Drain and return all queued messages (for example on Stop), refreshing `queued_previews`.
     pub fn take_queued_messages(&mut self) -> Vec<QueuedPanelMessage> {
         let Some(queue) = self.message_queue().cloned() else {

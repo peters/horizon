@@ -455,7 +455,7 @@ See [DESK-08](../../testing/procedures/native-desktop.md).
   nothing was typed. It then sends each text and its Enter as two inputs. The hub also
   echoes `CAPABILITY_HOME_MESSAGE_QUEUE_V1` (`"home-message-queue-v1"`, `SYNC-247`) in
   `Welcome.capabilities` when the peer declared it and the negotiated capability list has
-  room below `welcome_limit`, keeping legacy 32-entry `Welcome` lists within bounds.
+  room below `MAX_WELCOME_CAPABILITIES`, without displacing legacy 32-entry `Welcome` items.
 - **A plain-text question reply uses the same gate (`SYNC-238`, `SYNC-239`).**
   The hub relays `AgentWhy.question` (field `5`) after protocol sanitization. A
   `ClientInput` with `QuestionReply` (field `16`) requires `DeviceRole::Full`

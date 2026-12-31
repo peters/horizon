@@ -56,8 +56,10 @@ impl ConversationSource {
             return false;
         }
         self.last_home_queue_revision = rev;
-        let next_previews = queue.previews();
-        if next_previews == self.home_queued_previews {
+        let (next_ids, next_previews): (Vec<u64>, Vec<String>) = queue.id_preview_pairs().into_iter().unzip();
+        let previews_changed = next_previews != self.home_queued_previews;
+        self.home_queued_ids = next_ids;
+        if !previews_changed {
             return false;
         }
         self.home_queued_previews = next_previews;
@@ -75,8 +77,19 @@ impl ConversationSource {
         changed
     }
 
+    /// Unique [`PanelMessageQueueHandle`] item ID backing `row_index` in
+    /// [`ConversationDocument::queued_previews`], or `None` when `row_index` is
+    /// a terminal-parsed preview row rather than a home-held queue entry.
+    #[must_use]
+    pub fn removable_home_queue_id_for_row(&self, row_index: usize) -> Option<u64> {
+        let terminal_rows = self.raw_tail_doc.as_ref().map_or(0, |doc| doc.queued_previews.len());
+        let home_offset = row_index.checked_sub(terminal_rows)?;
+        self.home_queued_ids.get(home_offset).copied()
+    }
+
     pub(super) fn reset_home_queue_state(&mut self) {
         self.raw_tail_doc = None;
+        self.home_queued_ids.clear();
         self.home_queued_previews.clear();
         self.last_home_queue_revision = 0;
         self.published_tail_revision = 0;
@@ -117,4 +130,54 @@ fn next_tail_revision(published_tail_revision: &mut u64, raw_revision: u64) -> u
     let next = published_tail_revision.saturating_add(1).max(raw_revision);
     *published_tail_revision = next;
     next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::panel::conversation::MAX_QUEUED_PANEL_MESSAGES;
+    use crate::panel::{PanelId, PanelKind};
+    use horizon_conversation::DocumentLimits;
+
+    #[test]
+    fn clamped_terminal_and_home_previews_map_remove_ids_by_terminal_row_count() {
+        let cap = DocumentLimits::MAX_QUEUED_PREVIEWS;
+        for (term_count, home_count) in [
+            (20usize, MAX_QUEUED_PANEL_MESSAGES),
+            (1, MAX_QUEUED_PANEL_MESSAGES),
+            (cap, 4),
+            (0, 3),
+        ] {
+            let mut source = ConversationSource::new(PanelId(1), PanelKind::Pi);
+            let raw = Arc::new(ConversationDocument {
+                has_conversation_form: true,
+                revision: 1,
+                queued_previews: (1..=term_count).map(|n| format!("T{n}")).collect(),
+                ..ConversationDocument::default()
+            });
+            apply_raw_tail(
+                raw,
+                &source.home_queued_previews,
+                &mut source.published_tail_revision,
+                &mut source.raw_tail_doc,
+                &mut source.current_doc,
+            );
+            let queue = PanelMessageQueueHandle::new();
+            let mut ids = Vec::new();
+            for n in 1..=home_count {
+                ids.push(queue.enqueue(format!("H{n}"), Vec::new(), None).expect("enqueue"));
+            }
+            assert!(source.sync_home_queue(&queue));
+            let visible = source.current().expect("current doc");
+            assert_eq!(visible.queued_previews.len(), (term_count + home_count).min(cap));
+            for row in 0..visible.queued_previews.len() {
+                let expected = row.checked_sub(term_count).map(|idx| ids[idx]);
+                assert_eq!(
+                    source.removable_home_queue_id_for_row(row),
+                    expected,
+                    "term={term_count} home={home_count} row={row}"
+                );
+            }
+        }
+    }
 }
