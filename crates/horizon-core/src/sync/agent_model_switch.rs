@@ -2,9 +2,10 @@
 //! each change, and the settings file that the change must not alter.
 //!
 //! Each agent has a model command that takes the model as a value: Claude Code `/model <id>` and
-//! `/effort <level>`, Codex `/model <id> --reasoning=<level>`, and Agy `/model <id>-<level>`. Claude Code and Agy
-//! also save the choice as the default for new sessions, so the home puts their settings back after the agent
-//! confirms. The running session keeps the new model.
+//! `/effort <level>`, Codex `/model <id> --reasoning=<level>`, Agy `/model <id>-<level>`, and Pi `/model <provider/id>`
+//! and `/thinking <level>`. Claude Code and Agy also save the choice as the default for new sessions, so the home puts
+//! their settings back after the agent confirms. Pi's `/model <provider/id>` and `/thinking <level>` commands apply to
+//! the running session without rewriting its saved defaults.
 //!
 //! In a conversation that has a prompt cache, Claude Code asks `Switch model?` before it changes the model. The
 //! home accepts that question only when its first choice names the requested model, and it treats
@@ -41,6 +42,22 @@ const KEPT_MODEL: &str = "Kept model as";
 const SET_EFFORT: &str = "Set effort level to";
 /// The answers of Claude Code to its two commands. One of them ends a run of the others in a [`ScreenTally`].
 const CLAUDE_ANSWERS: &[&str] = &[SET_MODEL, KEPT_MODEL, SET_EFFORT];
+const PI_SET_MODEL: &str = "Model:";
+const PI_SET_THINKING: &str = "Thinking level:";
+const PI_ANSWERS: &[&str] = &[
+    PI_SET_MODEL,
+    "Default model:",
+    PI_SET_THINKING,
+    "Default thinking level:",
+];
+const PI_NO_API_KEY: Rejection = Rejection {
+    marker: "No API key for",
+    detail: "Pi has no API key configured for this provider",
+};
+const PI_UNKNOWN_THINKING: Rejection = Rejection {
+    marker: "Unknown thinking level",
+    detail: "Pi does not offer this thinking level for the selected model",
+};
 /// Claude Code 2.1 asks this in a conversation that has a prompt cache; its first choice is selected.
 const CLAUDE_SWITCH_QUESTION: AgentQuestion = AgentQuestion {
     title: "Switch model?",
@@ -138,6 +155,11 @@ impl Confirmation {
                     confirmed: 0,
                     rejected: tally.rejected + 1,
                 };
+            } else if self.is_pi_marker() {
+                let trimmed = line.trim_start();
+                if PI_ANSWERS.iter().any(|answer| trimmed.starts_with(answer)) {
+                    tally = ScreenTally::default();
+                }
             } else if line.contains(self.marker) || CLAUDE_ANSWERS.iter().any(|answer| line.contains(answer)) {
                 tally = ScreenTally::default();
             }
@@ -146,11 +168,22 @@ impl Confirmation {
     }
 
     fn names_change(&self, line: &str, value: &str) -> bool {
+        if self.is_pi_marker() {
+            return line
+                .trim_start()
+                .strip_prefix(self.marker)
+                .map(str::trim)
+                .is_some_and(|v| v.eq_ignore_ascii_case(value));
+        }
         text_after_value(line, value).is_some_and(|rest| {
             let level = rest.split_whitespace().next().unwrap_or_default();
             let level = level.trim_matches(|c: char| !c.is_alphanumeric());
             !self.other_levels.iter().any(|other| other.eq_ignore_ascii_case(level))
         })
+    }
+
+    fn is_pi_marker(&self) -> bool {
+        matches!(self.marker, PI_SET_MODEL | PI_SET_THINKING)
     }
 
     /// The keys that accept the question on `screen`, when the agent asks it and its accept choice names the value.
@@ -312,6 +345,22 @@ pub fn plan_model_switch(
                 }),
             }
         }
+        SyncPanelKind::Pi => {
+            let bare_id = model_id.split_once('/').map_or(model_id, |(_, id)| id);
+            let mut steps = command_steps(&format!("/model {model_id}"));
+            steps.push(SwitchStep::Confirm(Confirmation {
+                rejection: Some(PI_NO_API_KEY),
+                ..confirmation(PI_SET_MODEL, bare_id)
+            }));
+            if !effort.is_empty() {
+                steps.extend(command_steps(&format!("/thinking {effort}")));
+                steps.push(SwitchStep::Confirm(Confirmation {
+                    rejection: Some(PI_UNKNOWN_THINKING),
+                    ..confirmation(PI_SET_THINKING, effort)
+                }));
+            }
+            ModelSwitchPlan { steps, settings: None }
+        }
         _ => return Err(SwitchRefusal::UnsupportedAgent),
     };
     Ok(plan)
@@ -343,6 +392,34 @@ pub fn plan_claude_effort_switch(
         steps,
         settings: claude_settings_path().map(|path| AgentSettingsFile::new(path, CLAUDE_SETTINGS_KEYS)),
     })
+}
+
+/// Plan a Pi thinking-only change on the already-active `model_id` without
+/// re-sending `/model <model_id>` (Pi updates its last status line in place, so
+/// repeating `/model` for an unchanged model would not grow `Model: <id>`).
+///
+/// # Errors
+/// Returns [`SwitchRefusal::UnknownModel`] when `model_id` is not in the Pi
+/// catalog or [`SwitchRefusal::UnknownEffort`] when `effort` is empty or not
+/// offered by `model_id`.
+pub fn plan_pi_effort_switch(
+    catalog: Option<&AgentModelCatalog>,
+    model_id: &str,
+    effort: &str,
+) -> Result<ModelSwitchPlan, SwitchRefusal> {
+    let model = catalog
+        .filter(|c| c.kind == SyncPanelKind::Pi as i32)
+        .and_then(|c| c.models.iter().find(|m| m.id == model_id))
+        .ok_or(SwitchRefusal::UnknownModel)?;
+    if effort.is_empty() || !model.efforts.iter().any(|e| e == effort) {
+        return Err(SwitchRefusal::UnknownEffort);
+    }
+    let mut steps = command_steps(&format!("/thinking {effort}"));
+    steps.push(SwitchStep::Confirm(Confirmation {
+        rejection: Some(PI_UNKNOWN_THINKING),
+        ..confirmation(PI_SET_THINKING, effort)
+    }));
+    Ok(ModelSwitchPlan { steps, settings: None })
 }
 
 /// Clear the input line, type `command`, close the completion list that the agent opens for it, then press Enter.

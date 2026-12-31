@@ -1,8 +1,10 @@
 //! The model and the effort level that an agent used for its last request, read from the agent's own transcript.
 //!
 //! Claude Code writes an `api-request` record with the model and `output_config.effort` of each request of the
-//! main conversation, and Codex writes a `turn_context` record with the model and effort of each turn. Only those
-//! records count, so a side query or a subagent with another model does not change the value.
+//! main conversation, Codex writes a `turn_context` record with the model and effort of each turn, and Pi writes
+//! `model_change` (`provider` and `modelId`) and `thinking_level_change` (`thinkingLevel`) records at session
+//! start and on each change. Only those records count, so a side query or a subagent with another model does not
+//! change the value.
 
 use horizon_sync_protocol::{is_valid_agent_effort, is_valid_agent_model_id};
 use serde_json::Value;
@@ -16,9 +18,65 @@ pub struct AgentModelInUse {
 
 /// Whether a transcript line can hold a model record, so other lines are not parsed for it.
 pub(super) fn line_may_name_model(bytes: &[u8]) -> bool {
-    [b"api-request".as_slice(), b"turn_context"]
-        .iter()
-        .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle))
+    [
+        b"api-request".as_slice(),
+        b"turn_context",
+        b"model_change",
+        b"thinking_level_change",
+    ]
+    .iter()
+    .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle))
+}
+
+/// Apply one parsed transcript record to `current` when it names a model or thinking level.
+pub(super) fn apply_model_record(current: &mut Option<AgentModelInUse>, val: &Value) {
+    match val.get("type").and_then(Value::as_str) {
+        Some("model_change") => {
+            let Some(provider) = val
+                .get("provider")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return;
+            };
+            let Some(model_id) = val
+                .get("modelId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return;
+            };
+            let full = format!("{provider}/{model_id}");
+            if !is_valid_agent_model_id(&full) {
+                return;
+            }
+            let kept_effort = current.as_ref().map(|c| c.effort.clone()).unwrap_or_default();
+            *current = Some(AgentModelInUse {
+                model: full,
+                effort: kept_effort,
+            });
+        }
+        Some("thinking_level_change") => {
+            let Some(effort) = val
+                .get("thinkingLevel")
+                .and_then(Value::as_str)
+                .map(str::to_ascii_lowercase)
+                .filter(|e| is_valid_agent_effort(e))
+            else {
+                return;
+            };
+            if let Some(existing) = current.as_mut().filter(|c| !c.model.is_empty()) {
+                existing.effort = effort;
+            }
+        }
+        _ => {
+            if let Some(next) = model_record(val) {
+                *current = Some(next);
+            }
+        }
+    }
 }
 
 /// The model in use after one parsed transcript record, or `None` when the record does not name one.
@@ -87,6 +145,71 @@ mod tests {
         let bad_effort = json!({"type": "turn_context", "payload": {"model": "gpt-6.2-mini", "effort": "very high"}});
         assert_eq!(model_record(&bad_effort).map(|m| m.effort), Some(String::new()));
         assert!(line_may_name_model(br#"{"type":"turn_context"}"#));
+        assert!(line_may_name_model(br#"{"type":"model_change"}"#));
+        assert!(line_may_name_model(br#"{"type":"thinking_level_change"}"#));
         assert!(!line_may_name_model(br#"{"type":"assistant"}"#));
+    }
+
+    #[test]
+    fn pi_model_and_thinking_change_records_track_provider_model_and_level() {
+        let mut current = None;
+        // Thinking change before any model is ignored so model is never empty.
+        apply_model_record(
+            &mut current,
+            &json!({"type": "thinking_level_change", "thinkingLevel": "high"}),
+        );
+        assert_eq!(current, None);
+
+        apply_model_record(
+            &mut current,
+            &json!({"type": "model_change", "provider": "demo-pool", "modelId": "sample-v4"}),
+        );
+        assert_eq!(
+            current,
+            Some(AgentModelInUse {
+                model: "demo-pool/sample-v4".into(),
+                effort: String::new(),
+            })
+        );
+
+        apply_model_record(
+            &mut current,
+            &json!({"type": "thinking_level_change", "thinkingLevel": "XHigh"}),
+        );
+        assert_eq!(
+            current,
+            Some(AgentModelInUse {
+                model: "demo-pool/sample-v4".into(),
+                effort: "xhigh".into(),
+            })
+        );
+
+        // Switching model preserves effort until a newer thinking_level_change updates it; bad records are ignored.
+        apply_model_record(
+            &mut current,
+            &json!({"type": "model_change", "provider": "other-pool", "modelId": "sample-small"}),
+        );
+        assert_eq!(
+            current,
+            Some(AgentModelInUse {
+                model: "other-pool/sample-small".into(),
+                effort: "xhigh".into(),
+            })
+        );
+        apply_model_record(
+            &mut current,
+            &json!({"type": "model_change", "provider": "--bad", "modelId": "x"}),
+        );
+        apply_model_record(
+            &mut current,
+            &json!({"type": "thinking_level_change", "thinkingLevel": "bad level"}),
+        );
+        assert_eq!(
+            current,
+            Some(AgentModelInUse {
+                model: "other-pool/sample-small".into(),
+                effort: "xhigh".into(),
+            })
+        );
     }
 }

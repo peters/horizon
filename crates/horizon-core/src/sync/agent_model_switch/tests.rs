@@ -126,6 +126,96 @@ fn agy_names_the_model_and_level_in_one_id_and_confirms_by_label() {
 }
 
 #[test]
+fn pi_changes_model_then_thinking_and_resets_in_place_status_lines() {
+    let cat = catalog(
+        SyncPanelKind::Pi,
+        &[
+            (
+                "demo-pool/sample-reasoner",
+                "Sample Reasoner",
+                &["off", "low", "high", "xhigh"],
+            ),
+            ("demo-pool/mini", "Mini", &["off"]),
+        ],
+    );
+    let plan = plan_model_switch(SyncPanelKind::Pi, Some(&cat), "demo-pool/sample-reasoner", "xhigh").expect("plan");
+    assert_eq!(
+        sent_text(&plan),
+        [
+            "\u{15}",
+            "/model demo-pool/sample-reasoner",
+            "\u{1b}",
+            "\r",
+            "\u{15}",
+            "/thinking xhigh",
+            "\u{1b}",
+            "\r"
+        ]
+    );
+    assert_eq!(
+        confirmations(&plan),
+        [
+            ("Model:", "sample-reasoner".into()),
+            ("Thinking level:", "xhigh".into()),
+        ]
+    );
+    assert!(plan.settings.is_none());
+
+    let SwitchStep::Confirm(model_confirm) = &plan.steps[6] else {
+        panic!("expected model confirmation");
+    };
+    assert_eq!(model_confirm.count(" Thinking level: low\n"), 0);
+    assert_eq!(model_confirm.count(" Model: sample-reasoner\n"), 1);
+    assert_eq!(
+        model_confirm.count(" Model: sample-reasoner\n Thinking level: xhigh\n"),
+        0
+    );
+    assert_eq!(
+        model_confirm.tally(" No API key for demo-pool/sample-reasoner\n"),
+        ScreenTally {
+            confirmed: 0,
+            rejected: 1,
+        }
+    );
+
+    // A shorter bare model ID (`mini`) must not match a longer suffix (`sample-mini`).
+    let mini_plan = plan_model_switch(SyncPanelKind::Pi, Some(&cat), "demo-pool/mini", "off").expect("mini plan");
+    let SwitchStep::Confirm(mini_confirm) = &mini_plan.steps[6] else {
+        panic!("expected mini model confirmation");
+    };
+    assert_eq!(mini_confirm.count(" Model: sample-mini\n"), 0);
+    assert_eq!(mini_confirm.count(" Model: mini\n"), 1);
+
+    let effort_only = plan_pi_effort_switch(Some(&cat), "demo-pool/sample-reasoner", "off").expect("pi effort switch");
+    assert_eq!(sent_text(&effort_only), ["\u{15}", "/thinking off", "\u{1b}", "\r"]);
+    assert_eq!(confirmations(&effort_only), [("Thinking level:", "off".into())]);
+    let SwitchStep::Confirm(thinking_confirm) = &effort_only.steps[6] else {
+        panic!("expected thinking confirmation");
+    };
+    assert_eq!(thinking_confirm.count(" Thinking level: off\n"), 1);
+    assert_eq!(
+        thinking_confirm.count("Prose saying Thinking level: off in middle\n"),
+        0
+    );
+    assert_eq!(
+        thinking_confirm.tally(" Unknown thinking level \"bad\". Available levels: off.\n"),
+        ScreenTally {
+            confirmed: 0,
+            rejected: 1,
+        }
+    );
+
+    // Switching thinking level from `xhigh` -> `high` in place must grow the tally from 0 -> 1.
+    let xhigh_to_high =
+        plan_pi_effort_switch(Some(&cat), "demo-pool/sample-reasoner", "high").expect("pi xhigh to high");
+    let SwitchStep::Confirm(high_confirm) = &xhigh_to_high.steps[6] else {
+        panic!("expected high thinking confirmation");
+    };
+    assert_eq!(high_confirm.count(" Thinking level: xhigh\n"), 0);
+    assert_eq!(high_confirm.count(" Thinking level: high\n"), 1);
+}
+
+#[test]
 fn a_model_or_level_outside_the_catalog_and_other_agents_are_refused() {
     let cat = catalog(SyncPanelKind::Codex, &[("gpt-6.2-sol", "GPT", &["low"])]);
     assert_eq!(

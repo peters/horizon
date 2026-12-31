@@ -1388,6 +1388,59 @@ fn codex_and_agy_recorded_confirmations_and_unconfirmed_commands_follow_same_rul
 
     let agy_unconfirmed = append_lines(agy_switched, &["> /model"]);
     assert_eq!(extract_model_info(AgentKind::Agy, &agy_unconfirmed), None);
+
+    // Pi (`c18-pi-draft.txt` has baseline footer; confirmations and 1.x stats footer override it).
+    let pi_base = load_fixture(FixtureDir::Terminal, "c18-pi-draft.txt");
+    let pi_switched = append_lines(pi_base, &[" Model: sample-reasoner", " Thinking level: xhigh"]);
+    assert_eq!(
+        extract_model_info(AgentKind::Pi, &pi_switched),
+        Some(ModelInfo {
+            model: "sample-reasoner".to_owned(),
+            effort: Some("xhigh".to_owned()),
+        })
+    );
+    let pi_unconfirmed = append_lines(pi_switched, &["❯ /model"]);
+    assert_eq!(extract_model_info(AgentKind::Pi, &pi_unconfirmed), None);
+
+    // Pi 1.x stats footer: multi-provider, thinking off, virtual-model arrow, and narrow truncated provider.
+    let pi_footer = TerminalLines::from_raw_lines(
+        0,
+        [
+            "~/work/demo (main)",
+            "↑116k ↓672 11.9%/524k (auto)      (demo-pool) sample-reasoner • xhigh",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Pi, &pi_footer),
+        Some(ModelInfo {
+            model: "demo-pool/sample-reasoner".to_owned(),
+            effort: Some("xhigh".to_owned()),
+        })
+    );
+    let pi_off = TerminalLines::from_raw_lines(0, ["0.0%/200k (auto)    sample-fast • thinking off → physical-fast"]);
+    assert_eq!(
+        extract_model_info(AgentKind::Pi, &pi_off),
+        Some(ModelInfo {
+            model: "sample-fast".to_owned(),
+            effort: Some("off".to_owned()),
+        })
+    );
+    let pi_truncated = TerminalLines::from_raw_lines(
+        0,
+        [
+            " Model: sample-reasoner",
+            "────────────────────────────────────────",
+            "~/work/demo (main)",
+            "↑116k ↓672 11.9%/524k (auto)  (demo-p",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Pi, &pi_truncated),
+        Some(ModelInfo {
+            model: "sample-reasoner".to_owned(),
+            effort: None,
+        })
+    );
 }
 
 #[test]
@@ -1395,7 +1448,6 @@ fn kinds_without_recorded_confirmations_stay_neutral_after_model_command() {
     let cases = [
         (AgentKind::OpenCode, "c18-opencode.txt", "┃  /model"),
         (AgentKind::KiloCode, "c18-kilo.txt", "┃  /model"),
-        (AgentKind::Pi, "c18-pi-draft.txt", "❯ /model"),
         (AgentKind::Grok, "c18-grok-draft.txt", "❯ /model"),
     ];
     for (kind, fixture, cmd) in cases {

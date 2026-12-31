@@ -211,7 +211,10 @@ fn assert_select_model_matrix_for_kind(
         .set_text("keep my unsent prompt")
         .expect("set draft");
     let _ = take_writes(&writes);
-    let supported = matches!(kind, AgentKind::Claude | AgentKind::Codex | AgentKind::Agy);
+    let supported = matches!(
+        kind,
+        AgentKind::Claude | AgentKind::Codex | AgentKind::Agy | AgentKind::Pi
+    );
 
     for (state, expected_refusal) in blocked_panel_states() {
         app.execute_composer_actions(

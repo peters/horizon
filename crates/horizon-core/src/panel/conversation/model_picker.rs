@@ -1,21 +1,13 @@
-//! Pure model-picker decision function and catalog/chip matching rules for the
-//! Conversation view composer.
+//! Pure model-picker decision function and catalog/chip matching rules for Conversation view.
 //!
 //! This module has no UI dependencies and performs no I/O:
-//! - [`decide_model_switch`] is the single total decision function mapping
-//!   `(agent kind, panel state, card open, draft present, requested model)` to
-//!   either a validated [`ModelSwitchPlan`] (exact bytes, pauses, confirmations,
-//!   and optional settings file), [`ModelSwitchDecision::Unchanged`] (zero
-//!   bytes), or [`ModelSwitchDecision::Refuse`] with a typed user-facing reason
-//!   (zero bytes). Every match over [`AgentKind`], [`PanelAgentState`],
-//!   [`PermissionPromptForm`], and [`QuestionCardForm`] is exhaustive with no
-//!   wildcard fallthrough arms.
-//! - [`model_switch_state_refusal`] and [`model_switch_step_state_allowed`]
-//!   share the same state rules with the popup banner and the delayed-step
-//!   runner so no step can fire after a state transition.
-//! - Chip and selection helpers ([`current_label`], [`effective_selection`],
-//!   [`chip_state`], [`row_action`]) consume the home-driven
-//!   [`AgentModelCatalog`] without hard-coding model names.
+//! - [`decide_model_switch`] maps `(agent kind, panel state, card open, draft present, requested model)` to
+//!   a validated [`ModelSwitchPlan`], [`ModelSwitchDecision::Unchanged`], or [`ModelSwitchDecision::Refuse`]
+//!   with zero bytes. Every match over [`AgentKind`], [`PanelAgentState`], [`PermissionPromptForm`], and
+//!   [`QuestionCardForm`] is exhaustive with no wildcard fallthrough arms.
+//! - [`model_switch_state_refusal`] and [`model_switch_step_state_allowed`] share the same state rules with
+//!   the popup banner and delayed-step runner so no step can fire after a state transition.
+//! - [`current_label`], [`effective_selection`], [`chip_state`], and [`row_action`] consume [`AgentModelCatalog`].
 
 use std::time::{Duration, Instant};
 
@@ -26,7 +18,9 @@ use horizon_sync_protocol::{
 };
 
 use crate::agent_work::AgentModelInUse;
-use crate::sync::{ModelSwitchPlan, SwitchRefusal, plan_claude_effort_switch, plan_model_switch, prefix_chars};
+use crate::sync::{
+    ModelSwitchPlan, SwitchRefusal, plan_claude_effort_switch, plan_model_switch, plan_pi_effort_switch, prefix_chars,
+};
 
 use super::composer::PanelAgentState;
 
@@ -76,17 +70,14 @@ impl ModelChipClickState {
 #[must_use]
 pub const fn agent_kind_supports_model_picker(kind: AgentKind) -> bool {
     match kind {
-        AgentKind::Claude | AgentKind::Codex | AgentKind::Agy => true,
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => false,
+        AgentKind::Claude | AgentKind::Codex | AgentKind::Agy | AgentKind::Pi => true,
+        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Grok => false,
     }
 }
 
 /// Pure total decision for whether the composer model chip can open Horizon's
-/// model picker or must be drawn disabled with a plain reason.
-///
-/// Clicking the chip never writes `/model` to the PTY as a fallback; when the
-/// picker cannot open (unsupported kind, read-only away role, busy/blocked/ended
-/// state, or missing catalog), the chip is disabled and click does nothing.
+/// model picker or must be drawn disabled with a plain reason. Clicks never
+/// write `/model` to the PTY as a fallback.
 #[must_use]
 pub const fn model_chip_click_state(
     kind: Option<AgentKind>,
@@ -356,7 +347,8 @@ pub fn decide_model_switch(input: &ModelSwitchInput<'_>) -> ModelSwitchDecision 
         AgentKind::Claude => SyncPanelKind::Claude,
         AgentKind::Codex => SyncPanelKind::Codex,
         AgentKind::Agy => SyncPanelKind::Agy,
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => {
+        AgentKind::Pi => SyncPanelKind::Pi,
+        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Grok => {
             return ModelSwitchDecision::Refuse {
                 reason: ModelSwitchRefusal::UnsupportedAgent,
                 preserve_draft,
@@ -412,6 +404,8 @@ pub fn decide_model_switch(input: &ModelSwitchInput<'_>) -> ModelSwitchDecision 
 
     let planned = if input.kind == AgentKind::Claude && same_model && !req.effort.is_empty() {
         plan_claude_effort_switch(req.catalog, req.model_id, req.effort)
+    } else if input.kind == AgentKind::Pi && same_model && !req.effort.is_empty() {
+        plan_pi_effort_switch(req.catalog, req.model_id, req.effort)
     } else {
         plan_model_switch(sync_kind, req.catalog, req.model_id, req.effort)
     };
@@ -672,13 +666,8 @@ pub fn row_action(option: &AgentModelOption, current: &ModelSelection) -> ModelR
 
 /// Match a screen or combined model label against `catalog` by longest
 /// case-insensitive prefix on option `label` or `id` (falling back to a whole
-/// catalog `id` token match for parenthesized confirmation lines), then match
-/// an effort level as a whole word in the remaining text.
-///
-/// Inputs are bounded to [`MAX_MODEL_LABEL_MATCH_CHARS`] for `label`,
-/// [`MAX_CATALOG_LABEL_CHARS`] per catalog string, `MAX_AGENT_MODELS` models,
-/// and `MAX_AGENT_MODEL_EFFORTS` effort levels so matching never allocates
-/// without limit or turns quadratic on hostile text.
+/// catalog `id` token match, then an unambiguous `provider/<id>` suffix), then
+/// match an effort level as a whole word in the remaining text.
 #[must_use]
 pub fn match_current_label(label: Option<&str>, catalog: &AgentModelCatalog) -> ModelSelection {
     let Some(raw) = label
@@ -718,6 +707,30 @@ pub fn match_current_label(label: Option<&str>, catalog: &AgentModelCatalog) -> 
             {
                 best = Some((option, id_chars, rest));
             }
+        }
+    }
+    if best.is_none() {
+        let mut ambiguous = false;
+        for option in catalog.models.iter().take(MAX_AGENT_MODELS) {
+            let Some((_, bare)) = prefix_chars(&option.id, MAX_CATALOG_LABEL_CHARS).trim().split_once('/') else {
+                continue;
+            };
+            let bare_lower = bare.trim().to_lowercase();
+            let bare_chars = bare_lower.chars().count();
+            if let Some(rest) = prefix_word_remainder(&lower, &bare_lower) {
+                match best {
+                    Some((prev, len, _)) if bare_chars == len && prev.id != option.id => ambiguous = true,
+                    None => best = Some((option, bare_chars, rest)),
+                    Some((_, len, _)) if bare_chars > len => {
+                        ambiguous = false;
+                        best = Some((option, bare_chars, rest));
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        if ambiguous {
+            best = None;
         }
     }
     let Some((option, _, remainder)) = best else {

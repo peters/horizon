@@ -15,7 +15,7 @@ use super::context_use::{
     AgentContextUse, apply_codex_compaction, apply_context_record, line_may_hold_context,
     oversized_line_is_codex_compaction,
 };
-use super::model_in_use::{AgentModelInUse, line_may_name_model, model_record};
+use super::model_in_use::{AgentModelInUse, apply_model_record, line_may_name_model};
 use crate::util::truncate_chars;
 
 use super::agent_notices::{AgentNotice, AgentNoticeLog};
@@ -516,8 +516,8 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
                 state.linked_pull_requests.record(link);
             }
         }
-        if want_model && let Some(in_use) = model_record(&val) {
-            state.facts.model_in_use = Some(in_use);
+        if want_model {
+            apply_model_record(&mut state.facts.model_in_use, &val);
         }
         if want_context {
             apply_context_record(&mut state.facts.context_use, &mut state.compactions, &val);

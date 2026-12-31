@@ -1584,14 +1584,16 @@ until validated.
   or foreign terminal input text with zero PTY bytes. For a remote action, the
   input text comes from a read of the live terminal directly before the first
   key (`SYNC-195`), not from the stored read. Every byte emitted by a
-  switch plan (`plan_model_switch` or `plan_claude_effort_switch` in
+  switch plan (`plan_model_switch`, `plan_claude_effort_switch`, or
+  `plan_pi_effort_switch` in
   `crates/horizon-core/src/sync/agent_model_switch.rs`) flows through the
   single guarded composer write path (`HorizonApp::write_composer_pty_bytes`)
   and `classify_interrupt_like_action`, checks live panel state before every
   step (`model_switch_step_state_allowed`), cancels on Stop, keeps any composer
   draft, and restores Claude Code (`settings.json` keys `model`,
   `modelSettings`, `effortLevel`) and Agy defaults off the UI thread so
-  switches stay session-only. Pressing `Esc` or clicking outside closes the
+  switches stay session-only (Pi `/model <provider/id>` and `/thinking <level>`
+  commands do not write saved defaults). Pressing `Esc` or clicking outside closes the
   popup without writing to the PTY. Away panels read `BoardSummary.agent_models`
   and `PanelSummary.agent_model` / `agent_effort` and send `SetAgentModelAction`
   to the home. One pure total function (`model_chip_click_state`) governs chip

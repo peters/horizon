@@ -109,3 +109,56 @@ fn similar_words_and_unlisted_levels_are_not_selected() {
     assert_eq!(selected.model_id.as_deref(), Some("route-v2"));
     assert_eq!(selected.effort, None);
 }
+
+#[test]
+fn pi_screen_confirmations_and_footers_resolve_against_provider_qualified_catalog() {
+    let catalog = AgentModelCatalog {
+        kind: PanelKind::Pi as i32,
+        models: vec![
+            AgentModelOption {
+                id: "demo-pool/sample-reasoner".into(),
+                label: "Sample Reasoner".into(),
+                efforts: vec![
+                    "off".into(),
+                    "low".into(),
+                    "medium".into(),
+                    "high".into(),
+                    "xhigh".into(),
+                ],
+                default_effort: "xhigh".into(),
+                ..Default::default()
+            },
+            AgentModelOption {
+                id: "alpha/shared-fast".into(),
+                label: "Shared Fast (alpha)".into(),
+                efforts: vec!["off".into()],
+                default_effort: "off".into(),
+                ..Default::default()
+            },
+            AgentModelOption {
+                id: "beta/shared-fast".into(),
+                label: "Shared Fast (beta)".into(),
+                efforts: vec!["off".into(), "low".into()],
+                default_effort: "low".into(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+
+    // Unambiguous bare model ID from `Model: <id>` + `Thinking level: <level>` matches `provider/<id>`.
+    let screen = TerminalLines::from_raw_lines(0, [" Model: sample-reasoner", " Thinking level: xhigh"]);
+    let extracted = extract_model_info(AgentKind::Pi, &screen).expect("pi confirmation");
+    let combined = current_label(Some(&extracted.display_label()), None, Some(&catalog));
+    let chip = chip_state(combined.as_deref(), None, Some(&catalog), Instant::now()).expect("pi chip");
+    assert_eq!(chip.model, "Sample Reasoner");
+    assert_eq!(chip.effort.as_deref(), Some("Extra"));
+
+    // Ambiguous bare model ID across providers does not guess, while `provider/<id>` from multi-provider footer or transcript resolves.
+    assert_eq!(match_current_label(Some("shared-fast · off"), &catalog).model_id, None);
+    let multi_footer = TerminalLines::from_raw_lines(0, ["12.0%/200k (auto)    (beta) shared-fast • low"]);
+    let footer_info = extract_model_info(AgentKind::Pi, &multi_footer).expect("pi multi-provider footer");
+    let selected = match_current_label(Some(&footer_info.display_label()), &catalog);
+    assert_eq!(selected.model_id.as_deref(), Some("beta/shared-fast"));
+    assert_eq!(selected.effort.as_deref(), Some("low"));
+}

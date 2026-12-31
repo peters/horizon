@@ -9,6 +9,7 @@
 use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{locate_codex_composer_span, special_field_marker};
 use crate::reader::agent_common::codex_status_rows::open_search;
+use crate::reader::agent_common::tail::pi_composer_span;
 use crate::reader::agent_common::{drop_agent_tail, is_agent_empty_prompt, is_agent_footer_hint, is_dim_placeholder};
 use crate::reader::claude::{self, input_box_span, is_queue_edit_hint};
 use crate::reader::common::{is_border, strip_left, trim_right, trim_spaces};
@@ -131,7 +132,8 @@ pub fn extract_agent_controls(kind: AgentKind, input: &TerminalLines, screen_sta
         AgentKind::Agy | AgentKind::Grok => {
             extract_line_agent_input_field(kind, terminal_slice, &plain_slice, slice_start, screen_start)
         }
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => (AgentInputField::Unavailable, None),
+        AgentKind::Pi => (extract_pi_input_field(terminal_slice, &plain_slice), None),
+        AgentKind::OpenCode | AgentKind::KiloCode => (AgentInputField::Unavailable, None),
     };
     AgentControls {
         input_field,
@@ -297,6 +299,23 @@ fn extract_line_agent_input_field(
         return (AgentInputField::Empty, None);
     }
     (collect_field_lines(first_body, cont_plain, 2), None)
+}
+
+fn extract_pi_input_field(terminal_slice: &[TerminalLine], plain_slice: &[String]) -> AgentInputField {
+    if TailCard::read(AgentKind::Pi, terminal_slice, plain_slice)
+        .proved_start()
+        .is_some()
+    {
+        return AgentInputField::Unavailable;
+    }
+    let Some((upper, lower)) = pi_composer_span(terminal_slice, plain_slice) else {
+        return AgentInputField::Unavailable;
+    };
+    let rows = &plain_slice[(upper + 1)..lower];
+    let Some((first, rest)) = rows.split_first() else {
+        return AgentInputField::Empty;
+    };
+    collect_field_lines(strip_left(first, 1), rest, 1)
 }
 
 fn strip_prompt_lead(line: &str, glyph: char) -> &str {
@@ -819,6 +838,45 @@ mod tests {
         assert_eq!(
             agy_controls.prompt_suggestion.as_deref(),
             Some("Open the harbour checklist")
+        );
+    }
+
+    #[test]
+    fn pi_ruled_composer_distinguishes_empty_and_non_empty_drafts() {
+        let rule = "────────────────────────────────────────────────────────────────";
+        let empty = TerminalLines::from_raw_lines(
+            0,
+            [
+                " Model: sample-reasoner",
+                rule,
+                "",
+                rule,
+                "~/work/demo (main)",
+                "0.0%/200k (auto)      sample-reasoner • medium",
+            ],
+        );
+        assert_eq!(extract_agent_input_field(AgentKind::Pi, &empty), AgentInputField::Empty);
+
+        let draft = load_fixture("c18-pi-draft.txt");
+        assert!(extract_agent_input_field(AgentKind::Pi, &draft).is_non_empty());
+
+        let unpadded_draft = TerminalLines::from_raw_lines(
+            0,
+            [
+                " Model: sample-reasoner",
+                rule,
+                "settings",
+                rule,
+                "~/work/demo (main)",
+                "11.9%/524k (auto)  (demo-p",
+            ],
+        );
+        assert_eq!(
+            extract_agent_input_field(AgentKind::Pi, &unpadded_draft),
+            AgentInputField::NonEmpty {
+                text: "settings".to_owned(),
+                line_count: 1,
+            }
         );
     }
 }

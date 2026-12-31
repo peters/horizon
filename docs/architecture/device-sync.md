@@ -1393,9 +1393,11 @@ panels stay visible and take scroll and reload input.
 A home reads the models of its coding agents and publishes them, so that an
 away device can show a model list at once, without a read of the agent's
 screen. The home publishes a catalog only for an agent kind whose model change
-the home supports: Claude Code, Codex and Agy. A worker thread runs the
+the home supports: Claude Code, Codex, Agy and Pi. A worker thread runs the
 agent's own command through the interactive shell of the person, as an agent
-panel does, in a private pseudo-terminal: `codex debug models` and `agy models`. Claude Code has no list
+panel does, in a private pseudo-terminal: `codex debug models`, `agy models`
+and `pi --mode rpc` (`get_available_models` and `get_state`, with thinking
+defaults from `<pi agent dir>/settings.json`). Claude Code has no list
 command. It keeps the model list of its own picker in
 `cache/model-catalog/*-cc.json` under its settings folder, and the home reads
 the newest of these files: the full model IDs, the names with the version, the
@@ -1458,8 +1460,8 @@ the same guarded PTY write path (`HorizonApp::write_composer_pty_bytes`).
 Before the home writes a byte to the panel, it returns `TargetMissing` when the
 panel is not on the home, and `Refused` with a detail in each of these states:
 
-- The agent kind does not support model changes (only Claude Code, Codex and
-  Agy do).
+- The agent kind does not support model changes (only Claude Code, Codex, Agy
+  and Pi do).
 - The model ID or the effort level is not in the home catalog for that agent
   kind.
 - The agent works. An action can ask the home to keep the change until the agent
@@ -1477,10 +1479,12 @@ panel is not on the home, and `Refused` with a detail in each of these states:
 
 When none of those states apply, the home types the agent's own command: Claude
 Code `/model <id>` and `/effort <level>`, Codex
-`/model <id> --reasoning=<level>`, and Agy `/model <id>-<level>`. The home ends
-each Claude Code command with Escape, which closes the completion list, and
+`/model <id> --reasoning=<level>`, Agy `/model <id>-<level>`, and Pi
+`/model <provider/id>` and `/thinking <level>` (or `/thinking <level>` alone
+when only the level changes on the active Pi model). The home ends each Claude
+Code, Agy and Pi command with Escape, which closes the completion list, and
 Enter. Claude Code clears its input field when it gets two Escape keys within
-approximately 0.8 seconds. Thus the home waits 1 second between the confirmation
+about 0.8 seconds. Thus the home waits 1 second between the confirmation
 of `/model` and the `/effort` command. Without this wait, Claude Code deletes
 `/effort <level>` before Enter, the level does not change, and the action
 completes with `Refused`.
@@ -1515,7 +1519,10 @@ Code names the model in its confirmation with the name from its catalog, for
 example `Set model to Opus 4.6` for `claude-opus-4-6`, so the home waits for
 that name. A value counts only as a whole name: `Opus 4` does not take the line
 for `Opus 4.6`. Claude Code and Agy save each change as the default for new
-sessions, so the home puts their settings back after the change. The change
+sessions, so the home puts their settings back after the change. Pi
+`/model <provider/id>` and `/thinking <level>` commands do not change saved
+defaults, and a missing provider credential (`No API key for`) or unsupported
+level (`Unknown thinking level`) ends the action with `Refused`. The change
 applies to the current session only (`SYNC-70`).
 
 Text and keys that an away device sends to a panel must not go into the middle
@@ -1558,12 +1565,14 @@ and the effort level of the agent's last request: `agent_model` (field `27`)
 and `agent_effort` (field `28`). The attention worker reads them from the
 agent's own transcript, in the same incremental scan that finds the Git branch
 of the thread. Claude Code writes an `api-request` record for each request of
-the main conversation (`params.model`, `params.output_config.effort`), and
-Codex writes a `turn_context` record for each turn (`model`, `effort`). Only
+the main conversation (`params.model`, `params.output_config.effort`), Codex
+writes a `turn_context` record for each turn (`model`, `effort`), and Pi writes
+`model_change` (`provider`, `modelId`) and `thinking_level_change`
+(`thinkingLevel`) records when a session starts or changes its choice. Only
 these records count, so a side query or a subagent does not change the value.
 An away device shows the model and level of each agent from these fields,
 without waiting for the agent to print them on its screen. The fields are
-empty before the first request and for the other agent kinds (`SYNC-77`).
+empty before the first recorded model and for the other agent kinds (`SYNC-77`).
 
 Each `PanelSummary` of a Claude Code or Codex panel also carries the context use of
 the agent's last request: `agent_context_tokens` (field `37`) and
@@ -5504,6 +5513,34 @@ command that ends with success and leaves the child behind.
 checks the waits 10, 20, 40, 80, 160, 320 and 360 minutes and the reset after
 a full read. `the_group_of_this_process_and_init_are_never_a_target` checks
 that the group of Horizon and process 1 are never a target.
+
+### Pi model catalog, session switch and transcript model (SYNC-69, SYNC-70, SYNC-77)
+
+Run `cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- pi_rpc_catalog pi_changes_model pi_model_and_thinking pi_screen_confirmations pi_ruled_composer`
+and follow [`MODEL-01` and `MODEL-02`](../testing/procedures/sync-agent-models.md)
+on Linux or macOS:
+
+- Normal case: `pi_rpc_catalog_sorts_models_maps_thinking_levels_clamps_defaults_and_disambiguates_labels`
+  reads `get_available_models` and `get_state` from `pi --mode rpc`, keeps
+  `provider/<id>` identifiers, maps `thinkingLevelMap` to offered levels
+  (`off` through `max`), and clamps default thinking levels.
+  `pi_changes_model_then_thinking_and_resets_in_place_status_lines` types
+  `/model <provider/id>` and `/thinking <level>` (or `/thinking <level>` alone
+  for a level change on the active model) and accepts `Model: <id>` and
+  `Thinking level: <level>`.
+  `pi_model_and_thinking_change_records_track_provider_model_and_level` reads
+  Pi `model_change` and `thinking_level_change` transcript records.
+- Boundary and failure cases: `pi_rpc_catalog_rejects_malformed_or_failed_output_and_sanitizes_labels`
+  drops invalid JSON, failed RPC answers and option-like model IDs.
+  `pi_changes_model_then_thinking_and_resets_in_place_status_lines` refuses on
+  `No API key for` and `Unknown thinking level`, and matches the whole value
+  after `Model:` and `Thinking level:` so an in-place change from `xhigh` to
+  `high` or from `sample-mini` to `mini` grows the confirmation count from `0`
+  to `1`.
+  `pi_ruled_composer_distinguishes_empty_and_non_empty_drafts` and
+  `pi_screen_confirmations_and_footers_resolve_against_provider_qualified_catalog`
+  protect unsent text in Pi's ruled input box and drop truncated provider
+  prefixes or ambiguous bare model IDs across providers.
 
 ### Picture preview (SYNC-94)
 

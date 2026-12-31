@@ -3153,6 +3153,16 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Replay `Harbour Persistent · context 38% left`. The chip shows the full
      model name with no separate level. Both runs keep the draft and write
      zero bytes to the terminal.
+  6. Use a synthetic Pi catalog (`pi --mode rpc`) with `demo/pi-reasoner`
+     (`Pi Reasoner`, levels `off` to `xhigh`) and `demo/pi-max` (`Pi Max`,
+     levels `off` to `max`). Replay Pi's ruled editor and footer
+     `↑1.2k ↓340 2.4%/200k (auto)   (demo) pi-reasoner • medium`. Click the
+     model chip (`Pi Reasoner · medium`), select `Pi Max` and `xhigh`, and
+     confirm `/model demo/pi-max` (`Model: pi-max`) and `/thinking xhigh`
+     (`Thinking level: xhigh`) run and update the chip to `Pi Max · xhigh`.
+     Then select `Pi Max` with `high` and confirm only `/thinking high` runs.
+     With unsent text between Pi's editor rules, confirm a model switch refuses
+     before the first key and keeps the draft intact.
 - **CV-39f** For offline permission prompt and sub-pixel monospace glyph smoke
   without signed-in agent accounts, run the candidate binary in an isolated
   desktop with a synthetic agent script that renders a command permission
