@@ -23,8 +23,13 @@ const AGENT_FOOTER_HINTS: &[&str] = &[
 ];
 
 /// First footer segment of Agy below a composer that takes text: idle, working,
-/// and with messages in its queue (Agy 1.6.2).
-const AGY_COMPOSER_FOOTERS: &[&str] = &["? for shortcuts", "esc to cancel", "press up to edit queued messages"];
+/// and with messages in its queue (Agy 1.6.2, and Agy 1.6.7 with the arrow).
+const AGY_COMPOSER_FOOTERS: &[&str] = &[
+    "? for shortcuts",
+    "esc to cancel",
+    "press up to edit queued messages",
+    "press ↑ to edit queued messages",
+];
 
 /// Text of an Agy footer after its composer hint: the mode, model and effort.
 #[must_use]
