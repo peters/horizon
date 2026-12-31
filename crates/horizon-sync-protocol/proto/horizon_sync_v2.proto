@@ -2201,6 +2201,17 @@ message HomeTestRow {
   }
 }
 
+// One named proxy that a local browser panel on the home can use.
+message HomeBrowserRoute {
+  string name = 1;
+  string proxy = 2;
+}
+
+// The browser routes of the home. A route holds no user name or password.
+message HomeBrowserRoutes {
+  repeated HomeBrowserRoute routes = 1;
+}
+
 message HomeSettingsRequest {
   uint64 request_id = 1;
   string node_id = 2;
@@ -2214,6 +2225,7 @@ message HomeSettingsRequest {
     HomeTestEdit tests = 9;
     bool check_tests = 10;
     HomeAppReply app_decision = 11;
+    HomeBrowserRoutes browser_routes = 12;
   }
 }
 
@@ -2228,6 +2240,7 @@ message HomeSettingsSnapshot {
   repeated HomeTestRow test_results = 8;
   // Bounded versioned JSON. Only the mobile test review schema is accepted.
   bytes app_review = 9;
+  HomeBrowserRoutes browser_routes = 10;
 }
 
 enum HomeSettingsOutcome {

@@ -1,6 +1,7 @@
 //! Away Settings owns no local configuration. Only an acknowledged home reply changes the displayed settings.
 mod connections;
 pub(super) mod review;
+mod routes;
 
 use std::time::Duration;
 
@@ -40,7 +41,9 @@ pub(super) struct HomePage {
     action: Option<Edit>,
     error: Option<Error>,
     form: Option<SecretForm>,
+    routes: routes::Draft,
     writing: bool,
+    routes_writing: bool,
     saved: bool,
 }
 
@@ -59,7 +62,9 @@ impl HomePage {
             action: None,
             error: None,
             form: None,
+            routes: routes::Draft::default(),
             writing: false,
+            routes_writing: false,
             saved: false,
         }
     }
@@ -82,6 +87,12 @@ impl HomePage {
         {
             self.action = Some(Edit::Inspect);
         }
+        let saved_routes = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.browser_routes.as_ref());
+        let routes_unsaved = tab == SettingsTab::HomeBrowserRoutes && self.routes.has_unsaved_changes(saved_routes);
+        let routes_older = tab == SettingsTab::HomeBrowserRoutes && self.snapshot.is_some() && saved_routes.is_none();
         let status = if self.unavailable() {
             "Unavailable"
         } else if self.writing {
@@ -90,6 +101,12 @@ impl HomePage {
             "Loading"
         } else if self.form.is_some() || self.connection.is_some() {
             "Awaiting confirmation"
+        } else if routes_unsaved {
+            "Unsaved changes"
+        } else if routes_older {
+            "Update home"
+        } else if tab == SettingsTab::HomeBrowserRoutes {
+            "Saved on home"
         } else if self.saved {
             "Saved"
         } else if matches!(tab, SettingsTab::HomeSecrets | SettingsTab::HomeConnections) {
@@ -97,7 +114,7 @@ impl HomePage {
         } else {
             "Autosave on"
         };
-        let color = if self.unavailable() {
+        let color = if self.unavailable() || routes_unsaved || routes_older {
             theme::PALETTE_YELLOW()
         } else {
             scope::accent(true)
@@ -140,12 +157,22 @@ impl HomePage {
         self.test_rows.clear();
         self.app_review = Ok(None);
         self.writing = false;
+        self.routes_writing = false;
         self.error = error;
+    }
+
+    fn fail_routes_save(&mut self, error: Error) {
+        self.pending = None;
+        self.action = None;
+        self.writing = false;
+        self.routes_writing = false;
+        self.routes.fail(error.to_string());
     }
 
     fn accept_snapshot(&mut self, snapshot: Snapshot) {
         self.test_rows = horizon_core::sync::home_settings::test_results(&snapshot).collect();
         self.app_review = app_review(&snapshot).map(|view| view.map(Box::new));
+        self.routes.adopt(&snapshot);
         self.snapshot = Some(snapshot);
     }
 
@@ -161,6 +188,7 @@ impl HomePage {
         }
         let session = self.session(config, subscriber);
         if self.session != session.ok() || (session.is_err() && self.error != session.err()) {
+            self.routes.reset();
             self.invalidate(session.err());
             self.session = session.ok();
         }
@@ -171,7 +199,9 @@ impl HomePage {
                     self.pending = None;
                     self.saved = self.writing;
                     self.writing = false;
+                    self.routes_writing = false;
                 }
+                Some(Err(error)) if self.routes_writing => self.fail_routes_save(error),
                 Some(Err(error)) => self.invalidate(Some(error)),
                 None => {}
             }
@@ -187,6 +217,10 @@ impl HomePage {
     pub(super) fn submit(&mut self, subscriber: Option<&SyncSubscriber>, ctx: &egui::Context) {
         let Some(edit) = self.action.take() else { return };
         let writing = !matches!(edit, Edit::Inspect | Edit::CheckTests);
+        let routes_writing = matches!(edit, Edit::BrowserRoutes(_));
+        if routes_writing {
+            self.routes.clear_error();
+        }
         let initial_read = self.snapshot.is_none() && matches!(edit, Edit::Inspect);
         self.leave_tab();
         let request = self
@@ -199,6 +233,7 @@ impl HomePage {
                 self.pending = Some(pending);
                 self.error = None;
                 self.writing = writing;
+                self.routes_writing = routes_writing;
             }
             // The other view may have closed with one request still in
             // flight. Only an unsent initial read can wait for that slot.
@@ -207,6 +242,7 @@ impl HomePage {
                 ctx.request_repaint_after(Duration::from_millis(100));
                 return;
             }
+            Err(error) if routes_writing => self.fail_routes_save(error),
             Err(error) => self.invalidate(Some(error)),
         }
         ctx.request_repaint();
@@ -230,6 +266,9 @@ impl HomePage {
             let edit = match tab {
                 SettingsTab::HomeAgents => snapshot.agents.and_then(|a| agents(ui, a, snapshot.linux)),
                 SettingsTab::HomeStreaming => snapshot.streaming.and_then(|s| streaming(ui, s)),
+                SettingsTab::HomeBrowserRoutes => {
+                    routes::render(ui, snapshot.browser_routes.as_ref(), &mut self.routes)
+                }
                 SettingsTab::HomeSecrets => secret_list(ui, &snapshot.secrets, &mut self.form, &home.name),
                 _ => None,
             };

@@ -181,6 +181,38 @@ that have no access to a service.
 
    Result: The local option keeps its original value.
 
+9. Open **Browser routes** under **Home** and select **Add route**.
+
+   Result: A route row shows `route-1` and `socks5://127.0.0.1:1080`. The heading shows the route count.
+
+10. Change the name to `fixture` and the proxy to `socks5://127.0.0.1:18080`, then select **Save on home**.
+
+   Result: The footer shows **Saved on home**. The button shows **Saved on home**.
+
+11. Set the name to `fixture` and the proxy to `127.0.0.1:18080`, then select **Save on home**.
+
+   Result: The card shows a proxy error and sends no request. The last saved route stays on the home.
+
+12. Restore the valid proxy `socks5://127.0.0.1:18080`.
+
+   Result: The proxy error clears. **Save on home** is disabled because the draft matches the saved route. The footer shows **Saved on home**.
+
+13. Open a local browser panel on the home and choose **Network route** > **fixture**.
+
+   Result: The panel route picker shows `via fixture`.
+
+14. Select **Delete** on the route and **Save on home**.
+
+   Result: The list is empty after the save and the panel menu no longer lists the route.
+
+15. In another Full client, add and save a route named `other` on the same home. In the first Settings window, select **Add route**, change the proxy to `socks5://127.0.0.1:18082`, then select **Save on home**.
+
+    Result: The card shows the stale revision error and keeps the unsaved `route-1` draft and its proxy. The footer shows **Unsaved changes**. The home keeps `other` and does not contain `route-1`.
+
+16. Select **Reload**.
+
+    Result: The stale revision error and the `route-1` draft stay in the card because the draft differs from the saved list. The footer shows **Unsaved changes**.
+
 ### 6.4 HS-04 — Lose the connection
 
 1. Start a new secret on the home with a synthetic value.

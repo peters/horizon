@@ -171,6 +171,8 @@ be the proxy.
    Result: The browser starts again at the same address with its own profile.
    The picker shows `via build-box`.
 
+- When this computer is connected to a home with Device Sync, open **Settings** >
+  **Browser routes** for that home, edit the list and click **Save on home**.
 - A proxy address starts with `socks5://`, `http://` or `https://`. Only Chromium
   uses `https://`. Safari has no routes.
 - A proxy address does not contain a user name or a password.

@@ -24,6 +24,7 @@ pub(super) enum SettingsTab {
     Advanced,
     HomeAgents,
     HomeStreaming,
+    HomeBrowserRoutes,
     HomeSecrets,
     HomeConnections,
 }
@@ -137,6 +138,13 @@ pub(super) const HOME_SECTIONS: &[SectionMeta] = &[
         keywords: "home hub accounts test tests credentials devices iphone android ios browserstack automate app keyring access",
     },
     SectionMeta {
+        tab: SettingsTab::HomeBrowserRoutes,
+        group: None,
+        label: "Browser routes",
+        lead: "Send browser panels on this home through a named proxy.",
+        keywords: "home hub browser routes route proxy socks5 http https add delete network panel",
+    },
+    SectionMeta {
         tab: SettingsTab::HomeAgents,
         group: None,
         label: "Agents",
@@ -163,14 +171,18 @@ impl SettingsTab {
     pub(super) const fn on_home(self) -> bool {
         matches!(
             self,
-            Self::HomeAgents | Self::HomeSecrets | Self::HomeStreaming | Self::HomeConnections
+            Self::HomeAgents
+                | Self::HomeSecrets
+                | Self::HomeStreaming
+                | Self::HomeBrowserRoutes
+                | Self::HomeConnections
         )
     }
 
     fn counterpart(self) -> Self {
         match self {
             Self::HomeSecrets => Self::Secrets,
-            Self::HomeConnections => Self::RemoteBrowsers,
+            Self::HomeConnections | Self::HomeBrowserRoutes => Self::RemoteBrowsers,
             Self::RemoteBrowsers => Self::HomeConnections,
             Self::HomeAgents => Self::Agents,
             Self::Secrets => Self::HomeSecrets,
@@ -617,6 +629,7 @@ fn paint_section_icon(painter: &Painter, rect: Rect, tab: SettingsTab, color: Co
         }
         SettingsTab::RemoteBrowsers
         | SettingsTab::HomeConnections
+        | SettingsTab::HomeBrowserRoutes
         | SettingsTab::RemoteDevices
         | SettingsTab::RemoteDesktop
         | SettingsTab::HomeStreaming
@@ -635,7 +648,7 @@ fn paint_remote_or_more_icon(
     pt: impl Fn(f32, f32) -> Pos2,
 ) {
     match tab {
-        SettingsTab::RemoteBrowsers | SettingsTab::HomeConnections => {
+        SettingsTab::RemoteBrowsers | SettingsTab::HomeConnections | SettingsTab::HomeBrowserRoutes => {
             painter.rect_stroke(
                 Rect::from_min_max(pt(3.0, 5.0), pt(21.0, 19.0)),
                 CornerRadius::same(2),

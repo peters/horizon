@@ -16,8 +16,8 @@ pub use super::subscriber::{HomeSettingsError, HomeSettingsPending};
 use crypto_box::{PublicKey, SecretKey, aead::OsRng};
 use horizon_hub::HomeSettingsCall;
 pub use horizon_sync_protocol::{
-    HomeAgentOptions, HomeSecretStatus, HomeSettingsOutcome, HomeSettingsSnapshot, HomeStreamingOptions,
-    MAX_DEVICE_H264_FPS, MIN_DEVICE_FPS,
+    HomeAgentOptions, HomeBrowserRoute, HomeBrowserRoutes, HomeSecretStatus, HomeSettingsOutcome, HomeSettingsSnapshot,
+    HomeStreamingOptions, MAX_DEVICE_H264_FPS, MIN_DEVICE_FPS,
 };
 use horizon_sync_protocol::{
     HomeSecretWrite, HomeSettingsAction as Action, HomeSettingsOutcome as Outcome, HomeSettingsSnapshot as Snapshot,
@@ -27,6 +27,7 @@ use zeroize::Zeroizing;
 use super::DeviceMirrorVideoCodec;
 use crate::{
     Config,
+    browser::route::{BrowserRoute, BrowserRoutes},
     config_store::ConfigStore,
     named_secrets::{NamedSecretVault, SecretName, check_value},
 };
@@ -44,6 +45,7 @@ pub enum HomeSettingsEdit {
     },
     Inspect,
     Agents(HomeAgentOptions),
+    BrowserRoutes(BrowserRoutes),
     Streaming(HomeStreamingOptions),
     Store {
         name: SecretName,
@@ -61,6 +63,16 @@ impl HomeSettingsEdit {
             Self::AppDecision { ticket, decision } => app::action(ticket, decision),
             Self::Tests { scope, source } => return source.seal(scope, revision, key),
             Self::Agents(a) => Action::Agents(a),
+            Self::BrowserRoutes(routes) => Action::BrowserRoutes(HomeBrowserRoutes {
+                routes: routes
+                    .0
+                    .iter()
+                    .map(|route| HomeBrowserRoute {
+                        name: route.name.clone(),
+                        proxy: route.proxy.clone(),
+                    })
+                    .collect(),
+            }),
             Self::Streaming(s) => Action::Streaming(s),
             Self::Remove(name) => Action::Remove(name.to_string()),
             Self::Store { name, replace, value } => {
@@ -126,6 +138,7 @@ pub fn merge_home_settings(before: &Config, saved: &Config, local: &mut Config) 
         &saved.browser.remote.providers,
         &mut local.browser.remote.providers,
     );
+    carry(&before.browser_routes, &saved.browser_routes, &mut local.browser_routes);
 }
 
 pub struct HomeSettingsJob {
@@ -262,6 +275,20 @@ fn prepare(
             config.features.restart_updated_agents = a.restart_updated;
             config.features.watch_machine_sessions = a.watch_machines;
         }
+        Action::BrowserRoutes(routes) => {
+            let parsed = BrowserRoutes(
+                routes
+                    .routes
+                    .iter()
+                    .map(|route| BrowserRoute {
+                        name: route.name.clone(),
+                        proxy: route.proxy.clone(),
+                    })
+                    .collect(),
+            );
+            parsed.validate().map_err(|_| Outcome::Invalid)?;
+            config.browser_routes = parsed;
+        }
         Action::Streaming(video) => {
             let settings = &mut config.sync.device_mirror;
             settings.video_codec = if video.jpeg_only {
@@ -314,10 +341,21 @@ fn snapshot(
         jpeg_only: !config.sync.device_mirror.video_codec.allows_h264(),
         max_fps: config.sync.device_mirror.max_fps,
     };
+    let browser_routes = HomeBrowserRoutes {
+        routes: config
+            .browser_routes
+            .0
+            .iter()
+            .map(|route| HomeBrowserRoute {
+                name: route.name.clone(),
+                proxy: route.proxy.clone(),
+            })
+            .collect(),
+    };
     // Only public metadata enters the edit revision. Replacing a value also changes the row version.
     let mut stamp = DefaultHasher::new();
     let public_key = key.public_key().to_bytes().to_vec();
-    (&public_key, agents, streaming).hash(&mut stamp);
+    (&public_key, agents, streaming, &browser_routes.routes).hash(&mut stamp);
     // Reload must expose a stored grant even if the vault was locked at startup.
     let tests = if let Some(host) = host {
         let node = config.sync.effective_node_id();
@@ -347,6 +385,7 @@ fn snapshot(
         tests,
         test_results: Vec::new(),
         app_review: Vec::new(),
+        browser_routes: Some(browser_routes),
     })
 }
 
@@ -427,5 +466,37 @@ mod tests {
                 .is_some_and(|v| v.as_slice() == b"second")
         );
         vault.remove(&name).expect("cleanup");
+    }
+
+    #[test]
+    fn sync_home_settings_edit_replaces_browser_routes_and_changes_the_revision() {
+        let key = SecretKey::generate(&mut OsRng);
+        let vault = NamedSecretVault::from_memory(SecretStore::in_memory().expect("private store"));
+        let mut config = Config::default();
+        let before = snapshot(&config, &vault, &key, None).expect("snapshot");
+        let edit = HomeSettingsEdit::BrowserRoutes(BrowserRoutes(vec![BrowserRoute {
+            name: "fintermac".into(),
+            proxy: "socks5://127.0.0.1:1080".into(),
+        }]));
+        let action = edit.seal(before.revision, &key.public_key().to_bytes()).expect("seal");
+        prepare(&mut config, &action, before.revision, &key).expect("prepare");
+        assert_eq!(config.browser_routes.0.len(), 1);
+        assert_eq!(config.browser_routes.0[0].name, "fintermac");
+        let after = snapshot(&config, &vault, &key, None).expect("snapshot");
+        assert_ne!(before.revision, after.revision);
+        assert_eq!(
+            after.browser_routes.expect("routes").routes[0].proxy,
+            "socks5://127.0.0.1:1080"
+        );
+        let invalid = Action::BrowserRoutes(HomeBrowserRoutes {
+            routes: vec![HomeBrowserRoute {
+                name: "direct".into(),
+                proxy: "socks5://127.0.0.1:1080".into(),
+            }],
+        });
+        assert!(matches!(
+            prepare(&mut Config::default(), &invalid, 1, &key),
+            Err(Outcome::Invalid)
+        ));
     }
 }

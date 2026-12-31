@@ -5,7 +5,7 @@
 | Status | Proposed on 2026-12-12 for review by the Horizon maintainers |
 | Scope | The Settings window, the embedded hub, the subscriber and the two local stores |
 | Contract | [SYNC-161 and SYNC-162](sync-contract.md#settings-of-a-home-home-settings-v1) |
-| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-12 |
+| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-13 |
 
 ## Context
 
@@ -29,7 +29,7 @@ in the menu, on the page and at the save control.
 |---|---|---|
 | Away user opens **This device** | Local names and status | Local edits use the away stores only. |
 | Embedded hub asks the subscriber to inspect or remove a local secret | No reply bytes | The subscriber ends the connection. |
-| Away user opens **Home** with **Full access** | Home agent and video options, secret names and presence, revision and public key | No stored value returns. **Replace** starts empty. |
+| Away user opens **Home** with **Full access** | Home agent, video and browser route options, secret names and presence, revision and public key | No stored value returns. **Replace** starts empty. |
 | Away user confirms an add or replacement on **Home** | The new input and the resulting status | Only the home stores the new value. The away editor clears its input. |
 | Away user confirms removal on **Home** | The updated list | Only the home removes the name and value. |
 | Full subscriber confirms a test account | Product grant flags, duration, presence and revision | The selected home can use the pair until restart or, for an explicitly remembered home pair, until withdrawal. |
@@ -75,7 +75,12 @@ Never send the request to the second home or to the local store.
    connection, **Full access** and `home-settings-v1`. The embedded hub
    checks the session, credential, role, capability and target independently.
 3. The base actions inspect metadata, change agent options, change video
-   options, store a secret or remove a secret. A home can also advertise
+   options, change browser network routes, store a secret or remove a secret.
+   A route list carries names and proxy addresses only; the home checks every
+   name and proxy with its browser route parser before a write. An older home
+   omits the route field, and the away editor shows that the home needs an
+   update. A new route list enters the revision hash, so a stale draft cannot
+   overwrite another route change. A home can also advertise
    version 1 of the test connection extension in a successful snapshot.
    There is no operation to read a value or transfer the complete settings.
 4. For a store, the subscriber seals the new input to the home process
@@ -213,6 +218,17 @@ Run `sync_home_settings_show_codec_credit_in_both_layouts_and_modes`
 and follow [HS-03](../testing/procedures/home-settings.md#63-hs-03--check-home-options).
 The complete credit must stay visible with either codec setting at both
 300 and 750 points. A redraw alone must send no settings change.
+
+Follow HS-03 for browser routes. An away Full client opens **Browser routes**
+under **Home**, adds a route, and saves it. The home stores the route and a
+browser panel can choose it. A stale revision is refused without a local
+save, and an invalid name or proxy shows the route error before any request.
+A failed route save keeps the draft in the card and shows the home error
+until the next successful save, an edit of the draft, or a change of
+connection. A failed reload or an error on another home page keeps the
+route draft as well.
+Run `sync_home_settings_edit_replaces_browser_routes_and_changes_the_revision`
+when the browser route action or snapshot changes.
 
 Follow [HS-12](../testing/procedures/home-settings.md#612-hs-12--read-the-app-test-beside-a-conversation)
 and run the `sync_test_app_sidebar` cases. Opening the sidebar shows

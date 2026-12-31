@@ -27,12 +27,24 @@ pub(super) fn render_card(ui: &mut Ui, config: &mut Config) -> bool {
         }
     };
 
-    widgets::card(ui, "BROWSER NETWORK ROUTES", Some(&mut header_action), |ui, scope| {
+    let heading = if config.browser_routes.0.is_empty() {
+        "BROWSER NETWORK ROUTES".to_string()
+    } else {
+        format!("BROWSER NETWORK ROUTES  ·  {}", config.browser_routes.0.len())
+    };
+    widgets::card(ui, &heading, Some(&mut header_action), |ui, scope| {
         scope.note_row(ui, ROUTES_INTRO_NOTE);
 
         let mut remove = None;
         for (index, route) in config.browser_routes.0.iter_mut().enumerate() {
             changed |= render_route_row(ui, scope, index, route, &mut remove);
+        }
+
+        if config.browser_routes.0.is_empty() {
+            scope.note_row(
+                ui,
+                "No browser routes yet. Add one to send a browser panel through a proxy.",
+            );
         }
 
         if let Some(index) = remove {
