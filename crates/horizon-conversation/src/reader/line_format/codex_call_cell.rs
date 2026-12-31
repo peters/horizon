@@ -50,17 +50,21 @@ impl LineFormatState<'_, '_> {
         let result = idx + cell.rows;
         self.boundary_rows_end = result;
         // The hook is above the call, so the first row of the result has none.
-        if let Some(plain) = plain_slice.get(result).filter(|row| row.starts_with(RESULT_INDENT))
-            && let Some(cut) = cut_line_prefix(
-                plain,
-                PrefixKind::Padding {
-                    max_spaces: RESULT_INDENT.len(),
-                },
-            )
-        {
-            self.append_result_row(&cut, plain, &lines[result], line_no + cell.rows as u64);
-            self.boundary_rows_end = result + 1;
+        // The result can start with empty rows.
+        let empty = plain_slice[result..].iter().take_while(|row| row.is_empty()).count();
+        let first = result + empty;
+        if !plain_slice.get(first).is_some_and(|row| row.starts_with(RESULT_INDENT)) {
+            return true;
         }
+        let indent = PrefixKind::Padding {
+            max_spaces: RESULT_INDENT.len(),
+        };
+        for row in result..=first {
+            if let Some(cut) = cut_line_prefix(&plain_slice[row], indent) {
+                self.append_result_row(&cut, &plain_slice[row], &lines[row], line_no + (row - idx) as u64);
+            }
+        }
+        self.boundary_rows_end = first + 1;
         true
     }
 }

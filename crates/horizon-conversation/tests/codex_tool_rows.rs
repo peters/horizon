@@ -605,6 +605,19 @@ fn a_call_below_its_header_has_its_name_and_argument() {
 }
 
 #[test]
+fn a_result_with_an_empty_first_row_stays_in_its_call() {
+    let doc = document(&[
+        CALLED,
+        "\x1b[2m  └ \x1b[0;38;2;99;168;248mtide\x1b[0m.\x1b[38;2;99;168;248mlist\x1b[0m(\x1b[2m{}\x1b[0m)",
+        "",
+        "    \x1b[2mnorth\x1b[0m",
+        "    \x1b[2msouth\x1b[0m",
+    ]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(calls(&doc), [&call("tide.list", "{}", &["", "north", "south"])]);
+}
+
+#[test]
 fn a_tool_name_on_two_rows_is_one_name() {
     let doc = document(&[
         CALLED,
