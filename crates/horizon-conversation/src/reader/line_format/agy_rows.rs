@@ -1,29 +1,62 @@
 //! Row marks that only Agy draws.
 
+use super::LineBullet;
 use crate::model::{AgentKind, PERSON_SHELL_TOOL_NAME};
-use crate::reader::agent_common::{has_bold_text, is_heavy_rail};
-use crate::reader::common::trim_spaces;
+use crate::reader::agent_common::{AGENT_TOOL_VERBS, has_bold_text, is_heavy_rail, split_verb_arg};
+use crate::reader::common::{parse_tool_call, trim_spaces};
 use crate::reader::input::{CellAttributes, TerminalLine};
 use crate::reader::permission::is_prompt_option_line_in_list;
 
 /// Agy draws a running tool with a dot that blinks between `●` and `○`.
 const BLINK_FRAME: &str = "○ ";
+/// The key hint at the end of a tool row. It is not a part of the tool.
+const EXPAND_HINT: &str = " (ctrl+o to expand)";
 
 /// Strip the dot of an Agy tool or reply row, also in its blink frame.
 pub(super) fn strip_agy_dot(lead: &str) -> Option<&str> {
     ["● ", "⏺ ", BLINK_FRAME].iter().find_map(|dot| lead.strip_prefix(dot))
 }
 
-/// Only a tool row takes the blink frame: `○ Thought for …` and other
-/// rows with that mark are not replies (CONV-143).
-pub(super) fn is_agy_blink_frame(kind: AgentKind, lead: &str) -> bool {
-    kind == AgentKind::Agy && lead.starts_with(BLINK_FRAME)
+/// Read a row with the dot of a tool or a reply. `lead` is the row with its
+/// dot and `rest` the text after it.
+pub(super) fn agy_bullet(lead: &str, rest: &str) -> Option<LineBullet> {
+    let row = rest.strip_suffix(EXPAND_HINT).unwrap_or(rest);
+    if let Some(command) = agy_command(row) {
+        return Some(command);
+    }
+    let own_tool = agy_tool(row);
+    if own_tool.is_none()
+        && let Some((name, arg, closed)) = parse_tool_call(row)
+    {
+        return Some(LineBullet {
+            closed,
+            ..LineBullet::tool(name, arg)
+        });
+    }
+    if let Some((verb, arg)) = own_tool.or_else(|| split_verb_arg(row, AGENT_TOOL_VERBS, true)) {
+        return Some(LineBullet::tool(verb, arg));
+    }
+    // Only a tool row takes the blink frame: `○ Thought for …` and other
+    // rows with that mark are not replies (CONV-143).
+    (!lead.starts_with(BLINK_FRAME)).then(|| LineBullet::text(rest.to_owned()))
+}
+
+/// One command stands in parentheses, and a failed one has a word after it:
+/// `Ran (ls beds) failed`. The parentheses are not a part of the command.
+fn agy_command(rest: &str) -> Option<LineBullet> {
+    let (verb, shown) = rest.split_once(' ')?;
+    let done = shown.strip_suffix(" failed");
+    let command = done.unwrap_or(shown).strip_prefix('(')?.strip_suffix(')')?;
+    (matches!(verb, "Ran" | "Running") && !command.is_empty()).then(|| LineBullet {
+        has_failed: done.is_some(),
+        ..LineBullet::tool(verb.to_owned(), command.to_owned())
+    })
 }
 
 /// The tool rows of Agy 1.6 that the shared verbs do not include, with the
 /// shell command of the person. A reply can start with these words, thus the
 /// full form counts (CONV-143).
-pub(super) fn agy_tool(rest: &str) -> Option<(String, String)> {
+fn agy_tool(rest: &str) -> Option<(String, String)> {
     let (verb, arg) = rest.split_once(' ')?;
     let counts_files = || {
         arg.split_once(' ')
@@ -35,6 +68,8 @@ pub(super) fn agy_tool(rest: &str) -> Option<(String, String)> {
         "Spawning" | "Spawned" | "Messaging" | "Messaged" if is_count_of(arg, &["subagent"]) => {
             Some((verb.to_owned(), arg.to_owned()))
         }
+        "Checking" | "Killing" | "Killed" if is_count_of(arg, &["task"]) => Some((verb.to_owned(), arg.to_owned())),
+        "Listing" if arg == "tasks" => Some((verb.to_owned(), arg.to_owned())),
         "Scheduling" | "Scheduled" if is_count_of(arg, &["timer", "cron"]) => Some((verb.to_owned(), arg.to_owned())),
         "Used" if !arg.is_empty() && arg.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') => {
             Some((arg.to_owned(), String::new()))

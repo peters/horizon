@@ -103,12 +103,27 @@ fn a_reply_below_a_thought_stays() {
 
 #[test]
 fn counts_and_compaction_rows_are_not_text() {
-    let doc = read(
+    let doc = read(&with_composer(
         "> Rydd i huset.\n\n● Ran (ls drivhus)\n… 3 more actions (2 reads, 1 command) …\n● Ran (ls web)\n\n  \
          Ferdig.\n                              1 artifact · /artifact to review\n\n──────────── Conversation \
          compacted ────────────\n        20 steps summarized · context 21.0k → 4.1k\n",
-    );
+    ));
     assert_eq!(outline(&doc), ["text:Ferdig."]);
+    let last = doc.blocks.last().map(|block| &block.body);
+    assert_eq!(last, Some(&BlockBody::Divider("Conversation compacted".to_owned())));
+}
+
+#[test]
+fn a_compaction_title_in_a_prompt_or_a_reply_is_text() {
+    let doc = read(
+        "> Hva er dette?\n  ── Conversation compacted ──\n\n  ── Conversation compacted ──\n  er en linje fra Agy.\n",
+    );
+    let is_divider = |body: &BlockBody| matches!(body, BlockBody::Divider(_));
+    assert!(
+        !doc.blocks.iter().any(|block| is_divider(&block.body)),
+        "{:?}",
+        doc.blocks
+    );
 }
 
 #[test]

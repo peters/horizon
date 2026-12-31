@@ -150,7 +150,7 @@ fn breaks_word(above: &str, body: &str) -> bool {
 /// The same for two rows of one inline code. A hyphen, a period or a comma in
 /// code seldom has a space after it, so these signs prove more than in prose.
 /// A row that ends at `--` is almost always the start of an option such as
-/// `--config`. The rare `run -- name` loses its space there.
+/// `--config`. The rare `run -- name` or `a - b` loses its space there.
 fn breaks_code(above: &str, body: &str) -> bool {
     let last = above.rsplit(' ').next().unwrap_or_default();
     let Some(first) = body.chars().next() else {

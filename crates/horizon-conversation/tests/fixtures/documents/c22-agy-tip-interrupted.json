@@ -23,7 +23,7 @@
         "ToolRun": [
           {
             "name": "Ran",
-            "argument": "(sleep 30; echo done)",
+            "argument": "sleep 30; echo done",
             "preview": [
               "Interrupted · What should Antigravity CLI do instead?"
             ]

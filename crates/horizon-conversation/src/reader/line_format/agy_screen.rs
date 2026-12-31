@@ -25,6 +25,9 @@ const CODE_STEP: usize = 2;
 /// Agy draws a Markdown rule in a reply with six glyphs at column two. A
 /// table rule has the column of its table and a longer line.
 const REPLY_RULE: &str = "  ──────";
+/// The title of `/compact` without the rule on both sides, which is as wide as
+/// the terminal and is no proof of the width of the text.
+pub(super) const COMPACTION_ROW: &str = "── Conversation compacted ──";
 const INTERRUPT_NOTICE: &str = "⎿  Interrupted · What should Antigravity CLI do instead?";
 
 /// Clear the rows that tell about the work, and mark the code rows.
@@ -51,10 +54,12 @@ fn clear_status_rows(plain: &mut [String], lines: &[TerminalLine]) {
         if is_thought_preview(plain, lines, idx)
             || is_action_count(&plain[idx])
             || is_artifact_count(&plain[idx])
-            || is_compaction_row(plain, idx)
+            || is_compaction_count(&plain[idx])
             || is_reply_rule(plain, idx)
         {
             plain[idx].clear();
+        } else if is_compaction_title(&plain[idx]) {
+            COMPACTION_ROW.clone_into(&mut plain[idx]);
         }
     }
 }
@@ -153,14 +158,14 @@ fn is_artifact_count(row: &str) -> bool {
         && text.ends_with(" · /artifact to review")
 }
 
-/// The title in a rule and the centered count below it after `/compact`.
-fn is_compaction_row(plain: &[String], idx: usize) -> bool {
-    let is_title =
-        |row: &str| row.starts_with("──") && row.ends_with("──") && row.trim_matches('─') == " Conversation compacted ";
-    let row = &plain[idx];
-    is_title(row)
-        || (row.contains(" steps summarized · context ")
-            && trim_spaces(row).starts_with(|ch: char| ch.is_ascii_digit()))
+/// The title in a rule after `/compact`.
+fn is_compaction_title(row: &str) -> bool {
+    row.starts_with("──") && row.ends_with("──") && row.trim_matches('─') == " Conversation compacted "
+}
+
+/// The centered count below that title.
+fn is_compaction_count(row: &str) -> bool {
+    row.contains(" steps summarized · context ") && trim_spaces(row).starts_with(|ch: char| ch.is_ascii_digit())
 }
 
 /// A rule of the reply separates two parts. A one-column table has its header

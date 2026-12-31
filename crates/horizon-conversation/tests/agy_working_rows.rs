@@ -56,7 +56,7 @@ fn the_task_list_below_the_live_row_is_not_text() {
          Plant tomater",
         "esc to cancel",
     );
-    assert_eq!(blocks(&doc), ["person", "Running (ls drivhus) []"]);
+    assert_eq!(blocks(&doc), ["person", "Running ls drivhus []"]);
     assert!(
         status(&doc).is_some_and(|text| text.contains("Running command")),
         "{:?}",
@@ -171,6 +171,43 @@ fn a_reply_that_starts_with_a_tool_word_is_text() {
         let doc = read(&format!("● {text}"), "? for shortcuts");
         let found = blocks(&doc);
         assert!(found[1].starts_with("agent "), "{found:?}");
+    }
+}
+
+#[test]
+fn the_parentheses_of_one_command_are_not_in_the_command() {
+    let doc = read(
+        "● Ran (vann.py --bed (2))\n● Ran (vann.py --bed 3) failed (ctrl+o to expand)\n● Ran 2 commands (vann.py ×2) (ctrl+o to expand)\n● Ran (cut \
+         command",
+        "? for shortcuts",
+    );
+    assert_eq!(
+        blocks(&doc),
+        [
+            "person",
+            "Ran vann.py --bed (2) [], Ran vann.py --bed 3 [failed], Ran 2 commands (vann.py ×2) [], Ran (cut \
+             command []"
+        ]
+    );
+}
+
+#[test]
+fn the_rows_about_tasks_are_tools() {
+    let doc = read(
+        "● Checking 1 task (task-202)\n● Killed 2 tasks\n○ Killing 1 task (task-202)\n○ Listing tasks",
+        "? for shortcuts",
+    );
+    assert_eq!(
+        blocks(&doc),
+        [
+            "person",
+            "Checking 1 task (task-202) [], Killed 2 tasks [], Killing 1 task (task-202) [], Listing tasks []"
+        ]
+    );
+    for reply in ["Killed 2 tasks that had no owner.", "Listing tasks is quick."] {
+        let doc = read(&format!("● {reply}"), "? for shortcuts");
+        let found = blocks(&doc);
+        assert!(found[1].starts_with("agent ") && found[1].contains(reply), "{found:?}");
     }
 }
 

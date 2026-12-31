@@ -1411,6 +1411,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   most two leading spaces, an optional `●` or `○`, a clock with two digits
   for each part in square brackets, and text. Stated limit: the reader
   accepts at most four task rows, and a longer strip stays in the reply.
+  A row that counts tasks (`● Checking 1 task`, `● Killed 2 tasks`) and
+  `● Listing tasks` are also tool calls. The full form is the proof, because a
+  reply can start with the same words.
 - **Agy 1.6.1 working footer and live activity tail (`CONV-147`).** While
   Agy 1.6.1 runs a tool, its paired composer footer shows `esc to cancel`
   instead of `? for shortcuts`, and the rows directly above the composer can
@@ -1520,6 +1523,17 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   last row of a thought must stand directly below `▸ Thought for` and have its
   muted color, and a stop notice below a tool stays the result of that tool.
   The live row stays the status, and a message on its way stays in the queue.
+  The title that `/compact` draws in a rule is a boundary of the session, so it
+  becomes the divider `Conversation compacted` (`BlockBody::Divider`) that Claude
+  Code and Codex also have. The rule is as wide as the terminal. The reader
+  replaces the row with a short one, because the wide row would change the width
+  that shows which rows the program wrapped.
+- **One command of Agy (`CONV-346`).** Agy draws one command in parentheses,
+  `● Ran (<command>)`, and writes `failed` after it when the command failed. The
+  parentheses were a part of the argument, so a copy did not run. Now
+  `line_format/agy_rows.rs` removes them, and `failed` is the result of the
+  call. The key hint `(ctrl+o to expand)` is a sign of the program and leaves
+  each tool row of Agy.
 - **Rows below a tall Agy form (`CONV-190`).** Agy draws a form in the place of
   its composer. When the form is higher, Agy writes the last part of its screen
   again from the first row, and it does not scroll the terminal. The rows above
@@ -6749,7 +6763,8 @@ The tests use short invented Agy 1.6.2 screens. Code, a nested item, a table
 cell and a heading keep their form, and the working rows are not in the
 reply. The boundary cases must also pass: text below a thought stays, short
 records stay apart, a sentence below a short item is a paragraph, and a reply
-that starts with the name of a tool is text. The `···` row of a diff stays a
+that starts with the name of a tool is text. The command of a tool row has no
+parentheses, and the title of `/compact` is a divider. The `···` row of a diff stays a
 row of its own. For the real program, do `CRA-11`.
 
 For the rows of an approval prompt in `CONV-30`, run
