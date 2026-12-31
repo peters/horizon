@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 
 use horizon_hub::{HubConfig, build_bearer_ws_request, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, DeviceRole, EnvelopePayload, Hello,
-    MAX_PANEL_FILE_CHUNK_BYTES, PANEL_FILE_MEDIA_MP4, PANEL_FILE_MEDIA_PNG, PROTOCOL_VERSION, PanelFileChunk,
-    PanelFileChunkAck, PanelFileOutcome, PanelFileRequest, Pong, SyncEnvelope, decode_and_sanitize_envelope,
-    encode_envelope,
+    CAPABILITY_PANEL_FILE_FETCH_TEXT_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
+    DeviceRole, EnvelopePayload, Hello, MAX_PANEL_FILE_CHUNK_BYTES, PANEL_FILE_MEDIA_MP4, PANEL_FILE_MEDIA_PNG,
+    PANEL_FILE_MEDIA_TEXT, PROTOCOL_VERSION, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome, PanelFileRequest,
+    Pong, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -637,7 +637,7 @@ fn send_single_ok_chunk(ws_node: &mut ClientWs, request_id: u64, media_type: &st
 }
 
 #[test]
-fn hub_relays_video_only_when_both_peers_declare_fetch_video_capability() {
+fn hub_relays_video_and_text_only_when_both_peers_declare_them() {
     let tmp = TempDir::new().expect("tmp");
     let cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
     let hub = start_hub(&cfg).expect("hub");
@@ -648,33 +648,50 @@ fn hub_relays_video_only_when_both_peers_declare_fetch_video_capability() {
     let old_away_tok = issue_tok(&hub, "dev-old", "Old Away", DeviceRole::Full, "");
 
     let mut node_hello = mk_hello("dev-node", "home-a", DeviceRole::Full, true);
-    node_hello
-        .capabilities
-        .push(CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1.into());
+    node_hello.capabilities.extend(
+        [
+            CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
+            CAPABILITY_PANEL_FILE_FETCH_TEXT_V1,
+        ]
+        .map(String::from),
+    );
     let (mut ws_node, node_welcome_caps) = connect_client(addr, &node_tok, node_hello);
     assert!(
-        node_welcome_caps
-            .iter()
-            .any(|c| c == CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1)
+        [
+            CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
+            CAPABILITY_PANEL_FILE_FETCH_TEXT_V1
+        ]
+        .iter()
+        .all(|cap| node_welcome_caps.iter().any(|c| c == cap))
     );
 
     let mut new_away_hello = mk_hello("dev-new", "", DeviceRole::Full, true);
-    new_away_hello
-        .capabilities
-        .push(CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1.into());
+    new_away_hello.capabilities.extend(
+        [
+            CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
+            CAPABILITY_PANEL_FILE_FETCH_TEXT_V1,
+        ]
+        .map(String::from),
+    );
     let (mut ws_new, new_welcome_caps) = connect_client(addr, &new_away_tok, new_away_hello);
     assert!(
-        new_welcome_caps
-            .iter()
-            .any(|c| c == CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1)
+        [
+            CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
+            CAPABILITY_PANEL_FILE_FETCH_TEXT_V1
+        ]
+        .iter()
+        .all(|cap| new_welcome_caps.iter().any(|c| c == cap))
     );
 
     let old_away_hello = mk_hello("dev-old", "", DeviceRole::Full, true);
     let (mut ws_old, old_welcome_caps) = connect_client(addr, &old_away_tok, old_away_hello);
     assert!(
-        !old_welcome_caps
-            .iter()
-            .any(|c| c == CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1)
+        ![
+            CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
+            CAPABILITY_PANEL_FILE_FETCH_TEXT_V1
+        ]
+        .iter()
+        .any(|cap| old_welcome_caps.iter().any(|c| c == cap))
     );
 
     let mp4_bytes = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2";
@@ -701,6 +718,31 @@ fn hub_relays_video_only_when_both_peers_declare_fetch_video_capability() {
     assert!(refused.media_type.is_empty());
     assert!(refused.data.is_empty());
     assert!(refused.last);
+
+    // 3. Text has the same rule.
+    send_file_req(&mut ws_new, "home-a", "p-1", 11, "/home/u/notes.md");
+    let relayed_text = next_relayed_request(&mut ws_node);
+    send_single_ok_chunk(
+        &mut ws_node,
+        relayed_text.request_id,
+        PANEL_FILE_MEDIA_TEXT,
+        b"# Notes\n",
+    );
+    let text = recv_chunk(&mut ws_new, Duration::from_secs(2));
+    assert_eq!((text.request_id, text.media_type.as_str()), (11, PANEL_FILE_MEDIA_TEXT));
+    assert_eq!(text.data, b"# Notes\n");
+
+    send_file_req(&mut ws_old, "home-a", "p-1", 22, "/home/u/notes.md");
+    let relayed_text = next_relayed_request(&mut ws_node);
+    send_single_ok_chunk(
+        &mut ws_node,
+        relayed_text.request_id,
+        PANEL_FILE_MEDIA_TEXT,
+        b"# Notes\n",
+    );
+    let refused = recv_chunk(&mut ws_old, Duration::from_secs(2));
+    assert_eq!(refused.outcome, PanelFileOutcome::Refused as i32);
+    assert!(refused.media_type.is_empty() && refused.data.is_empty() && refused.last);
 
     send_file_req(&mut ws_old, "home-a", "p-1", 21, "/home/u/chart.png");
     let relayed_png = next_relayed_request(&mut ws_node);

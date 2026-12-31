@@ -1,7 +1,8 @@
 use crate::sanitize::ensure;
 use crate::{
-    MAX_LABEL_CHARS, MAX_PATH_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome, PanelFileRequest,
-    ProtocolValidationError, sanitize_label, validate_sync_id,
+    CAPABILITY_PANEL_FILE_FETCH_TEXT_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, MAX_LABEL_CHARS, MAX_PATH_BYTES,
+    PanelFileChunk, PanelFileChunkAck, PanelFileOutcome, PanelFileRequest, ProtocolValidationError, sanitize_label,
+    validate_sync_id,
 };
 
 pub const MAX_PANEL_FILE_BYTES: u64 = 20 * 1024 * 1024;
@@ -16,6 +17,8 @@ pub const PANEL_FILE_MEDIA_WEBP: &str = "image/webp";
 pub const PANEL_FILE_MEDIA_PDF: &str = "application/pdf";
 pub const PANEL_FILE_MEDIA_MP4: &str = "video/mp4";
 pub const PANEL_FILE_MEDIA_QUICKTIME: &str = "video/quicktime";
+/// All UTF-8 text files, also source code, HTML and SVG: a receiver shows the text and never runs or draws it.
+pub const PANEL_FILE_MEDIA_TEXT: &str = "text/plain";
 pub const PANEL_FILE_MEDIA_OCTET_STREAM: &str = "application/octet-stream";
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
@@ -61,15 +64,68 @@ pub fn detect_allowed_panel_file_video_media_type(header: &[u8]) -> Option<&'sta
     None
 }
 
-/// Inspect leading file bytes for a panel file fetch, including MP4 and `QuickTime`
-/// video formats only when `allow_video` (`panel-file-fetch-video-v1`) is negotiated.
+/// The file types beyond pictures and PDF that both peers and the hub negotiated for a panel file fetch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PanelFileFetchTypes {
+    /// MP4 and `QuickTime` video (`panel-file-fetch-video-v1`).
+    pub video: bool,
+    /// UTF-8 text of any kind (`panel-file-fetch-text-v1`).
+    pub text: bool,
+}
+
+impl PanelFileFetchTypes {
+    pub const ALL: Self = Self {
+        video: true,
+        text: true,
+    };
+
+    /// Read the negotiated types from the capabilities of one side.
+    #[must_use]
+    pub fn from_capabilities(has: impl Fn(&str) -> bool) -> Self {
+        Self {
+            video: has(CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1),
+            text: has(CAPABILITY_PANEL_FILE_FETCH_TEXT_V1),
+        }
+    }
+
+    /// The types that both sides negotiated.
+    #[must_use]
+    pub const fn and(self, other: Self) -> Self {
+        Self {
+            video: self.video && other.video,
+            text: self.text && other.text,
+        }
+    }
+
+    #[must_use]
+    pub fn permits(self, media_type: &str) -> bool {
+        is_allowed_panel_file_media_type(media_type)
+            || (self.video && is_allowed_panel_file_video_media_type(media_type))
+            || (self.text && media_type == PANEL_FILE_MEDIA_TEXT)
+    }
+
+    /// Inspect the first bytes of a file. The file name is never consulted. Text comes last, so a known
+    /// binary format keeps its own type.
+    #[must_use]
+    pub fn detect(self, first_bytes: &[u8]) -> Option<&'static str> {
+        detect_allowed_panel_file_media_type(first_bytes)
+            .or_else(|| {
+                self.video
+                    .then(|| detect_allowed_panel_file_video_media_type(first_bytes))
+                    .flatten()
+            })
+            .or_else(|| (self.text && is_panel_file_text(first_bytes)).then_some(PANEL_FILE_MEDIA_TEXT))
+    }
+}
+
+/// Whether the first bytes of a file are UTF-8 text without a NUL.
+/// A character that the end of the part cuts is permitted.
 #[must_use]
-pub fn detect_panel_file_fetch_media_type(header: &[u8], allow_video: bool) -> Option<&'static str> {
-    detect_allowed_panel_file_media_type(header).or_else(|| {
-        allow_video
-            .then(|| detect_allowed_panel_file_video_media_type(header))
-            .flatten()
-    })
+pub fn is_panel_file_text(first_bytes: &[u8]) -> bool {
+    !first_bytes.is_empty()
+        && !first_bytes.contains(&0)
+        && std::str::from_utf8(first_bytes)
+            .map_or_else(|err| err.error_len().is_none() && err.valid_up_to() > 0, |_| true)
 }
 
 #[must_use]
@@ -87,11 +143,6 @@ pub fn is_allowed_panel_file_media_type(media_type: &str) -> bool {
 #[must_use]
 pub fn is_allowed_panel_file_video_media_type(media_type: &str) -> bool {
     matches!(media_type, PANEL_FILE_MEDIA_MP4 | PANEL_FILE_MEDIA_QUICKTIME)
-}
-
-#[must_use]
-pub fn is_panel_file_fetch_media_type(media_type: &str, allow_video: bool) -> bool {
-    is_allowed_panel_file_media_type(media_type) || (allow_video && is_allowed_panel_file_video_media_type(media_type))
 }
 
 /// # Errors
@@ -175,12 +226,12 @@ pub(crate) fn sanitize_panel_file_chunk(mut chunk: PanelFileChunk) -> VResult<Pa
         )?;
         ensure(!chunk.data.is_empty(), VErr::InvalidPayload("panel_file_chunk.data"))?;
         ensure(
-            is_panel_file_fetch_media_type(&chunk.media_type, true),
+            PanelFileFetchTypes::ALL.permits(&chunk.media_type),
             VErr::InvalidPayload("panel_file_chunk.media_type"),
         )?;
         if chunk.seq == 0 {
             ensure(
-                detect_panel_file_fetch_media_type(&chunk.data, true) == Some(chunk.media_type.as_str()),
+                PanelFileFetchTypes::ALL.detect(&chunk.data) == Some(chunk.media_type.as_str()),
                 VErr::InvalidPayload("panel_file_chunk.magic"),
             )?;
         }
@@ -229,6 +280,10 @@ mod tests {
 
     #[test]
     fn detect_media_type_matches_only_allowed_magic_bytes() {
+        let video = PanelFileFetchTypes {
+            video: true,
+            text: false,
+        };
         assert_eq!(
             detect_allowed_panel_file_media_type(b"\x89PNG\r\n\x1a\n\x00\x00"),
             Some(PANEL_FILE_MEDIA_PNG)
@@ -253,54 +308,60 @@ mod tests {
             detect_allowed_panel_file_media_type(b"%PDF-1.7\n"),
             Some(PANEL_FILE_MEDIA_PDF)
         );
-        // Video formats stay outside the legacy 5-type helper and require explicit allow_video.
+        // Video formats stay outside the legacy 5-type helper and must be negotiated.
         assert_eq!(
             detect_allowed_panel_file_media_type(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00"),
             None
         );
         assert_eq!(
-            detect_panel_file_fetch_media_type(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00", false),
+            PanelFileFetchTypes::default().detect(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00"),
             None
         );
         assert_eq!(
-            detect_panel_file_fetch_media_type(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00", true),
+            video.detect(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00"),
             Some(PANEL_FILE_MEDIA_MP4)
         );
         assert_eq!(
-            detect_panel_file_fetch_media_type(b"\x00\x00\x00\x1cftypmp42\x00\x00\x00\x00", true),
+            video.detect(b"\x00\x00\x00\x1cftypmp42\x00\x00\x00\x00"),
             Some(PANEL_FILE_MEDIA_MP4)
         );
         assert_eq!(
-            detect_panel_file_fetch_media_type(b"\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00", true),
+            video.detect(b"\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00"),
             Some(PANEL_FILE_MEDIA_MP4)
         );
         assert_eq!(
-            detect_panel_file_fetch_media_type(b"\x00\x00\x00\x14ftypqt  \x00\x00\x02\x00", true),
+            video.detect(b"\x00\x00\x00\x14ftypqt  \x00\x00\x02\x00"),
             Some(PANEL_FILE_MEDIA_QUICKTIME)
         );
-        assert_eq!(
-            detect_panel_file_fetch_media_type(b"\x00\x00\x00\x0bftypisom", true),
-            None
-        );
-        assert_eq!(
-            detect_panel_file_fetch_media_type(b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00", true),
-            None
-        );
-        assert_eq!(
-            detect_panel_file_fetch_media_type(b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00", true),
-            None
-        );
-        assert_eq!(
-            detect_panel_file_fetch_media_type(b"RIFF\x24\x00\x00\x00WAVE", true),
-            None
-        );
-        assert_eq!(detect_panel_file_fetch_media_type(b"<svg></svg>", true), None);
-        assert_eq!(detect_panel_file_fetch_media_type(b"#!/bin/sh\n", true), None);
-        assert_eq!(detect_panel_file_fetch_media_type(b"", true), None);
-        assert!(is_panel_file_fetch_media_type(PANEL_FILE_MEDIA_MP4, true));
-        assert!(!is_panel_file_fetch_media_type(PANEL_FILE_MEDIA_MP4, false));
-        assert!(is_panel_file_fetch_media_type(PANEL_FILE_MEDIA_QUICKTIME, true));
-        assert!(!is_panel_file_fetch_media_type(PANEL_FILE_MEDIA_QUICKTIME, false));
+        assert_eq!(video.detect(b"\x00\x00\x00\x0bftypisom"), None);
+        assert_eq!(video.detect(b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00"), None);
+        assert_eq!(video.detect(b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00"), None);
+        assert_eq!(video.detect(b"RIFF\x24\x00\x00\x00WAVE"), None);
+        assert_eq!(video.detect(b"<svg></svg>"), None);
+        assert_eq!(video.detect(b"#!/bin/sh\n"), None);
+        assert_eq!(video.detect(b""), None);
+        assert!(video.permits(PANEL_FILE_MEDIA_MP4));
+        assert!(!PanelFileFetchTypes::default().permits(PANEL_FILE_MEDIA_MP4));
+        assert!(video.permits(PANEL_FILE_MEDIA_QUICKTIME));
+        assert!(!PanelFileFetchTypes::default().permits(PANEL_FILE_MEDIA_QUICKTIME));
+    }
+
+    #[test]
+    fn text_is_utf8_without_nul_and_comes_after_the_known_formats() {
+        let all = PanelFileFetchTypes::ALL;
+        for sample in ["# Notes\n", "a,b\n", "<svg></svg>", "#!/bin/sh\n", "blå dag"] {
+            assert_eq!(all.detect(sample.as_bytes()), Some(PANEL_FILE_MEDIA_TEXT), "{sample}");
+        }
+        assert_eq!(all.detect(b"%PDF-1.7\n"), Some(PANEL_FILE_MEDIA_PDF));
+        // The end of a part can cut a character, but nothing else can be wrong.
+        assert_eq!(all.detect(b"bl\xc3"), Some(PANEL_FILE_MEDIA_TEXT));
+        for bad in [&b"bl\xe5 dag"[..], b"a\0b", b"\xc3", b"\x7fELF\x02\x01\x01\0", b""] {
+            assert_eq!(all.detect(bad), None, "{bad:?}");
+        }
+        assert!(all.permits(PANEL_FILE_MEDIA_TEXT));
+        assert!(!all.permits("text/html"));
+        assert!(!PanelFileFetchTypes::default().permits(PANEL_FILE_MEDIA_TEXT));
+        assert!(!is_allowed_panel_file_media_type(PANEL_FILE_MEDIA_TEXT));
     }
 
     #[test]

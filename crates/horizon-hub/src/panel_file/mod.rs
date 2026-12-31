@@ -5,11 +5,11 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
-    CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, DeviceRole, EnvelopePayload,
-    MAX_PANEL_FILE_BYTES, PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileChunkAck, PanelFileDiscardOutcome,
-    PanelFileOutcome, PanelFileRequest, PanelFileUploadReply, PanelUploadProgress, detect_panel_file_fetch_media_type,
-    is_allowed_panel_file_video_media_type, is_panel_file_fetch_media_type, panel_file_terminal_chunk, upload_reply,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
+    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, DeviceRole, EnvelopePayload, MAX_PANEL_FILE_BYTES,
+    PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileChunkAck, PanelFileDiscardOutcome, PanelFileFetchTypes,
+    PanelFileOutcome, PanelFileRequest, PanelFileUploadReply, PanelUploadProgress, panel_file_terminal_chunk,
+    upload_reply,
 };
 
 /// Minimum total transfer lifetime allowed for an active panel file upload (2 hours).
@@ -48,7 +48,7 @@ struct PendingUploadCancel {
 
 struct ActivePanelFileRelay {
     operation: FileOperation,
-    allow_video: bool,
+    fetch_types: PanelFileFetchTypes,
     upload: PanelUploadProgress,
     relay_request_id: u64,
     client_conn_id: u64,
@@ -234,15 +234,17 @@ fn begin_transfer(
             .contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1);
     let node_has_any =
         operation == FileOperation::Upload && owner_session.capabilities.contains(CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1);
-    let allow_video = operation != FileOperation::Upload
-        && peer.capabilities.contains(CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1)
-        && owner_session
-            .capabilities
-            .contains(CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1);
+    let fetch_types = if operation == FileOperation::Upload {
+        PanelFileFetchTypes::default()
+    } else {
+        PanelFileFetchTypes::from_capabilities(|cap| peer.capabilities.contains(cap)).and(
+            PanelFileFetchTypes::from_capabilities(|cap| owner_session.capabilities.contains(cap)),
+        )
+    };
     let relay_id = st.panel_files.alloc_relay_id();
     let relay = ActivePanelFileRelay {
         operation,
-        allow_video,
+        fetch_types,
         upload: PanelUploadProgress::new(client_has_any && node_has_any),
         relay_request_id: relay_id,
         client_conn_id: cid,
@@ -513,7 +515,7 @@ pub(crate) fn handle_panel_file_chunk(
         let declared_media = relay
             .declared_media_type
             .get_or_insert_with(|| chunk.media_type.clone());
-        if !relay.allow_video && is_allowed_panel_file_video_media_type(&chunk.media_type) {
+        if !relay.fetch_types.permits(&chunk.media_type) && PanelFileFetchTypes::ALL.permits(&chunk.media_type) {
             fail_panel_file_chunk_relay(
                 st,
                 relay_id,
@@ -524,11 +526,9 @@ pub(crate) fn handle_panel_file_chunk(
             );
             return true;
         }
-        let media_ok = is_panel_file_fetch_media_type(&chunk.media_type, relay.allow_video)
+        let media_ok = relay.fetch_types.permits(&chunk.media_type)
             && *declared_media == chunk.media_type
-            && (chunk.seq != 0
-                || detect_panel_file_fetch_media_type(&chunk.data, relay.allow_video)
-                    == Some(chunk.media_type.as_str()));
+            && (chunk.seq != 0 || relay.fetch_types.detect(&chunk.data) == Some(chunk.media_type.as_str()));
         if !valid_seq || !size_ok || !media_ok {
             fail_panel_file_chunk_relay(
                 st,
@@ -893,7 +893,7 @@ mod tests {
         let mut state = PanelFileRelayState::default();
         let route = ActivePanelFileRelay {
             operation: FileOperation::Upload,
-            allow_video: false,
+            fetch_types: PanelFileFetchTypes::default(),
             upload: PanelUploadProgress::default(),
             relay_request_id: 7,
             client_conn_id: 1,
