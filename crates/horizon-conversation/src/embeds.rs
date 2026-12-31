@@ -5,6 +5,7 @@
 //! and structured discovery helpers for attached file markers, tool calls/results,
 //! and Markdown images.
 
+mod broken_path;
 mod folders;
 mod position;
 mod variables;
@@ -248,6 +249,7 @@ pub fn find_embeds_in_attached_markers(_agent: AgentKind, person_text: &str, max
 ///   before; a `popd` without a matching `pushd` leaves an unknown folder.
 /// - In a result line, a bare file name (for example a line of `ls`) makes an embed only
 ///   after a known output prefix such as `Wrote `; other tokens need a folder part.
+/// - An absolute path in double quotes that continues on the next result line is one path.
 ///
 /// Each asset is a [guess](AssetRef::is_guess): the text can name a file that is not on this
 /// computer.
@@ -275,11 +277,11 @@ pub fn find_embeds_in_tool_call(call: &ToolCall, max_embeds: usize) -> Vec<Embed
         Some(text) => text.split('\n').collect(),
         None => call.preview.iter().map(String::as_str).collect(),
     };
-    for line in lines {
+    for line in broken_path::join_rows(&lines) {
         if out.len() >= limit {
             break;
         }
-        scan_tool_preview_line(line, &dir, &mut out, &mut seen, limit);
+        scan_tool_preview_line(&line, &dir, &mut out, &mut seen, limit);
     }
 
     for embed in &mut out {
