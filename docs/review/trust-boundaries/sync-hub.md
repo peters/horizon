@@ -253,7 +253,8 @@ See [DESK-08](../../testing/procedures/native-desktop.md).
   `device_id` and `role` of the authenticated device record. `SessionSlot` keeps
   the boundary-validated `client_software` and `client_version` from `Hello`
   (`"unknown"` when omitted, `"invalid"` when invalid, `SYNC-149`) for diagnostic
-  logs only: the hub logs them on session connect and on refused or failed panel
+  logs only: the hub logs them on session connect, on session end (with a fixed
+  `reason` word and `duration_ms`, `SYNC-248`) and on refused or failed panel
   file, upload, discard, folder list, and repository clone requests without
   logging private paths, and never uses them for access control, capability
   negotiation, or protocol branching. A

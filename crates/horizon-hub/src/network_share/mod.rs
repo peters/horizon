@@ -2,7 +2,6 @@ mod stream;
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -15,7 +14,7 @@ use horizon_sync_protocol::{
 };
 
 use crate::server::{HubState, SharedHub};
-use crate::session::MAX_NETWORK_CONTROL_QUEUE;
+use crate::session::{MAX_NETWORK_CONTROL_QUEUE, SessionEnd};
 
 pub use self::stream::{NetworkStream, NetworkStreamOpenError};
 use self::stream::{StreamRx, StreamTx};
@@ -607,8 +606,7 @@ fn push_network_control_or_overflow(st: &mut HubState, conn_id: u64, payload: En
         return true;
     }
     let device_id = slot.device_id.clone();
-    slot.disconnect.store(true, Ordering::Release);
-    slot.wake();
+    slot.end(SessionEnd::QueueFull);
     tracing::warn!(
         conn_id,
         device_id = %device_id,

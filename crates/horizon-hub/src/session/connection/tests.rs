@@ -304,3 +304,56 @@ fn a_newer_board_takes_the_place_of_the_one_that_waits() {
     let boards = boards.filter(|env| matches!(env.payload, Some(EnvelopePayload::BoardSummary(_))));
     assert_eq!(boards.count(), 1);
 }
+
+/// Turns the session until it ends and gives the cause that the loop saw.
+fn cause_after_end(ctx: &mut ConnCtx<'_>) -> SessionEnd {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while ctx.turn().is_continue() {
+        assert!(Instant::now() < deadline, "the session must end");
+    }
+    ctx.end
+}
+
+#[test]
+fn each_way_out_of_the_loop_has_its_own_cause() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_test_hub(&tmp);
+    let stop = AtomicBool::new(false);
+    let token = issue_viewer(&hub);
+    let open = || open_with(&hub, &stop, token.clone(), Hello::default());
+
+    let (mut closed, mut client) = open();
+    client.close(None).expect("close");
+    assert_eq!(cause_after_end(&mut closed), SessionEnd::ClosedByPeer);
+
+    let (mut lost, client) = open();
+    drop(client);
+    assert_eq!(cause_after_end(&mut lost), SessionEnd::ConnectionLost);
+
+    let (mut refused, mut client) = open();
+    client.send(Message::Text("text".into())).expect("send");
+    assert_eq!(cause_after_end(&mut refused), SessionEnd::Refused);
+
+    let (mut silent, _client) = open();
+    silent.silence_to = Duration::ZERO;
+    assert_eq!(cause_after_end(&mut silent), SessionEnd::Silent);
+
+    let (mut stalled, _client) = open();
+    block_the_write(&mut stalled);
+    stalled.write_stall_to = Duration::from_millis(100);
+    assert_eq!(cause_after_end(&mut stalled), SessionEnd::WriteStalled);
+}
+
+#[test]
+fn the_first_cause_of_an_end_stays() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_test_hub(&tmp);
+    let stop = AtomicBool::new(false);
+    let (ctx, _client) = open(&hub, &stop);
+
+    assert!(hub.revoke_device("dev-v").expect("revoke"));
+    with_slot(&ctx, |slot| {
+        slot.end(SessionEnd::ConnectionLost);
+        assert_eq!(slot.end_cause, Some(SessionEnd::AccessEnded));
+    });
+}

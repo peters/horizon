@@ -154,8 +154,10 @@ and release builds edit `Cargo.toml` before compilation.
 Boundary validation restricts both fields to ASCII `[A-Za-z0-9._+-]`, maps
 omitted values to `"unknown"`, and replaces invalid values with `"invalid"`
 before they reach logs. The home keeps both values with the session and logs
-them on connect and on refused or failed panel file, upload, discard, folder
-list, and repository clone requests. Panel file fetch and preview refusals also record `path_scope`
+them on connect, at the end of the session
+([decision 58](#58-the-log-says-why-a-session-ended-sync-248)) and on refused or
+failed panel file, upload, discard, folder list, and repository clone requests.
+Panel file fetch and preview refusals also record `path_scope`
 (`"working_folder"` for `PanelFilePreview` or `"home_wide"` for
 `PanelFileRequest`) and never record private file paths. Both request paths
 allow the same roots through `resolve_panel_file_location`; `path_scope` tells
@@ -5290,6 +5292,47 @@ These alternatives were examined:
   end as soon, but the link still carries each document, and a second conversation waits.
 - *A fixed size in the home.* An older device would get less than it can show, and a wide screen
   needs more than a small one.
+
+### 58. The log says why a session ended (`SYNC-248`)
+
+The home wrote a log line when a device connected, and no line when the session ended. When a
+person reported a break, the log did not show how long the session was open. It did not show
+if the device left, the link died or the home ended the session.
+
+**Decision.** The hub writes one line, `sync session ended`, for each `sync session connected`.
+The line has the same fields as the connect line, and `reason` and `duration_ms`.
+
+| `reason` | The session ended because |
+| --- | --- |
+| `closed_by_peer` | the device sent a WebSocket close |
+| `connection_lost` | the connection failed, or ended without a close |
+| `silent` | no byte of the device arrived in the silence limit |
+| `write_stalled` | the device accepted no byte in the write limit although bytes waited |
+| `refused` | the hub refused a frame of the device |
+| `replaced` | a newer connection of the same client run, or of the same node, took its place |
+| `access_ended` | the device was revoked, or a pairing code replaced its token |
+| `queue_full` | the queue for the device was full |
+| `internal_error` | the hub could not make a frame for the device |
+| `hub_stopped` | the hub stopped |
+
+- The first cause stays. When the hub ends a session, the socket also fails a moment later, and
+  that later error says nothing about the cause.
+- The hub writes the line where it removes the session, because each way out goes through that
+  place one time.
+- Each reason is a fixed word of the hub. The line has no text of the device apart from the
+  client name and version, which the boundary examined (`SYNC-149`).
+- The reason is for the log only. No decision of the hub reads it.
+
+**Limits.** A connection that the hub refuses before the `Welcome` has no connect line and gets
+no end line. When the process stops, the last lines can be missing: the hub waits only a short
+time for its sessions. `connection_lost` does not say which side of the link failed.
+
+**Verification.** `hub_logs_one_end_line_with_its_reason_for_each_connected_session` compares
+the connect lines and the end lines of sessions that a newer connection replaced, the device
+closed, a revoke ended and a stop of the hub ended.
+`each_way_out_of_the_loop_has_its_own_cause` covers a close, a lost connection, a refused frame,
+silence and a blocked write. `the_first_cause_of_an_end_stays` covers a second cause. The
+procedure is [`PFILE-10`](../testing/procedures/sync-panel-file-fetch.md).
 
 ## Consequences
 

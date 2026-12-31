@@ -8,7 +8,7 @@ use horizon_sync_protocol::{
 use super::*;
 use crate::device::direct::{published, reply, request, sweep};
 use crate::server::{disconnect_device_sessions, dispatch_pending_inputs_to_node};
-use crate::session::{release_session, take_over_node};
+use crate::session::{SessionEnd, release_session, take_over_node};
 
 const RETIRED: &str = "desktop-stream-0aef348b-2395-4513-bab8-c987123456ef";
 const PANEL: &str = "desktop-direct-0aef348b-2395-4513-bab8-c987123456ef";
@@ -209,7 +209,7 @@ fn sync_direct_desktop_stale_open_cannot_escape_after_viewer_disconnect_or_timeo
             let now = Instant::now();
             assert!(request(st, CLIENT, operation(Operation::Open), now));
             match reason {
-                0 => assert!(release_session(st, CLIENT, 2_000)),
+                0 => assert!(release_session(st, CLIENT, SessionEnd::ConnectionLost, 2_000)),
                 1 => {
                     let viewer = st.sessions[&CLIENT].device_id.clone();
                     disconnect_device_sessions(st, f.hub.shared(), &viewer);
