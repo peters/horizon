@@ -53,7 +53,8 @@ restart persistence, and relay error handling.
    publishers do not, pipelined calls complete in FIFO order, and stale
    broadcasts do not overwrite newer replies. A session with `push-target-v1`
    as its only capability is online but not present, and each call has the
-   device of its authenticated session.
+   device of its authenticated session. Only the device that registered the
+   target gets its own ID in `target_device_id` (`SYNC-249`).
 
 ### 5.2 PA-02 — Check scheduler, quiet hours, sealing, and `0600` persistence
 

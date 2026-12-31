@@ -132,6 +132,11 @@ transport seals and signs them.
     devices of this home in `PushAlertState` and inside the sealed alert body
     (with titles sanitized to one line of at most `60` characters), never in
     plaintext relay fields or logs.
+12. **The owner of the target stays private.** `PushAlertState.target_device_id`
+    goes only to the device with that ID (`SYNC-249`). The hub removes it for
+    each other session before it makes the frame, so a paired device cannot learn
+    which device gets the alerts. The value gives no permission: it only tells a
+    device that it can register again by itself.
 
 ## What the code does not guarantee
 

@@ -332,6 +332,7 @@ impl PushAlertScheduler {
             acked_request_ids: acked_request_ids[acked_start..].to_vec(),
             watched_pull_requests: Vec::new(),
             watches_pull_requests: true,
+            target_device_id: String::new(),
         }
     }
 

@@ -210,3 +210,55 @@ fn full_and_view_and_approve_devices_send_watch_commands_and_receive_state_broad
     });
     assert!(seen_by_view.watches_pull_requests);
 }
+
+#[test]
+fn only_the_owner_of_the_push_target_learns_that_the_alerts_go_to_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("bind"), dir.path().join("hub.sqlite"));
+    let (tx, calls) = mpsc::sync_channel(16);
+    cfg.push_target = Some(("home-1".into(), tx));
+    let hub = start_hub(&cfg).expect("start hub");
+    let state = |board: u64, owner: &str| PushAlertState {
+        node_id: "home-1".into(),
+        target_configured: true,
+        acked_request_ids: vec![format!("req-{board}")],
+        target_device_id: owner.into(),
+        ..Default::default()
+    };
+    let open = |id: &str| -> Ws {
+        let token = hub
+            .with_store(|s| s.issue_device(id, "Away", DeviceRole::Full, "", 1_000))
+            .expect("issue")
+            .bearer_token;
+        let ws = connect_with_role(&hub, token.as_str(), id, DeviceRole::Full, &[CAPABILITY_PUSH_TARGET_V1]);
+        // The first state is the reply to a call of the device, and the later ones are broadcasts.
+        let call = calls.recv_timeout(Duration::from_secs(5)).expect("snapshot call");
+        assert_eq!(call.device_id(), id);
+        call.finish(state(0, "away-a"));
+        ws
+    };
+    let mut first = open("away-a");
+    let mut second = open("away-b");
+
+    let owner_in_state = |ws: &mut Ws, board: u64| -> String {
+        let request = format!("req-{board}");
+        for _ in 0..32 {
+            if let Message::Binary(bytes) = ws.read().expect("read")
+                && let Some(EnvelopePayload::PushAlertState(state)) =
+                    decode_and_sanitize_envelope(&bytes).expect("decode").payload
+                && state.acked_request_ids.contains(&request)
+            {
+                assert!(state.target_configured, "each device learns that a target is there");
+                return state.target_device_id;
+            }
+        }
+        panic!("missing expected PushAlertState");
+    };
+    assert_eq!(owner_in_state(&mut first, 0), "away-a");
+    assert_eq!(owner_in_state(&mut second, 0), "");
+
+    assert_eq!(hub.broadcast_push_alert_state(&state(1, "away-b")), 2);
+    assert_eq!(owner_in_state(&mut first, 1), "");
+    assert_eq!(owner_in_state(&mut second, 1), "away-b");
+    hub.stop();
+}
