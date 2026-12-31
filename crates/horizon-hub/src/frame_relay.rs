@@ -544,6 +544,7 @@ impl FramePacer {
         self.in_flight.retain(|k, _| k.0 != node_id);
         self.last_sent_rev.retain(|k, _| k.0 != node_id);
         self.h264_cursors.retain(|k, _| k.0 != node_id);
+        self.last_key_frame_epoch.retain(|k, _| k.0 != node_id);
         self.abr.retain(|k, _| k.0 != node_id);
     }
 }
@@ -666,5 +667,25 @@ mod tests {
             H264InsertOutcome::NeedsKeyFrame
         );
         assert_eq!((cache.len(), cache.total_bytes()), (0, 0));
+    }
+
+    #[test]
+    fn reset_node_clears_key_frame_epoch_so_post_reconnect_requests_are_honored() {
+        let mut pacer = FramePacer::default();
+        let node_a = ("node-a".to_string(), "br-1".to_string());
+        let node_b = ("node-b".to_string(), "br-2".to_string());
+        assert!(pacer.record_watch_target(&node_a, true, 2));
+        assert!(pacer.record_watch_target(&node_b, true, 2));
+        assert!(!pacer.record_watch_target(&node_a, true, 2));
+
+        pacer.reset_node("node-a");
+        assert!(
+            pacer.record_watch_target(&node_a, true, 1),
+            "reconnected node must accept fresh subscriber key-frame epochs"
+        );
+        assert!(
+            !pacer.record_watch_target(&node_b, true, 2),
+            "other nodes keep their tracked key-frame epoch"
+        );
     }
 }

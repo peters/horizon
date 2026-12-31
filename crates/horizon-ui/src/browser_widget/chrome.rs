@@ -24,6 +24,8 @@ const VIDEO_QUEUE_REJECTED: &str = "browser command queue is full; video command
 const ISOLATED_BADGE_LABEL: &str = "Isolated";
 const ISOLATED_BADGE_TOOLTIP: &str =
     "Isolated browser profile: cookies and site data are isolated to this panel and cleared when closed.";
+pub(crate) const MIRROR_OFFLINE_NOTICE: &str =
+    "Connection to the home is lost. Picture and input return when the home reconnects.";
 
 /// Draw the top strip. Returns whether the URL bar has focus and whether
 /// any chrome widget was clicked this frame (for panel-focus requests).
@@ -57,10 +59,11 @@ pub fn show(
                 .size()
                 .x
         });
+        let live_interactive = interactive && browser.is_sync_mirror_online();
         let mut clicked = false;
-        clicked |= nav_button(ui, "←", "Back", browser, BrowserCommand::Back, interactive);
-        clicked |= nav_button(ui, "→", "Forward", browser, BrowserCommand::Forward, interactive);
-        clicked |= reload_button(ui, browser, interactive);
+        clicked |= nav_button(ui, "←", "Back", browser, BrowserCommand::Back, live_interactive);
+        clicked |= nav_button(ui, "→", "Forward", browser, BrowserCommand::Forward, live_interactive);
+        clicked |= reload_button(ui, browser, live_interactive);
         // A mirror shows the page of another machine. This device cannot record
         // it or zoom it, so the row leaves out those two controls instead of
         // showing them permanently disabled.
@@ -74,15 +77,20 @@ pub fn show(
                 .copy_button(ui, interactive && crate::screenshot::browser_available(browser), || {
                     crate::screenshot::browser_image(browser)
                 });
-        clicked |= remote_host_upload_button(ui, browser, interactive);
-        clicked |= super::orientation::controls(ui, browser, interactive);
-        clicked |= backend_picker(ui, panel_id, browser, interactive);
-        clicked |=
-            super::route_picker::chrome_picker(ui, panel_id, browser, routes, picker_enabled(browser, interactive));
+        clicked |= remote_host_upload_button(ui, browser, live_interactive);
+        clicked |= super::orientation::controls(ui, browser, live_interactive);
+        clicked |= backend_picker(ui, panel_id, browser, live_interactive);
+        clicked |= super::route_picker::chrome_picker(
+            ui,
+            panel_id,
+            browser,
+            routes,
+            picker_enabled(browser, live_interactive),
+        );
         if mirror {
             clicked |= super::mirror_menu::show(ui, panel_id, browser, &mut state.mirror, interactive);
         } else {
-            clicked |= zoom_picker(ui, browser, state, interactive);
+            clicked |= zoom_picker(ui, browser, state, live_interactive);
         }
         isolated_profile_badge(ui, browser);
         // Measure after the nav buttons so the cap fits the real remainder.
@@ -100,7 +108,7 @@ pub fn show(
         } else {
             f32::INFINITY
         };
-        let (url_focused, url_clicked) = url_bar(ui, panel_id, browser, state, interactive, url_max_width);
+        let (url_focused, url_clicked) = url_bar(ui, panel_id, browser, state, live_interactive, url_max_width);
         clicked |= url_clicked;
         if let Some((label, color)) = &chip {
             ui.add_sized(
@@ -113,8 +121,20 @@ pub fn show(
         (url_focused, clicked)
     });
     let (url_focused, mut clicked) = chrome_row.inner;
+    let live_interactive = interactive && browser.is_sync_mirror_online();
+    clicked |= show_chrome_notices(ui, browser, state, live_interactive);
+    (url_focused, clicked)
+}
+
+fn show_chrome_notices(
+    ui: &mut Ui,
+    browser: &mut BrowserPanelState,
+    state: &mut BrowserUiState,
+    live_interactive: bool,
+) -> bool {
+    let mut clicked = false;
     if browser.handoff_reason.is_some() {
-        clicked |= handoff_banner(ui, browser, interactive);
+        clicked |= handoff_banner(ui, browser, live_interactive);
     }
     super::orientation::status(ui, browser);
 
@@ -129,7 +149,8 @@ pub fn show(
     if let Some(note) = browser.kept_host_note() {
         ui.label(RichText::new(note).size(10.5).color(theme::FG_SOFT()));
     }
-    clicked |= super::mirror_page_size::takeover_line(ui, &mut state.mirror.page, interactive);
+    mirror_offline_line(ui, browser, &mut state.mirror.page);
+    clicked |= super::mirror_page_size::takeover_line(ui, &mut state.mirror.page, live_interactive);
     if browser.is_sync_mirror() {
         super::mirror_menu::engine_notice_line(ui, &mut state.mirror);
     }
@@ -142,8 +163,26 @@ pub fn show(
         let message = "Manual upload selection is unavailable. Use local Chromium, or update local Firefox to a build with file-dialog support.";
         ui.label(RichText::new(message).size(10.5).color(theme::PALETTE_YELLOW()));
     }
-    clicked |= crate::browser_widget::teach::show(ui, browser, interactive);
-    (url_focused, clicked)
+    clicked |= crate::browser_widget::teach::show(ui, browser, live_interactive);
+    clicked
+}
+
+fn mirror_offline_line(ui: &mut Ui, browser: &BrowserPanelState, page: &mut super::mirror_page_size::MirrorPageView) {
+    if !browser.is_sync_mirror() || browser.is_sync_mirror_online() {
+        page.set_offline_line_height(0.0);
+        return;
+    }
+    let response = ui.add(
+        egui::Label::new(
+            RichText::new(MIRROR_OFFLINE_NOTICE)
+                .size(11.0)
+                .color(theme::PALETTE_YELLOW()),
+        )
+        .wrap()
+        .sense(egui::Sense::hover()),
+    );
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, MIRROR_OFFLINE_NOTICE));
+    page.set_offline_line_height(response.rect.height() + ui.spacing().item_spacing.y);
 }
 
 /// Whether this panel is a local Chromium or Firefox panel using an isolated
@@ -1360,5 +1399,74 @@ mod tests {
                 .iter()
                 .any(|note| note == super::ISOLATED_BADGE_LABEL)
         );
+    }
+
+    #[test]
+    fn sync_mirror_offline_notice_shows_and_disables_remote_actions_until_home_reconnects() {
+        use crate::browser_widget::mirror_menu::tests::click_choice;
+
+        let handoff_button = "Done — hand back to agent";
+        let (mut mirror, link) =
+            BrowserPanelState::synced_mirror("full", Some(&handoff_meta(55)), super::SyncDeviceRole::Full);
+        let (tx, rx) = std::sync::mpsc::channel();
+        link.set_action_sink(Some(std::sync::Arc::new(move |action| tx.send(action).is_ok())));
+
+        // Online: no offline notice, navigation buttons are enabled.
+        assert!(
+            !notes_of(&mut mirror)
+                .iter()
+                .any(|note| note == super::MIRROR_OFFLINE_NOTICE)
+        );
+
+        // Offline: connection-lost notice renders, navigation and hand-back are disabled.
+        link.set_home_online(false);
+        mirror.drain_events();
+        assert!(
+            notes_of(&mut mirror)
+                .iter()
+                .any(|note| note == super::MIRROR_OFFLINE_NOTICE),
+            "offline mirror must display connection-lost notice"
+        );
+        let mut state = crate::browser_widget::BrowserUiState::default();
+        let offline_labels = crate::test_egui::accesskit_labels(|ui| {
+            super::show(
+                ui,
+                horizon_core::PanelId(12),
+                &mut mirror,
+                &mut state,
+                &horizon_core::browser::route::BrowserRoutes::default(),
+                true,
+            );
+        });
+        for nav in ["Back", "Forward", "Reload"] {
+            assert!(
+                disabled_label(&offline_labels, nav),
+                "{nav} must be disabled while home is offline: {offline_labels:?}"
+            );
+        }
+        assert!(!click_choice(handoff_button, |ui| {
+            ui.set_width(320.0);
+            let online = mirror.is_sync_mirror_online();
+            super::handoff_banner(ui, &mut mirror, online)
+        }));
+        assert!(rx.try_recv().is_err());
+
+        // Reconnect: offline notice disappears and hand-back works again.
+        link.set_home_online(true);
+        mirror.drain_events();
+        assert!(
+            !notes_of(&mut mirror)
+                .iter()
+                .any(|note| note == super::MIRROR_OFFLINE_NOTICE)
+        );
+        assert!(click_choice(handoff_button, |ui| {
+            ui.set_width(320.0);
+            let online = mirror.is_sync_mirror_online();
+            super::handoff_banner(ui, &mut mirror, online)
+        }));
+        assert!(matches!(
+            rx.try_recv().expect("hand back after reconnect").action,
+            Some(horizon_core::sync::SyncBrowserActionKind::HandBack(55))
+        ));
     }
 }

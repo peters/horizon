@@ -325,11 +325,12 @@ fn register_session(
 
 /// Makes this connection the one of the node. The result is `true` when it ends an older connection.
 fn take_over_node(st: &mut HubState, node_id: &str, conn_id: u64) -> bool {
-    let Some(prev_id) = st.active_node_conn.insert(node_id.to_owned(), conn_id) else {
+    let prev = st.active_node_conn.insert(node_id.to_owned(), conn_id);
+    crate::node_health::on_node_disconnect(st, node_id);
+    let Some(prev_id) = prev else {
         return false;
     };
     direct::sweep(st, Instant::now());
-    crate::node_health::on_node_disconnect(st, node_id);
     if let Some(prev) = st.sessions.get(&prev_id) {
         prev.disconnect.store(true, Ordering::Release);
         prev.wake();
@@ -485,13 +486,14 @@ fn dispatch_payload(
                 return false;
             };
             let first_health = crate::node_health::record_node_publish_health(st, cid, &m.node_id, m.health);
+            let new_run_id = crate::node_health::record_node_publish_run_id(st, cid, &m.node_id, m.run_id);
             let desktops = std::mem::take(&mut m.desktops);
             let new_desktops = crate::node_desktops::record(st, cid, &m.node_id, desktops);
             if changed {
                 refresh_panel_heads(st);
                 direct::published(st, cid, &m.panels);
             }
-            if changed || first_health || new_desktops {
+            if changed || first_health || new_run_id || new_desktops {
                 broadcast_board_summary(st);
             }
         }

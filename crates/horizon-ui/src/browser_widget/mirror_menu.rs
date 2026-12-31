@@ -41,6 +41,7 @@ const ENGINE_SINGLE_HINT: &str = "The home has only this browser engine.";
 const ENGINE_NOT_PUBLISHED: &str = "This home does not offer an engine choice for this panel.";
 const ENGINE_BROWSER_HOST: &str = "This page runs on a browser host. That host sets its engine.";
 const ENGINE_READ_ONLY: &str = "This device has read-only access, so it cannot change the engine.";
+const ENGINE_OFFLINE: &str = "Connection to the home is lost, so the engine cannot be changed now.";
 const QUALITY_SCOPE_HINT: &str = "For this panel on this device. A lower quality starts when the page changes next.";
 
 struct EngineSwitch {
@@ -341,7 +342,13 @@ pub(super) fn show(
     let button =
         button.on_hover_text_at_pointer("Browser engine and page size on the home, and picture quality of this mirror");
     let mut clicked = button.clicked();
-    let section = engine_section(offer, browser.sync_mirror_role());
+    let online = browser.is_sync_mirror_online();
+    view.page.set_offline(!online);
+    let section = if online {
+        engine_section(offer, browser.sync_mirror_role())
+    } else {
+        EngineSection::Note(ENGINE_OFFLINE)
+    };
     // The workspace toolbar is an area of the tooltip order. A menu of the
     // default order opens below it, and the toolbar then hides its rows.
     Popup::menu(&button)

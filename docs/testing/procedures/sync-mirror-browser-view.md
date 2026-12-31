@@ -573,11 +573,51 @@ agent panel. The page needs no account or private data.
     hand-back button. Only the original panel or a **Full access** mirror
     can complete the request.
 
-14. Run `cargo nextest run -p horizon-core -p horizon-ui -p horizon-sync-protocol -- handoff browser_panel_meta browser_action`.
+14. On the headless home, start another request with `timeout_millis: 1000`
+    while the **Full access** away window watches the panel.
+
+    Result: The call times out. `browser_panel` shows `handoff_pending: true`
+    and a `mirror` block with `watchers: 1`.
+
+15. Call `browser_handoff` with `cancel: true` while the away window watches.
+
+    Result: The call fails with `handoff_active`. `handoff_pending` stays `true`.
+
+16. Stop the away window so nobody watches the panel.
+
+    Result: After 2 seconds, `browser_panel` on the home omits the `mirror`
+    field.
+
+17. Call `browser_handoff` with `cancel: true`.
+
+    Result: The call returns `handoff_pending: false`. The panel and its page
+    stay open. `browser_audit` shows one `handoff_cancelled` record.
+
+18. Open a second browser panel in the same workspace on the headless home.
+
+    Result: `browser_list` shows two browser panels in the workspace.
+
+19. Start the **Full access** away window again and show the first browser panel.
+
+    Result: The mirrored panel shows the fixture page.
+
+20. Stop the headless home process (`kill "$HOME_PID"`).
+
+    Result: The mirrored panel shows `Connection to the home is lost. Picture
+    and input return when the home reconnects.` below the toolbar. Back,
+    Forward, Reload and **Done — hand back to agent** are disabled.
+
+21. Start the headless home again on the same port and private folder.
+
+    Result: The offline notice disappears. Reload, wheel scroll and hand-back
+    work on the restored mirrored panel.
+
+22. Run `cargo nextest run -p horizon-core -p horizon-ui -p horizon-sync-protocol -- handoff browser_panel_meta browser_action`.
 
     Result: Tests cover absent metadata, a late click, equal reasons, a
-    replacement on mouse release, a failed send and a retry. The catalog
-    changes without a new page frame. Older peers can omit the control.
+    replacement on mouse release, a failed send, unwatched cancel, offline
+    mirror notice and a retry. The catalog changes without a new page frame.
+    Older peers can omit the control.
 
 ### 6.12 VIEW-12 — Kind of the focused field
 

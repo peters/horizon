@@ -526,6 +526,7 @@ fn sanitize_board_summary(mut summary: BoardSummary) -> VResult<BoardSummary> {
             sanitize_home_health(node.health.take(), now_ms)
         } else {
             node.desktops.clear();
+            node.run_id = 0;
             None
         };
     }

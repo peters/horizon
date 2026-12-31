@@ -436,6 +436,7 @@ fn device_panel_meta_and_backward_compat_with_older_peers() {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     });
     let EnvelopePayload::NodePublish(clean) = roundtrip(env).expect("publish") else {
         panic!("expected NodePublish");

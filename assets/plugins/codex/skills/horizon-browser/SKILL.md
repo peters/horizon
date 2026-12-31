@@ -363,7 +363,14 @@ that request without undoing a concurrent Done click; it renews an expired lease
 only if the recorded owner and request still match. Keep waiting in this turn.
 If handoff completed,
 or the call returns `handoff_pending: false`, take a fresh snapshot and resume
-the task without requiring another chat message. Stop on explicit cancellation,
+the task without requiring another chat message. If you stopped waiting and
+nobody watches or steers the panel (`browser_panel` reports
+`handoff_pending: true`, no `mirror` field, and `user_active: false`), call
+`browser_handoff` with `cancel: true` (and optional `resume_request_id`) to end
+the abandoned handoff while keeping the panel, its browser session, and
+ownership; cancellation is refused with `handoff_active` while any mirrored
+device watches the panel or `user_active` is true, and records a
+`handoff_cancelled` audit entry when it clears a pending request. Stop on explicit cancellation,
 panel closure, lost ownership, or an unrecoverable connection failure and report
 the actual condition. Do not poll `browser_list` for hand-back.
 

@@ -533,6 +533,7 @@ fn browser_panel_meta_and_backward_compat_with_older_peers() {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     });
     let EnvelopePayload::NodePublish(clean) = roundtrip(env).expect("publish") else {
         panic!("expected NodePublish");
@@ -570,6 +571,7 @@ fn browser_panel_meta_and_backward_compat_with_older_peers() {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     });
     assert!(roundtrip(bad_env).is_err());
 
@@ -635,6 +637,7 @@ fn sync_browser_panel_meta_keeps_a_known_viewport_control_and_drops_an_unknown_o
             pending_restart: None,
             health: None,
             desktops: Vec::new(),
+            ..Default::default()
         });
         let EnvelopePayload::NodePublish(clean) = roundtrip(publish).expect("valid browser meta") else {
             panic!("expected NodePublish");
@@ -671,6 +674,7 @@ fn sync_browser_panel_meta_engine_and_available_engines_validation() {
             pending_restart: None,
             health: None,
             desktops: Vec::new(),
+            ..Default::default()
         })
     };
 

@@ -3,7 +3,7 @@
 Accepted on 2026-12-12 for [#2507](https://github.com/peters/horizon/issues/2507).
 This decision applies to a browser panel that offers `handoff`.
 
-## Why the panel stayed blocked
+## Context
 
 A person can use the page of a headless home from an away device.
 The browser image contains the page. Horizon draws the toolbar on each device.
@@ -14,6 +14,13 @@ control to return it. The first call could still be active.
 A timeout ends one wait. A person can still enter private data after that
 timeout. If a timeout or the loss of the client gave control to an agent, the
 agent could act before the person finished.
+
+When a home starts again with two or more shared-profile Chromium panels, tabs
+in one browser window make earlier panels hidden. A hidden panel stops frame
+callbacks and wheel scroll while script evaluation still answers. If the
+watching device disconnects and the agent already stopped its wait, the panel
+also needs an explicit way out of `handoff_pending: true` that keeps the panel
+and its session.
 
 ## Decision
 
@@ -29,6 +36,8 @@ acknowledgement in both places. Keep the existing page and browser session.
 | A person clicks **Done — hand back to agent**. | Check the token on the panel. On a mirror, send a browser action with that token. Keep the request visible until the home reports a change. |
 | A new request replaces the first one. | Give the control a new identity, even when both reasons are the same. Discard a click for the first request. |
 | An input expires or the driver cannot save the change. | Keep the action available for another attempt. The home sends only a failure flag for a local error. |
+| An agent calls `browser_handoff` with `cancel: true` after the wait stopped. | Clear the request only when `mirror` has 0 watchers and `user_active` is `false`. Keep the panel, its session and ownership, and write one `handoff_cancelled` audit record. Refuse with `handoff_active` while a person watches or controls the panel. |
+| A home disconnects or starts again while a mirror watches. | Show that the connection to the home is lost and disable remote controls on the mirror until the home connects again. Open each shared-profile Chromium panel in its own browser window so every restored panel stays visible and takes input. |
 | The driver clears the request. | Remove the control on all panels. The agent can use the same session if it still owns the panel. |
 
 ### Keep the identity through the last check
@@ -64,16 +73,23 @@ a headless home. If the mirror lacks the control, use an updated peer or the
 local panel when available. Keep the original panel open.
 
 Do not draw the control in the video. A stopped stream, a static page and a
-device with a different role must each work. Do not send an agent command to
-cancel a person's control. Do not use the reason, the panel ID or a pending
-flag as the identity of a request.
+device with a different role must each work. Do not cancel a handoff while a
+mirror watches or `user_active` is `true`. Do not use the reason, the panel ID
+or a pending flag as the identity of a request.
 
-## Checks for future changes
+## Verification
 
 Changes to the driver adapter, the catalog, browser actions or the toolbar
 must keep [`SYNC-160`](sync-contract.md) and the
 [Device Sync verification table](device-sync.md#mandatory-verification-for-changes)
-in agreement. Run the tests and
+in agreement. Run the automated checks below and
 [VIEW-11](../testing/procedures/sync-mirror-browser-view.md#view-11).
-Test the first wait and the loss of a waiter separately. Use the same panel
-before and after each click. A test of video alone cannot detect this fault.
+
+```bash
+cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync browser_widget mcp::tests::browser_handoff
+```
+
+| Case | Observable result | Check |
+|---|---|---|
+| Normal hand-back and unwatched cancel | A **Full access** mirror returns a pending request with **Done — hand back to agent**. When no mirror watches and `user_active` is `false`, `cancel: true` clears `handoff_pending`, writes `handoff_cancelled`, and keeps the panel and its URL. | `sync_browser_handoff_round_trips_without_a_frame_or_page_change`, `unwatched_handoff_cancellation_clears_published_handoff_and_keeps_panel_session_alive`, `browser_handoff_schema_advertises_unwatched_cancel_option`, [VIEW-11](../testing/procedures/sync-mirror-browser-view.md#view-11) |
+| Boundary: watched cancel, read-only mirror, or home restart | `cancel: true` fails while `watchers > 0` or `user_active` is `true`. A **View & approve** mirror cannot send hand-back. While the home is offline, the mirror shows the connection-lost notice and refuses stale commands; when the home starts again, picture, wheel scroll, reload and hand-back work again. | `mirrored_browser_panel_recovers_picture_and_input_after_home_restart_and_reports_offline_during_outage`, `sync_mirror_offline_notice_shows_and_disables_remote_actions_until_home_reconnects`, `sync_mirror_offline_placeholder_shows_when_unframed_and_clears_when_online`, `sync_handoff_rejects_stale_clicks_and_keeps_retry_until_the_home_clears` |

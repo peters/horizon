@@ -60,6 +60,7 @@ pub(crate) struct HubState {
     pub(crate) active_node_conn: HashMap<String, u64>,
     pub(crate) node_health: HashMap<String, horizon_sync_protocol::HomeHealth>,
     pub(crate) node_desktops: HashMap<String, Vec<horizon_sync_protocol::DesktopTarget>>,
+    pub(crate) node_run_ids: HashMap<String, u64>,
     pub(crate) panel_heads: HashMap<(String, String), PanelHead>,
     pub(crate) staged_logs: Vec<LineLogBatch>,
     pub(crate) staged_screens: HashMap<(String, String), ScreenSnapshot>,
@@ -412,6 +413,7 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         active_node_conn: HashMap::new(),
         node_health: HashMap::new(),
         node_desktops: HashMap::new(),
+        node_run_ids: HashMap::new(),
         panel_heads,
         staged_logs: Vec::new(),
         staged_screens: HashMap::new(),
@@ -698,6 +700,8 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
     }
     // The session cleanup later skips these nodes, because they are no longer active.
     for nid in node_ids {
+        crate::browser::on_node_disconnect(st, &nid);
+        crate::device::on_node_device_disconnect(st, &nid);
         crate::node_health::on_node_disconnect(st, &nid);
         on_panel_file_node_disconnect(st, &nid);
         on_folder_list_node_disconnect(st, &nid);

@@ -330,23 +330,28 @@ impl<'a> BrowserView<'a> {
             .is_some_and(|browser| browser.frame_slot.file_chooser().request().is_some());
         let chooser_open = chooser_open || ui.memory(|memory| memory.top_modal_layer().is_some());
         let interactive = interactive && !chooser_open;
-        let pointer_interactive = interactive && !self.pointer_blocked;
+        let mirror_online = self
+            .panel
+            .browser()
+            .is_none_or(horizon_core::browser::BrowserPanelState::is_sync_mirror_online);
+        let page_interactive = interactive && mirror_online;
+        let pointer_interactive = page_interactive && !self.pointer_blocked;
         if pointer_interactive && let Some(browser) = self.panel.browser() {
             render::route_zoom(ui, browser, state, &body, self.fullscreen_active);
         }
         let window_focused = !chooser_open && ui.input(|input| input.viewport().focused.unwrap_or(true));
-        mirror_page_size::drive_panel(ui, self.panel, state, &body, window_focused && is_focused, interactive);
-        let other_widget_has_focus = ui
-            .memory(egui::Memory::focused)
-            .is_some_and(|focused| body.keyboard_focus_id != Some(focused));
-        let page_keyboard_active =
-            page_keyboard_can_route(window_focused && is_focused, url_focused, other_widget_has_focus);
-        let keyboard_target = if is_focused && url_focused {
-            input::KeyboardTarget::Url
-        } else if page_keyboard_active {
-            input::KeyboardTarget::Page
+        mirror_page_size::drive_panel(
+            ui,
+            self.panel,
+            state,
+            &body,
+            window_focused && is_focused,
+            page_interactive,
+        );
+        let (page_keyboard_active, keyboard_target) = if mirror_online {
+            resolve_keyboard_target(ui, &body, window_focused, is_focused, url_focused)
         } else {
-            input::KeyboardTarget::None
+            (false, input::KeyboardTarget::None)
         };
         route_page_ime(ui, &body, page_keyboard_active);
         if let Some(browser) = self.panel.browser_mut() {
@@ -377,7 +382,7 @@ impl<'a> BrowserView<'a> {
                 body.pointer_target && pointer_interactive,
                 input::InputFlags {
                     events,
-                    interactive,
+                    interactive: page_interactive,
                     pointer_interactive,
                     panel_focused: is_focused,
                     keyboard_target,
@@ -402,8 +407,30 @@ impl<'a> BrowserView<'a> {
         // Request panel focus only on an actual click in this panel (same
         // convention as the terminal body); an unconditional request would
         // steal focus from other panels every frame.
-        pointer_interactive && (chrome_clicked || body.body_clicked)
+        (interactive && !self.pointer_blocked) && (chrome_clicked || body.body_clicked)
     }
+}
+
+fn resolve_keyboard_target(
+    ui: &Ui,
+    body: &render::BodyOutput,
+    window_focused: bool,
+    is_focused: bool,
+    url_focused: bool,
+) -> (bool, input::KeyboardTarget) {
+    let other_widget_has_focus = ui
+        .memory(egui::Memory::focused)
+        .is_some_and(|focused| body.keyboard_focus_id != Some(focused));
+    let page_keyboard_active =
+        page_keyboard_can_route(window_focused && is_focused, url_focused, other_widget_has_focus);
+    let target = if is_focused && url_focused {
+        input::KeyboardTarget::Url
+    } else if page_keyboard_active {
+        input::KeyboardTarget::Page
+    } else {
+        input::KeyboardTarget::None
+    };
+    (page_keyboard_active, target)
 }
 
 /// Hold egui focus for the page and publish its IME rectangle while the page

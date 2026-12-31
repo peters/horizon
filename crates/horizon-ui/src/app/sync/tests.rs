@@ -50,6 +50,7 @@ fn mk_node(id: &str, name: &str, online: bool) -> SyncNodeSummary {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..SyncNodeSummary::default()
     }
 }
 

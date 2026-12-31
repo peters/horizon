@@ -31,6 +31,7 @@ impl HorizonApp {
         let mut timing = crate::desktop_profile::home_tick();
         self.undrawn.arm_headless();
         self.board.attach_output_wake(&self.output_wake);
+        self.attach_headless_browser_publisher_wakers(ctx);
         self.browser_create_host.io.wake_with(ctx);
 
         self.remote_browser_credentials.poll();
@@ -105,6 +106,7 @@ impl HorizonApp {
         let device_status_changed = self.sync_undrawn_device_sessions();
         timing.lap(HomePhase::Host);
         let sync_activity = self.poll_sync(ctx, had_panel_output);
+        self.attach_headless_browser_publisher_wakers(ctx);
         timing.lap(HomePhase::Sync);
         let grids_fitted = self.settle_headless_board(ctx);
         timing.lap(HomePhase::Panels);
@@ -273,6 +275,17 @@ impl HorizonApp {
         }
         if self.settings_io.is_busy() {
             tracing::warn!("exiting headless home before settings worker finished pending writes");
+        }
+    }
+
+    fn attach_headless_browser_publisher_wakers(&self, ctx: &Context) {
+        for panel in &self.board.panels {
+            if let Some(browser) = panel.browser()
+                && browser.needs_sync_publisher_waker()
+            {
+                let wake_ctx = ctx.clone();
+                browser.set_sync_publisher_waker(std::sync::Arc::new(move || wake_ctx.request_repaint()));
+            }
         }
     }
 }

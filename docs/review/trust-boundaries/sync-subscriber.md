@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-ui/src/browser_widget/chrome.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-core/src/terminal/mirror/**,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/conversation_paging/remote_restore.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-terminal/src/lib.rs,crates/horizon-terminal/src/links.rs,crates/horizon-terminal/src/logical_line.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs,crates/horizon-ui/src/main.rs,crates/horizon-ui/src/pdf_page.rs,crates/horizon-ui/src/pdf_page/**,crates/horizon-ui/tests/pdf_page.rs"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-ui/src/browser_widget/mod.rs,crates/horizon-ui/src/browser_widget/chrome.rs,crates/horizon-ui/src/browser_widget/render.rs,crates/horizon-ui/src/browser_widget/mirror_menu.rs,crates/horizon-ui/src/browser_widget/mirror_page_size.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-core/src/terminal/mirror/**,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/conversation_paging/remote_restore.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-terminal/src/lib.rs,crates/horizon-terminal/src/links.rs,crates/horizon-terminal/src/logical_line.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs,crates/horizon-ui/src/main.rs,crates/horizon-ui/src/pdf_page.rs,crates/horizon-ui/src/pdf_page/**,crates/horizon-ui/tests/pdf_page.rs"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -1631,8 +1631,13 @@ are available. The receiver uses `has_more_above` for that decision.
 ## Browser handoff (`SYNC-160`)
 
 The catalog can be stale. Give each request a different button identity.
-Send a return action only from a device with **Full access** and only for the
-token that the person saw. A delivery result does not clear a handoff.
+Send a return action only from a device with **Full access** (`SyncSubscriber::role`)
+and only while `SyncBrowserMirrorHandle::is_home_online` is `true` for the
+token that the person saw. When the home node goes offline or the subscriber
+session disconnects, clear active picture format metadata and RAM-only
+`NodeSummary.run_id` (`SyncSubscriberCache` never writes `run_id` to SQLite),
+refuse outbound `BrowserAction` commands, and show the connection-lost notice so
+no delayed action enters the outbox. A delivery result does not clear a handoff.
 Keep the control available for a retry until the home changes the request.
 The home checks identity and the hub enforces the role.
 

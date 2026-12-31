@@ -814,6 +814,7 @@ mod tests {
             conversations: ConversationRelayState::default(),
             node_health: HashMap::new(),
             node_desktops: HashMap::new(),
+            node_run_ids: HashMap::new(),
         };
         assert!(handle_conversation_subscribe(
             &mut st,

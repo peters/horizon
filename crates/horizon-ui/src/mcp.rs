@@ -841,6 +841,22 @@ mod tests {
     }
 
     #[test]
+    fn browser_handoff_schema_advertises_unwatched_cancel_option() {
+        let server = HorizonMcpServer::from_environment();
+        let tool = server.get_tool("browser_handoff").expect("browser_handoff");
+        assert!(
+            tool.description
+                .as_deref()
+                .is_some_and(|desc| desc.contains("cancel=true") && desc.contains("handoff_active")),
+            "browser_handoff description must explain unwatched cancel: {:?}",
+            tool.description
+        );
+        let schema = serde_json::Value::Object((*tool.input_schema).clone());
+        assert_eq!(schema["required"], serde_json::json!(["panel_id"]));
+        assert!(schema["properties"]["cancel"].is_object(), "{schema}");
+    }
+
+    #[test]
     fn server_exposes_browserctl_device_panel_and_cast_contract() {
         let server = HorizonMcpServer::from_environment();
         assert_eq!(server.get_info().server_info.name, "horizon-browser");

@@ -1362,6 +1362,32 @@ not send the field. For them the away desktop does not show a size and does
 not wait for an answer: it sends one resize for each use of the panel and for
 each new panel size.
 
+When the home of a mirrored browser panel goes offline or the subscriber
+session disconnects, `SyncBrowserMirrorHandle` marks the mirror offline, clears
+its active picture format metadata, refuses outbound `BrowserAction` commands,
+and wakes the UI. The mirror disables Back, Forward, Reload, address submission,
+page-size takeover, engine choices, hand-back and page input, and shows
+`Connection to the home is lost. Picture and input return when the home reconnects.`
+under the toolbar (or `Connection to the home is lost. Waiting for the home to reconnect…`
+when no frame exists yet). The height of the offline line is added back to the
+`SYNC-96` fit size so the home does not resize the page when the line appears or
+clears. Each `SyncPublisher` instance generates one non-zero `run_id` for its
+process lifetime and sends it in `NodePublish.run_id` (field `10`). The hub
+keeps `run_id` in RAM only, clears it on disconnect or node takeover before the
+pre-publish `BoardSummary`, and enriches `NodeSummary.run_id` (field `9`) only
+for online active nodes. When a device holds a confirmed page-size claim on
+`run_id` `R1`, it ignores pre-publish summaries (`run_id == 0`) that still
+carry SQLite's old viewport, releases the claim without a request whenever the
+same run `R1` publishes any different size (including **Desktop** `1280 × 800`),
+and re-applies its target size once when a new run `R2 != R1` publishes its
+default startup viewport (`1280 × 800`) while releasing if `R2` already has
+another device's non-default size. An unclaimed device sends no request. On a
+headless home,
+`SyncPublisherBridge`
+wakes the loop when an away `BrowserAction` arrives, and each shared-profile
+Chromium panel opens in its own browser window (`newWindow: true`) so restored
+panels stay visible and take scroll and reload input.
+
 ### 11. Model catalogs of the agents on a home
 
 A home reads the models of its coding agents and publishes them, so that an
@@ -3011,8 +3037,11 @@ For [browser handoff](browser-handoff.md), the home publishes the pending
 request in the panel catalog. A change of request, failure or completion must
 change the catalog even if the page and its pixels stay the same. The mirror
 uses the current request token and **Full access** for the return action.
-Only the home driver can clear the request. A timeout ends a wait and leaves
-the person in control. See `SYNC-160` in [the contract](sync-contract.md).
+Only the home driver or an explicit `browser_handoff` call with `cancel: true`
+when `mirror` has 0 watchers and `user_active` is `false` can clear the request.
+A timeout ends a wait and leaves the person in control, and `cancel: true` is
+refused with `handoff_active` while any mirror watches or a person controls the
+panel. See `SYNC-160` in [the contract](sync-contract.md).
 
 ### 21. Settings of one home (`home-settings-v1`)
 
@@ -6872,7 +6901,7 @@ changes. Every row that matches must pass on the candidate head before merge.
 | Changed area | Required automated checks | Required live or visual checks |
 |---|---|---|
 | Any Device Sync code or config | `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync`, blocking + strict Clippy, `./scripts/check-maintainability.sh` | Confirm that each requirement with the status `Pass` in [the sync contract](sync-contract.md) stays `Pass` and update the status commit when requirements change. |
-| Browser handoff, browser metadata or the return action | Run the `sync_handoff`, `sync_browser_handoff` and `browser_v2` tests. Check a replacement with the same reason, a stale click, a failed acknowledgement and both roles. | Run [VIEW-11](../testing/procedures/sync-mirror-browser-view.md#view-11) on local and mirrored panels. Include a headless home, an active call and a stopped waiter. |
+| Browser handoff, browser metadata or the return action | Run the `sync_handoff`, `sync_browser_handoff`, `mirrored_browser_panel_recovers_picture_and_input_after_home_restart_and_reports_offline_during_outage`, `unwatched_handoff_cancellation_clears_published_handoff_and_keeps_panel_session_alive`, `sync_mirror_offline_notice_shows_and_disables_remote_actions_until_home_reconnects` and `browser_v2` tests. Check a replacement with the same reason, a stale click, a failed acknowledgement, unwatched `cancel: true`, home restart recovery and both roles. | Run [VIEW-11](../testing/procedures/sync-mirror-browser-view.md#view-11) on local and mirrored panels. Include a headless home, a home restart while watched, an active call, a stopped waiter and unwatched `cancel: true`. |
 | Sync UI (`crates/horizon-ui/src/app/sync/ui/**`, `away_ctrl.rs`, `home_ctrl.rs`) | `cargo nextest run -p horizon-ui -- sync` (including `home_screens`, `away_screens`, `control_states`, `popover_route`) | Isolated desktop smoke and PR GIF from [device-sync-setup](../testing/procedures/device-sync-setup.md), [sync-home-screens](../testing/procedures/sync-home-screens.md), [sync-away-screens](../testing/procedures/sync-away-screens.md), or [sync-control-states](../testing/procedures/sync-control-states.md), covering default `guided_setup = true`, `H1`/`H2`/`H3`, `A1`/`A2`/`A3`, `A4` states, and **Dismissed Mirrors** reopen. |
 | Terminal export or mirror (`ansi_export.rs`, `mirror.rs`, `reconcile.rs`) | `cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- sync` (`RIG-01`–`RIG-18`) | Check OSC 8 links, SGR attributes, 16/256/24-bit RGB colors, Unicode, box drawing, full-screen programs, scrollback and **Fit to this device**. See [the sync contract procedure](../testing/procedures/sync-contract.md). |
 | Tailnet discovery, pairing, listener binding, or transport (`discover*`, `home*`, `subscriber.rs`, `publisher.rs`, `crates/horizon-hub/**`) | `cargo nextest run --locked -p horizon-core --test sync -E 'test(discovery::) \| test(home_service::) \| test(subscriber_e2e::)'` and `cargo test --locked -p horizon-hub` | Cross-machine Tailscale smoke on Linux and macOS per [device-sync-setup](../testing/procedures/device-sync-setup.md) and [sync-home-discovery](../testing/procedures/sync-home-discovery.md): verify loopback + tailnet-only listeners (`SYNC-52`), real `tailscale status --json` discovery, code pairing, live mirrored terminal color/input, immediate **Revoke**, and separate-hub continuity (`SYNC-53`). |

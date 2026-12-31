@@ -174,6 +174,7 @@ fn hub_preserves_workspace_and_panel_sort_order_and_empty_workspaces() {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     };
     send_payload(&mut ws_node, EnvelopePayload::NodePublish(publish1));
 
@@ -213,6 +214,7 @@ fn hub_preserves_workspace_and_panel_sort_order_and_empty_workspaces() {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     };
     send_payload(&mut ws_node, EnvelopePayload::NodePublish(publish2));
 

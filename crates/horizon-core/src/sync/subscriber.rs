@@ -366,6 +366,14 @@ impl SyncSubscriber {
             enqueue_mem(&sh, (&nid, &pid), payload, BROWSER_ACTION_MAX_TTL_MS).is_ok()
         })));
         let mut st = self.0.lock();
+        let role = st.granted_role.unwrap_or(self.0.0.1);
+        let (online, run_id) = st
+            .core
+            .3
+            .as_ref()
+            .filter(|_| st.core.0)
+            .and_then(|b| b.nodes.iter().find(|n| n.node_id == node_id && n.online))
+            .map_or((false, 0), |n| (true, n.run_id));
         let key = (node_id.to_string(), panel_id.to_string());
         let meta = st.core.3.as_ref().and_then(|b| {
             b.panels
@@ -377,6 +385,9 @@ impl SyncSubscriber {
         slot.retain(|w| w.strong_count() > 0);
         slot.push(handle.downgrade());
         drop(st);
+        handle.set_role(role);
+        handle.set_home_online(online);
+        handle.set_home_run_id(run_id);
         if let Some(m) = meta {
             handle.apply_meta(m);
         }
@@ -915,21 +926,25 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
             mirror_updates.extend(live_handles(hs).into_iter().map(|h| (h, ex, hist)));
         }
         st.attached.retain(|_, hs| !hs.is_empty());
+        let role = st.granted_role.unwrap_or(sh.0.1);
+        let online_nodes: HashMap<&str, u64> = summary
+            .nodes
+            .iter()
+            .filter(|n| n.online)
+            .map(|n| (n.node_id.as_str(), n.run_id))
+            .collect();
         for ((nid, pid), hs) in &mut st.browser_mirrors {
+            let node_run_id = online_nodes.get(nid.as_str()).copied();
             let meta = summary
                 .panels
                 .iter()
                 .find(|p| p.node_id == *nid && p.panel_id == *pid)
                 .and_then(|p| p.browser_meta.clone());
-            if let Some(m) = meta {
-                browser_meta_updates.extend(
-                    browser_video::live_browser_handles(hs)
-                        .into_iter()
-                        .map(|h| (h, m.clone())),
-                );
-            } else {
-                let _ = browser_video::live_browser_handles(hs);
-            }
+            browser_meta_updates.extend(
+                browser_video::live_browser_handles(hs)
+                    .into_iter()
+                    .map(|h| (h, role, node_run_id, meta.clone())),
+            );
         }
         st.browser_mirrors.retain(|_, hs| !hs.is_empty());
         let dev_updates = collect_device_meta_updates(&mut st.device_mirrors, summary);
@@ -955,8 +970,13 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         }
         h.set_exited(ex);
     }
-    for (h, m) in browser_meta_updates {
-        h.apply_meta(m);
+    for (h, role, node_run_id, meta) in browser_meta_updates {
+        h.set_role(role);
+        h.set_home_online(node_run_id.is_some());
+        h.set_home_run_id(node_run_id.unwrap_or(0));
+        if let Some(m) = meta {
+            h.apply_meta(m);
+        }
     }
     for (h, m) in device_meta_updates.remaining {
         h.apply_synced_meta(m);
