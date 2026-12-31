@@ -17,7 +17,7 @@ use crate::{
 
 use super::super::start::StartRequest;
 use super::super::terminal::{apply_panel_start, waiting_terminal_panel};
-use super::{CLEAR_BOUND, restore_launch_env, started_within};
+use super::{CLEAR_BOUND, repaint_pause, restore_launch_env, started_within};
 
 /// The marker that the stand-in program of these tests prints.
 const MARKER: &str = "held marker";
@@ -33,6 +33,19 @@ fn temp_home() -> (tempfile::TempDir, HorizonHome) {
         .expect("a folder for a home");
     let home = HorizonHome::from_root(folder.path().to_path_buf());
     (folder, home)
+}
+
+/// Only Pi with a full ring lost rows that it can draw again. The other agents keep
+/// the attach without a wait.
+#[test]
+fn only_pi_with_a_full_ring_waits_for_a_repaint() {
+    let full = vec![b' '; horizon_pty_tap::frames::MAX_REPLAY_BYTES];
+
+    assert_eq!(repaint_pause(PanelKind::Pi, &full), panel_holder::REPAINT_PAUSE);
+    assert_eq!(repaint_pause(PanelKind::Pi, &full[1..]), Duration::ZERO);
+    for kind in [PanelKind::Claude, PanelKind::Codex, PanelKind::Agy] {
+        assert_eq!(repaint_pause(kind, &full), Duration::ZERO, "{kind:?}");
+    }
 }
 
 /// The options of the panel of a test: a stand-in program that prints a marker.

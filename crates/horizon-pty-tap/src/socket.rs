@@ -53,10 +53,14 @@ pub(crate) struct AttachedLink {
 /// Configures `stream` for non-blocking framed terminal I/O after the caller
 /// has already read the holder's initial `Hello` and replay frames.
 ///
+/// `repaint_pause` is the wait between the two sizes. A program that reads its size
+/// some time after the signal sees one unchanged size without it, and does not
+/// repaint. A caller with a pause must be on a worker thread.
+///
 /// # Errors
 ///
 /// Returns why the link cannot be configured or cloned.
-pub(crate) fn attach(stream: UnixStream, window_size: WindowSize) -> io::Result<AttachedLink> {
+pub(crate) fn attach(stream: UnixStream, window_size: WindowSize, repaint_pause: Duration) -> io::Result<AttachedLink> {
     stream.set_nonblocking(true)?;
     let source = stream.try_clone()?;
     let watch = stream.try_clone()?;
@@ -68,6 +72,9 @@ pub(crate) fn attach(stream: UnixStream, window_size: WindowSize) -> io::Result<
         num_lines: window_size.num_lines.saturating_sub(1).max(1),
         ..window_size
     });
+    if !repaint_pause.is_zero() {
+        std::thread::sleep(repaint_pause);
+    }
     writer.resize(window_size);
     Ok(AttachedLink {
         source,

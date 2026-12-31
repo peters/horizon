@@ -15,7 +15,7 @@ fn a_program_that_ends_before_the_action_of_its_marker_gets_it_and_loses_no_outp
         cell_width: 8,
         cell_height: 16,
     };
-    let mut panel = PanelPty::attached(link, size).expect("a panel attaches");
+    let mut panel = PanelPty::attached(link, size, Duration::ZERO).expect("a panel attaches");
     let open = OpenMarkers::default();
     let actions = Arc::new(AtomicUsize::new(0));
     let stop = OutputStop::new(OutputMarker::new(MARKER).expect("a marker"), open.clone(), {

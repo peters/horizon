@@ -29,10 +29,15 @@ fn options() -> TerminalSpawnOptions {
 
 /// Attaches a terminal to the holder of `local_id`, while the link is free.
 fn attach(home: &HorizonHome, local_id: &str) -> Terminal {
+    attach_with_pause(home, local_id, Duration::ZERO)
+}
+
+/// The same attach with a wait between its two sizes.
+fn attach_with_pause(home: &HorizonHome, local_id: &str, pause: Duration) -> Terminal {
     let deadline = Instant::now() + TEST_BOUND;
     loop {
         match crate::panel_holder::linked(home, local_id) {
-            Ok(Some(link)) => match Terminal::spawn_attached(options(), link.socket, link.hello, link.replay) {
+            Ok(Some(link)) => match Terminal::spawn_attached(options(), link.socket, link.hello, link.replay, pause) {
                 Ok(terminal) => return terminal,
                 Err(error) => assert!(Instant::now() < deadline, "a terminal attaches: {error}"),
             },
@@ -238,6 +243,7 @@ fn the_end_of_a_holder_with_no_exit_frame_ends_the_terminal_without_spinning() {
 /// The ids of real panels: 36 characters, as the app gives them.
 const ALTERNATE_SCREEN: &str = "2e8d5f71-9a3c-4b60-8d1e-7f4a6c0b9d25";
 const REPAINTS: &str = "b4a1c6e9-0d37-4f52-9e8a-3c5d7f1b2a60";
+const READS_SIZE_LATE: &str = "6d2f9b18-47ce-4a05-b3e1-90c8d5a7f436";
 
 /// A program that draws on the alternate screen and asks for the mouse still owns
 /// both after an attach: the replay must not end them, as the replay of a program
@@ -304,6 +310,34 @@ fn an_attach_asks_a_program_that_draws_with_cursor_moves_to_repaint() {
         text.contains("screen of 24 80."),
         "the program repainted for the terminal that attached: {text:?}"
     );
+
+    drop(second);
+    let (mut client, _hello) = attach_when_free(&serving.socket);
+    close(&mut client, serving);
+}
+
+/// Pi reads its size in its event loop, some time after the signal, and repaints only
+/// for a size that changed. This stand-in looks at its size at intervals, so two sizes
+/// with no wait between them look like one that did not change.
+#[test]
+fn an_attach_with_a_pause_makes_a_program_that_reads_its_size_late_repaint() {
+    let (_folder, home) = temp_home();
+    let serving = Serving::start(
+        &home,
+        &launch(
+            READS_SIZE_LATE,
+            "last=; while :; do now=$(stty size); if [ \"$now\" != \"$last\" ]; then last=$now; \
+             printf '\\033[2J\\033[3;5Hscreen of %s.' \"$now\"; fi; sleep 0.05; done",
+        ),
+        8,
+    );
+    let mut first = attach(&home, READS_SIZE_LATE);
+    wait_for_text(&mut first, "screen of 24 80.");
+    drop(first);
+
+    // A busy computer gives the stand-in less time, so the wait is longer than in Horizon.
+    let mut second = attach_with_pause(&home, READS_SIZE_LATE, crate::panel_holder::REPAINT_PAUSE * 6);
+    wait_for_text(&mut second, "screen of 24 80.");
 
     drop(second);
     let (mut client, _hello) = attach_when_free(&serving.socket);

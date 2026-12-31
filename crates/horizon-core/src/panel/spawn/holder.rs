@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use horizon_pty_tap::frames::MAX_REPLAY_BYTES;
+
 use crate::agent_work::{WORK_KIND_CLAUDE, WORK_KIND_ENV, WORK_OWNER_ENV, WorkStore};
 use crate::panel_holder::{self, Hello, HolderError, Launch, Linked};
 use crate::{HorizonHome, PanelKind};
@@ -18,6 +20,19 @@ use crate::{HorizonHome, PanelKind};
 const CLEAR_BOUND: Duration = Duration::from_secs(5);
 /// The pause between two probes of that wait.
 const WAIT_PAUSE: Duration = Duration::from_millis(10);
+
+/// The wait between the two sizes of an attach to a program of `kind`.
+///
+/// Pi keeps its conversation in the scrollback and draws all of it again when it
+/// sees a new size. A full ring lost the start of that conversation: the working
+/// animation of Pi alone fills it. A ring below its limit holds everything.
+pub(in crate::panel) fn repaint_pause(kind: PanelKind, replay: &[u8]) -> Duration {
+    if kind == PanelKind::Pi && replay.len() >= MAX_REPLAY_BYTES {
+        panel_holder::REPAINT_PAUSE
+    } else {
+        Duration::ZERO
+    }
+}
 
 /// Whether a panel with these properties runs its program in a holder: a local
 /// agent panel that is neither an SSH terminal nor a remote machine terminal.

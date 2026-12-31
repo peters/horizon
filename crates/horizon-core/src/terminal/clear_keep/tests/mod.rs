@@ -235,7 +235,8 @@ impl Program {
             start_time: None,
             ring_len: u32::try_from(saved.len()).expect("a short output"),
         };
-        let terminal = Terminal::spawn_attached(options, panel, hello, saved.to_vec()).expect("a terminal attaches");
+        let terminal = Terminal::spawn_attached(options, panel, hello, saved.to_vec(), Duration::ZERO)
+            .expect("a terminal attaches");
         (Self { link }, terminal)
     }
 

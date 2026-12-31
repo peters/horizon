@@ -469,7 +469,10 @@ fn spawn_prepared_terminal(
 ) -> PanelStart {
     let (work_owner, work_continuation) = work_state;
     let spawned = match attached {
-        Some(link) => Terminal::spawn_attached(spawn_options, link.socket, link.hello, link.replay),
+        Some(link) => {
+            let pause = holder::repaint_pause(kind, &link.replay);
+            Terminal::spawn_attached(spawn_options, link.socket, link.hello, link.replay, pause)
+        }
         None => Terminal::spawn(spawn_options),
     };
     match spawned {
