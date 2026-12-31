@@ -71,6 +71,9 @@ const SOCKET_MODE: u32 = 0o600;
 const MAX_SOCKET_PATH: usize = 100;
 /// The time that a start waits for the hello of its holder.
 const START_BOUND: Duration = Duration::from_secs(5);
+/// The wait between the two sizes of an attach that needs a full repaint. Pi reads
+/// its size in its event loop, some time after the signal.
+pub(crate) const REPAINT_PAUSE: Duration = Duration::from_millis(250);
 /// The time that a probe or attach waits for the answer of a holder.
 pub(crate) const READ_BOUND: Duration = Duration::from_secs(2);
 /// The time that a holder has to end its link after a `Close`: `panel/termination.rs`.

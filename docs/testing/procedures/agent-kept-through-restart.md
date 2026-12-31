@@ -30,6 +30,8 @@ Prove these results:
    `horizon home stop` ends the program.
 6. A panel that starts after an update of the program file, and before the
    restart of Horizon, runs in a holder and gets a hook path that works.
+7. A Pi panel shows its earlier messages after a restart of Horizon, also when
+   the output of Pi filled the ring of the holder.
 
 ## 2. Applicability
 
@@ -402,6 +404,24 @@ copy of the candidate, because the task replaces that file.
 
 5. Close the panel, stop the fixture and delete `/var/tmp/hz-kept-bin`.
 
+### 6.8 K8 — Pi shows its earlier messages after a restart
+
+This task needs the real Pi program, with `tuiMode` set to `regular`, and a session
+log of Pi with synthetic content and no compaction. The log must give more than 200
+rows. The task sends no message to a model.
+
+1. Start Horizon with the setting on, and open a Pi panel that continues that
+   session.
+2. Make sure that the conversation shows the first message of the session.
+3. Fill the ring of the holder: hold the Up and Down keys in the `/model` list of
+   Pi until the program wrote more than 2 MiB (`wchar` in `/proc/<pid>/io`). Then
+   close the list with Escape.
+4. End Horizon, and start it again in the same session.
+5. Scroll to the start of the conversation of the Pi panel.
+
+Expected result: The PID of Pi did not change. The conversation shows the first
+message of the session, and each message is there one time.
+
 ## 7. Pass criteria
 
 - K1 proves that the program of a local agent panel is a child of a holder.
@@ -415,6 +435,7 @@ copy of the candidate, because the task replaces that file.
   and no program after `horizon home stop`.
 - K7 proves that a panel that starts after an update and before the restart has
   a holder and a hook path that names the new program file.
+- K8 proves the same PID of Pi and each message one time, from the first one.
 - No holder of the task is left after cleanup.
 
 ## 8. Cleanup

@@ -132,6 +132,7 @@ impl Terminal {
     ///
     /// The hello of the holder names the program and its start time, and the replay
     /// that follows it reaches the grid before the live output of the program.
+    /// This call blocks for `repaint_pause` between the two sizes of the attach.
     ///
     /// # Errors
     ///
@@ -141,9 +142,10 @@ impl Terminal {
         socket: UnixStream,
         hello: Hello,
         replay: Vec<u8>,
+        repaint_pause: Duration,
     ) -> Result<Self> {
         options.replay_bytes = replay;
-        let pty = horizon_pty_tap::PanelPty::attached(socket, window_size_of(&options))
+        let pty = horizon_pty_tap::PanelPty::attached(socket, window_size_of(&options), repaint_pause)
             .map_err(|error| Error::Pty(format!("failed to attach the pty of the panel: {error}")))?;
         let holder = pty.holder_close();
         let child_start_time = Arc::new(std::sync::OnceLock::new());

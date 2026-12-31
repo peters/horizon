@@ -419,7 +419,10 @@ fn spawn_restarted_terminal(
     };
 
     let spawned = match attached {
-        Some(link) => Terminal::spawn_attached(spawn_options, link.socket, link.hello, link.replay),
+        Some(link) => {
+            let pause = holder::repaint_pause(request.kind, &link.replay);
+            Terminal::spawn_attached(spawn_options, link.socket, link.hello, link.replay, pause)
+        }
         None => Terminal::spawn(spawn_options),
     };
     match spawned {

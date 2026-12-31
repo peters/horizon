@@ -142,7 +142,7 @@ a kind that this protocol does not know, loses its link and the program continue
 ## The attach of a terminal
 
 A terminal that attaches reads the hello and the replay, and its grid reads the
-replay before the live output (`Terminal::spawn_attached`). Two rules apply:
+replay before the live output (`Terminal::spawn_attached`). Three rules apply:
 
 1. The program still runs, so it owns the alternate screen, the mouse reports and
    the other modes that the replay sets. The replay of an attach ends none of
@@ -155,6 +155,8 @@ replay before the live output (`Terminal::spawn_attached`). Two rules apply:
    has the size from before the restart. A program that draws with cursor moves
    repaints its screen at that signal, as it does after an attach of a terminal
    multiplexer.
+3. The attach of a Pi panel with a full ring waits between the two sizes. See
+   [Decision](#decision).
 
 ## The loop of a holder waits
 
@@ -192,6 +194,7 @@ happenings.
 | Frame bound | 1 MiB | One frame holds one read of the terminal, and no frame lets a client hold the memory of the holder. |
 | Status kept | 1 hour | A restart of Horizon in the same working day still reads the end of its program. |
 | Exit drain bound (`EXIT_DRAIN_BOUND`) | 250 ms | When the direct child exits while a background process still holds the terminal open, the holder drains buffered output for this time before it sends `Exit`. |
+| Repaint pause (`REPAINT_PAUSE`) | 250 ms | Pi must read the first size of an attach before the second size arrives. Pi 1.12.0 missed a wait of 1 ms and saw a wait of 20 ms. |
 | Close wait | 5 seconds | A client that reads the status closes its link, and a client that does not must not hold the holder for ever. |
 | Socket path bound | 100 bytes | The bound of a Unix socket path is 104 bytes on macOS, and the holder refuses a longer path. |
 | Start bound | 5 seconds | A start waits for the hello of a new holder and reports one error after this time. |
@@ -316,3 +319,32 @@ child-exit and idle-loop guarantees on Linux and macOS:
   client attaches.
 - `an_idle_holder_makes_no_turn_on_an_unrelated_child_exit`: an unrelated
   `SIGCHLD` causes zero loop turns and starts no subprocess on Linux or macOS.
+
+## Decision
+
+The attach of a Pi panel with a full ring waits 250 ms (`REPAINT_PAUSE`) between
+its two sizes.
+
+Reason: Pi reads its size in its event loop, some time after the signal. Without
+the wait it sees one size that did not change, and it draws nothing. The working
+animation of Pi fills the ring, so the ring then holds only the last messages, and
+the conversation shows no earlier messages. With the wait, Pi clears its scrollback
+and draws its conversation again.
+
+Limits:
+
+- Pi draws only the messages after its last compaction. The older messages are in
+  the session log of Pi, and no attach shows them.
+- A ring below its limit holds the full output, so that attach has no wait.
+- The other agents have no wait. A repaint of them is a different decision, because
+  a program can write its conversation a second time.
+- The wait is on the worker of the panel start, never on the UI thread.
+
+## Verification
+
+- `an_attach_with_a_pause_makes_a_program_that_reads_its_size_late_repaint`: a
+  program that looks at its size at intervals repaints after an attach with a wait.
+- `only_pi_with_a_full_ring_waits_for_a_repaint`: Pi with a full ring gets the
+  wait. Pi with a ring below its limit, and each other agent, gets no wait.
+- Task K8 of [the procedure](../testing/procedures/agent-kept-through-restart.md)
+  proves the result with the real Pi program.

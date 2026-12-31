@@ -13,6 +13,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
+use std::time::Duration;
 
 use alacritty_terminal::event::{OnResize, WindowSize};
 use alacritty_terminal::tty::{self, ChildEvent, EventedPty, EventedReadWrite};
@@ -59,16 +60,19 @@ impl PanelPty {
 
     /// The socket of the holder that runs the program of this panel.
     ///
+    /// The holder gets two sizes, so the program repaints. This call blocks for
+    /// `repaint_pause` between them.
+    ///
     /// # Errors
     ///
     /// Returns why the link cannot be configured or cloned.
-    pub fn attached(stream: UnixStream, window_size: WindowSize) -> io::Result<Self> {
+    pub fn attached(stream: UnixStream, window_size: WindowSize, repaint_pause: Duration) -> io::Result<Self> {
         let AttachedLink {
             source,
             watch,
             reader,
             writer,
-        } = socket::attach(stream, window_size)?;
+        } = socket::attach(stream, window_size, repaint_pause)?;
         Ok(Self {
             source: Source::Attached { output: source, watch },
             reader: PanelReader::of(OutputReader::Attached(reader)),
