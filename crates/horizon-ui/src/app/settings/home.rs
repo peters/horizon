@@ -1,6 +1,7 @@
 //! Away Settings owns no local configuration. Only an acknowledged home reply changes the displayed settings.
 mod connections;
 pub(super) mod review;
+mod routes;
 
 use std::time::Duration;
 
@@ -40,6 +41,7 @@ pub(super) struct HomePage {
     action: Option<Edit>,
     error: Option<Error>,
     form: Option<SecretForm>,
+    routes: routes::Draft,
     writing: bool,
     saved: bool,
 }
@@ -59,6 +61,7 @@ impl HomePage {
             action: None,
             error: None,
             form: None,
+            routes: routes::Draft::default(),
             writing: false,
             saved: false,
         }
@@ -139,6 +142,7 @@ impl HomePage {
         self.snapshot = None;
         self.test_rows.clear();
         self.app_review = Ok(None);
+        self.routes.reset();
         self.writing = false;
         self.error = error;
     }
@@ -146,6 +150,7 @@ impl HomePage {
     fn accept_snapshot(&mut self, snapshot: Snapshot) {
         self.test_rows = horizon_core::sync::home_settings::test_results(&snapshot).collect();
         self.app_review = app_review(&snapshot).map(|view| view.map(Box::new));
+        self.routes.adopt(&snapshot);
         self.snapshot = Some(snapshot);
     }
 
@@ -230,6 +235,9 @@ impl HomePage {
             let edit = match tab {
                 SettingsTab::HomeAgents => snapshot.agents.and_then(|a| agents(ui, a, snapshot.linux)),
                 SettingsTab::HomeStreaming => snapshot.streaming.and_then(|s| streaming(ui, s)),
+                SettingsTab::HomeBrowserRoutes => {
+                    routes::render(ui, snapshot.browser_routes.as_ref(), &mut self.routes)
+                }
                 SettingsTab::HomeSecrets => secret_list(ui, &snapshot.secrets, &mut self.form, &home.name),
                 _ => None,
             };

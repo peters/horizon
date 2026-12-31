@@ -283,6 +283,7 @@ fn render_gui_tab(
         | SettingsTab::HomeAgents
         | SettingsTab::HomeSecrets
         | SettingsTab::HomeConnections
+        | SettingsTab::HomeBrowserRoutes
         | SettingsTab::HomeStreaming => return,
     };
     if changed && let Ok(yaml) = config.to_yaml() {

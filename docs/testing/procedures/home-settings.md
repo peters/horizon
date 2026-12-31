@@ -181,6 +181,30 @@ that have no access to a service.
 
    Result: The local option keeps its original value.
 
+9. Open **Browser routes** under **Home** and select **Add route**.
+
+   Result: A route row shows `route-1` and `socks5://127.0.0.1:1080`. The heading shows the route count.
+
+10. Change the name to `fixture` and the proxy to `socks5://127.0.0.1:18080`, then select **Save on home**.
+
+   Result: The footer shows **Saved**. The button shows **Saved on home**.
+
+11. Set the name to `fixture` and the proxy to `127.0.0.1:18080`, then select **Save on home**.
+
+   Result: The card shows a proxy error and sends no request. The last saved route stays on the home.
+
+12. Restore the valid proxy `socks5://127.0.0.1:18080` and select **Save on home**.
+
+   Result: The footer shows **Saved**.
+
+13. Open a local browser panel on the home and choose **Network route** > **fixture**.
+
+   Result: The panel route picker shows `via fixture`.
+
+14. Select **Delete** on the route and **Save on home**.
+
+   Result: The list is empty after the save and the panel menu no longer lists the route.
+
 ### 6.4 HS-04 — Lose the connection
 
 1. Start a new secret on the home with a synthetic value.

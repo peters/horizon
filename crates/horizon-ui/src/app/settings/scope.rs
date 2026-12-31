@@ -106,6 +106,9 @@ pub(super) fn banner(ui: &mut Ui, tab: SettingsTab, home: &super::home::HomePage
         }
         SettingsTab::HomeStreaming => "Changes save automatically. Restart the home service to apply them.",
         SettingsTab::HomeAgents => "Changes save automatically and apply to all devices connected to this home.",
+        SettingsTab::HomeBrowserRoutes => {
+            "Choose a route in a browser panel's toolbar or menu. Agents see route names, never proxy addresses."
+        }
         SettingsTab::HomeConnections => {
             "Test accounts are optional. Start a project or an agent without connecting an account."
         }

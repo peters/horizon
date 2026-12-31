@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use horizon_core::{
     AppearanceTheme, Config,
+    browser::route::{BrowserRoute, BrowserRoutes},
     named_secrets::SecretName,
     sync::{
         SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncNodeCatalog, SyncSubscriber, SyncSubscriberAuth,
@@ -120,6 +121,69 @@ fn sync_home_settings_local_saves_on_either_side_of_commit_preserve_the_change()
     assert_eq!(disk.secrets.names, ["SYNC_TEST_EXAMPLE"]);
     assert_eq!(app.template_config, disk);
     app.named_secrets.vault().remove(&name).expect("cleanup");
+    let _ = away.shutdown(Duration::from_secs(2));
+    home.stop(Duration::from_secs(2));
+}
+
+#[test]
+fn sync_home_settings_browser_routes_round_trip_through_the_home() {
+    let (temp, _ctx, mut app) = test_app_with_startup(ephemeral());
+    let gate = app.use_gated_settings_io();
+    let (mut home, mut away, session) = paired(temp.path());
+    Config::save(&app.config_path, &app.template_config).expect("seed");
+    let read = away
+        .request_home_settings(session, None, HomeSettingsEdit::Inspect)
+        .expect("read");
+    app.handle_home_settings(wait(|| home.take_settings_call()));
+    gate.step();
+    assert!(app.take_settings_reply());
+    let initial = wait(|| read.poll()).expect("initial snapshot");
+    assert!(
+        initial
+            .browser_routes
+            .as_ref()
+            .is_some_and(|routes| routes.routes.is_empty()),
+        "the home snapshot must carry its browser routes"
+    );
+    let routes = BrowserRoutes(vec![BrowserRoute {
+        name: "fixture".into(),
+        proxy: "socks5://127.0.0.1:18080".into(),
+    }]);
+    let write = HomeSettingsEdit::BrowserRoutes(routes.clone());
+    let saved = away
+        .request_home_settings(session, Some(&initial), write)
+        .expect("save routes");
+    app.handle_home_settings(wait(|| home.take_settings_call()));
+    gate.step();
+    assert!(app.take_settings_reply());
+    let snapshot = wait(|| saved.poll()).expect("saved routes");
+    assert_eq!(
+        snapshot.browser_routes.as_ref().map(|r| &r.routes),
+        Some(&vec![horizon_core::sync::home_settings::HomeBrowserRoute {
+            name: "fixture".into(),
+            proxy: "socks5://127.0.0.1:18080".into(),
+        }])
+    );
+    assert_ne!(snapshot.revision, initial.revision);
+    let disk = Config::load(Some(&app.config_path)).expect("saved settings");
+    assert_eq!(disk.browser_routes, routes);
+    assert_eq!(app.template_config.browser_routes, routes);
+    let stale = away
+        .request_home_settings(
+            session,
+            Some(&initial),
+            HomeSettingsEdit::BrowserRoutes(BrowserRoutes::default()),
+        )
+        .expect("stale save");
+    app.handle_home_settings(wait(|| home.take_settings_call()));
+    gate.step();
+    assert!(app.take_settings_reply());
+    assert_eq!(
+        wait(|| stale.poll()),
+        Err(horizon_core::sync::home_settings::HomeSettingsError::Stale)
+    );
+    let disk = Config::load(Some(&app.config_path)).expect("saved settings");
+    assert_eq!(disk.browser_routes, routes);
     let _ = away.shutdown(Duration::from_secs(2));
     home.stop(Duration::from_secs(2));
 }
