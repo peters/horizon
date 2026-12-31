@@ -306,7 +306,7 @@ impl SyncController {
             let (ws_id, ws_added) = self.resolve_remote_workspace(sum, ws_key, b, &mut live_ws, &mut desired_ws_ids);
             changed |= ws_added;
             live_panels.insert(key.clone());
-            changed |= self.upsert_panel(cfg, sum, ps, ws_id, b, w);
+            changed |= self.upsert_panel(sum, ps, ws_id, b, w);
             if let Some(&(pid, _, _)) = self.panels.get(&key)
                 && b.panel(pid).is_some()
             {
@@ -481,7 +481,6 @@ impl SyncController {
 
     fn upsert_panel(
         &mut self,
-        cfg: &Config,
         sum: &SyncBoardSummary,
         ps: &SyncPanelSummary,
         ws_id: WorkspaceId,
@@ -520,14 +519,15 @@ impl SyncController {
                 keep_local: keep_local_layout,
             };
             let panel_changed = update_existing_panel(b, pid, ws_id, target_name, ps, layout);
+            let browser_changed = sync_existing_browser_mirror(self.pub_sub.1.as_ref(), b, pid, kind, on);
             let device_changed = sync_existing_device_mirror(self.pub_sub.1.as_ref(), b, pid, kind, ps);
-            return badge_changed || remote_changed || panel_changed || device_changed;
+            return badge_changed || remote_changed || panel_changed || browser_changed || device_changed;
         }
 
         let Some(sub) = &self.pub_sub.1 else { return false };
         let id = PanelId(SYNC_PANEL_ID_BASE + self.cursors.0.max(1));
         self.cursors.0 = self.cursors.0.max(1).saturating_add(1);
-        let content = build_mirror_content(cfg, sub, ps, kind, w);
+        let content = build_mirror_content(sub, ps, kind, w);
 
         let mut panel = Panel::from_content(id, ws_id, kind, content);
         panel.transient = true;
@@ -563,7 +563,6 @@ impl SyncController {
 }
 
 fn build_mirror_content(
-    cfg: &Config,
     sub: &horizon_core::sync::SyncSubscriber,
     ps: &SyncPanelSummary,
     kind: PanelKind,
@@ -573,8 +572,7 @@ fn build_mirror_content(
         // Reconcile synced browser panels as Mode B frame mirrors rather than opening a
         // second PANEL_ACTOR page on a shared browser host (which would collide with the
         // publisher's own page).
-        let (state, handle) =
-            BrowserPanelState::synced_mirror(&ps.panel_id, ps.browser_meta.as_ref(), cfg.sync.device_role());
+        let (state, handle) = BrowserPanelState::synced_mirror(&ps.panel_id, ps.browser_meta.as_ref(), sub.role());
         sub.attach_browser_mirror(&ps.node_id, &ps.panel_id, &handle);
         PanelContent::Browser(Box::new(state))
     } else if kind == PanelKind::Device && sub.hub_supports_device_frames() {
@@ -597,6 +595,36 @@ fn build_mirror_content(
         let label = Config::sync_placeholder_kind_label(ps.kind);
         PanelContent::SyncPlaceholder(SyncPlaceholderState::new(label))
     }
+}
+
+fn sync_existing_browser_mirror(
+    sub: Option<&horizon_core::sync::SyncSubscriber>,
+    board: &Board,
+    pid: PanelId,
+    kind: PanelKind,
+    node_online: bool,
+) -> bool {
+    if kind != PanelKind::Browser {
+        return false;
+    }
+    let Some(mirror) = board
+        .panel(pid)
+        .and_then(Panel::browser)
+        .and_then(BrowserPanelState::sync_mirror)
+    else {
+        return false;
+    };
+    let online = node_online && sub.is_some_and(horizon_core::sync::SyncSubscriber::is_online);
+    let mut changed = mirror.is_home_online() != online;
+    mirror.set_home_online(online);
+    if let Some(sub) = sub {
+        let next_role = sub.role();
+        if mirror.role() != next_role {
+            mirror.set_role(next_role);
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn sync_existing_device_mirror(

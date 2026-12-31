@@ -698,6 +698,8 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
     }
     // The session cleanup later skips these nodes, because they are no longer active.
     for nid in node_ids {
+        crate::browser::on_node_disconnect(st, &nid);
+        crate::device::on_node_device_disconnect(st, &nid);
         crate::node_health::on_node_disconnect(st, &nid);
         on_panel_file_node_disconnect(st, &nid);
         on_folder_list_node_disconnect(st, &nid);

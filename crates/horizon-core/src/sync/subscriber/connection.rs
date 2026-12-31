@@ -254,7 +254,7 @@ pub(super) fn on_session_disconnected(shared: &SharedSub) {
             m.browser_mirrors
                 .values_mut()
                 .flat_map(super::browser_video::live_browser_handles)
-                .collect(),
+                .collect::<Vec<_>>(),
             m.device_mirrors
                 .values_mut()
                 .flat_map(super::live_device_handles)
@@ -271,6 +271,9 @@ pub(super) fn on_session_disconnected(shared: &SharedSub) {
     crate::sync::folder_list_client::fire_wakes(fl_wakes);
     crate::sync::repo_clone_client::fire_wakes(rc_wakes);
     super::node_health::fire_health_wakes(health_wakes);
+    for handle in &disconnect_browser_handles {
+        handle.set_home_online(false);
+    }
     super::browser_video::clear_browser_pictures(disconnect_browser_handles);
 }
 

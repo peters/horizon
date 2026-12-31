@@ -560,3 +560,54 @@ fn a_zoom_gesture_rescales_and_asks_for_the_frame_that_sends_set_zoom() {
     let _ = output.discard_textures();
     assert_eq!(clamped.zoom.requested_percent(), 400);
 }
+
+#[test]
+fn sync_mirror_offline_placeholder_shows_when_unframed_and_clears_when_online() {
+    use crate::test_egui::DiscardTextures;
+
+    let render_texts = |browser: &mut horizon_core::browser::BrowserPanelState| -> Vec<String> {
+        fn walk(shape: &egui::Shape, into: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => into.push(text.galley.job.text.clone()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, into)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut state = BrowserUiState::default();
+        let output = ctx
+            .run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 360.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = super::show_body(ui, horizon_core::PanelId(7), browser, &mut state, true);
+                },
+            )
+            .discard_textures();
+        let mut texts = Vec::new();
+        output.shapes.iter().for_each(|shape| walk(&shape.shape, &mut texts));
+        texts
+    };
+
+    let (mut mirror, link) = horizon_core::browser::BrowserPanelState::synced_mirror(
+        "m-offline",
+        None,
+        horizon_core::sync::SyncDeviceRole::Full,
+    );
+    assert!(render_texts(&mut mirror).iter().any(|t| t == "Waiting for frames…"));
+
+    link.set_home_online(false);
+    mirror.drain_events();
+    assert!(
+        render_texts(&mut mirror)
+            .iter()
+            .any(|t| t == super::MIRROR_OFFLINE_PLACEHOLDER),
+        "unframed offline mirror must show connection-lost placeholder"
+    );
+
+    link.set_home_online(true);
+    mirror.drain_events();
+    assert!(render_texts(&mut mirror).iter().any(|t| t == "Waiting for frames…"));
+}

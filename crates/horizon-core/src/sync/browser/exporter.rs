@@ -249,7 +249,8 @@ impl BrowserFrameExporter {
                 state.h264,
                 state.h264_failures,
                 state.last_scroll_overlay,
-            ) = (None, 0, None, 0, false, None, 0, None);
+                state.last_field_focus,
+            ) = (None, 0, None, 0, false, None, 0, None, 0);
         }
     }
 
@@ -270,7 +271,8 @@ impl BrowserFrameExporter {
                 entry.h264,
                 entry.force_key_frame,
                 entry.last_scroll_overlay,
-            ) = (None, 0, None, None, false, None);
+                entry.last_field_focus,
+            ) = (None, 0, None, None, false, None, 0);
             budget.remove_panel(&panel_id);
             return;
         }
@@ -294,6 +296,7 @@ impl BrowserFrameExporter {
             entry.last_frame_seq = 0;
             entry.last_content_hash = 0;
             entry.last_scroll_overlay = None;
+            entry.last_field_focus = 0;
             entry.last_slot = None;
         }
         let asked_fps = demand.max_fps.clamp(MIN_BROWSER_FPS, MAX_BROWSER_FPS);

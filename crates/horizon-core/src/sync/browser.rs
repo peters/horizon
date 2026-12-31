@@ -124,7 +124,8 @@ impl SyncBrowserHandle {
 
 struct SyncBrowserMirrorInner {
     frame_slot: Arc<FrameSlot>,
-    role: DeviceRole,
+    role: Mutex<DeviceRole>,
+    home_online: AtomicBool,
     meta: Mutex<Option<BrowserPanelMeta>>,
     picture: Mutex<Option<AwayBrowserPicture>>,
     scroll_overlay: Mutex<Option<PageScrollState>>,
@@ -152,7 +153,8 @@ impl SyncBrowserMirrorHandle {
     pub fn new(frame_slot: Arc<FrameSlot>, role: DeviceRole, initial_meta: Option<BrowserPanelMeta>) -> Self {
         Self(Arc::new(SyncBrowserMirrorInner {
             frame_slot,
-            role,
+            role: Mutex::new(role),
+            home_online: AtomicBool::new(true),
             meta: Mutex::new(initial_meta),
             picture: Mutex::new(None),
             scroll_overlay: Mutex::new(None),
@@ -172,7 +174,37 @@ impl SyncBrowserMirrorHandle {
 
     #[must_use]
     pub fn role(&self) -> DeviceRole {
-        self.0.role
+        *self.0.role.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn set_role(&self, role: DeviceRole) {
+        let mut guard = self.0.role.lock().unwrap_or_else(PoisonError::into_inner);
+        if *guard != role {
+            *guard = role;
+            self.0.dirty.store(true, Ordering::Release);
+            drop(guard);
+            self.wake();
+        }
+    }
+
+    #[must_use]
+    pub fn is_home_online(&self) -> bool {
+        self.0.home_online.load(Ordering::Acquire)
+    }
+
+    pub fn set_home_online(&self, online: bool) {
+        let changed = self.0.home_online.swap(online, Ordering::AcqRel) != online;
+        let mut cleared_picture = false;
+        if changed && !online {
+            let mut guard = self.0.picture.lock().unwrap_or_else(PoisonError::into_inner);
+            if guard.take().is_some() {
+                cleared_picture = true;
+            }
+        }
+        if changed || cleared_picture {
+            self.0.dirty.store(true, Ordering::Release);
+            self.wake();
+        }
     }
 
     #[must_use]
@@ -264,7 +296,7 @@ impl SyncBrowserMirrorHandle {
 
     #[must_use]
     pub fn dispatch_command(&self, command: &BrowserCommand) -> bool {
-        if self.0.role != DeviceRole::Full {
+        if !self.is_home_online() || self.role() != DeviceRole::Full {
             return false;
         }
         let viewport = self.current_viewport();
@@ -275,7 +307,7 @@ impl SyncBrowserMirrorHandle {
     }
 
     pub(crate) fn dispatch_hand_back(&self, token: u64) -> bool {
-        if self.role() != DeviceRole::Full || token == 0 {
+        if !self.is_home_online() || self.role() != DeviceRole::Full || token == 0 {
             return false;
         }
         let current = self.with_meta(|meta| meta.and_then(|m| m.handoff.as_ref()).map(|r| r.token));

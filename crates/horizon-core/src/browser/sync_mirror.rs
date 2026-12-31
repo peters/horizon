@@ -166,6 +166,8 @@ impl Drop for SyncPublisherBridge {
     }
 }
 
+const READ_ONLY_MIRROR_STATUS: &str = "Read-only synced browser mirror (view & approve role)";
+
 impl BrowserPanelState {
     /// Create a local-browser-less mirrored browser panel backed by Sync v2 `BrowserFrame`s.
     #[must_use]
@@ -181,7 +183,7 @@ impl BrowserPanelState {
             state.apply_sync_browser_meta(m);
         }
         if role == DeviceRole::ViewAndApprove {
-            state.remote_status = Some("Read-only synced browser mirror (view & approve role)".into());
+            state.remote_status = Some(READ_ONLY_MIRROR_STATUS.into());
         }
         let handle = SyncBrowserMirrorHandle::new(Arc::clone(&state.frame_slot), role, meta.cloned());
         state.sync_mirror = Some(handle.clone());
@@ -191,6 +193,34 @@ impl BrowserPanelState {
     #[must_use]
     pub fn is_sync_mirror(&self) -> bool {
         self.sync_mirror.is_some()
+    }
+
+    #[must_use]
+    pub fn sync_mirror(&self) -> Option<&SyncBrowserMirrorHandle> {
+        self.sync_mirror.as_ref()
+    }
+
+    /// Whether this panel's sync home is reachable (always `true` for non-mirror panels).
+    #[must_use]
+    pub fn is_sync_mirror_online(&self) -> bool {
+        self.sync_mirror
+            .as_ref()
+            .is_none_or(SyncBrowserMirrorHandle::is_home_online)
+    }
+
+    /// Whether this published browser panel needs a waker for inbound remote `BrowserAction`s.
+    #[must_use]
+    pub fn needs_sync_publisher_waker(&self) -> bool {
+        self.sync_publisher
+            .as_ref()
+            .is_some_and(SyncPublisherBridge::needs_waker)
+    }
+
+    /// Install a waker invoked when an away device enqueues a `BrowserAction` for this panel.
+    pub fn set_sync_publisher_waker(&self, waker: BrowserEventWaker) {
+        if let Some(bridge) = &self.sync_publisher {
+            bridge.set_waker(waker);
+        }
     }
 
     #[must_use]
@@ -355,6 +385,13 @@ impl BrowserPanelState {
             return BrowserDrainOutput::default();
         };
         let dirty = handle.take_dirty();
+        if handle.role() == DeviceRole::ViewAndApprove {
+            if self.remote_status.is_none() {
+                self.remote_status = Some(READ_ONLY_MIRROR_STATUS.into());
+            }
+        } else if self.remote_status.as_deref() == Some(READ_ONLY_MIRROR_STATUS) {
+            self.remote_status = None;
+        }
         let mut url_changed = false;
         if let Some(meta) = handle.meta() {
             let prev_url = self.url.clone();

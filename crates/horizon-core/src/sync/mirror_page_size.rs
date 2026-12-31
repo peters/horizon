@@ -284,6 +284,7 @@ pub struct MirrorPageSizeState {
     wanted: Option<(PageSize, Instant)>,
     requested: Option<Requested>,
     home_kept_it: bool,
+    home_was_offline: bool,
 }
 
 impl MirrorPageSizeState {
@@ -309,6 +310,27 @@ impl MirrorPageSizeState {
     /// The request that `drive` returned did not leave this device.
     pub fn request_failed(&mut self) {
         self.release();
+    }
+
+    /// Track whether the home of this mirrored panel is reachable. When the
+    /// home reconnects after an outage or restart while this device holds the
+    /// page-size claim, re-evaluate against the restarted home's viewport
+    /// instead of mistaking its startup default for a takeover by another device.
+    pub fn note_home_online(&mut self, online: bool) {
+        if !online {
+            self.home_was_offline = true;
+            self.wanted = None;
+            return;
+        }
+        if self.home_was_offline {
+            self.home_was_offline = false;
+            if self.claimed {
+                self.requested = None;
+                self.wanted = None;
+                self.prompt = true;
+                self.home_kept_it = false;
+            }
+        }
     }
 
     fn release(&mut self) {
@@ -390,8 +412,10 @@ impl MirrorPageSizeState {
         if home.is_some_and(|home| same_size(home, requested.size)) {
             requested.confirmed = true;
         } else if requested.confirmed {
-            // Another device set a size after ours. Do not take it back.
-            self.release();
+            if home.is_some() {
+                // Another device set a size after ours. Do not take it back.
+                self.release();
+            }
         } else if waited >= PAGE_SIZE_SETTLE {
             self.release();
             self.home_kept_it = true;
@@ -800,6 +824,67 @@ mod tests {
         assert_eq!(
             HomePageSize::from_meta(Some(&unknown)).control,
             HomePageControl::Unreported
+        );
+    }
+
+    #[test]
+    fn a_claimed_page_size_survives_a_home_restart_and_leaves_unclaimed_devices_idle() {
+        let now = Instant::now();
+        let mut active = MirrorPageSizeState::default();
+        active.engage();
+        assert_eq!(active.drive(inputs(PANEL, DESKTOP_PAGE_SIZE), now).request, Some(PANEL));
+        assert_eq!(
+            active.drive(inputs(PANEL, PANEL), now + Duration::from_secs(1)).request,
+            None
+        );
+
+        // A restored panel with no frame yet (`home.size == None`) keeps the confirmed claim.
+        let unframed = PageSizeInputs {
+            panel: Some(PANEL),
+            home: HomePageSize {
+                size: None,
+                control: HomePageControl::Resizable,
+            },
+            can_resize: true,
+        };
+        assert_eq!(active.drive(unframed, now + Duration::from_secs(2)).request, None);
+
+        // Home goes offline and restarts at DESKTOP_PAGE_SIZE: the claiming device re-applies PANEL.
+        active.note_home_online(false);
+        active.note_home_online(true);
+        assert_eq!(
+            active
+                .drive(inputs(PANEL, DESKTOP_PAGE_SIZE), now + Duration::from_secs(5))
+                .request,
+            Some(PANEL),
+            "restarted home at default desktop viewport receives the claiming device size again"
+        );
+        assert_eq!(
+            active.drive(inputs(PANEL, PANEL), now + Duration::from_secs(6)).request,
+            None
+        );
+
+        // A brief network drop where the home kept PANEL re-confirms without sending another request.
+        active.note_home_online(false);
+        active.note_home_online(true);
+        assert_eq!(
+            active.drive(inputs(PANEL, PANEL), now + Duration::from_secs(8)).request,
+            None
+        );
+        assert_eq!(
+            active.status(inputs(PANEL, PANEL)),
+            MirrorPageSizeStatus::Applied { home: PANEL }
+        );
+
+        // An unclaimed secondary device still requests nothing after reconnect.
+        let mut passive = MirrorPageSizeState::default();
+        passive.note_home_online(false);
+        passive.note_home_online(true);
+        assert_eq!(
+            passive
+                .drive(inputs((900, 700), DESKTOP_PAGE_SIZE), now + Duration::from_secs(9))
+                .request,
+            None
         );
     }
 }

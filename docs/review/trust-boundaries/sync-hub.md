@@ -357,8 +357,10 @@ See [DESK-08](../../testing/procedures/native-desktop.md).
   mixed-format watchers or an owner without the capability fall back to JPEG
   demand. A subscriber key frame request (`key_frame_epoch`) rewinds only that
   subscriber's cursor when a group is cached and reaches the node only when no
-  group is cached. Node disconnect, takeover reconnect, and panel prune clear
-  groups, key-frame state, and subscriber cursors, and `BrowserFrame` and
+  group is cached. Node disconnect, takeover reconnect, device revocation
+  (`disconnect_device_slots`), and panel prune clear groups, key-frame state,
+  subscriber `last_key_frame_epoch` tracking (`FramePacer::reset_node`), and
+  subscriber cursors, and `BrowserFrame` and
   `DeviceFrame` payloads emit only in the bulk part of a step, after control
   and screen traffic and in turn with the other bulk lanes (`SYNC-181`). `enqueue_client_input`
   clamps `BrowserAction` and `DeviceAction` inputs to `5_000` ms

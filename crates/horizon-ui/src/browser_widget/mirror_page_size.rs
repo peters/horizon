@@ -31,6 +31,8 @@ pub(crate) struct MirrorPageView {
     /// The facts of the last frame. The toolbar is drawn before the body, so
     /// the menu and the line show the state of the frame before.
     inputs: Option<PageSizeInputs>,
+    /// Whether the home of this mirrored panel is currently unreachable.
+    offline: bool,
     /// Whether the panel and its window had focus in the last frame.
     focused: bool,
     /// The height that the takeover line under the toolbar took in this frame.
@@ -39,6 +41,9 @@ pub(crate) struct MirrorPageView {
     /// The height that the engine notice line under the toolbar took in this
     /// frame. Added to the fit size in the same way as `line_height`.
     notice_line_height: f32,
+    /// The height that the offline connection line under the toolbar took in
+    /// this frame. Added to the fit size in the same way as `line_height`.
+    offline_line_height: f32,
     /// The words of the line and the state that they describe.
     line_text: Option<(MirrorPageSizeStatus, String)>,
 }
@@ -48,8 +53,16 @@ impl MirrorPageView {
         self.notice_line_height = height;
     }
 
+    pub(super) fn set_offline_line_height(&mut self, height: f32) {
+        self.offline_line_height = height;
+    }
+
+    pub(super) fn set_offline(&mut self, offline: bool) {
+        self.offline = offline;
+    }
+
     fn extra_line_height(&self) -> f32 {
-        self.line_height + self.notice_line_height
+        self.line_height + self.notice_line_height + self.offline_line_height
     }
 
     fn status(&self) -> Option<MirrorPageSizeStatus> {
@@ -112,6 +125,13 @@ fn drive(
     let Some(home) = browser.sync_mirror_home_page_size() else {
         return;
     };
+    let online = browser.is_sync_mirror_online();
+    view.offline = !online;
+    view.state.note_home_online(online);
+    if !online {
+        view.focused = panel_use.focused;
+        return;
+    }
     let inputs = PageSizeInputs {
         panel: body_size
             .map(|(width, height)| (width, height.saturating_add(rounded_height(view.extra_line_height())))),
@@ -165,7 +185,7 @@ pub(super) fn rows(ui: &mut Ui, view: &mut MirrorPageView) -> bool {
         _ => {}
     }
     let in_effect = status.choice_in_effect();
-    let can_choose = status.can_choose();
+    let can_choose = status.can_choose() && !view.offline;
     let mut clicked = false;
     let width = choice_width(ui, MirrorPageSize::ALL.len());
     ui.horizontal(|ui| {

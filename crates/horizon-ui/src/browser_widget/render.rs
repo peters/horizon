@@ -15,6 +15,8 @@ const FRAME_BUDGET_SIZE: [u16; 2] = [3840, 2160];
 const MAX_FRAME_PIXELS: u32 = FRAME_BUDGET_SIZE[0] as u32 * FRAME_BUDGET_SIZE[1] as u32;
 /// Smallest viewport side `synchronize_viewport` accepts as a real layout.
 const MIN_STABLE_VIEWPORT_SIDE: u32 = 33;
+pub(crate) const MIRROR_OFFLINE_PLACEHOLDER: &str =
+    "Connection to the home is lost. Waiting for the home to reconnect…";
 #[allow(clippy::cast_precision_loss)]
 const MAX_BROWSER_FRAME_SCALE: f32 = MAX_ZOOM_PERCENT as f32 / 100.0;
 
@@ -548,19 +550,29 @@ fn placeholder(
     available: Rect,
     interactive: bool,
 ) -> bool {
-    let message = match &browser.status {
-        BrowserStatus::Starting => "Starting browser…".to_string(),
-        BrowserStatus::Ready => "Waiting for frames…".to_string(),
-        BrowserStatus::Error { message } => format!("Browser error: {message}"),
-        BrowserStatus::Stopped { code } => format!(
-            "Browser stopped{}",
-            code.map(|c| format!(" (exit {c})")).unwrap_or_default()
-        ),
+    let mirror_offline = browser.is_sync_mirror() && !browser.is_sync_mirror_online();
+    let message = if mirror_offline {
+        MIRROR_OFFLINE_PLACEHOLDER.to_string()
+    } else {
+        match &browser.status {
+            BrowserStatus::Starting => "Starting browser…".to_string(),
+            BrowserStatus::Ready => "Waiting for frames…".to_string(),
+            BrowserStatus::Error { message } => format!("Browser error: {message}"),
+            BrowserStatus::Stopped { code } => format!(
+                "Browser stopped{}",
+                code.map(|c| format!(" (exit {c})")).unwrap_or_default()
+            ),
+        }
+    };
+    let message_color = if mirror_offline {
+        crate::theme::PALETTE_YELLOW()
+    } else {
+        crate::theme::FG_DIM()
     };
     let mut retry_clicked = false;
     ui.vertical_centered(|ui| {
         ui.add_space(((available.height() - 90.0).max(0.0)) / 2.0);
-        ui.label(egui::RichText::new(message).color(crate::theme::FG_DIM()));
+        ui.label(egui::RichText::new(message).color(message_color));
         if let Some(note) = browser.remote_status.as_deref() {
             ui.add_space(6.0);
             ui.label(egui::RichText::new(note).color(crate::theme::FG_SOFT()).size(12.5));
