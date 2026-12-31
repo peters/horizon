@@ -573,6 +573,128 @@ fn a_reply_that_begins_with_calling_or_called_stays_a_reply() {
     assert_eq!(calls(&doc).len(), 1, "{:?}", doc.blocks);
 }
 
+/// Codex 0.180 writes a call to an MCP tool below its header when the call
+/// does not fit on that row (CONV-350).
+const CALLED: &str = "\x1b[1;38;5;2m•\x1b[0m \x1b[1mCalled\x1b[0m";
+const CALL_START: &str = "\x1b[2m  └ \x1b[0;38;2;99;168;248mtide-tools\x1b[0m.\x1b[38;2;99;168;248mlevel\x1b[0m(\x1b[2m{\"pier\":\"north-\x1b[0m";
+
+#[test]
+fn a_call_below_its_header_has_its_name_and_argument() {
+    let doc = document(&[
+        CALLED,
+        CALL_START,
+        "        \x1b[2mwest\",\"note\":\"high (spring)\x1b[0m",
+        "        \x1b[2mtide\"}\x1b[0m)",
+        "    \x1b[2m{\"level\":\x1b[0m",
+        "    \x1b[2m  3}\x1b[0m",
+        "",
+        RAN,
+    ]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(
+        calls(&doc),
+        [
+            &call(
+                "tide-tools.level",
+                r#"{"pier":"north-west","note":"high (spring) tide"}"#,
+                &["{\"level\":", "  3}"]
+            ),
+            &call("Ran", "printf a", &[]),
+        ]
+    );
+}
+
+#[test]
+fn a_tool_name_on_two_rows_is_one_name() {
+    let doc = document(&[
+        CALLED,
+        "\x1b[2m  └ \x1b[0;38;2;99;168;248mtide-\x1b[0m",
+        "        \x1b[38;2;99;168;248mtools\x1b[0m.\x1b[38;2;99;168;248mlist\x1b[0m(\x1b[2m{}\x1b[0m)",
+        "    \x1b[2m[]\x1b[0m",
+    ]);
+    assert_eq!(calls(&doc), [&call("tide-tools.list", "{}", &["[]"])]);
+}
+
+/// The rows can stop before the end of the call, while Codex still writes it.
+#[test]
+fn a_call_without_its_last_row_keeps_its_name() {
+    let doc = document(&[&CALLED.replace("Called", "Calling"), CALL_START]);
+    assert_eq!(calls(&doc), [&call("tide-tools.level", r#"{"pier":"north-"#, &[])]);
+}
+
+#[test]
+fn a_called_header_above_other_text_keeps_its_rows() {
+    let doc = document(&[CALLED, "\x1b[2m  └ first\x1b[0m", "    \x1b[2msecond\x1b[0m"]);
+    assert_eq!(calls(&doc), [&call("Called", "", &["first", "second"])]);
+    let doc = document(&["\x1b[2m• \x1b[0mCalled", "", "  \x1b[2mtides.list({})\x1b[0m"]);
+    assert!(calls(&doc).is_empty(), "{doc:#?}");
+}
+
+fn viewed_image(url: &str, name: &str) -> String {
+    format!("\x1b[2m• \x1b[0;1mViewed image \x1b[0;2m\x1b]8;;{url}\x1b\\{name}\x1b]8;;\x1b\\\x1b[0m")
+}
+
+fn pictures(doc: &ConversationDocument) -> Vec<&str> {
+    doc.blocks
+        .iter()
+        .filter_map(|block| match &block.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|node| match node {
+            Node::Embed(embed) => Some(embed.asset.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The name in the row is a link, and only the link has the folder (CONV-351).
+#[test]
+fn a_viewed_image_is_a_tool_call_with_its_picture() {
+    let viewed = viewed_image("file:///srv/tide-shots/pier.png", "pier.png");
+    let doc = document(&[
+        RAN,
+        "\x1b[2m  └ {\"path\": \"/srv/tide-\x1b[0m",
+        "    \x1b[2mshots/pier.png\", \"width\": 7}\x1b[0m",
+        "",
+        &viewed,
+        "",
+        RAN,
+    ]);
+    let names: Vec<&str> = calls(&doc).iter().map(|call| call.name.as_str()).collect();
+    assert_eq!(names, ["Ran", "Viewed image", "Ran"], "{doc:#?}");
+    assert_eq!(calls(&doc)[1].argument, "/srv/tide-shots/pier.png");
+    assert_eq!(pictures(&doc), ["/srv/tide-shots/pier.png"], "one card for one file");
+    assert!(!agent_text(&doc).contains("Viewed"), "{doc:#?}");
+}
+
+#[test]
+fn a_viewed_image_with_a_long_name_or_spaces_keeps_its_path() {
+    let url = "file:///srv/high%20tide.png";
+    let first = viewed_image(url, "high");
+    let next = format!("  \x1b[2m\x1b]8;;{url}\x1b\\tide.png\x1b]8;;\x1b\\\x1b[0m");
+    let doc = document(&[&first, &next]);
+    assert_eq!(calls(&doc), [&call("Viewed image", "'/srv/high tide.png'", &[])]);
+    assert_eq!(pictures(&doc), ["/srv/high tide.png"]);
+    let doc = document(&[&viewed_image("file://other-host/srv/pier.png", "pier.png")]);
+    assert_eq!(calls(&doc), [&call("Viewed image", "pier.png", &[])]);
+}
+
+#[test]
+fn a_reply_that_begins_with_viewed_image_stays_a_reply() {
+    for reply in [
+        "\x1b[2m• \x1b[0mViewed image pier.png",
+        "\x1b[2m• \x1b[0;1mViewed image\x1b[0m pier.png",
+        "\x1b[2m• \x1b[0;1mViewed image\x1b[0m \x1b]8;;file:///srv/pier.png\x1b\\pier.png\x1b]8;;\x1b\\",
+        "\x1b[2m• \x1b[0;1;38;5;5mViewed image \x1b[0;2mpier.png\x1b[0m",
+    ] {
+        let doc = document(&[reply]);
+        assert!(calls(&doc).is_empty(), "{reply:?}: {doc:#?}");
+        assert!(agent_text(&doc).contains("Viewed image"), "{reply:?}");
+    }
+}
+
 /// The answer to a permission request is not output of the command above it.
 #[test]
 fn an_answer_row_below_a_tool_call_is_not_its_result() {

@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use horizon_conversation::links::local_file_url_path;
+
 /// Maximum number of files accepted in a single drop or pasted-path list.
 pub const MAX_FILES_PER_DROP: usize = 8;
 
@@ -78,8 +80,8 @@ fn parse_line(line: &str) -> Option<PastedPathCandidate> {
         return None;
     }
 
-    if let Some(rest) = inner.strip_prefix("file://") {
-        return parse_file_uri(rest);
+    if inner.starts_with("file://") {
+        return parse_file_uri(inner);
     }
 
     if let Some(relative) = inner.strip_prefix("~/") {
@@ -115,47 +117,10 @@ fn strip_outer_quotes(line: &str) -> (&str, bool) {
     }
 }
 
-fn parse_file_uri(after_scheme: &str) -> Option<PastedPathCandidate> {
-    let slash = after_scheme.find('/')?;
-    let host = &after_scheme[..slash];
-    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
-        return None;
-    }
-    let decoded = percent_decode_utf8(&after_scheme[slash..])?;
-    if !decoded.starts_with('/') || decoded.len() > MAX_PASTED_PATH_BYTES || decoded.chars().any(char::is_control) {
-        return None;
-    }
-    Some(PastedPathCandidate::Absolute(PathBuf::from(decoded)))
-}
-
-fn percent_decode_utf8(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            if index + 2 >= bytes.len() {
-                return None;
-            }
-            let hi = hex_nibble(bytes[index + 1])?;
-            let lo = hex_nibble(bytes[index + 2])?;
-            decoded.push((hi << 4) | lo);
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(decoded).ok()
-}
-
-const fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
+fn parse_file_uri(uri: &str) -> Option<PastedPathCandidate> {
+    local_file_url_path(uri)
+        .filter(|path| path.len() <= MAX_PASTED_PATH_BYTES)
+        .map(|path| PastedPathCandidate::Absolute(PathBuf::from(path)))
 }
 
 /// Unescapes `\ ` sequences in an unquoted path when every space in the line is

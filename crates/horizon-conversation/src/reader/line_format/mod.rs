@@ -42,6 +42,7 @@ use crate::reader::wrap::compute_wrap_info_with_min_width;
 use crate::reader::{OpenReply, ParseWindow, window_start};
 
 mod codex_activity;
+mod codex_call_cell;
 mod codex_cut_prompt;
 mod codex_question_form;
 mod codex_question_history;
@@ -310,7 +311,8 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         if !is_wrapped
             && (self.take_activity(terminal_line, line_no)
                 || self.take_hook_notice(&terminal_slice[..body_end], idx, line_no)
-                || self.take_codex_boundary_row(plain_slice, terminal_line, idx, body_end, line_no))
+                || self.take_codex_boundary_row(plain_slice, terminal_line, idx, body_end, line_no)
+                || self.take_codex_call_cell(terminal_slice, &plain_slice[..body_end], idx, line_no))
         {
             return;
         }

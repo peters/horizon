@@ -74,6 +74,18 @@ pub fn is_local_address(text: &str) -> bool {
     }
 }
 
+/// Return the absolute path of a `file://` URL that names a file on this
+/// computer, without its percent escapes.
+#[must_use]
+pub fn local_file_url_path(url: &str) -> Option<String> {
+    let after_scheme = url.strip_prefix("file://")?;
+    let (host, path) = after_scheme.split_at(after_scheme.find('/')?);
+    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+        return None;
+    }
+    percent_decode_utf8(path).filter(|path| path.starts_with('/') && !path.chars().any(char::is_control))
+}
+
 fn valid_port(port: &str) -> bool {
     !port.starts_with('0') && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
 }
@@ -149,6 +161,36 @@ fn is_forbidden_link_char(ch: char) -> bool {
             ch,
             '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}'
         )
+}
+
+fn percent_decode_utf8(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            if index + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = hex_nibble(bytes[index + 1])?;
+            let lo = hex_nibble(bytes[index + 2])?;
+            decoded.push((hi << 4) | lo);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+const fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -326,5 +368,19 @@ mod tests {
         let over_limit = format!("{at_limit}a");
         assert_eq!(over_limit.len(), DocumentLimits::MAX_TEXT_BYTES + 1);
         assert!(!is_allowed_link_target(&over_limit));
+    }
+
+    #[test]
+    fn a_file_url_gives_a_path_only_for_this_computer() {
+        for (url, path) in [
+            ("file:///srv/a.png", Some("/srv/a.png")),
+            ("file://localhost/srv/caf%C3%A9%20a.png", Some("/srv/café a.png")),
+            ("file://pier/srv/a.png", None),
+            ("https://example.org/a.png", None),
+            ("file:///srv/a%0A.png", None),
+            ("file:///srv/a%2", None),
+        ] {
+            assert_eq!(super::local_file_url_path(url).as_deref(), path, "{url}");
+        }
     }
 }
