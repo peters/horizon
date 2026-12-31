@@ -41,6 +41,12 @@ streaming are optional negotiated enhancements, never prerequisites.
   `unresolved` and keeps the hold for exact reconciliation. A provider timeout
   without a session ID sets `identity_unavailable` and keeps the hold. Horizon
   never infers release from a timer or from aggregate provider usage.
+- `browser_credentials` (`status` and `unlock`) and `horizon browser-credentials`
+  inspect OS credential store lock state and run Secret Service `Service.Unlock`
+  and `Prompt.Prompt("")` on one D-Bus connection off the UI thread. `status`
+  waits only for store open or in-flight probes (`CredentialWorkbench::is_probing`),
+  never for an open unlock prompt (`is_unlocking`), so `status` returns an
+  immediate snapshot with `unlock_in_progress: true` while a prompt waits.
 
 Three responsibilities stay in three places:
 
@@ -649,9 +655,12 @@ name the locked collection or an unlock action.
   `browser_credentials` MCP tool (`status` and `unlock`), and
   `horizon browser-credentials` (`status` and `unlock`) share
   `CredentialWorkbench` and `crates/horizon-core/src/browser/manifest/credentials.rs`.
-  When no Horizon window runs, `horizon browser-credentials` reads the
-  settings store without writes (`Config::read`) and talks to the platform
-  store directly.
+  Host `status` and post-unlock probe steps wait only on
+  `CredentialWorkbench::is_probing()` (store open or in-flight probes) and keep
+  `is_busy()` for UI repaint scheduling, so `status` answers at once with
+  `unlock_in_progress: true` while an unlock prompt is open. When no Horizon
+  window runs, `horizon browser-credentials` reads the settings store without
+  writes (`Config::read`) and talks to the platform store directly.
 - **Limits.** Horizon never accepts, caches or returns a Secret Service
   password. The system prompt is the only password input. When no session
   D-Bus exists, the watcher thread stops quietly without UI repaints.
@@ -693,3 +702,4 @@ Run the private Secret Service bus check on Linux with `dbus-run-session`,
 | CRED-3 | `Unlock`, `Prompt("")`, `Completed`, `Dismissed` and timeout `Prompt.Dismiss()` share one D-Bus connection. | `remote_browser_credential::tests::native_keyring::unlock_and_prompt_share_one_dbus_connection_for_accept_dismiss_and_timeout` |
 | CRED-4 | Settings shows **Locked**, names the `login` collection, unlocks on click without UI-thread waits, and clears stale notices on relock. | `app::settings::tests::remote::locked_os_store_shows_unlock_control_fits_narrow_layout_and_recovers_readiness_on_click` and `app::browser_credentials_requests::tests::a_waiting_unlock_prompt_never_stalls_the_ui_frame_that_drains_it` |
 | CRED-5 | Dismissed prompts, timeouts, unsupported platforms, corrupt offline settings and live isolated-desktop smoke follow the contract. | [`docs/testing/procedures/remote-browser-credential-unlock.md`](../testing/procedures/remote-browser-credential-unlock.md) |
+| CRED-6 | A `browser_credentials` `status` request while an unlock prompt is open answers at once with `unlock_in_progress: true` instead of waiting for the prompt or request deadline. | `app::browser_credentials_requests::tests::status_answers_immediately_with_unlock_in_progress_while_prompt_waits` |

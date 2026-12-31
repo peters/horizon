@@ -180,7 +180,7 @@ impl HorizonApp {
                         let _ = self.remote_browser_credentials.readiness(profile);
                     }
                 }
-                if self.remote_browser_credentials.is_busy() {
+                if self.remote_browser_credentials.is_probing() {
                     self.browser_credentials_claim.pending.push(PendingCredentialsRequest {
                         root,
                         request,
@@ -247,7 +247,7 @@ impl HorizonApp {
         let expired = request.is_expired(clock);
         match work {
             PendingWork::Status { provider } => {
-                if self.remote_browser_credentials.is_busy() && !expired {
+                if self.remote_browser_credentials.is_probing() && !expired {
                     return Some(PendingCredentialsRequest {
                         root,
                         request,
@@ -265,7 +265,7 @@ impl HorizonApp {
             }
             PendingWork::Unlock { receiver } => self.step_pending_unlock(root, request, receiver, expired),
             PendingWork::PostUnlockProbe { outcome } => {
-                if self.remote_browser_credentials.is_busy() && !expired {
+                if self.remote_browser_credentials.is_probing() && !expired {
                     return Some(PendingCredentialsRequest {
                         root,
                         request,
@@ -296,7 +296,7 @@ impl HorizonApp {
         expired: bool,
     ) -> Option<PendingCredentialsRequest> {
         match receiver.try_recv() {
-            Ok(outcome) if outcome.is_unlocked() && self.remote_browser_credentials.is_busy() && !expired => {
+            Ok(outcome) if outcome.is_unlocked() && self.remote_browser_credentials.is_probing() && !expired => {
                 Some(PendingCredentialsRequest {
                     root,
                     request,
@@ -603,5 +603,83 @@ mod tests {
         releaser.join().expect("releaser thread");
         assert!(outcome.ok);
         assert_eq!(outcome.unlocked, Some(true));
+    }
+
+    #[test]
+    fn status_answers_immediately_with_unlock_in_progress_while_prompt_waits() {
+        let (temp, mut app) = test_app();
+        let locked = Arc::new(AtomicBool::new(true));
+        configure_os_provider(&mut app, &locked);
+
+        let (release_tx, release_rx) = channel::<()>();
+        let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
+        let unlock_flag = Arc::clone(&locked);
+        app.remote_browser_credentials.set_unlocker(
+            Arc::new(move |_| {
+                let _ = release_rx
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .recv_timeout(Duration::from_secs(15));
+                unlock_flag.store(false, Ordering::SeqCst);
+                UnlockOutcome::Unlocked {
+                    collection: Some("login".into()),
+                    already_unlocked: false,
+                }
+            }),
+            true,
+        );
+
+        let actor = live_host::external_actor_with_nonce("cred0003").expect("actor");
+        let identity = AgentIdentity::new(&actor, Some(manifest::host_instance()));
+        let req_unlock = credentials::enqueue_at(
+            temp.path(),
+            identity,
+            CredentialsOperation::Unlock {
+                timeout_millis: Some(30_000),
+            },
+            Duration::from_secs(30),
+        )
+        .expect("enqueue unlock");
+
+        app.browser_credentials_claim.work.force_gates_due();
+        app.drain_browser_credentials_requests(Some(temp.path()));
+        app.settle_browser_host_io();
+        app.drain_browser_credentials_requests(Some(temp.path()));
+        assert!(app.remote_browser_credentials.is_unlocking());
+        assert!(!app.remote_browser_credentials.is_probing());
+
+        // While the unlock prompt is waiting, a status request with a 10 s deadline
+        // must answer immediately with unlock_in_progress=true instead of waiting 10 s.
+        let status_actor = live_host::external_actor_with_nonce("cred0004").expect("status actor");
+        let req_status = credentials::enqueue_at(
+            temp.path(),
+            AgentIdentity::new(&status_actor, Some(manifest::host_instance())),
+            CredentialsOperation::Status { provider: None },
+            Duration::from_secs(10),
+        )
+        .expect("enqueue status");
+        let status_started = Instant::now();
+        let mid_status = pump_credentials(&mut app, temp.path(), &req_status);
+        assert!(
+            status_started.elapsed() < Duration::from_secs(2),
+            "status stalled while unlock prompt was open"
+        );
+        assert!(mid_status.ok);
+        assert_eq!(mid_status.store_state, "locked");
+        assert_eq!(mid_status.locked_collection.as_deref(), Some("login"));
+        assert_eq!(mid_status.unlock_in_progress, Some(true));
+        assert!(!mid_status.providers[0].ready);
+        assert_eq!(mid_status.providers[0].references[0].state, "locked");
+        assert!(
+            credentials::take_result_at(temp.path(), &req_unlock)
+                .expect("read unlock")
+                .is_none()
+        );
+
+        let _ = release_tx.send(());
+        let unlocked = pump_credentials(&mut app, temp.path(), &req_unlock);
+        assert!(unlocked.ok);
+        assert_eq!(unlocked.unlocked, Some(true));
+        assert_eq!(unlocked.unlock_in_progress, None);
     }
 }

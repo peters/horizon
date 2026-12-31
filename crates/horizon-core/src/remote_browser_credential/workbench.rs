@@ -456,11 +456,18 @@ impl CredentialWorkbench {
         }
     }
 
+    /// Whether the platform store is still opening or has probes or writes in
+    /// flight, excluding any interactive unlock prompt wait.
+    #[must_use]
+    pub fn is_probing(&self) -> bool {
+        self.keychain_state == KeychainState::Opening || self.in_flight > 0
+    }
+
     /// Whether worker results are still expected, so the UI keeps polling
     /// until the store has opened and every probe, unlock, or write has answered.
     #[must_use]
     pub fn is_busy(&self) -> bool {
-        self.keychain_state == KeychainState::Opening || self.in_flight > 0 || self.is_unlocking()
+        self.is_probing() || self.is_unlocking()
     }
 
     fn cache_presence(&mut self, locator: &CredentialLocator, state: CredentialState) {
