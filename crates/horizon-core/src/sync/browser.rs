@@ -874,6 +874,102 @@ mod tests {
     }
 
     #[test]
+    fn mirrored_pointer_click_and_wheel_roundtrip_into_viewport_input_commands() {
+        use browserctl_core::{BrowserButton, BrowserCommand, BrowserInput, BrowserModifiers};
+
+        let viewport = (800, 600);
+        let modifiers = BrowserModifiers {
+            shift: true,
+            ..BrowserModifiers::none()
+        };
+        let inputs = [
+            BrowserCommand::Input(BrowserInput::MouseMove {
+                x: 55.0,
+                y: 155.0,
+                buttons: 0,
+                modifiers: BrowserModifiers::none(),
+            }),
+            BrowserCommand::Input(BrowserInput::MousePress {
+                x: 55.0,
+                y: 155.0,
+                button: BrowserButton::Left,
+                click_count: 1,
+                buttons: 1,
+                modifiers,
+            }),
+            BrowserCommand::Input(BrowserInput::MouseMove {
+                x: 120.0,
+                y: 155.0,
+                buttons: 1,
+                modifiers,
+            }),
+            BrowserCommand::Input(BrowserInput::MouseRelease {
+                x: 120.0,
+                y: 155.0,
+                button: BrowserButton::Left,
+                click_count: 1,
+                buttons: 0,
+                modifiers,
+            }),
+            BrowserCommand::Input(BrowserInput::Wheel {
+                x: 55.0,
+                y: 155.0,
+                delta_x: 0.0,
+                delta_y: 180.0,
+                modifiers: BrowserModifiers::none(),
+            }),
+        ];
+
+        let decoded: Vec<BrowserCommand> = inputs
+            .iter()
+            .map(|cmd| super::browser_command_to_action(cmd, viewport).expect("encode wire browser action"))
+            .flat_map(|action| super::browser_action_to_commands(&action, viewport))
+            .collect();
+        assert_eq!(decoded.len(), 5);
+        assert!(matches!(
+            decoded[0],
+            BrowserCommand::Input(BrowserInput::MouseMove { x, y, buttons: 0, .. })
+                if (x - 55.0).abs() < 0.5 && (y - 155.0).abs() < 0.5
+        ));
+        assert!(matches!(
+            decoded[1],
+            BrowserCommand::Input(BrowserInput::MousePress {
+                x,
+                y,
+                button: BrowserButton::Left,
+                buttons: 1,
+                modifiers: m,
+                ..
+            }) if (x - 55.0).abs() < 0.5 && (y - 155.0).abs() < 0.5 && m == modifiers
+        ));
+        assert!(matches!(
+            decoded[2],
+            BrowserCommand::Input(BrowserInput::MouseMove {
+                x,
+                y,
+                buttons: 1,
+                modifiers: m,
+            }) if (x - 120.0).abs() < 0.5 && (y - 155.0).abs() < 0.5 && m == modifiers
+        ));
+        assert!(matches!(
+            decoded[3],
+            BrowserCommand::Input(BrowserInput::MouseRelease {
+                x,
+                y,
+                button: BrowserButton::Left,
+                buttons: 0,
+                modifiers: m,
+                ..
+            }) if (x - 120.0).abs() < 0.5 && (y - 155.0).abs() < 0.5 && m == modifiers
+        ));
+        assert!(matches!(
+            decoded[4],
+            BrowserCommand::Input(BrowserInput::Wheel { x, y, delta_y, .. })
+                if (x - 55.0).abs() < 0.5 && (y - 155.0).abs() < 0.5 && (delta_y - 180.0).abs() < f64::EPSILON
+        ));
+    }
+
+    #[test]
     fn scroll_overlay_maps_scrollable_pages_and_skips_non_scrollable() {
         let scrollable = browserctl_core::PageScrollState {
             scroll_x: -4.0,

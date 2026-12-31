@@ -1,6 +1,6 @@
 ---
 procedure: browser-cross-origin-frames
-feature: Browser semantic input in child frames
+feature: Browser semantic and viewport input in child frames
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -12,8 +12,8 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure tests form input in cross-origin frames through public MCP tools.
-It tests document references and the removal of secret values from audit records.
+This procedure tests form input, viewport point clicks, pointer input and wheel scroll in cross-origin frames.
+It tests document references, viewport coordinates and the removal of secret values from audit records.
 
 ## 2. Applicability
 
@@ -47,14 +47,17 @@ The test does not use the developer's browser session.
    Firefox and geckodriver must both have access to it.
 2. On Linux, run `cargo test -p browserctl-mcp --test cross_origin_frames_live -- --ignored --nocapture`.
    The run includes the frame-verification test of task 6.7.
-3. On macOS, run `cargo test -p browserctl-mcp --test cross_origin_frames_live mcp_safari_preserves_top_level_input_and_frame_boundaries -- --ignored --nocapture`.
+3. On Linux, run `cargo test -p browserctl-mcp --test cross_origin_point_input_live -- --ignored --nocapture`.
+4. On Linux, run `cargo test -p browserctl-core --test native_select_live -- --ignored --nocapture`.
+5. On Linux, run `cargo test -p browserctl-core --test scrollbar_live -- --ignored --nocapture`.
+6. On macOS, run `cargo test -p browserctl-mcp --test cross_origin_frames_live mcp_safari_preserves_top_level_input_and_frame_boundaries -- --ignored --nocapture`.
    Run the selected test alone. Each test uses its own coordination root.
 
-   Result: The test starts an isolated MCP process for each browser session.
+   Result: Each test starts isolated browser sessions and temporary profiles.
 
 ## 6. Tasks
 
-On Linux, use tasks 6.1 through 6.7. On macOS, use tasks 6.6 and 6.8.
+On Linux, use tasks 6.1 through 6.7 and task 6.9. On macOS, use tasks 6.6 and 6.8.
 
 ### 6.1 FRAME-INPUT — Fill and submit the form
 
@@ -181,11 +184,33 @@ On Linux, use tasks 6.1 through 6.7. On macOS, use tasks 6.6 and 6.8.
    If focus moves during the clearing event, the requested text does not reach the field that receives focus.
    This result does not qualify child-frame input on Safari.
 
+### 6.9 FRAME-POINT — Check viewport clicks, mouse input and wheel scroll
+
+1. Examine the result of `mcp_point_click_and_typing_reach_cross_origin_and_nested_frames_on_both_backends`.
+
+   Result: The HTTP fixture serves three loopback origins for the top document, the cross-origin frame and the nested cross-origin frame.
+   `browser_act` `click` with `x` and `y` checks the checkbox in the cross-origin frame and in the nested cross-origin frame.
+   The parent `<iframe>` element records no consumed click.
+   A seeded Firefox `prefs.js` with `false` async preferences is replaced at session start.
+   A double point click selects a word in the cross-origin frame.
+   A point click on a text input in each frame moves focus there, and `browser_act` `press` types into that input.
+2. Examine the result of `user_mouse_and_wheel_steering_reach_cross_origin_and_nested_frames_on_both_backends`.
+
+   Result: `BrowserCommand::Input` clicks, double-clicks, right-clicks and pointer drags reach the cross-origin frame and the nested cross-origin frame.
+   Text inputs and wheel scrolls reach both frames on Chromium and Firefox.
+   Wheel scroll inside the frames does not scroll the top document.
+   Wheel scroll continues to work after navigation and across two windows of a shared Firefox session.
+   A drag on the top-level vertical scrollbar scrolls the top document.
+3. Examine the completed results of `native_select_live` and `scrollbar_live`.
+
+   Result: A click on a size-1 `<select>` in Firefox publishes the host popup and applies the chosen option.
+   Firefox publishes and drags the scrollbar of a nested scroll container.
+
 ## 7. Pass criteria
 
-- On Linux, the Chromium and Firefox assertions in tasks 6.1 through 6.7 pass.
+- On Linux, the Chromium and Firefox assertions in tasks 6.1 through 6.7 and task 6.9 pass.
 - On macOS, the Safari assertions in tasks 6.6 and 6.8 pass.
-- The selected platform tasks pass through public MCP tools.
+- The selected platform tasks pass through the browser tools and the driver tests.
 - Decoded frame delivery continues after the input tasks.
 - The test does not require a human handoff.
 
