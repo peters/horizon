@@ -31,7 +31,7 @@ pub(super) fn append_cell_row(cell: &mut RawParagraph, row: RawParagraph, splits
 
 /// No row starts with a digit after a slash, thus a digit there shows that a
 /// space was between the rows.
-fn is_split(above: &str, below: &str) -> bool {
+pub(super) fn is_split(above: &str, below: &str) -> bool {
     let Some(next) = below.trim_start().chars().next() else {
         return false;
     };

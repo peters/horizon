@@ -609,7 +609,7 @@ fn line_format_indented_result_rows_keep_indentation_and_sync_plain_with_raw() {
     let codex_lines = [
         "› show file",
         "• Ran cat main.rs",
-        "  \x1b[2m└\x1b[0m  fn main() {",
+        "  \x1b[2m└\x1b[0m fn main() {",
         "        \x1b[36mprintln!(\"hi\");\x1b[0m",
         "    }",
     ];

@@ -42,6 +42,7 @@ use crate::reader::wrap::compute_wrap_info_with_min_width;
 use crate::reader::{OpenReply, ParseWindow, window_start};
 
 mod codex_activity;
+mod codex_call_cell;
 mod codex_cut_prompt;
 mod codex_question_form;
 mod codex_question_history;
@@ -310,7 +311,8 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         if !is_wrapped
             && (self.take_activity(terminal_line, line_no)
                 || self.take_hook_notice(&terminal_slice[..body_end], idx, line_no)
-                || self.take_codex_boundary_row(plain_slice, terminal_line, idx, body_end, line_no))
+                || self.take_codex_boundary_row(plain_slice, terminal_line, idx, body_end, line_no)
+                || self.take_codex_call_cell(terminal_slice, &plain_slice[..body_end], idx, line_no))
         {
             return;
         }
@@ -421,7 +423,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         if self.try_codex_tool_row(plain, terminal_line, line_no) {
             return true;
         }
-        if self.kind == AgentKind::Codex && codex_rows::is_warning_row(plain, terminal_line) {
+        if self.kind == AgentKind::Codex && codex_rows::is_history_notice(plain, terminal_line) {
             self.builder.flush();
             return false;
         }
@@ -433,7 +435,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             }
             return true;
         }
-        if let Some(cut) = parse_result_hook(plain) {
+        if let Some(cut) = self.result_hook(plain) {
             self.append_result_row(&cut, plain, terminal_line, line_no);
             return true;
         }

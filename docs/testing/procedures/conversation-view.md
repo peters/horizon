@@ -4923,6 +4923,25 @@ board for the run before and the run after.
      `Calling this done: the tests pass.`
      Result: Conversation shows the sentence as a reply and shows no tool call.
 
+- **CV-350** Check the name, the picture and the indent of Codex tool calls
+  (`CONV-350` to `CONV-353`).
+  1. Run `cargo nextest run --locked -p horizon-conversation -E 'binary(codex_tool_rows) + test(broken_path) + test(file_url)'`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Codex with one MCP server. Ask it to call
+     a tool of that server with an argument that is longer than one row.
+     Result: the tool call shows the name of the tool and the argument. The
+     name is not `Called`.
+  3. Open the tool call.
+     Result: the result does not contain the argument.
+  4. Put a generic picture in the folder of the panel. Ask Codex to look at it.
+     Result: Conversation shows a tool call `Viewed image` with the full path,
+     and one card with the picture. No reply contains `Viewed image`.
+  5. Ask Codex to run `printf '   1 a\n  10 b\n'`.
+     Result: the numbers in the result are in line on the right side.
+  6. Ask Codex to run a command that needs permission. Refuse it.
+     Result: the row with the refusal is below the tool calls and shows when
+     the tool group is closed.
+
 - **CV-330** Check a Codex request below an earlier answer (`CONV-330`).
   1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-ui -E 'binary(codex_menu_below_old_answer) + test(buttons_below_an_earlier_answer)'`.
      Result: all tests pass.

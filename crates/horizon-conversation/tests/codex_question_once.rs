@@ -419,8 +419,10 @@ fn an_opened_single_question_stays_in_the_fallback_card() {
     for part in ["Which fruit?", "1. Apple", "3. Other", "enter submit"] {
         assert!(card_text(&doc).contains(part), "{doc:?}");
     }
+    let is_compaction =
+        |body: &BlockBody| matches!(body, BlockBody::Divider(label) if label == "Conversation compacted");
+    assert!(doc.blocks.iter().any(|block| is_compaction(&block.body)), "{doc:?}");
     let reply = agent_text(&doc);
-    assert!(reply.contains("Context compacted"), "{reply}");
     assert!(doc.status.is_none(), "{doc:?}");
     for part in [
         "Queued follow-up",

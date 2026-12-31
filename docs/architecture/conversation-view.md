@@ -530,7 +530,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   below it are its result. Four rows become a quiet
   divider (`BlockBody::Divider`): `■ Conversation interrupted ...` gives
   `Conversation interrupted`, the row with exactly the text
-  `• Context compacted` gives `Conversation compacted`,
+  `• Context compacted`, alone or with a duration (`• Context compacted · 49s`),
+  gives `Conversation compacted`,
   `>> Code review started: <target> <<` gives `Code review started: <target>`
   and `<< Code review finished >>` gives `Code review finished`. The reader
   finds the interruption row and the review rows by the fixed first words of
@@ -3689,6 +3690,10 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     limit, as a bold row that starts with `⚠ ` in the first column. This row
     ends the tool call above it and is agent text with its wrapped rows. Codex
     indents the output of a tool, so an indented `⚠ ` row stays in the result.
+    The answer to a permission request (`✗ Request denied for codex to run ...`
+    or `✔ You approved codex to run ...`) follows the same rule. Its proof is a
+    mark with a color in the first column. In a closed tool group, nobody could
+    see that a command was refused.
   - **A reply that starts with `Called` or `Calling` (`CONV-243`).** Codex
     draws the verb of a tool header in bold. A row with cell styles and a verb
     that is not bold is a reply.
@@ -3697,6 +3702,38 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   that it had. A `⚠ ` row that is not bold stays in the result above it. A
   Codex reply that quotes a list with a cursor mark (`› 1. `) still reads as a
   menu.
+- **A Codex tool call has its name, its picture and its indent (`CONV-350` to
+  `CONV-353`).** Claude Code shows the name of a tool and the path of a picture
+  in the header of the call. Codex can put them in other places. The reader
+  brought such a call to the person without them.
+  - **A long call to an MCP tool (`CONV-350`).** When the call does not fit, the
+    header is only `• Called`, and the call is below it: a `  └ ` row and rows
+    with eight spaces. The reader joins these rows. The call ends at a `)` that
+    is not dim, because Codex draws the arguments dim and its own `)` normal. A
+    `)` in the arguments is thus not the end. The rows with four spaces are the
+    result, also when an empty row is between them and the call. If the rows are
+    not a call, the header keeps the name `Called`. In
+    the arguments, a row that ends in a word follows `CONV-155`.
+  - **A picture that Codex viewed (`CONV-351`).** The row
+    `• Viewed image pier.png` shows only the name. The folder is in the link of
+    the name. The reader makes a tool call with the path from the link. The
+    proof is a bold label and a dim name, because a reply has no dim text. A
+    link to another computer gives no path and no card, because a file with the
+    same name in the folder of the panel is a different file. When the name does
+    not fit on the row of the label, it is on the row below, and only its link
+    proves it. The path is one path and not a command, so no sign in it has a
+    meaning. The path is a guess, so `CONV-194` decides if a card shows.
+  - **A picture path on two result rows (`CONV-352`).** Codex breaks a long JSON
+    result after a slash or a hyphen, also in a path. The second part looked
+    like a path in the folder of the panel. The search for pictures now joins
+    the rows when the first row ends in an open double quote with an absolute
+    path. A quote directly after a word closes a text, so it opens no path. The
+    search reads at most four rows for one path. The shown result does not
+    change. A path without quotes has no proof: a list of folders has the same
+    form.
+  - **The first row of a result (`CONV-353`).** Codex writes `└` and one space.
+    Claude Code writes `⎿` and two spaces. The reader removed two spaces for
+    both, so the first row of a Codex result was one column to the left.
 - **The row of an earlier answer is not the heading of an open Codex menu
   (`CONV-330`).** Codex keeps a row in the history after each answer, such as
   `✔ You approved codex to run ls this time` or `✗ You did not approve codex to
@@ -6864,6 +6901,22 @@ the same message without a form. The boundary cases are
 `incremental_and_paged_reads_agree_after_each_row` compares the incremental
 read and the paged read with the full read.
 
+For `CONV-350` to `CONV-353`, run
+`cargo nextest run -p horizon-conversation -E 'binary(codex_tool_rows) + test(broken_path) + test(file_url)'`.
+The rows are synthetic and have the cell styles of Codex 0.180.
+`a_call_below_its_header_has_its_name_and_argument` has a `)` at the end of a row
+in the arguments. The boundary case `a_called_header_above_other_text_keeps_its_rows`
+has rows that are not a call. `a_viewed_image_is_a_tool_call_with_its_picture`
+finds the same picture in a broken path and in the link and expects one card.
+`a_reply_that_begins_with_viewed_image_stays_a_reply` has the same words without
+the styles of the program. `a_viewed_image_without_a_path_on_this_computer_has_no_picture`
+has a link to another computer and a row without a link.
+`a_result_with_an_empty_first_row_stays_in_its_call` has an empty row between the
+call and its result. `rows_without_an_open_quoted_path_stay_apart` keeps
+two complete paths and a list of folders apart.
+`codex_tool_call_rows_in_tail_match_full_build` compares the incremental read
+after each row with the full read.
+
 For `CONV-240` to `CONV-243`, run
 `cargo nextest run -p horizon-conversation --test agy_reply --test codex_tool_rows --test agy_forms --test permission_prompts`.
 The screens are synthetic and have the cell styles of Codex and Agy.
@@ -6876,6 +6929,8 @@ the two agents. Its boundary cases are
 `an_answered_menu_above_later_text_is_not_a_reply` for a real menu and
 `an_unstyled_list_above_a_key_hint_is_a_menu` for a view without styles.
 `a_warning_row_below_a_tool_call_is_not_its_result` separates the warning, and
+`an_answer_row_below_a_tool_call_is_not_its_result` does the same for a refusal
+and an approval.
 `a_plain_warning_row_stays_in_the_result` keeps a plain row and an indented row
 in the result. `a_reply_that_begins_with_calling_or_called_stays_a_reply` has a
 real tool header as its boundary case. `agy_forms` and `permission_prompts` prove
