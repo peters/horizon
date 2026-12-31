@@ -1,13 +1,16 @@
 //! Shared layout passes: table/frame normalization, code-block marking,
-//! prose color inference, and collapsed tool summary detection.
+//! and prose color inference.
 
 pub(crate) mod tables;
 
 mod code_groups;
+mod collapsed_tool;
 mod hook_output;
 mod indented;
 mod prose_row;
 mod text_rows;
+
+pub(in crate::reader) use collapsed_tool::{COLLAPSED_TOOL_VERBS, collapsed_tool};
 
 use std::collections::{HashMap, HashSet};
 
@@ -114,7 +117,12 @@ where
         split_words::mark(&mut wrap, &terminal_lines[..end]);
     }
     if rules.code_style == CodeStyle::Columns {
-        wrap.follow_columns(&normalized.lines[..end], &normalized.in_table, rules.min_window_width);
+        wrap.follow_columns(
+            &normalized.lines[..end],
+            &terminal_lines[..end],
+            &normalized.in_table,
+            rules.min_window_width,
+        );
     }
     let max_line_width = wrap.max_line_width;
     let earliest_max_line_width_line = wrap
@@ -936,65 +944,4 @@ pub(crate) fn preferred_prose_color(words: &HashMap<TerminalColor, usize>) -> Op
     let (&best_color, &best_count) = words.iter().max_by_key(|(_, count)| **count)?;
     let tie_count = words.values().filter(|&&c| c == best_count).count();
     if tie_count == 1 { Some(best_color) } else { None }
-}
-
-pub(in crate::reader) const COLLAPSED_TOOL_VERBS: &[&str] = &[
-    "Analyzed",
-    "Analyzing",
-    "Called",
-    "Calling",
-    "Checked",
-    "Checking",
-    "Created",
-    "Creating",
-    "Deleted",
-    "Deleting",
-    "Edited",
-    "Editing",
-    "Explored",
-    "Exploring",
-    "Fetched",
-    "Fetching",
-    "Finding",
-    "Found",
-    "Listed",
-    "Listing",
-    "Patched",
-    "Patching",
-    "Ran",
-    "Read",
-    "Reading",
-    "Running",
-    "Searched",
-    "Searching",
-    "Updated",
-    "Updating",
-    "Viewed",
-    "Viewing",
-    "Waited",
-    "Waiting",
-    "Writing",
-    "Wrote",
-];
-
-/// Detect a collapsed one-line tool summary such as `Read 1 file (ctrl+o to expand)`.
-#[must_use]
-pub(crate) fn collapsed_tool(plain: &str) -> Option<(String, String)> {
-    let t = trim_spaces(plain);
-    let body = trim_spaces(t.strip_suffix("(ctrl+o to expand)")?);
-    if t.starts_with(['…', '+']) {
-        return None;
-    }
-    if let Some(calls) = body.strip_prefix("Did not run ") {
-        let counts = calls.starts_with(char::is_numeric);
-        return counts.then(|| ("Did not run".to_owned(), calls.to_owned()));
-    }
-    let mut parts = body.splitn(2, ' ');
-    let name = parts.next()?.trim();
-    let is_tool_head = COLLAPSED_TOOL_VERBS.contains(&name) || crate::reader::claude::is_known_tool_name(name);
-    if !is_tool_head {
-        return None;
-    }
-    let arg = parts.next().map_or_else(String::new, str::to_owned);
-    Some((name.to_owned(), arg))
 }

@@ -612,17 +612,7 @@
                 "link": null
               },
               {
-                "text": "/mode",
-                "style": 4,
-                "link": null
-              },
-              {
-                "text": " ",
-                "style": 0,
-                "link": null
-              },
-              {
-                "text": "l",
+                "text": "/mode l",
                 "style": 4,
                 "link": null
               }

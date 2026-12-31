@@ -9,10 +9,7 @@ mod tail_card;
 mod unknown_prompt;
 
 pub(in crate::reader) use agy_rows::is_proved_agy_person_line;
-use agy_rows::{
-    agy_person, agy_question_text, agy_tool, is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips,
-    strip_agy_dot,
-};
+use agy_rows::{agy_bullet, agy_person, agy_question_text, is_agy_person_start, strip_agy_dismiss_tips, strip_agy_dot};
 
 use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{
@@ -78,6 +75,27 @@ struct LineBullet {
     text: String,
     closed: bool,
     has_rail: bool,
+    /// The program says at the end of the row that the tool failed.
+    has_failed: bool,
+}
+
+impl LineBullet {
+    const fn text(text: String) -> Self {
+        Self {
+            tool_name: None,
+            text,
+            closed: true,
+            has_rail: false,
+            has_failed: false,
+        }
+    }
+
+    fn tool(name: String, argument: String) -> Self {
+        Self {
+            tool_name: Some(name),
+            ..Self::text(argument)
+        }
+    }
 }
 
 /// Parse a Codex, Agy, or Grok terminal snapshot into a [`RawDocument`]
@@ -311,7 +329,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         if !is_wrapped
             && (self.take_activity(terminal_line, line_no)
                 || self.take_hook_notice(&terminal_slice[..body_end], idx, line_no)
-                || self.take_codex_boundary_row(plain_slice, terminal_line, idx, body_end, line_no)
+                || self.take_boundary_row(plain_slice, terminal_line, idx, body_end, line_no)
                 || self.take_codex_call_cell(terminal_slice, &plain_slice[..body_end], idx, line_no))
         {
             return;
@@ -365,14 +383,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return;
         }
         if let Some(bullet) = parse_line_bullet(plain, terminal_line, plain_slice, idx, body_end, self.kind) {
-            self.person_band_bg = None;
-            self.tool_has_rail = bullet.has_rail;
-            if let Some(name) = bullet.tool_name {
-                self.builder.start_tool(name, bullet.text, bullet.closed, line_no);
-            } else {
-                self.builder
-                    .start_prose(false, &bullet.text, terminal_line, false, line_no);
-            }
+            self.start_bullet(bullet, terminal_line, line_no);
             return;
         }
         if !in_codex_person_band
@@ -388,6 +399,20 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             && !self.try_tool_or_result_continuation(plain, terminal_line, line_no)
         {
             self.append_text_row(plain, terminal_line, line_no);
+        }
+    }
+
+    fn start_bullet(&mut self, bullet: LineBullet, terminal_line: &TerminalLine, line_no: u64) {
+        self.person_band_bg = None;
+        self.tool_has_rail = bullet.has_rail;
+        let Some(name) = bullet.tool_name else {
+            self.builder
+                .start_prose(false, &bullet.text, terminal_line, false, line_no);
+            return;
+        };
+        self.builder.start_tool(name, bullet.text, bullet.closed, line_no);
+        if bullet.has_failed {
+            self.builder.append_result("failed", "failed", line_no);
         }
     }
 
@@ -868,15 +893,6 @@ fn parse_line_person(
     None
 }
 
-fn text_bullet(text: &str) -> LineBullet {
-    LineBullet {
-        tool_name: None,
-        text: text.to_owned(),
-        closed: true,
-        has_rail: false,
-    }
-}
-
 fn parse_line_bullet(
     plain: &str,
     terminal_line: &TerminalLine,
@@ -888,14 +904,12 @@ fn parse_line_bullet(
     if kind == AgentKind::Grok {
         let (name, arg, has_rail) = parse_grok_tool(plain)?;
         return Some(LineBullet {
-            tool_name: Some(name),
-            text: arg,
-            closed: true,
             has_rail,
+            ..LineBullet::tool(name, arg)
         });
     }
     if let Some(text) = agy_question_text(kind, plain, terminal_line) {
-        return Some(text_bullet(text));
+        return Some(LineBullet::text(text.to_owned()));
     }
     let lead = if kind == AgentKind::Agy {
         strip_left(plain, 2)
@@ -924,43 +938,16 @@ fn parse_line_bullet(
             .or_else(|| parse_tool_call(rest).filter(|(name, _, _)| is_known_tool_name(name)))
         {
             return Some(LineBullet {
-                tool_name: Some(name),
-                text: arg,
                 closed,
-                has_rail: false,
+                ..LineBullet::tool(name, arg)
             });
         }
         if let Some((name, arg)) = codex_tool_header(rest, terminal_line, plain_slice, idx, body_end) {
-            return Some(LineBullet {
-                tool_name: Some(name),
-                text: arg,
-                closed: true,
-                has_rail: false,
-            });
+            return Some(LineBullet::tool(name, arg));
         }
-        return Some(text_bullet(rest));
+        return Some(LineBullet::text(rest.to_owned()));
     }
-    let own_tool = agy_tool(rest);
-    if own_tool.is_none()
-        && let Some((name, arg, closed)) = parse_tool_call(rest)
-    {
-        return Some(LineBullet {
-            tool_name: Some(name),
-            text: arg,
-            closed,
-            has_rail: false,
-        });
-    }
-    if let Some((verb, arg)) = own_tool.or_else(|| split_verb_arg(rest, AGENT_TOOL_VERBS, true)) {
-        Some(LineBullet {
-            tool_name: Some(verb),
-            text: arg,
-            closed: true,
-            has_rail: false,
-        })
-    } else {
-        (!is_agy_blink_frame(kind, lead)).then(|| text_bullet(rest))
-    }
+    agy_bullet(lead, rest)
 }
 
 fn parse_grok_tool(plain: &str) -> Option<(String, String, bool)> {

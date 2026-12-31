@@ -81,15 +81,11 @@ fn join_cells(target: &mut [RawParagraph], row: Vec<RawParagraph>, above: &[Stri
             continue;
         };
         let free = widths.get(column).map_or(0, |width| width.saturating_sub(CELL_PADDING));
-        let separator = if joined.text.is_empty()
-            || breaks_path(&above[column], free)
-            || breaks_compound(&above[column], &cell.text)
-        {
-            ""
+        if joined.text.is_empty() || breaks_path(&above[column], free) || breaks_compound(&above[column], &cell.text) {
+            joined.append(cell, "");
         } else {
-            " "
-        };
-        joined.append(cell, separator);
+            joined.append_wrapped(cell);
+        }
     }
 }
 

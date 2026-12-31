@@ -829,17 +829,7 @@
                 {
                   "linkURI": null,
                   "style": 4,
-                  "text": "/mode"
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": " "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "l"
+                  "text": "/mode l"
                 }
               ]
             }

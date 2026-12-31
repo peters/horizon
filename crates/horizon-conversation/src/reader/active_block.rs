@@ -341,7 +341,7 @@ impl ActiveBlock {
             } else {
                 " "
             };
-            last.append(continuation, separator);
+            append_row(last, continuation, separator, *is_person);
         }
 
         *new_para = fence.closed;
@@ -681,6 +681,14 @@ fn should_join_with_newline(
                 RowFlow::Authored => true,
                 RowFlow::Unproved => is_standalone(text) || hard_break || (ends_sent && last_len < 72),
             })
+}
+
+fn append_row(above: &mut RawParagraph, row: RawParagraph, separator: &str, is_person: bool) {
+    if separator == " " && !is_person {
+        above.append_wrapped(row);
+    } else {
+        above.append(row, separator);
+    }
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 //! them, not the agent, so they are not text of a reply (CONV-106).
 
 use super::LineFormatState;
+use super::agy_screen::COMPACTION_ROW;
 use super::codex_queue::is_terminal_note;
 use crate::model::AgentKind;
 use crate::reader::agent_common::{TranscriptBuilder, has_bold_text};
@@ -34,10 +35,10 @@ const REVIEW_FINISHED_PREFIX: &str = "<< Code review finished";
 /// The indent of the startup tip and of the rows that it wraps to.
 const TIP_INDENT: &str = "  ";
 
-/// A boundary row of the Codex program, with the count of terminal rows that
+/// A boundary row of the program, with the count of terminal rows that
 /// the row and its wrapped continuation take.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct CodexBoundaryRow {
+pub(super) struct BoundaryRow {
     pub label: String,
     pub rows: usize,
 }
@@ -50,10 +51,10 @@ pub(super) struct CodexBoundaryRow {
 /// the text. The compaction row has the marker of a reply, so only the row
 /// with exactly the words of the program counts, alone or with a duration.
 /// The row that marks an imported session must have exactly its words.
-pub(super) fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: usize) -> Option<CodexBoundaryRow> {
+pub(super) fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: usize) -> Option<BoundaryRow> {
     let plain = plain_slice.get(idx)?;
     if plain == IMPORTED_ROW {
-        return Some(CodexBoundaryRow {
+        return Some(BoundaryRow {
             label: IMPORTED_LABEL.to_owned(),
             rows: 1,
         });
@@ -64,13 +65,13 @@ pub(super) fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: u
             .take(MAX_CONTINUATION_ROWS)
             .take_while(|row| is_interruption_continuation(row))
             .count();
-        return Some(CodexBoundaryRow {
+        return Some(BoundaryRow {
             label: INTERRUPTED_LABEL.to_owned(),
             rows: 1 + continuation,
         });
     }
     if is_compacted_row(plain) {
-        return Some(CodexBoundaryRow {
+        return Some(BoundaryRow {
             label: CONVERSATION_COMPACTED_LABEL.to_owned(),
             rows: 1,
         });
@@ -104,13 +105,11 @@ fn plan_title_row(
     terminal_line: &TerminalLine,
     idx: usize,
     body_end: usize,
-) -> Option<CodexBoundaryRow> {
+) -> Option<BoundaryRow> {
     let alone = idx + 1 >= body_end || plain_slice.get(idx + 1).is_none_or(String::is_empty);
-    (plain_slice.get(idx)? == PLAN_TITLE_ROW && alone && is_bold_after_marker(terminal_line)).then(|| {
-        CodexBoundaryRow {
-            label: PLAN_LABEL.to_owned(),
-            rows: 1,
-        }
+    (plain_slice.get(idx)? == PLAN_TITLE_ROW && alone && is_bold_after_marker(terminal_line)).then(|| BoundaryRow {
+        label: PLAN_LABEL.to_owned(),
+        rows: 1,
     })
 }
 
@@ -177,7 +176,7 @@ fn review_boundary_row(
     body_end: usize,
     prefix: &str,
     close: &str,
-) -> Option<CodexBoundaryRow> {
+) -> Option<BoundaryRow> {
     if !has_prefix_words(&plain_slice[idx], prefix) {
         return None;
     }
@@ -197,7 +196,7 @@ fn review_boundary_row(
         label.push_str(text);
         if let Some(body) = label.strip_suffix(close) {
             let body = trim_spaces(body.get(3..).unwrap_or_default());
-            return Some(CodexBoundaryRow {
+            return Some(BoundaryRow {
                 label: body.to_owned(),
                 rows: offset + 1,
             });
@@ -209,7 +208,7 @@ fn review_boundary_row(
 impl LineFormatState<'_, '_> {
     /// Turn the Codex boundary row that starts at `idx` into a divider.
     /// Return `true` when the row was one.
-    pub(super) fn take_codex_boundary_row(
+    pub(super) fn take_boundary_row(
         &mut self,
         plain_slice: &[String],
         terminal_line: &TerminalLine,
@@ -217,12 +216,17 @@ impl LineFormatState<'_, '_> {
         body_end: usize,
         line_no: u64,
     ) -> bool {
-        if self.kind != AgentKind::Codex {
-            return false;
-        }
-        let Some(row) = codex_boundary_row(plain_slice, idx, body_end)
-            .or_else(|| plan_title_row(plain_slice, terminal_line, idx, body_end))
-        else {
+        let row = match self.kind {
+            AgentKind::Codex => codex_boundary_row(plain_slice, idx, body_end)
+                .or_else(|| plan_title_row(plain_slice, terminal_line, idx, body_end)),
+            // `agy_screen` proved this row and wrote it.
+            AgentKind::Agy if plain_slice[idx] == COMPACTION_ROW => Some(BoundaryRow {
+                label: CONVERSATION_COMPACTED_LABEL.to_owned(),
+                rows: 1,
+            }),
+            _ => None,
+        };
+        let Some(row) = row else {
             return false;
         };
         push_boundary_divider(&mut self.builder, row.label, line_no);
@@ -405,7 +409,7 @@ mod tests {
         ]);
         assert_eq!(
             codex_boundary_row(&lines, 0, lines.len()),
-            Some(CodexBoundaryRow {
+            Some(BoundaryRow {
                 label: "Conversation interrupted".to_owned(),
                 rows: 3,
             })
