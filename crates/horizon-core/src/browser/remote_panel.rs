@@ -204,6 +204,9 @@ impl BrowserPanelState {
             remote
                 .identity_display
                 .clear(remote.provider.is_none() || remote.release_established);
+            if let Some(recovery) = remote.recovery.as_ref() {
+                recovery.set_panel_available(false);
+            }
         }
     }
 

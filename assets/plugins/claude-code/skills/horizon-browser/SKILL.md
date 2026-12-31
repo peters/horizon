@@ -75,6 +75,12 @@ evidence the provider itself reported, verified against the target before
 the panel became ready), classic WebDriver and no network capture. A target
 that requires a physical device is refused as `remote_device_rejected` unless
 that evidence confirms it, after Horizon attempts to release the session; a
+`remote_allocation_pending` failure means the create deadline expired while the
+driver was still waiting for a provider response and no panel is available (the
+message carries a safe allocation `reference`, any late session response is
+released automatically, and you check that reference with
+`browser_remote_allocations` before creating again; targeted `browser_create`
+accepts `timeout_millis` up to `630000`, default `150000`); a
 `remote_allocation_unknown` refusal means a device may still be held, so check
 with the user before creating again; `remote_authentication_failed`,
 `remote_not_entitled` and `remote_device_unavailable` say which of the
@@ -406,13 +412,16 @@ or session replacement. Judge clipping from `browser_screenshot` and from
 `document.documentElement.scrollWidth` against its `clientWidth`.
 
 `browser_remote_allocations` operations are `list` and `reconcile`.
-For capacity retained after a remote panel disappears, use
-`browser_remote_allocations` with `operation: list`, then `operation: reconcile`
-and one returned `reference`. This checks only the exact retired allocation
-at its original provider. Active, unidentified, or uncertain sessions retain
-their holds. Repeated reconciliation is safe; never infer release from an
-empty panel list or account-wide session counts. The user can also reconcile
-in Settings > Browsers.
+For pending remote allocations without a panel or capacity retained after a
+remote panel disappears, use `browser_remote_allocations` with
+`operation: list`, then `operation: reconcile` and one returned `reference`.
+`pending` means the local driver is still waiting for a provider response and
+no panel is available to close; `in_use` means a live panel exists to close
+first. Reconciliation checks only the exact retired allocation at its original
+provider. Active, pending, unidentified, or uncertain sessions retain their
+holds. Repeated reconciliation is safe; never infer release from an empty panel
+list, a timer, or account-wide session counts. The user can also reconcile in
+Settings > Browsers.
 
 ## Provider discovery and usage
 

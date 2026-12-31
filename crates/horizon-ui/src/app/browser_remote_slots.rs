@@ -113,13 +113,16 @@ impl HorizonApp {
             .position(|pending| pending.request.request_id == request_id && pending.stage == CreateStage::Leasing);
         // Without a create to give it to, `lease` drops at the end of this call.
         let Some(index) = found else { return };
+        let pending = self.browser_create_host.pending.remove(index);
         if stale || self.browser_host_retiring() {
-            let pending = self.browser_create_host.pending.remove(index);
             let refusal = CreateRefusal {
                 code: HOST_RETIRING.0,
                 message: HOST_RETIRING.1.into(),
             };
             self.refuse_remote_create(&pending, &refusal);
+            return;
+        }
+        if self.refuse_timed_out_prelaunch_remote_create(&pending) {
             return;
         }
         let (plan, workspace) = leased;
@@ -132,7 +135,6 @@ impl HorizonApp {
                 None
             }
             Some(Err(SlotError::Busy { .. })) => {
-                let pending = self.browser_create_host.pending.remove(index);
                 let refusal = CreateRefusal {
                     code: "remote_session_limit_reached",
                     message: "the remote provider's configured max_sessions are held by Horizon instances on this computer; allocations count until their release is established".into(),
@@ -141,7 +143,6 @@ impl HorizonApp {
                 return;
             }
             Some(Err(SlotError::Contended)) => {
-                let pending = self.browser_create_host.pending.remove(index);
                 let refusal = CreateRefusal {
                     code: "remote_quota_contended",
                     message:
@@ -156,7 +157,6 @@ impl HorizonApp {
                 None
             }
         };
-        let pending = self.browser_create_host.pending.remove(index);
         self.record_remote_allocation(&plan, &pending.request.actor, &workspace, lease);
         self.open_remote_create_panel(pending, actor_panel, plan);
     }

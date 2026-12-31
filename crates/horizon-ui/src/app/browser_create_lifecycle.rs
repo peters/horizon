@@ -2,12 +2,13 @@
 
 use std::time::{Duration, Instant};
 
+use horizon_core::browser::manifest::recovery::{REMOTE_ALLOCATION_PENDING_CODE, remote_allocation_pending_message};
 use horizon_core::browser::manifest::{self, BrowserCreateRequest, BrowserCreateResult, CreateNavigation};
 use horizon_core::browser::{BackendKind, BrowserStatus};
 use horizon_core::{Board, PanelId};
 
 use super::HorizonApp;
-use super::browser_create_dispatch::publish_requested_create;
+use super::browser_create_dispatch::{PublishCreateContext, publish_requested_create};
 use super::browser_create_failure::{CREATE_TIMEOUT, record_and_complete_failure, terminal_create_failure};
 use super::browser_host_io::{BoardFence, HostIo};
 use super::browser_manifest_stamp::{browser_workspace, host_identity, publish_manifest_host_state};
@@ -195,6 +196,14 @@ enum BrowserCreateCompletion {
     Finishing,
 }
 
+enum TerminalCreate {
+    Active,
+    Failed,
+    /// The create deadline expired while a remote allocation was still pending;
+    /// close the panel so its driver releases any late session response.
+    TimedOutClosePanel,
+}
+
 impl HorizonApp {
     /// Whether an agent create for this panel has not completed yet.
     pub(super) fn browser_create_is_pending(&self, panel_id: PanelId) -> bool {
@@ -232,9 +241,23 @@ impl HorizonApp {
                 CreateStage::Starting => {}
             }
             let io = &mut self.browser_create_host.io;
-            if browser_create_is_terminal(&self.board, io, &pending) {
-                changed = true;
-                continue;
+            match browser_create_is_terminal(&self.board, io, &pending) {
+                TerminalCreate::Active => {}
+                TerminalCreate::Failed => {
+                    changed = true;
+                    continue;
+                }
+                TerminalCreate::TimedOutClosePanel => {
+                    if let Some(panel_id) = pending
+                        .panel
+                        .as_ref()
+                        .and_then(|panel| self.board.panel_id_by_local_id(&panel.local_id))
+                    {
+                        self.close_panel(panel_id);
+                    }
+                    changed = true;
+                    continue;
+                }
             }
             self.refresh_starting_create_manifest(&mut pending);
             let io = &mut self.browser_create_host.io;
@@ -349,6 +372,12 @@ impl HorizonApp {
         };
         let pending = pending.remove(index);
         if published == Some(true) {
+            if !self.browser_create_host.io.applying_stale()
+                && let Some(panel) = pending.panel.as_ref()
+                && let Some(allocation) = self.panel_remote_allocation(&panel.local_id)
+            {
+                allocation.set_panel_available(true);
+            }
             return;
         }
         // A replaced board took the panel with it; a panel of the same id now is another one.
@@ -459,18 +488,22 @@ fn finish_ready_browser_create(
     );
     let (panel_local_id, live) = (panel.local_id.clone(), io.live_fence());
     let (backend, orientation) = (panel.backend, panel.startup_orientation);
+    let remote_allocation_ref = browser
+        .remote_allocation()
+        .map(|allocation| allocation.reference().to_string());
     let published_request = request.clone();
     io.then(
         move || {
-            publish_requested_create(
-                &live,
-                &panel_local_id,
-                &published_request,
-                &workspace,
+            publish_requested_create(&PublishCreateContext {
+                live: &live,
+                panel_local_id: &panel_local_id,
+                request: &published_request,
+                workspace: &workspace,
                 backend,
                 orientation,
-                &result,
-            )
+                remote_allocation_ref: remote_allocation_ref.as_deref(),
+                ready: &result,
+            })
         },
         {
             let request_id = request.request_id.clone();
@@ -503,7 +536,7 @@ fn create_deadline(deadline_at_millis: i64, now: Instant) -> Instant {
     now + Duration::from_millis(u64::try_from(remaining).unwrap_or(0))
 }
 
-fn browser_create_is_terminal(board: &Board, io: &mut HostIo, pending: &PendingBrowserCreate) -> bool {
+fn browser_create_is_terminal(board: &Board, io: &mut HostIo, pending: &PendingBrowserCreate) -> TerminalCreate {
     let Some(browser) = pending_panel(board, pending).and_then(|panel| panel.browser()) else {
         record_and_complete_failure(
             io,
@@ -512,13 +545,25 @@ fn browser_create_is_terminal(board: &Board, io: &mut HostIo, pending: &PendingB
             "panel_closed",
             "the requested browser panel closed before it became controllable",
         );
-        return true;
+        return TerminalCreate::Failed;
     };
     if let Some((code, message)) = terminal_create_failure(browser) {
         record_and_complete_failure(io, &pending.request, pending.panel.as_ref(), code, message);
-        return true;
+        return TerminalCreate::Failed;
     }
     if pending.request.deadline_at_millis < manifest::now_millis() {
+        if let Some(allocation) = browser.remote_allocation() {
+            allocation.set_panel_available(false);
+            let message = remote_allocation_pending_message(allocation.reference());
+            record_and_complete_failure(
+                io,
+                &pending.request,
+                pending.panel.as_ref(),
+                REMOTE_ALLOCATION_PENDING_CODE,
+                &message,
+            );
+            return TerminalCreate::TimedOutClosePanel;
+        }
         record_and_complete_failure(
             io,
             &pending.request,
@@ -526,9 +571,9 @@ fn browser_create_is_terminal(board: &Board, io: &mut HostIo, pending: &PendingB
             CREATE_TIMEOUT.0,
             CREATE_TIMEOUT.1,
         );
-        return true;
+        return TerminalCreate::Failed;
     }
-    false
+    TerminalCreate::Active
 }
 
 #[cfg(test)]
