@@ -198,11 +198,15 @@ impl Terminal {
             drain_replay_events(&event_rx)
         };
         output_wake.restore_title(&replay_restore.title);
+        let queue_wake = Arc::clone(&output_wake);
+        let message_queue = crate::panel::conversation::PanelMessageQueueHandle::with_wake(Arc::new(move || {
+            queue_wake.wake_on_event();
+        }));
         Self {
             work_owner: None,
             shutdown_complete: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             work_continuation: crate::agent_work::WorkContinuation::default(),
-            output_wake,
+            output_wake: Arc::clone(&output_wake),
             term,
             event_sender: None,
             sync_mirror: None,
@@ -215,6 +219,7 @@ impl Terminal {
             kept_through_restart: false,
             replay_start: ReplayStart::Ordinary,
             clear_mark: ClearMark::new(),
+            message_queue,
             rows,
             cols,
             cell_width,
@@ -363,7 +368,7 @@ impl Terminal {
             work_owner: None,
             shutdown_complete: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             work_continuation: crate::agent_work::WorkContinuation::default(),
-            output_wake,
+            output_wake: Arc::clone(&output_wake),
             term,
             event_sender,
             sync_mirror: None,
@@ -378,6 +383,12 @@ impl Terminal {
                 ReplayStart::Ordinary
             },
             clear_mark,
+            message_queue: {
+                let queue_wake = Arc::clone(&output_wake);
+                crate::panel::conversation::PanelMessageQueueHandle::with_wake(Arc::new(move || {
+                    queue_wake.wake_on_event();
+                }))
+            },
             holder,
             kept_through_restart: false,
             rows,

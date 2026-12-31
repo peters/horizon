@@ -18,10 +18,7 @@ use super::reading_position::ReadingState;
 use super::retention::HistoryRetention;
 use super::screen_read::ScreenRead;
 use super::worker::{PagedTailRequest, SourceWorkerOutcome};
-use super::{
-    ConversationScrollTracker, ConversationWorker, GridSnapshot, RepaintHook, StopGuard, active_permission,
-    active_question,
-};
+use super::{ConversationScrollTracker, ConversationWorker, GridSnapshot, RepaintHook, StopGuard};
 use crate::terminal::Terminal;
 
 /// Minimum interval between conversation rebuilds for a single panel while
@@ -108,7 +105,8 @@ pub struct ConversationSource {
     continuity_epoch: u64,
     pub(super) process_life: AgentProcessLife,
     pub(super) scroll_tracker: ConversationScrollTracker,
-    current_doc: Option<Arc<ConversationDocument>>,
+    pub(super) raw_tail_doc: Option<Arc<ConversationDocument>>,
+    pub(super) current_doc: Option<Arc<ConversationDocument>>,
     why_summary: Option<Arc<WhySummary>>,
     model_info: Option<ModelInfo>,
     last_known_model_info: Option<ModelInfo>,
@@ -127,10 +125,14 @@ pub struct ConversationSource {
     reply_rx: Option<Receiver<SourceWorkerOutcome>>,
     repaint: Option<RepaintHook>,
     repaint_unchanged: Arc<AtomicBool>,
-    attached_files: Vec<PathBuf>,
-    attached_files_version: u64,
+    pub(super) attached_files: Vec<PathBuf>,
+    pub(super) attached_files_version: u64,
+    pub(super) home_queued_ids: Vec<u64>,
+    pub(super) home_queued_previews: Vec<String>,
+    pub(super) last_home_queue_revision: u64,
+    pub(super) published_tail_revision: u64,
     stop_guard: StopGuard,
-    paging: SourcePagingState,
+    pub(super) paging: SourcePagingState,
     retention: HistoryRetention,
 }
 
@@ -160,6 +162,7 @@ impl ConversationSource {
             continuity_epoch: 0,
             process_life: AgentProcessLife::NotStarted,
             scroll_tracker: ConversationScrollTracker::default(),
+            raw_tail_doc: None,
             current_doc: None,
             why_summary: None,
             model_info: None,
@@ -180,6 +183,10 @@ impl ConversationSource {
             repaint_unchanged: Arc::default(),
             attached_files: Vec::new(),
             attached_files_version: 0,
+            home_queued_ids: Vec::new(),
+            home_queued_previews: Vec::new(),
+            last_home_queue_revision: 0,
+            published_tail_revision: 0,
             stop_guard: StopGuard::new(),
             paging: SourcePagingState::new(),
             retention: HistoryRetention::default(),
@@ -225,43 +232,6 @@ impl ConversationSource {
     /// Mutable accessor for this panel's Stop guard.
     pub fn stop_guard_mut(&mut self) -> &mut StopGuard {
         &mut self.stop_guard
-    }
-
-    /// Whether the latest conversation document has an active permission
-    /// prompt, question card, or agent overlay open.
-    #[must_use]
-    pub fn has_active_card_or_overlay(&self) -> bool {
-        let doc = self.current();
-        active_permission(doc.as_deref()).is_some() || active_question(doc.as_deref()).is_some()
-    }
-
-    /// Record a file path dropped or pasted by the person in this panel.
-    pub fn record_attached_file(&mut self, path: PathBuf) {
-        if path.as_os_str().is_empty() {
-            return;
-        }
-        if let Some(pos) = self.attached_files.iter().position(|existing| existing == &path) {
-            if pos + 1 == self.attached_files.len() {
-                return;
-            }
-            self.attached_files.remove(pos);
-        } else if self.attached_files.len() >= MAX_PANEL_ATTACHED_FILES {
-            self.attached_files.remove(0);
-        }
-        self.attached_files.push(path);
-        self.attached_files_version = self.attached_files_version.saturating_add(1);
-    }
-
-    /// Local file paths attached by the person in this panel.
-    #[must_use]
-    pub fn attached_files(&self) -> &[PathBuf] {
-        &self.attached_files
-    }
-
-    /// Monotonic counter incremented when [`Self::attached_files`] changes.
-    #[must_use]
-    pub const fn attached_files_version(&self) -> u64 {
-        self.attached_files_version
     }
 
     /// Attach a repaint hook invoked by the worker thread only when a new
@@ -704,7 +674,13 @@ impl ConversationSource {
                         self.last_applied_seq = outcome.request_seq;
                         self.screen_read = read;
                         let is_first = self.current_doc.is_none();
-                        self.current_doc = Some(outcome.document);
+                        super::source_queue::apply_raw_tail(
+                            outcome.document,
+                            &self.home_queued_previews,
+                            &mut self.published_tail_revision,
+                            &mut self.raw_tail_doc,
+                            &mut self.current_doc,
+                        );
                         self.why_summary = Some(outcome.why_summary);
                         if let Some(info) = &outcome.model_info {
                             self.last_known_model_info = Some(info.clone());
@@ -713,6 +689,8 @@ impl ConversationSource {
                         self.interrupt_marker = outcome.interrupt_marker;
                         self.controls = outcome.controls;
                         let history_changed = self.paging.apply_tail_outcome(*paged);
+                        self.paging
+                            .sync_tail_overlay(self.revision(), &self.home_queued_previews);
                         if is_first || outcome.changed || history_changed {
                             applied_change = true;
                         }
@@ -722,6 +700,8 @@ impl ConversationSource {
                     if self.paging.apply_page_outcome(page_outcome) {
                         applied_change = true;
                     }
+                    self.paging
+                        .sync_tail_overlay(self.revision(), &self.home_queued_previews);
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
@@ -760,6 +740,7 @@ impl ConversationSource {
         now: Instant,
     ) {
         let _ = self.poll();
+        let _ = self.sync_home_queue(terminal.message_queue());
         self.process_life = AgentProcessLife::from_terminal(terminal);
 
         let Some(agent_kind) = self.agent_kind else {
@@ -961,6 +942,7 @@ impl ConversationSource {
         self.process_life = AgentProcessLife::NotStarted;
         self.scroll_tracker.reset();
         self.retention.reset();
+        self.reset_home_queue_state();
         self.current_doc = None;
         self.screen_read = None;
         self.why_summary = None;

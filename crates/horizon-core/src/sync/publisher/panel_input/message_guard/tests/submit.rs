@@ -342,12 +342,6 @@ fn sync_submitted_message_gets_its_enter_on_recorded_screens() {
              another line of the input box",
         ),
         (
-            PanelKind::Claude,
-            screen!("draft-chrome/claude-04a-working-empty-draft"),
-            screen!("draft-chrome/claude-04b-working-multiline-draft"),
-            "Also check whether height_m can be None.\n\nSecond line while working.",
-        ),
-        (
             PanelKind::Codex,
             screen!("draft-chrome/codex-01-empty-placeholder"),
             screen!("draft-chrome/codex-05a-pasted-short-block-draft"),
@@ -363,12 +357,6 @@ fn sync_submitted_message_gets_its_enter_on_recorded_screens() {
              rows in the input box.",
         ),
         (
-            PanelKind::Codex,
-            screen!("draft-chrome/codex-07a-working-empty-draft"),
-            screen!("draft-chrome/codex-07c-working-multiline-draft"),
-            "Also mention whether height_m can be None.\n\nKeep it under five bullets.",
-        ),
-        (
             PanelKind::Agy,
             idle_agy.as_str(),
             screen!("terminal/c18-agy-draft"),
@@ -381,6 +369,69 @@ fn sync_submitted_message_gets_its_enter_on_recorded_screens() {
         home.show(&recorded(after));
         assert_eq!(home.pass(LONG_AFTER), [delivered()], "{kind:?} {text}");
         assert_eq!(home.writes(), paste_and_enter(text), "{kind:?} {text}");
+    }
+}
+
+#[test]
+fn sync_submitted_message_while_working_enqueues_in_home_queue_for_all_agents() {
+    let working_agy = "> Count badges.\r\n\r\n● Command(sleep 10)\r\n\r\n⣾ Generating...\r\n\r\n\
+                       ────────────────────────────────────────\r\n>\r\n\
+                       ────────────────────────────────────────\r\nesc to cancel\r\n";
+    let working_opencode = "┃  Count badges\r\n\r\n⣾ Thinking... (esc to interrupt)\r\n";
+    let working_pi = "\x1b[48;2;52;53;65m Count badges\x1b[K\x1b[0m\r\n\
+                      \x1b[48;2;52;53;65m\x1b[K\x1b[0m\r\n\
+                      \r\n⠋ Working... (esc to interrupt)\r\n\
+                      ────────────────────────────────────────\r\n \r\n\
+                      ────────────────────────────────────────\r\n";
+    let working_grok = "❯ Count badges\r\n\r\n◆ Checking...\r\n\r\n✽ Running... (esc to interrupt)\r\n\r\n\
+                        ────────────────────────────────────────\r\n❯ \r\n\
+                        ╰─ sample model ────────────────────────╯\r\n";
+    for (kind, working_screen) in [
+        (
+            PanelKind::Claude,
+            recorded(screen!("draft-chrome/claude-04a-working-empty-draft")),
+        ),
+        (
+            PanelKind::Codex,
+            recorded(screen!("draft-chrome/codex-07a-working-empty-draft")),
+        ),
+        (PanelKind::Agy, working_agy.to_owned()),
+        (PanelKind::OpenCode, working_opencode.to_owned()),
+        (PanelKind::KiloCode, working_opencode.to_owned()),
+        (PanelKind::Pi, working_pi.to_owned()),
+        (PanelKind::Grok, working_grok.to_owned()),
+    ] {
+        let mut home = Home::new(kind, &working_screen);
+        home.terminal.feed_test_bytes(b"\x1b[?2004h");
+        assert_eq!(
+            home.submit(&message("First queued task.\n\nSecond line.")),
+            Some(delivered()),
+            "{kind:?}"
+        );
+        assert_eq!(
+            home.submit(&message("Second queued task.")),
+            Some(delivered()),
+            "{kind:?}"
+        );
+        assert!(home.writes().is_empty(), "{kind:?} must not write while working");
+        assert_eq!(
+            home.terminal.message_queue().previews(),
+            vec![
+                "First queued task. Second line.".to_owned(),
+                "Second queued task.".to_owned(),
+            ],
+            "{kind:?}"
+        );
+        assert_eq!(
+            home.submit(&message("/compact")),
+            Some(ended(
+                InputOutcome::Refused,
+                "Wait for the agent to finish before running a command.",
+            )),
+            "{kind:?}"
+        );
+        assert_eq!(home.send(b"\x1b"), Ok(()), "{kind:?} Stop clears home queue");
+        assert!(home.terminal.message_queue().is_empty(), "{kind:?}");
     }
 }
 

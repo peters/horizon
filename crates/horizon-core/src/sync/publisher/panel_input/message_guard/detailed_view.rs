@@ -14,7 +14,7 @@ use crate::panel::conversation::permission_decision::LiveAgentScreen;
 use crate::sync::SyncPanelRegistration;
 
 /// Why the start of a message does not go out.
-pub(super) const NOT_TYPED: &str =
+pub(in crate::sync::publisher::panel_input) const NOT_TYPED: &str =
     "the terminal shows the detailed view of the agent, so nothing was typed; close the view and send again";
 /// Why the Enter does not go out when its text went out before the view opened.
 pub(super) const ENTER_NOT_SENT: &str = "the terminal shows the detailed view of the agent, so Enter was not sent; \

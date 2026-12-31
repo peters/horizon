@@ -121,7 +121,13 @@ workstation. The receiver examines the block again.
   what the terminal displays. It grants no action or delivery state.
   A mirror must have the same current document in the same stream and
   no resync pending. Render previews as inert labels. Expanding the row
-  changes only the local view. Never copy a preview into the draft.
+  changes only the local view, and on a local panel the `×` control removes
+  only an entry of that panel's own in-memory `PanelMessageQueueHandle` and
+  restores its own local draft when the field is empty; a terminal-parsed or
+  mirrored preview never gets a removal control or copies peer text into the
+  draft (`CONV-354`). For Pi, `reader/boxed/pi_queue.rs` accepts only dim
+  `Steering:` and `Follow-up:` rows directly above `↳ … to edit all queued
+  messages` and a live paired Pi composer.
   The follow-up list can have plain message rows. Require the full live
   group above the input box. Only the exact edit hint with `shift+←`
   or `⇧←` qualifies. Both the shortcut and the timer key must be bold

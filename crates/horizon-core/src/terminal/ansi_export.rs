@@ -126,6 +126,7 @@ pub struct SyncTerminalHandle {
     starting_placeholder: bool,
     replay_start: super::ReplayStart,
     clear_mark: super::ClearMark,
+    message_queue: crate::panel::conversation::PanelMessageQueueHandle,
     work_owner: Option<Arc<crate::agent_work::WorkOwner>>,
     scrollback_limit: usize,
     input_observer: Option<SyncInputObserver>,
@@ -141,6 +142,11 @@ impl SyncTerminalHandle {
     #[must_use]
     pub fn export_count(&self) -> u64 {
         self.output_wake.export_count()
+    }
+
+    #[must_use]
+    pub const fn message_queue(&self) -> &crate::panel::conversation::PanelMessageQueueHandle {
+        &self.message_queue
     }
 
     pub(crate) fn scrollback_limit(&self) -> u32 {
@@ -370,6 +376,7 @@ impl Terminal {
             starting_placeholder: self.is_starting_placeholder(),
             replay_start: self.replay_start,
             clear_mark: self.clear_mark.clone(),
+            message_queue: self.message_queue.clone(),
             work_owner: self.work_owner.clone(),
             scrollback_limit: self.scrollback_limit,
             input_observer: None,

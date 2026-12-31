@@ -529,6 +529,19 @@ impl SourcePagingState {
         bumped || status_changed
     }
 
+    pub(super) fn sync_tail_overlay(&mut self, tail_revision: u64, home_queued_previews: &[String]) {
+        if tail_revision == 0 {
+            return;
+        }
+        for snap in [&mut self.current, &mut self.last_tail_snapshot].into_iter().flatten() {
+            snap.document = super::message_queue::document_with_home_queue(
+                &snap.document,
+                home_queued_previews,
+                Some(tail_revision),
+            );
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn request_older_page(
         &mut self,

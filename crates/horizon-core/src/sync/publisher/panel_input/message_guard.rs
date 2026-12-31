@@ -41,6 +41,8 @@ mod detailed_view;
 pub(super) mod marked_text;
 mod one_character;
 
+pub(super) use self::detailed_view::NOT_TYPED as TRANSCRIPT_VIEW_NOT_TYPED;
+
 type SenderKey = (String, String);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

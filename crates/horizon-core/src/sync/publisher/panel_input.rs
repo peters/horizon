@@ -896,7 +896,11 @@ pub(super) fn evaluate_panel_input(
                     oc = InputOutcome::TargetMissing;
                 }
             }
-            (Some(t), Some(b)) if t.write_input(&b) => {}
+            (Some(t), Some(b)) if t.write_input(&b) => {
+                if !inp.direct_terminal_input && crate::is_interrupt_like_terminal_bytes(&b) {
+                    let _ = t.message_queue().take_all();
+                }
+            }
             (_, None) if is_prompt_action => {
                 oc = InputOutcome::PromptStale;
             }

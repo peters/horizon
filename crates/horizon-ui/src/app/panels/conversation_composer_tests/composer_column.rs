@@ -326,6 +326,9 @@ fn draft_with_pictures(
         .conversation_composers
         .get_mut(&id)
         .expect("composer");
+    if kind == super::REFUSES_WHILE_WORKING {
+        composer.test_disable_working_queue = true;
+    }
     composer.draft.set_text("one\ntwo\nthree\nfour").expect("draft");
     for index in 0..pictures {
         let name = format!("picture{index}.png");

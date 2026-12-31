@@ -1,6 +1,8 @@
 //! Terminal conversation reader for the boxed-format agent family
 //! (`OpenCode`, Kilo Code, and Pi).
 
+mod pi_queue;
+
 use std::collections::HashMap;
 
 use crate::model::{AgentKind, PermissionPromptKind};
@@ -90,9 +92,23 @@ pub(crate) fn read_with_stability_with_min_width(
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
 
     let trailing_permission = extract_trailing_permission(kind, terminal_slice, &plain_slice);
-    let body_end = drop_agent_tail(terminal_slice, &plain_slice, kind);
+    let raw_body_end = drop_agent_tail(terminal_slice, &plain_slice, kind);
+    let (body_end, pi_queued) = pi_queue::extract_pi_queued_tail(kind, terminal_slice, &plain_slice, raw_body_end)
+        .unwrap_or((raw_body_end, Vec::new()));
     if body_end == 0 {
-        return (RawDocument::no_conversation_form(), ReaderStability::default());
+        if pi_queued.is_empty() {
+            return (RawDocument::no_conversation_form(), ReaderStability::default());
+        }
+        let mut doc = RawDocument::no_conversation_form();
+        doc.has_conversation_form = true;
+        doc.queued_previews = pi_queued;
+        return (
+            doc,
+            ReaderStability {
+                stable_before_line: Some(window_base),
+                ..ReaderStability::default()
+            },
+        );
     }
 
     let pre_wrap =
@@ -113,6 +129,11 @@ pub(crate) fn read_with_stability_with_min_width(
         },
         |lines, colors, on_answer| parse_boxed_format(terminal_slice, lines, body_end, window, kind, colors, on_answer),
     );
+    let pi_queue_start = (!pi_queued.is_empty()).then_some(body_end);
+    if !pi_queued.is_empty() {
+        body_out.doc.has_conversation_form = true;
+        body_out.doc.queued_previews = pi_queued;
+    }
     let perm_start = trailing_permission.as_ref().map(|(s, _)| *s);
     if let Some((_, prompt)) = trailing_permission {
         let recognized = prompt.kind != PermissionPromptKind::Unknown;
@@ -143,6 +164,7 @@ pub(crate) fn read_with_stability_with_min_width(
         unstripped_menu_start,
         body_out.box_open_fence,
         body_out.trailing_box_start,
+        pi_queue_start,
         perm_start,
     ]
     .into_iter()

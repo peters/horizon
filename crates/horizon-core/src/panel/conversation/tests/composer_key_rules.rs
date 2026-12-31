@@ -41,9 +41,20 @@ fn submit_cell_per_kind(state: PanelAgentState) -> String {
     if differing.is_empty() {
         return default_cell.to_owned();
     }
-    assert_eq!(differing, [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy]);
+    assert_eq!(
+        differing,
+        [
+            AgentKind::Claude,
+            AgentKind::Codex,
+            AgentKind::OpenCode,
+            AgentKind::Agy,
+            AgentKind::KiloCode,
+            AgentKind::Pi,
+            AgentKind::Grok,
+        ]
+    );
     let cell = format_key_rule_cell(plan_composer_submit_rule(state, Some(AgentKind::Claude)));
-    format!("{cell} for Claude Code, Codex and Agy, else {default_cell}")
+    format!("{cell} for agent panels, else {default_cell}")
 }
 
 fn parse_markdown_table_under(heading: &str) -> (Vec<String>, Vec<Vec<String>>) {
@@ -408,18 +419,18 @@ fn visible_messages_table_matches_write_rule_and_never_duplicates() {
 }
 
 #[test]
-fn working_guidance_says_enter_sends_only_for_an_agent_that_takes_the_message() {
+fn working_guidance_says_enter_sends_for_all_agents_and_refuses_when_unsupported() {
     let working = PanelAgentState::Working;
     for (kind, takes) in [
-        (AgentKind::Claude, true),
-        (AgentKind::Codex, true),
-        (AgentKind::Agy, true),
-        (AgentKind::OpenCode, false),
-        (AgentKind::KiloCode, false),
-        (AgentKind::Pi, false),
-        (AgentKind::Grok, false),
+        (Some(AgentKind::Claude), true),
+        (Some(AgentKind::Codex), true),
+        (Some(AgentKind::Agy), true),
+        (Some(AgentKind::OpenCode), true),
+        (Some(AgentKind::KiloCode), true),
+        (Some(AgentKind::Pi), true),
+        (Some(AgentKind::Grok), true),
+        (None, false),
     ] {
-        let kind = Some(kind);
         assert_eq!(working.can_send_to(kind), takes, "{kind:?}");
         let draft = plan_composer_messages(working, kind, true, ComposerLastSendResult::None);
         let hint = draft.action_row_hint.expect("guidance");

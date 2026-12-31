@@ -21,7 +21,8 @@ use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, R
 use crate::reader::wrap::{RowFlow, WrapInfo, is_pipe_table_row};
 
 pub(crate) use tail::{
-    drop_agent_tail, has_live_agy_composer, is_agent_empty_prompt, is_agent_footer_hint, open_code_composer_bottom_edge,
+    drop_agent_tail, has_live_agy_composer, is_agent_empty_prompt, is_agent_footer_hint,
+    open_code_composer_bottom_edge, pi_composer_span,
 };
 
 /// Maximum leading spaces before a `┃` rail in boxed or Grok formats.

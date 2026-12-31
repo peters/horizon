@@ -157,9 +157,24 @@ impl Stage {
         let _ = self.frame(vec![key_release(key, Modifiers::NONE)]);
     }
 
-    /// Enter sends the prompt. Its line end follows later, in a write of its own.
+    /// Enter submits or queues the prompt while the agent works, clearing the draft and ending selection ownership.
     fn send_prompt(&mut self) {
         self.tap(Key::Enter);
+        let queued = self
+            .app
+            .board
+            .panel(self.panel_id)
+            .and_then(horizon_core::Panel::message_queue)
+            .is_some_and(|queue| queue.len() == 1);
+        if queued {
+            assert!(
+                self.app.panel_render_caches.conversation_composers[&self.panel_id]
+                    .draft
+                    .is_empty_or_whitespace(),
+                "queued prompt cleared the composer draft"
+            );
+            return;
+        }
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut written = take_writes(&self.writes);
         while written.last().is_none_or(|bytes| bytes != b"\r") {

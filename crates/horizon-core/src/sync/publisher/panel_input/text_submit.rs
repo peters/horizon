@@ -156,8 +156,74 @@ pub(super) fn type_submitted(
     held: &mut HeldPanelInputs,
     now: Instant,
 ) -> PanelInputEvaluation {
+    if matches!(purpose, SubmitPurpose::Message)
+        && let Some(queued_eval) = try_enqueue_working_message(input, panel, now_ms, held, now)
+    {
+        return queued_eval;
+    }
     let started = start(input, purpose, panel, now_ms, held, now, None);
     evaluation(input, started, now)
+}
+
+fn try_enqueue_working_message(
+    input: &ClientInput,
+    panel: Option<&SyncPanelRegistration>,
+    now_ms: u64,
+    held: &mut HeldPanelInputs,
+    now: Instant,
+) -> Option<PanelInputEvaluation> {
+    let (_, text) = pasted_text(input)?;
+    let panel = panel?;
+    let terminal = panel.terminal.as_ref()?;
+    let (kind, screen) = message_guard::live_agent(panel, terminal)?;
+    let attention_working = panel.summary.attention == horizon_sync_protocol::Attention::Working as i32
+        && screen.state == PanelAgentState::WaitingForInput;
+    let effective_state = if attention_working {
+        PanelAgentState::Working
+    } else {
+        screen.state
+    };
+    let should_queue = effective_state == PanelAgentState::Working
+        || (!terminal.message_queue().is_empty() && effective_state == PanelAgentState::WaitingForInput);
+    if !should_queue {
+        return None;
+    }
+    if time_left(input, now_ms).is_zero() {
+        return Some(evaluation(input, Err(Untyped::bare(InputOutcome::Expired)), now));
+    }
+    held.purge_expired_pastes(now);
+    if held.active_pastes.contains_key(&input.target_panel_id) {
+        return Some(evaluation(input, Err(Untyped::refused(OTHER_TEXT)), now));
+    }
+    if screen.shows_transcript_view {
+        return Some(evaluation(
+            input,
+            Err(Untyped::refused(message_guard::TRANSCRIPT_VIEW_NOT_TYPED)),
+            now,
+        ));
+    }
+    if panel
+        .current_prompt()
+        .is_some_and(|prompt| prompt.label != SYNC_PROMPT_LABEL_INPUT)
+    {
+        return Some(evaluation(input, Err(Untyped::unavailable(PROMPT_ACTIVE)), now));
+    }
+    let guarded_field = if held.messages.field_can_be_old(&input.target_panel_id, now) {
+        &AgentInputField::Unavailable
+    } else {
+        &screen.field
+    };
+    if let Some(refusal) = message_guard::message_refusal((kind, screen.state), guarded_field, now) {
+        return Some(evaluation(input, Err(Untyped::refused(refusal)), now));
+    }
+    match terminal.message_queue().enqueue(text.to_owned(), Vec::new(), None) {
+        Ok(_) => Some(PanelInputEvaluation {
+            outcome: InputOutcome::Delivered,
+            detail: None,
+            delayed_submit: None,
+        }),
+        Err(err) => Some(evaluation(input, Err(Untyped::refused(err.detail())), now)),
+    }
 }
 
 fn evaluation(input: &ClientInput, started: Result<TypedMessage, Untyped>, now: Instant) -> PanelInputEvaluation {

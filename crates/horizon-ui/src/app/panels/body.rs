@@ -277,39 +277,22 @@ fn show_conversation_or_fallback_body(
     );
     let remote_fallback = match outcome {
         ConversationBodyOutcome::Fallback(reason) => reason,
-        ConversationBodyOutcome::Rendered {
-            clicked,
-            mut composer_actions,
-            sent_file_actions,
-            auto_save_candidates,
-            picture_preview,
-            agent_state,
-        } => {
-            if let Some(scroll_state) = body_context.terminal_scroll_state {
+        rendered @ ConversationBodyOutcome::Rendered { .. } => {
+            if let Some(scroll_state) = body_context.terminal_scroll_state.as_deref_mut() {
                 scroll_state.note_non_terminal_view();
             }
-            let reader = conv.local_question_reader.filter(|_| {
-                accepts_click
-                    && !conv.composer.submit_pending
-                    && agent_state == PanelAgentState::QuestionOpen(horizon_conversation::QuestionCardForm::Queued)
-            });
-            conv.composer.check_local_question_click(
+            let reader = conv
+                .local_question_reader
+                .filter(|_| accepts_click && !conv.composer.submit_pending);
+            return finish_rendered_conversation_outcome(
                 ui.ctx(),
                 panel,
+                conv.composer,
                 conv.frame_index,
-                crate::terminal_widget::stop_guard_now(ui.ctx()),
                 reader,
-                &mut composer_actions,
+                conv.pending_actions,
+                rendered,
             );
-            PendingComposerFrameActions {
-                actions: composer_actions,
-                sent_file_actions,
-                auto_save_candidates,
-                picture_preview,
-                agent_state,
-            }
-            .store_if_needed(conv.pending_actions);
-            return clicked;
         }
     };
     show_fallback_body(
@@ -322,6 +305,9 @@ fn show_conversation_or_fallback_body(
             interactive,
             pointer_interactive,
             remote_fallback,
+            working_queue_supported: conv
+                .remote_sync
+                .is_none_or(|(sub, _, _)| sub.home_queues_working_messages()),
             file_drop_hovered: conv.file_drop_hovered,
             model_catalog: conv.model_catalog.as_ref(),
             model_in_use: conv.model_in_use.as_ref(),
@@ -335,6 +321,47 @@ fn show_conversation_or_fallback_body(
         conv.pending_actions,
         body_context,
     )
+}
+
+fn finish_rendered_conversation_outcome(
+    ctx: &egui::Context,
+    panel: &mut Panel,
+    composer: &mut ComposerWidgetState,
+    frame_index: u64,
+    local_question_reader: Option<&horizon_core::ConversationWorker>,
+    pending_actions: &mut Option<PendingComposerFrameActions>,
+    outcome: ConversationBodyOutcome,
+) -> bool {
+    let ConversationBodyOutcome::Rendered {
+        clicked,
+        mut composer_actions,
+        sent_file_actions,
+        auto_save_candidates,
+        picture_preview,
+        agent_state,
+    } = outcome
+    else {
+        return false;
+    };
+    let queued_card = agent_state == PanelAgentState::QuestionOpen(horizon_conversation::QuestionCardForm::Queued);
+    let reader = local_question_reader.filter(|_| queued_card);
+    composer.check_local_question_click(
+        ctx,
+        panel,
+        frame_index,
+        crate::terminal_widget::stop_guard_now(ctx),
+        reader,
+        &mut composer_actions,
+    );
+    PendingComposerFrameActions {
+        actions: composer_actions,
+        sent_file_actions,
+        auto_save_candidates,
+        picture_preview,
+        agent_state,
+    }
+    .store_if_needed(pending_actions);
+    clicked
 }
 
 /// Show the terminal body of a fallback frame, with the composer docked under

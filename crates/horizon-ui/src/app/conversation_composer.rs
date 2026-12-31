@@ -3,12 +3,13 @@
 
 mod clear_context;
 mod dispatch;
+mod file_picker;
+mod home_queue;
 mod offline;
 mod one_input;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use alacritty_terminal::term::TermMode;
@@ -17,7 +18,6 @@ use horizon_conversation::{
     AgentInputField, AgentKind, ComposerAction, ComposerError, ComposerLimits, ConversationDocument,
     ImageAttachmentData, ModelInfo, QuestionCardForm, SUBMIT_ENTER_BYTES,
 };
-use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
     ComposerWriteOutcome, Config, InterruptDecision, InterruptPath, ModelPickerRequest, ModelSwitchDecision,
     ModelSwitchInput, OutgoingPanelAction, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP,
@@ -29,9 +29,7 @@ use horizon_core::{
 
 use crate::clipboard_image::PasteDestination;
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
-use crate::dir_picker::{PickerEmptyState, PickerModalAction, PickerModalConfig, PickerModalState};
 use crate::terminal_widget::stop_guard_now;
-use crate::theme;
 
 use super::HorizonApp;
 pub(in crate::app) use super::conversation_attachment_stager::ComposerAttachmentStager;
@@ -45,67 +43,10 @@ use clear_context::ClearRequest;
 pub(in crate::app) use clear_context::PendingClear;
 pub(in crate::app) use dispatch::native_paste_pending;
 use dispatch::{Dispatched, OutgoingMessage};
+pub(in crate::app) use file_picker::ComposerFilePicker;
+pub(in crate::app) use horizon_core::HomeQueueDrainer;
 
 const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
-
-/// Lightweight in-app file picker modal opened by the composer's `+` button.
-pub(in crate::app) struct ComposerFilePicker {
-    panel_id: PanelId,
-    modal: PickerModalState,
-    files: FilePickerState,
-    listing: Option<DirectoryListing>,
-    loading: Option<Receiver<Result<DirectoryListing, String>>>,
-    error: Option<String>,
-}
-
-impl ComposerFilePicker {
-    fn open(panel_id: PanelId, start_dir: PathBuf, ctx: &Context) -> Self {
-        let query = directory_query(&start_dir);
-        let mut picker = Self {
-            panel_id,
-            modal: PickerModalState::new(query),
-            files: FilePickerState::new(start_dir, true, "*/*"),
-            listing: None,
-            loading: None,
-            error: None,
-        };
-        picker.load(ctx);
-        picker
-    }
-
-    fn load(&mut self, ctx: &Context) {
-        self.listing = None;
-        self.error = None;
-        let repaint_ctx = ctx.clone();
-        self.loading = Some(read_directory(self.files.directory.clone(), move || {
-            repaint_ctx.request_repaint();
-        }));
-    }
-
-    fn update(&mut self, ctx: &Context) -> String {
-        let (directory, filter) = self.files.query_location(self.modal.query());
-        if directory != self.files.directory {
-            self.files.directory = directory;
-            self.load(ctx);
-        }
-        if let Some(result) = self.loading.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.loading = None;
-            match result {
-                Ok(listing) => self.listing = Some(listing),
-                Err(err) => self.error = Some(err),
-            }
-        }
-        filter
-    }
-}
-
-fn directory_query(dir: &Path) -> String {
-    let mut text = dir.to_string_lossy().into_owned();
-    if !text.ends_with(std::path::MAIN_SEPARATOR) {
-        text.push(std::path::MAIN_SEPARATOR);
-    }
-    text
-}
 
 fn rgba_to_color_image(width: u32, height: u32, pixels: &[u8]) -> Option<Arc<ColorImage>> {
     let w = usize::try_from(width).ok()?;
@@ -338,22 +279,14 @@ impl HorizonApp {
 
         let submit = matches!(action, ComposerAction::Submit { .. });
         let submitted_draft = submit.then(|| self.take_submitted_draft(panel_id)).flatten();
-        let card_waits = self.painted_card_waits(panel_id, action, agent_state);
-        if card_waits && !submit {
-            return;
-        }
-        // A second paste or opening a form could change what the pending Enter submits.
-        let pending = submit && (card_waits || self.delayed_composer_writes.has_pending_for_panel(panel_id));
-        let uses_queue = matches!(action, ComposerAction::OpenQueuedQuestions) || (agent_state == QUEUED && submit);
-        if pending || (uses_queue && !self.can_write_to_queue(panel_id, now, current_doc.as_deref())) {
-            if submit {
-                let err = if pending {
-                    ComposerError::SubmitInProgress
-                } else {
-                    ComposerError::SubmitStateChanged
-                };
-                self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, err);
-            }
+        if self.block_in_flight_or_stale_queue_action(
+            panel_id,
+            action,
+            agent_state,
+            current_doc.as_deref(),
+            submitted_draft.as_ref(),
+            now,
+        ) {
             return;
         }
 
@@ -370,10 +303,19 @@ impl HorizonApp {
 
         let active_prompt = active_permission(current_doc.as_deref());
         let model_change_pending = self.has_pending_model_switch(panel_id);
+        let Some(planning_state) = self.resolve_composer_planning_state(
+            panel_id,
+            action,
+            agent_state,
+            model_change_pending,
+            submitted_draft.as_ref(),
+        ) else {
+            return;
+        };
         match plan_composer_action_with_gate(
             action,
             kind,
-            agent_state,
+            planning_state,
             model_change_pending,
             active_prompt,
             bracketed_paste,
@@ -400,6 +342,71 @@ impl HorizonApp {
         }
     }
 
+    fn block_in_flight_or_stale_queue_action(
+        &mut self,
+        panel_id: PanelId,
+        action: &ComposerAction,
+        agent_state: PanelAgentState,
+        current_doc: Option<&ConversationDocument>,
+        submitted_draft: Option<&horizon_conversation::ComposerDraft>,
+        now: Instant,
+    ) -> bool {
+        let submit = matches!(action, ComposerAction::Submit { .. });
+        let card_waits = self.painted_card_waits(panel_id, action, agent_state);
+        if card_waits && !submit {
+            return true;
+        }
+        // A second paste or opening a form could change what the pending Enter submits.
+        let pending = submit && (card_waits || self.delayed_composer_writes.has_pending_for_panel(panel_id));
+        let uses_queue = matches!(action, ComposerAction::OpenQueuedQuestions) || (agent_state == QUEUED && submit);
+        if pending || (uses_queue && !self.can_write_to_queue(panel_id, now, current_doc)) {
+            if submit {
+                let err = if pending {
+                    ComposerError::SubmitInProgress
+                } else {
+                    ComposerError::SubmitStateChanged
+                };
+                self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft.cloned(), err);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn resolve_composer_planning_state(
+        &mut self,
+        panel_id: PanelId,
+        action: &ComposerAction,
+        agent_state: PanelAgentState,
+        model_change_pending: bool,
+        submitted_draft: Option<&horizon_conversation::ComposerDraft>,
+    ) -> Option<PanelAgentState> {
+        let ComposerAction::Submit { text, attachments } = action else {
+            return Some(agent_state);
+        };
+        if model_change_pending {
+            return Some(agent_state);
+        }
+        let queues_on_home = self.should_enqueue_in_local_home_queue(panel_id, agent_state)
+            || (agent_state == PanelAgentState::Working
+                && self.sync.is_mirror_panel(panel_id)
+                && self.working_queue_supported_for_panel(panel_id));
+        if queues_on_home {
+            if attachments.is_empty() && horizon_conversation::is_slash_command(text) {
+                self.handle_refused_composer_action(
+                    panel_id,
+                    action,
+                    agent_state,
+                    submitted_draft.cloned(),
+                    ComposerError::CommandWhileWorking,
+                );
+                return None;
+            }
+            return Some(PanelAgentState::WaitingForInput);
+        }
+        Some(agent_state)
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "plan dispatch needs context, panel, kind, action, state, doc, optional draft, write plan, and clock"
@@ -416,6 +423,12 @@ impl HorizonApp {
         plan: horizon_conversation::TerminalWritePlan,
         now: Instant,
     ) {
+        if matches!(action, ComposerAction::Submit { .. })
+            && self.should_enqueue_in_local_home_queue(panel_id, agent_state)
+        {
+            self.enqueue_local_home_message(ctx, panel_id, action, agent_state, submitted_draft);
+            return;
+        }
         let interrupt_path = classify_interrupt_like_action(OutgoingPanelAction::Composer {
             action,
             effective_state: agent_state,
@@ -487,6 +500,7 @@ impl HorizonApp {
             }
         }
         if is_interrupt {
+            self.clear_local_home_queue_on_interrupt(ctx, panel_id);
             self.delayed_composer_writes.cancel_panel(panel_id);
             self.forget_older_input(panel_id);
             self.cancel_model_switch_for_panel(panel_id, now);
@@ -696,6 +710,7 @@ impl HorizonApp {
         self.poll_stop_recoveries_at(ctx, now);
         self.settle_one_input_messages(ctx, now);
         self.settle_clear_contexts(ctx, now);
+        self.poll_home_message_queues_at(ctx, now);
         if self.delayed_composer_writes.is_empty() {
             return;
         }
@@ -821,7 +836,7 @@ impl HorizonApp {
         }
     }
 
-    fn check_draft_file(&mut self, ctx: &Context, panel_id: PanelId, path: PathBuf) {
+    pub(super) fn check_draft_file(&mut self, ctx: &Context, panel_id: PanelId, path: PathBuf) {
         let field = self.panel_render_caches.attachment_editor(panel_id);
         self.composer_attachments.enqueue(ctx, panel_id, field, path);
     }
@@ -880,105 +895,5 @@ impl HorizonApp {
         self.check_draft_file(ctx, panel_id, path);
         ctx.request_repaint();
         true
-    }
-
-    pub(in crate::app) fn composer_file_picker_open(&self) -> bool {
-        self.composer_file_picker.is_some()
-    }
-
-    pub(in crate::app) fn render_composer_file_picker(&mut self, ctx: &Context) {
-        let Some(mut picker) = self.composer_file_picker.take() else {
-            return;
-        };
-        if self.board.panel(picker.panel_id).is_none() {
-            return;
-        }
-        let filter = picker.update(ctx);
-        let results: Vec<&DirectoryEntry> = picker
-            .listing
-            .as_ref()
-            .map(|listing| picker.files.visible_entries(listing, &filter))
-            .unwrap_or_default();
-        picker.modal.clamp_selected(results.len());
-        let empty = if picker.loading.is_some() {
-            "Loading files…"
-        } else {
-            "No matching files."
-        };
-        let mut keep_open = true;
-        let mut chosen_file: Option<(PathBuf, Option<usize>)> = None;
-
-        let action = picker.modal.show(
-            ctx,
-            &PickerModalConfig {
-                id_source: "conversation_composer_file_picker",
-                heading: "Attach file",
-                hint_text: "Search files or enter a path…",
-                status_text: Some(picker.error.as_deref().unwrap_or("Select a file to attach")),
-                empty_state: PickerEmptyState {
-                    message: empty,
-                    color: theme::FG_DIM(),
-                },
-                footer_action_label: None,
-            },
-            &results,
-            |ui, _row_width, _index, entry, selected| {
-                let name = entry
-                    .path
-                    .file_name()
-                    .and_then(std::ffi::OsStr::to_str)
-                    .unwrap_or("file");
-                let label = if entry.directory {
-                    format!("{name}/")
-                } else {
-                    name.to_owned()
-                };
-                ui.selectable_label(selected, label).clicked()
-            },
-        );
-
-        match action {
-            PickerModalAction::Cancelled => keep_open = false,
-            PickerModalAction::Submit | PickerModalAction::CompleteSelection => {
-                let index = picker.modal.selected_index();
-                if let Some(entry) = results.get(index) {
-                    if entry.directory {
-                        picker.modal.set_query(directory_query(&entry.path));
-                    } else {
-                        let size = usize::try_from(entry.size).ok();
-                        chosen_file = Some((entry.path.clone(), size));
-                        keep_open = false;
-                    }
-                }
-            }
-            PickerModalAction::ClickedRow(index) => {
-                if let Some(entry) = results.get(index) {
-                    if entry.directory {
-                        picker.modal.set_query(directory_query(&entry.path));
-                    } else {
-                        let size = usize::try_from(entry.size).ok();
-                        chosen_file = Some((entry.path.clone(), size));
-                        keep_open = false;
-                    }
-                }
-            }
-            PickerModalAction::FooterAction | PickerModalAction::None => {}
-        }
-
-        if let Some((path, size)) = chosen_file {
-            let panel_id = picker.panel_id;
-            let composer = self.panel_render_caches.attachment_editor(panel_id);
-            if let Some(byte_size) = size {
-                let _ = self
-                    .composer_attachments
-                    .stage_direct(panel_id, composer, &path, byte_size);
-            } else {
-                self.check_draft_file(ctx, panel_id, path);
-            }
-            ctx.request_repaint();
-        }
-        if keep_open {
-            self.composer_file_picker = Some(picker);
-        }
     }
 }

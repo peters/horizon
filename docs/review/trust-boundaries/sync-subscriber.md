@@ -1244,7 +1244,11 @@ enabled.
   result, a lost result and a changed store never send it again. A home that lies
   can thus get the same text two times, but not more, and it already controls the
   terminal that gets it. The role, the online state and the limits of the outbox
-  are the same as for each raw input.
+  are the same as for each raw input. When `Welcome.capabilities` includes
+  `CAPABILITY_HOME_MESSAGE_QUEUE_V1` (`"home-message-queue-v1"`, `SYNC-247`),
+  `SyncSubscriber::submit_message_while_working` sends one marked `submit`
+  input while the mirrored agent works even if an earlier idle attempt recorded
+  `SubmitUnsupported` for that panel, while keeping idle checks unchanged.
 - **Count of waiting questions (SYNC-170).** `ConversationBlock.waiting_questions`
   is untrusted. Validation keeps it only on a divider block and at most `64`.
   The desktop draws the divider for it and offers no action. A Device Sync

@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use horizon_conversation::{BRACKETED_PASTE_END, BRACKETED_PASTE_START};
 use horizon_sync_protocol::{
-    CAPABILITY_INPUT_SUBMIT_V1, DEFAULT_INPUT_TTL_MS, InputOutcome, InputStatus, MAX_RAW_INPUT_BYTES, is_input_expired,
+    CAPABILITY_HOME_MESSAGE_QUEUE_V1, CAPABILITY_INPUT_SUBMIT_V1, DEFAULT_INPUT_TTL_MS, InputOutcome, InputStatus,
+    MAX_RAW_INPUT_BYTES, is_input_expired,
 };
 
 use super::input_receipt::{SyncInputDispatch, SyncInputReceipt, enqueue_marked_chunks};
@@ -20,6 +21,7 @@ use super::{PanelKey, SharedSub, SyncSubscriber, now_ms};
 #[derive(Default)]
 pub(super) struct MessageSubmitState {
     pub(super) hub_takes_enter: bool,
+    pub(super) home_message_queue: bool,
     /// The home cannot read the input field of the program in these panels.
     unsupported: HashSet<PanelKey>,
 }
@@ -28,6 +30,7 @@ impl MessageSubmitState {
     pub(super) fn connected(&mut self, capabilities: &[String]) {
         *self = Self {
             hub_takes_enter: capabilities.iter().any(|name| name == CAPABILITY_INPUT_SUBMIT_V1),
+            home_message_queue: capabilities.iter().any(|name| name == CAPABILITY_HOME_MESSAGE_QUEUE_V1),
             unsupported: HashSet::new(),
         };
     }
@@ -56,6 +59,12 @@ impl SyncSubscriber {
         Duration::from_millis(u64::from(DEFAULT_INPUT_TTL_MS))
     }
 
+    /// Whether the connected home holds ordinary messages sent while any of the seven agent kinds works.
+    #[must_use]
+    pub fn home_queues_working_messages(&self) -> bool {
+        self.0.lock().message_submit.home_message_queue
+    }
+
     /// Act as if the home of this connection cannot submit a message itself.
     #[doc(hidden)]
     pub fn use_two_inputs_for_tests(&self) {
@@ -66,13 +75,32 @@ impl SyncSubscriber {
     /// inputs.
     #[must_use]
     pub fn submit_message(&self, node: &str, panel: &str, paste: &[u8]) -> Option<SyncInputDispatch> {
+        self.submit_message_inner(node, panel, paste, false)
+    }
+
+    /// Queue `paste` as one message to a working agent on a home that supports [`CAPABILITY_HOME_MESSAGE_QUEUE_V1`],
+    /// bypassing idle field-readback exclusions so all seven agent kinds enqueue in one input.
+    #[must_use]
+    pub fn submit_message_while_working(&self, node: &str, panel: &str, paste: &[u8]) -> Option<SyncInputDispatch> {
+        self.submit_message_inner(node, panel, paste, true)
+    }
+
+    fn submit_message_inner(
+        &self,
+        node: &str,
+        panel: &str,
+        paste: &[u8],
+        for_working_queue: bool,
+    ) -> Option<SyncInputDispatch> {
         if !is_one_message(paste) {
             return None;
         }
         {
             let mem = self.0.lock();
             let key = (node.to_owned(), panel.to_owned());
-            if !mem.message_submit.hub_takes_enter || mem.message_submit.unsupported.contains(&key) {
+            let blocked_by_unsupported = !(for_working_queue && mem.message_submit.home_message_queue)
+                && mem.message_submit.unsupported.contains(&key);
+            if !mem.message_submit.hub_takes_enter || blocked_by_unsupported {
                 return None;
             }
         }

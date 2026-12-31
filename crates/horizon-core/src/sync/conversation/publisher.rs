@@ -5,6 +5,7 @@ mod history;
 mod parts;
 mod pictures;
 mod pieces;
+mod queue;
 mod resume;
 mod revisions;
 mod tail;
@@ -28,10 +29,11 @@ use self::fallback::{SentFallback, fallback_payload};
 use self::files::HomeFileAccess;
 #[cfg(test)]
 pub(crate) use self::files::tests::sent_file_fixture;
-use self::history::{PanelHistoryState, TailHistoryExtent, build_delta, build_full_payloads, generate_stream_epoch};
+use self::history::{PanelHistoryState, TailHistoryExtent, generate_stream_epoch};
 use self::parts::DividedChange;
 use self::pictures::PictureStampInput;
 use self::pieces::PublishedDocument;
+use self::queue::{emit_document_updates, emit_fallback_to_all};
 use self::revisions::RevisionHistory;
 use self::tail::TailWindow;
 #[cfg(test)]
@@ -42,7 +44,7 @@ use crate::conversation_assets::PanelConversationAssetSource;
 use crate::panel::PanelId;
 use crate::panel::conversation::{
     BuildOutcome, BuildRequest, CONVERSATION_MIN_BUILD_INTERVAL, ConversationScrollTracker, ConversationWorker,
-    RepaintHook,
+    RepaintHook, document_with_home_queue,
 };
 use crate::sync::{PanelFilePolicy, SyncPanelRegistration};
 
@@ -128,9 +130,13 @@ struct PanelConversationState {
     last_applied_seq: u64,
     alternate_screen: bool,
     current_doc: Option<PublishedDocument>,
+    /// Raw worker document prior to home message-queue preview merging.
+    raw_source_doc: Option<Arc<ConversationDocument>>,
     /// Newest worker document with its stamps and all guessed pictures. `current_doc` has only
     /// the guesses that were found, and its long tool runs are in pieces.
     source_doc: Option<Arc<ConversationDocument>>,
+    last_queue_revision: u64,
+    home_queued_previews: Vec<String>,
     prompt_suggestion: Option<String>,
     start_page: bool,
     history: RevisionHistory,
@@ -161,7 +167,10 @@ impl PanelConversationState {
             last_applied_seq: 0,
             alternate_screen: false,
             current_doc: None,
+            raw_source_doc: None,
             source_doc: None,
+            last_queue_revision: 0,
+            home_queued_previews: Vec::new(),
             prompt_suggestion: None,
             start_page: false,
             history: RevisionHistory::default(),
@@ -202,6 +211,8 @@ impl PanelConversationState {
         self.pictures = PanelPictureStamps::default();
         self.stamps_unpublished = false;
         self.last_stamp_revision_at = None;
+        self.last_queue_revision = 0;
+        self.home_queued_previews.clear();
         self.restart_line_space();
         if let Some(worker) = worker {
             history::cancel_panel_workers(worker, self.worker_id);
@@ -212,6 +223,7 @@ impl PanelConversationState {
     /// a new stream epoch, so no line of the old space is valid in a later request.
     fn restart_line_space(&mut self) {
         self.current_doc = None;
+        self.raw_source_doc = None;
         self.source_doc = None;
         (self.reply_tx, self.reply_rx) = mpsc::channel();
         self.rotate_epoch();
@@ -267,15 +279,17 @@ impl PanelConversationState {
                 // Upstream source revision reset: start a new epoch so no peer compares old and new chains.
                 self.rotate_epoch();
             } else if source_revision == prev_source {
-                if self.prompt_suggestion != prompt_suggestion {
-                    self.prompt_suggestion = prompt_suggestion;
-                    if let Some(current) = self.current_doc.clone() {
-                        self.commit_published_document(current, 0);
-                    }
+                let suggestion_changed = self.prompt_suggestion != prompt_suggestion;
+                self.prompt_suggestion = prompt_suggestion;
+                self.publish_home_queue_change();
+                if suggestion_changed && let Some(current) = self.current_doc.clone() {
+                    self.commit_published_document(current, 0);
                 }
                 return;
             }
         }
+        let raw_doc = Arc::clone(&doc);
+        doc = document_with_home_queue(&raw_doc, &self.home_queued_previews, None);
         if let Some(input) = pictures {
             let roots = input.source.roots_for_document(&doc);
             self.pictures.sync_roots(roots, input.issued_seq, input.now);
@@ -286,6 +300,7 @@ impl PanelConversationState {
         self.prompt_suggestion = prompt_suggestion;
         self.last_source_revision = Some(source_revision);
         let published = PublishedDocument::with_runs_in_pieces(without_unfound_guesses(&doc));
+        self.raw_source_doc = Some(raw_doc);
         self.source_doc = Some(doc);
         self.commit_published_document(published, source_revision);
     }
@@ -763,6 +778,7 @@ fn step_panel(
         return;
     }
 
+    let queue_changed = state.sync_home_queue(term.message_queue());
     state.poll_worker_results(asset_source, pictures.issued_seq(), now);
     (state.scroll_tracker).set_sent_pictures(asset_source.sent_pictures.as_ref());
     submit_panel_build_if_due(state, term, worker, wake, now, next_wake);
@@ -778,6 +794,10 @@ fn step_panel(
             next_wake,
         );
         return;
+    }
+
+    if queue_changed {
+        state.publish_home_queue_change();
     }
 
     state.queue_picture_observations(pictures, pid, wake, now, next_wake);
@@ -871,130 +891,5 @@ fn submit_panel_build_if_due(
         state.last_submitted_gen = None;
         let retry = now + CONVERSATION_MIN_BUILD_INTERVAL;
         *next_wake = Some(next_wake.map_or(retry, |prev| prev.min(retry)));
-    }
-}
-
-fn emit_fallback_to_all(
-    node_id: &str,
-    panel_id: &str,
-    state: &mut PanelConversationState,
-    fallback: impl Into<SentFallback>,
-    now: Instant,
-    out: &mut Vec<EnvelopePayload>,
-    next_wake: &mut Option<Instant>,
-) {
-    let fallback = fallback.into();
-    state.drop_unconfirmed_revisions();
-    state.older_history.served = resume::ServedPages::None;
-    state.clear_history_access();
-    let stream_epoch = state.stream_epoch;
-    for (&subscriber_id, sub) in &mut state.subscribers {
-        let state_changed = sub.last_sent_fallback != Some(fallback);
-        if !state_changed && !sub.force_reply {
-            continue;
-        }
-        if let Some(last_at) = sub.last_sent_at {
-            let due = last_at + CONVERSATION_MIN_UPDATE_INTERVAL;
-            if now < due {
-                *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
-                continue;
-            }
-        }
-        out.push(fallback_payload(
-            node_id,
-            panel_id,
-            subscriber_id,
-            stream_epoch,
-            fallback,
-        ));
-        sub.last_sent_fallback = Some(fallback);
-        sub.last_sent_revision = 0;
-        sub.needs_full = true;
-        sub.force_reply = false;
-        sub.resume_base = None;
-        sub.last_sent_at = Some(now);
-    }
-}
-
-fn emit_document_updates(
-    node_id: &str,
-    panel_id: &str,
-    state: &mut PanelConversationState,
-    now: Instant,
-    fallbacks_out: &mut Vec<EnvelopePayload>,
-    data_out: &mut Vec<EnvelopePayload>,
-    next_wake: &mut Option<Instant>,
-) {
-    let mut sub_ids: Vec<u64> = state.subscribers.keys().copied().collect();
-    sub_ids.sort_unstable();
-    for subscriber_id in sub_ids {
-        let (Some(sub), Some(doc)) = (state.subscribers.get(&subscriber_id), &state.current_doc) else {
-            continue;
-        };
-        let needs_send = sub.needs_full
-            || sub.force_reply
-            || sub.last_sent_fallback.is_some()
-            || sub.resume_base.is_some()
-            || sub.last_sent_revision != doc.revision;
-        if !needs_send {
-            continue;
-        }
-        if let Some(last_at) = sub.last_sent_at {
-            let due = last_at + CONVERSATION_MIN_UPDATE_INTERVAL;
-            if now < due {
-                *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
-                continue;
-            }
-        }
-
-        let force_reply = sub.force_reply;
-        let base_rev = if sub.needs_full || sub.last_sent_fallback.is_some() {
-            None
-        } else {
-            sub.resume_base
-                .or_else(|| (sub.last_sent_revision > 0).then_some((state.stream_epoch, sub.last_sent_revision)))
-        };
-
-        let sent = build_delta(node_id, panel_id, subscriber_id, base_rev, force_reply, state)
-            .or_else(|| build_full_payloads(node_id, panel_id, subscriber_id, state));
-
-        if let Some(payloads) = sent {
-            let emitted = !payloads.is_empty();
-            data_out.extend(payloads);
-            state.history.mark_newest_sent();
-            // A change that went in parts gave the document a new revision.
-            if let (Some(sub_mut), Some(doc)) = (state.subscribers.get_mut(&subscriber_id), &state.current_doc) {
-                sub_mut.last_sent_revision = doc.revision;
-                sub_mut.last_sent_fallback = None;
-                sub_mut.needs_full = false;
-                sub_mut.force_reply = false;
-                sub_mut.resume_base = None;
-                if emitted {
-                    if state.tail_extent.has_more_above {
-                        sub_mut.record_history_base(doc.revision);
-                    }
-                    sub_mut.last_sent_at = Some(now);
-                }
-            }
-        } else if let Some(sub_mut) = state.subscribers.get_mut(&subscriber_id)
-            && (sub_mut.last_sent_fallback != Some(ConversationFallbackReason::Unavailable.into())
-                || sub_mut.force_reply)
-        {
-            fallbacks_out.push(fallback_payload(
-                node_id,
-                panel_id,
-                subscriber_id,
-                state.stream_epoch,
-                ConversationFallbackReason::Unavailable,
-            ));
-            state.older_history.forget_sent_files(subscriber_id);
-            sub_mut.history_bases.clear();
-            sub_mut.last_sent_fallback = Some(ConversationFallbackReason::Unavailable.into());
-            sub_mut.last_sent_revision = 0;
-            sub_mut.needs_full = true;
-            sub_mut.force_reply = false;
-            sub_mut.resume_base = None;
-            sub_mut.last_sent_at = Some(now);
-        }
     }
 }

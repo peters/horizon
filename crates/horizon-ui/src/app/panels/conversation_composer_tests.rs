@@ -358,8 +358,13 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
         [760.0, 560.0],
     );
     let _ = wait_for_doc(&ctx, &mut app, panel_id);
+    app.panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_id)
+        .expect("composer")
+        .test_disable_working_queue = true;
 
-    // No check proves what this agent does with a message during a turn.
+    // Older mirrored home without home-message-queue-v1 refuses working sends for unverified agents.
     let _ = frame(&ctx, &mut app, vec![Event::Text("Do not lose this".to_owned())]);
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
     assert!(take_writes(&writes).is_empty(), "working agent must block submit");

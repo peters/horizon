@@ -114,6 +114,11 @@ fn busy_panel_takes_first_text_without_forwarding_enter() {
         [760.0, 560.0],
     );
     let _ = wait_for_doc(&ctx, &mut app, id);
+    app.panel_render_caches
+        .conversation_composers
+        .get_mut(&id)
+        .expect("composer")
+        .test_disable_working_queue = true;
     blur(&ctx, &mut app, id);
     let _ = take_writes(&writes);
     let _ = frame(&ctx, &mut app, vec![Event::Text("wait".into())]);

@@ -508,7 +508,7 @@ impl Terminal {
             work_continuation: crate::agent_work::WorkContinuation::default(),
             shutdown_complete: Arc::new(AtomicBool::new(true)),
             work_owner: None,
-            output_wake,
+            output_wake: Arc::clone(&output_wake),
             term,
             event_sender: None,
             sync_mirror: Some(handle.clone()),
@@ -521,6 +521,12 @@ impl Terminal {
             kept_through_restart: false,
             replay_start: super::ReplayStart::Ordinary,
             clear_mark: super::ClearMark::new(),
+            message_queue: {
+                let queue_wake = Arc::clone(&output_wake);
+                crate::panel::conversation::PanelMessageQueueHandle::with_wake(Arc::new(move || {
+                    queue_wake.wake_on_event();
+                }))
+            },
             rows,
             cols,
             cell_width: 8,

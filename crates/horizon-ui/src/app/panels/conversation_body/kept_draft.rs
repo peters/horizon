@@ -68,6 +68,7 @@ pub(in crate::app::panels) struct FallbackComposerInput<'a> {
     pub(in crate::app::panels) interactive: bool,
     pub(in crate::app::panels) pointer_interactive: bool,
     pub(in crate::app::panels) remote_fallback: Option<ConversationFallback>,
+    pub(in crate::app::panels) working_queue_supported: bool,
     pub(in crate::app::panels) file_drop_hovered: bool,
     pub(in crate::app::panels) model_catalog: Option<&'a SyncAgentModelCatalog>,
     pub(in crate::app::panels) model_in_use: Option<&'a AgentModelInUse>,
@@ -270,21 +271,7 @@ fn show_docked_composer(
         composer.request_focus();
     }
 
-    let terminal_rect = input.show_ended_notice(ui, plan.terminal_rect, plan.composer_inner_x_min);
-    if plan.composer_outer_rect.min.y - plan.notice_top >= NOTICE_HEIGHT {
-        paint_notice(
-            ui,
-            plan.body_rect,
-            plan.composer_inner_x_min,
-            plan.notice_top,
-            if input.remote_fallback == Some(ConversationFallback::ApprovalOpen) {
-                OPEN_APPROVAL_NOTICE
-            } else {
-                KEPT_DRAFT_NOTICE
-            },
-        );
-    }
-
+    let terminal_rect = paint_docked_notices(ui, input, &plan);
     let attachment_thumbs = resolve_composer_attachment_thumbs(
         ui,
         panel.id,
@@ -306,6 +293,7 @@ fn show_docked_composer(
             stop_behind_card: false,
             composer_active,
             composer_enabled,
+            working_queue_supported: input.working_queue_supported,
             sending_hint: None,
             remote_prompt_suggestion: None,
             remote_fallback: input.remote_fallback,
@@ -351,4 +339,22 @@ fn show_docked_composer(
         preview_attachment: output.preview_attachment,
         agent_state,
     })
+}
+
+fn paint_docked_notices(ui: &Ui, input: &FallbackComposerInput<'_>, plan: &DockPlan) -> Rect {
+    let terminal_rect = input.show_ended_notice(ui, plan.terminal_rect, plan.composer_inner_x_min);
+    if plan.composer_outer_rect.min.y - plan.notice_top >= NOTICE_HEIGHT {
+        paint_notice(
+            ui,
+            plan.body_rect,
+            plan.composer_inner_x_min,
+            plan.notice_top,
+            if input.remote_fallback == Some(ConversationFallback::ApprovalOpen) {
+                OPEN_APPROVAL_NOTICE
+            } else {
+                KEPT_DRAFT_NOTICE
+            },
+        );
+    }
+    terminal_rect
 }

@@ -533,6 +533,7 @@ fn away_ended_draft_keeps_text_focus_without_enabling_agent_actions() {
                     interactive: true,
                     pointer_interactive: true,
                     remote_fallback: Some(reason),
+                    working_queue_supported: true,
                     file_drop_hovered: false,
                     model_catalog: None,
                     model_in_use: None,

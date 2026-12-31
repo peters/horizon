@@ -327,16 +327,19 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   **Waiting for network** means a result can arrive later. For
   **Delivery unknown**, check **Terminal** before sending again.
   The program's own queue has a separate count.
-- **Draft while the agent works.** The grey send arrow keeps the text
-  and files in the field. **Not queued · Support unknown** means
-  the desktop cannot confirm how to queue a message in this session.
-  Look below the draft, even when it contains only a picture. Point to
-  the disabled arrow, press it or press Enter to see when to try again.
-  In a short panel, scroll the message if it does not fit. Click the
-  number beside the paper clip to see the files. The model button
-  can show only its arrow.
-  The draft stays out of the queue. Send it yourself when **Send** is
-  enabled. Switching views leaves the draft in place.
+- **Send or draft while the agent works.** On a local panel and on a mirrored
+  panel connected to a home with `home-message-queue-v1`, all seven agent kinds
+  (`Claude Code`, `Codex`, `OpenCode`, `Agy`, `Kilo Code`, `Pi`, and `Grok`)
+  show **Agent is working · Enter sends**. Pressing **Send** or `Enter` holds
+  the message in the panel's FIFO queue on the home (up to 16 entries) without
+  writing bytes into the running turn, lists it in **N queued** above the
+  composer, and delivers one message per completed turn once the agent waits
+  for input. **Stop** clears the home queue (restoring the first local draft on
+  a local panel), and slash commands wait until the agent is idle. Against an
+  older home without `home-message-queue-v1`, `OpenCode`, `Kilo Code`, `Pi`,
+  and `Grok` keep the grey send arrow and **Not queued · Support unknown**
+  below the draft; send the draft yourself when **Send** is enabled. Switching
+  views leaves the draft in place.
 - **Read during a network break.** Keep the mirror panel open. An older
   page already on screen can stay visible while the connection is down.
   You can read the loaded text. Reconnect to load earlier pages or send.
