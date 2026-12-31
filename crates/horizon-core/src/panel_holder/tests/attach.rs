@@ -331,8 +331,10 @@ fn an_attach_with_a_pause_makes_a_program_that_reads_its_size_late_repaint() {
         ),
         8,
     );
+    // The stand-in can draw before this attach. The ring then holds only the end of its
+    // text, and an attach with no wait gets no repaint.
     let mut first = attach(&home, READS_SIZE_LATE);
-    wait_for_text(&mut first, "screen of 24 80.");
+    wait_for_text(&mut first, "24 80.");
     drop(first);
 
     // A busy computer gives the stand-in less time, so the wait is longer than in Horizon.

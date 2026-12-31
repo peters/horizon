@@ -344,6 +344,9 @@ Limits:
 
 - `an_attach_with_a_pause_makes_a_program_that_reads_its_size_late_repaint`: a
   program that looks at its size at intervals repaints after an attach with a wait.
+  The program can draw before the first attach, so the test waits there only for the
+  end of the text that the short ring keeps. The full text after the second attach
+  proves the repaint.
 - `only_pi_with_a_full_ring_waits_for_a_repaint`: Pi with a full ring gets the
   wait. Pi with a ring below its limit, and each other agent, gets no wait.
 - Task K8 of [the procedure](../testing/procedures/agent-kept-through-restart.md)
