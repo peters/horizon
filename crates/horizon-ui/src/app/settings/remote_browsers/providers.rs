@@ -123,9 +123,12 @@ fn provider_summary_tag(profile: &RemoteProviderProfile, readiness: &[Credential
     if any_unbound {
         return ("Not bound", theme::PALETTE_YELLOW());
     }
+    if readiness.iter().any(|entry| entry.state == CredentialState::Locked) {
+        return ("Locked", theme::PALETTE_RED());
+    }
     if readiness
         .iter()
-        .any(|entry| matches!(entry.state, CredentialState::Locked | CredentialState::StoreUnavailable))
+        .any(|entry| entry.state == CredentialState::StoreUnavailable)
     {
         return ("Store issue", theme::PALETTE_RED());
     }

@@ -466,3 +466,145 @@ fn browsers_and_devices_fit_wide_and_narrow_without_horizontal_overflow() {
         }
     }
 }
+
+fn seed_locked_os_store(app: &mut crate::app::HorizonApp) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    use horizon_core::remote_browser_credential::{CredentialLocator, RemoteCredentialStore};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let profile = bearer_profile(
+        "https://grid.example.test/wd/hub",
+        "EXAMPLE_PROVIDER_KEY",
+        Some(CredentialBinding {
+            store: CredentialStoreKind::OsKeychain,
+            slot: Some("remote-browser/example-provider/EXAMPLE_PROVIDER_KEY".into()),
+        }),
+    );
+    let key_ref = CredentialReference::from("EXAMPLE_PROVIDER_KEY");
+    let locator = CredentialLocator::new(&profile.endpoint, &key_ref, &profile.credential_bindings[&key_ref]);
+    let locked_flag = Arc::new(AtomicBool::new(false));
+    let mut store = FakeCredentialStore::with_shared_lock(Arc::clone(&locked_flag));
+    store.put(&locator, b"tok-en").expect("seed");
+    locked_flag.store(true, Ordering::SeqCst);
+    app.remote_browser_credentials = CredentialWorkbench::with_opener(Box::new(move || {
+        Ok(Box::new(store) as Box<dyn RemoteCredentialStore + Send>)
+    }));
+
+    app.toggle_settings();
+    if let Some(editor) = app.settings.as_mut() {
+        editor.active_tab = SettingsTab::RemoteBrowsers;
+        if let Some(cfg) = editor.editing_config.as_mut() {
+            cfg.browser
+                .remote
+                .providers
+                .insert("example-provider".to_string(), profile);
+            editor.buffer = cfg.to_yaml().expect("yaml");
+        }
+    }
+    locked_flag
+}
+
+fn wait_for_texts(
+    ctx: &egui::Context,
+    app: &mut crate::app::HorizonApp,
+    viewport: [f32; 2],
+    first: &str,
+    second: &str,
+    failure: &str,
+) -> egui::FullOutput {
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let output = window_frame(ctx, app, viewport, Vec::new());
+        if find_text(&output, first).is_some() && find_text(&output, second).is_some() {
+            return output;
+        }
+        assert!(Instant::now() < deadline, "{failure}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn locked_os_store_shows_unlock_control_fits_narrow_layout_and_recovers_readiness_on_click() {
+    use std::sync::atomic::Ordering;
+
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+    let locked_flag = seed_locked_os_store(&mut app);
+    let viewport = [2200.0_f32, 1600.0];
+
+    let locked_output = wait_for_texts(
+        &ctx,
+        &mut app,
+        viewport,
+        "Unlock credential store",
+        "locked",
+        "locked state and unlock button never appeared",
+    );
+    assert!(
+        find_text(&locked_output, "Locked").is_some(),
+        "store card should show Locked badge"
+    );
+    assert!(
+        find_text(&locked_output, "Collection `login` is locked.").is_some(),
+        "store card should name the locked login collection"
+    );
+
+    // Narrow 800x600 viewport must render the unlock row without horizontal overflow.
+    let narrow = [800.0_f32, 600.0];
+    let _ = window_frame(&ctx, &mut app, narrow, Vec::new());
+    let narrow_output = window_frame(&ctx, &mut app, narrow, Vec::new());
+    let panel_rect = app.settings.as_ref().and_then(|e| e.panel_rect).expect("panel_rect");
+    for (text, rect) in painted_texts(&narrow_output) {
+        if rect.min.x >= panel_rect.min.x && rect.min.y > panel_rect.min.y + 120.0 {
+            assert!(
+                rect.max.x <= panel_rect.max.x + 1.0,
+                "narrow locked Settings > Browsers overflowed for {text:?} ({} > {})",
+                rect.max.x,
+                panel_rect.max.x
+            );
+        }
+    }
+
+    // Return to wide viewport and click Unlock credential store.
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let wide_locked = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let unlock_btn = find_text(&wide_locked, "Unlock credential store").expect("unlock button");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(unlock_btn.center()));
+
+    let unlocked_output = wait_for_texts(
+        &ctx,
+        &mut app,
+        viewport,
+        "Available",
+        "present",
+        "unlock did not restore present readiness",
+    );
+    assert!(find_text(&unlocked_output, "Unlock credential store").is_none());
+    assert!(find_text(&unlocked_output, "Unlocked OS credential store collection `login`.").is_some());
+    assert!(
+        !painted_texts(&unlocked_output)
+            .iter()
+            .any(|(text, _)| text.contains("tok-en")),
+        "secret value must never appear on screen"
+    );
+
+    // Relock via NameOwnerChanged: Locked badge returns and stale Unlocked notice disappears.
+    locked_flag.store(true, Ordering::SeqCst);
+    app.remote_browser_credentials
+        .notify_service_owner_changed_for_tests(true);
+    let relocked_output = wait_for_texts(
+        &ctx,
+        &mut app,
+        viewport,
+        "Unlock credential store",
+        "locked",
+        "relock did not reappear in Settings",
+    );
+    assert!(
+        find_text(&relocked_output, "Unlocked OS credential store collection `login`.").is_none(),
+        "stale Unlocked notice must clear after relock"
+    );
+}

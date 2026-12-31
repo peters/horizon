@@ -777,6 +777,8 @@ impl HorizonApp {
         if self.template_config.browser.remote != config.browser.remote {
             self.remote_browser_credentials
                 .load_environment_bindings(&config.browser.remote);
+            self.remote_browser_credentials
+                .track_remote_config(&config.browser.remote);
         }
         if self.template_config.secrets != config.secrets {
             self.named_secrets.sync_names(&config.secrets.secret_names());

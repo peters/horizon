@@ -55,6 +55,7 @@ impl HorizonApp {
         self.refuse_claimed_machine_requests();
         self.refuse_claimed_browser_profile_requests();
         self.refuse_claimed_browser_route_requests();
+        self.refuse_claimed_browser_credentials_requests();
         self.refuse_claimed_sync_sim_requests();
         self.refuse_claimed_notify_requests();
         #[cfg(target_os = "linux")]

@@ -449,6 +449,27 @@ per-profile errors. Profiles use their own credential bindings; names alone do
 not provide isolation. Usage does not reserve a device. Never pass credentials
 or raw provider capabilities.
 
+`browser_credentials` operations are `status` and `unlock`.
+Use `browser_credentials` (or the matching CLI `horizon browser-credentials status`
+and `horizon browser-credentials unlock`) when a remote browser target uses the
+OS credential store:
+- `status` (optional `provider`) inspects live OS-store lock state (`opening`,
+  `available`, `locked`, or `unavailable`), `locked_collection` (for example
+  `login` on GNOME Keyring), `can_unlock`, `unlock_in_progress`, and
+  per-provider reference readiness (`present`, `missing`, `locked`,
+  `store_unavailable`, or `checking`) without allocating or prompting. On Linux,
+  Horizon watches `NameOwnerChanged` on `org.freedesktop.secrets` so `status`
+  reflects a relocked store after a Secret Service daemon restart without an
+  allocation attempt.
+- `unlock` (optional `timeout_millis`, 5000–300000 ms, default 120000) asks the
+  person to unlock the locked Secret Service collection on one D-Bus
+  connection (`Unlock` + `Prompt`), coalescing concurrent prompts and refreshing
+  readiness on completion. The person can also click **Unlock credential store**
+  in **Settings > Browsers**. Refusal codes are `unlock_dismissed`,
+  `unlock_timeout`, `unlock_unsupported` (for example on macOS),
+  `store_unavailable`, `provider_unknown`, `config_invalid`, `host_timeout`, and
+  `ambiguous_host`. Never ask for or pass passwords or secret values.
+
 Outside Horizon, `horizon-browser mcp --standalone --config <host-file>` serves
 the same tools for the remote targets of a host file. It starts no local
 browser, so `browser_create` needs a `target`. Close each session when the task

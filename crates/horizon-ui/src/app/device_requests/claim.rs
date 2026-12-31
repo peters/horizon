@@ -228,6 +228,7 @@ impl HorizonApp {
                 || self.machine_claim.outstanding()
                 || self.browser_profile_claim.outstanding()
                 || self.browser_route_claim.outstanding()
+                || self.browser_credentials_claim.outstanding()
                 || self.sync_sim_claim.outstanding()
                 || self.notify_claim.outstanding()
         }
@@ -237,6 +238,7 @@ impl HorizonApp {
                 || self.machine_claim.outstanding()
                 || self.browser_profile_claim.outstanding()
                 || self.browser_route_claim.outstanding()
+                || self.browser_credentials_claim.outstanding()
                 || self.sync_sim_claim.outstanding()
                 || self.notify_claim.outstanding()
         }

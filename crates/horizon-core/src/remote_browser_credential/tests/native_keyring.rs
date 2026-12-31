@@ -10,21 +10,39 @@ struct Daemon(Child);
 
 impl Daemon {
     fn start(root: &Path) -> Self {
+        Self::start_with_mode(root, true)
+    }
+
+    fn start_locked(root: &Path) -> Self {
+        Self::start_with_mode(root, false)
+    }
+
+    fn start_with_mode(root: &Path, unlock_on_start: bool) -> Self {
         let log = std::fs::File::create(root.join("daemon.log")).unwrap();
-        let mut child = Command::new("gnome-keyring-daemon")
-            .args(["--foreground", "--unlock", "--components=secrets"])
+        let mut command = Command::new("gnome-keyring-daemon");
+        command.arg("--foreground");
+        if unlock_on_start {
+            command.arg("--unlock");
+        }
+        command
+            .arg("--components=secrets")
             .arg(format!("--control-directory={}", root.join("control").display()))
-            .stdin(Stdio::piped())
             .stdout(log.try_clone().unwrap())
-            .stderr(log)
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"synthetic-fixture-password")
-            .unwrap();
+            .stderr(log);
+        if unlock_on_start {
+            command.stdin(Stdio::piped());
+        } else {
+            command.stdin(Stdio::null());
+        }
+        let mut child = command.spawn().unwrap();
+        if unlock_on_start {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(b"synthetic-fixture-password")
+                .unwrap();
+        }
         let mut daemon = Self(child);
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
@@ -61,6 +79,29 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         self.0.kill().ok();
         self.0.wait().ok();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let output = Command::new("gdbus")
+                .args([
+                    "call",
+                    "--session",
+                    "--dest",
+                    "org.freedesktop.DBus",
+                    "--object-path",
+                    "/org/freedesktop/DBus",
+                    "--method",
+                    "org.freedesktop.DBus.NameHasOwner",
+                    "org.freedesktop.secrets",
+                ])
+                .output();
+            if let Ok(output) = output
+                && output.status.success()
+                && String::from_utf8_lossy(&output.stdout).trim() == "(false,)"
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
 }
 
@@ -113,7 +154,7 @@ fn credentials_survive_secret_service_restart() {
     assert!(store.contains(&key_locator).unwrap());
 
     drop(daemon);
-    let _restarted = Daemon::start(&root);
+    let restarted = Daemon::start(&root);
     let mut capture = Capture(Vec::new());
     store
         .with_secret(&user_locator, &mut capture)
@@ -143,6 +184,10 @@ fn credentials_survive_secret_service_restart() {
     store.delete(&key_locator).unwrap();
     assert!(!store.contains(&user_locator).unwrap());
     assert!(!store.contains(&key_locator).unwrap());
+    wait_until(&mut workbench, |w| !w.is_busy());
+    drop(workbench);
+    drop(store);
+    drop(restarted);
 }
 
 #[test]
@@ -200,4 +245,281 @@ fn locked_and_ambiguous_credentials_fail_without_unlocking() {
     );
     assert!(login.is_locked().unwrap());
     assert_eq!(capture.0, b"unchanged");
+}
+
+#[test]
+#[ignore = "requires scripts/browser-smoke/credentials.sh private Secret Service fixture"]
+fn daemon_restart_relocked_updates_readiness_via_name_owner_changed() {
+    use browserctl_core::remote::RemoteBrowserConfig;
+    use std::collections::BTreeMap;
+
+    let root = fixture_root();
+    let daemon = Daemon::start(&root);
+    let mut profile = basic_profile(CredentialStoreKind::OsKeychain, CredentialStoreKind::Session);
+    let user = CredentialReference::from("user");
+    profile.credential_bindings.get_mut(&user).unwrap().slot = Some("relock-user".to_string());
+    let remote = RemoteBrowserConfig {
+        providers: BTreeMap::from([("grid".to_string(), profile.clone())]),
+        targets: BTreeMap::new(),
+    };
+    let mut workbench = CredentialWorkbench::spawn_platform();
+    workbench.track_remote_config(&remote);
+    wait_until(&mut workbench, |w| w.keychain_state() == &KeychainState::Available);
+    workbench
+        .store_in_keychain("grid", &profile, &user, b"synthetic-user")
+        .unwrap();
+    wait_until(&mut workbench, |w| {
+        w.readiness(&profile)[0].state == CredentialState::Present
+    });
+    assert!(!workbench.is_store_locked());
+
+    // Kill the unlocked daemon and start a fresh locked daemon on the same private bus.
+    // NameOwnerChanged on org.freedesktop.secrets must flip readiness to Locked
+    // without calling revalidate_on_next_read() and without any allocation attempt.
+    drop(daemon);
+    let locked_daemon = Daemon::start_locked(&root);
+    wait_until(&mut workbench, |w| {
+        w.readiness(&profile)[0].state == CredentialState::Locked
+    });
+    assert!(workbench.is_store_locked());
+    assert_eq!(workbench.locked_collection(), Some("login"));
+    wait_until(&mut workbench, |w| !w.is_busy());
+    drop(workbench);
+    drop(locked_daemon);
+}
+
+#[derive(Clone, Copy)]
+enum MockPromptMode {
+    Accept,
+    Dismiss,
+    HangUntilDismissed,
+}
+
+struct MockSecretService {
+    locked: Arc<std::sync::atomic::AtomicBool>,
+    unlock_sender: Arc<std::sync::Mutex<Option<String>>>,
+    prompt_path: String,
+}
+
+#[zbus::interface(name = "org.freedesktop.Secret.Service")]
+impl MockSecretService {
+    fn read_alias(&self, name: &str) -> zbus::zvariant::OwnedObjectPath {
+        let _ = &self.prompt_path;
+        if name == "default" {
+            zbus::zvariant::OwnedObjectPath::try_from("/org/freedesktop/secrets/collection/login").unwrap()
+        } else {
+            zbus::zvariant::OwnedObjectPath::try_from("/").unwrap()
+        }
+    }
+
+    fn search_items(
+        &self,
+        attributes: std::collections::HashMap<String, String>,
+    ) -> (
+        Vec<zbus::zvariant::OwnedObjectPath>,
+        Vec<zbus::zvariant::OwnedObjectPath>,
+    ) {
+        let _ = (&self.prompt_path, attributes);
+        (Vec::new(), Vec::new())
+    }
+
+    fn unlock(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        objects: Vec<zbus::zvariant::ObjectPath<'_>>,
+    ) -> (Vec<zbus::zvariant::OwnedObjectPath>, zbus::zvariant::OwnedObjectPath) {
+        drop(objects);
+        if let Some(sender) = header.sender() {
+            *self.unlock_sender.lock().unwrap() = Some(sender.to_string());
+        }
+        drop(header);
+        if !self.locked.load(std::sync::atomic::Ordering::SeqCst) {
+            return (
+                vec![zbus::zvariant::OwnedObjectPath::try_from("/org/freedesktop/secrets/collection/login").unwrap()],
+                zbus::zvariant::OwnedObjectPath::try_from("/").unwrap(),
+            );
+        }
+        (
+            Vec::new(),
+            zbus::zvariant::OwnedObjectPath::try_from(self.prompt_path.as_str()).unwrap(),
+        )
+    }
+}
+
+struct MockSecretCollection {
+    locked: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[zbus::interface(name = "org.freedesktop.Secret.Collection")]
+impl MockSecretCollection {
+    #[zbus(property)]
+    fn locked(&self) -> bool {
+        self.locked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+struct MockSecretPrompt {
+    locked: Arc<std::sync::atomic::AtomicBool>,
+    unlock_sender: Arc<std::sync::Mutex<Option<String>>>,
+    mode: Arc<std::sync::Mutex<MockPromptMode>>,
+    dismissed_called: Arc<std::sync::atomic::AtomicBool>,
+    same_connection: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[zbus::interface(name = "org.freedesktop.Secret.Prompt")]
+impl MockSecretPrompt {
+    async fn prompt(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
+        window_id: &str,
+    ) -> zbus::fdo::Result<()> {
+        let _ = window_id;
+        let expected = self.unlock_sender.lock().unwrap().clone();
+        let actual = header.sender().map(ToString::to_string);
+        drop(header);
+        if expected.is_none() || expected != actual {
+            return Err(zbus::fdo::Error::UnknownObject(
+                "prompt object belongs to another D-Bus connection".into(),
+            ));
+        }
+        self.same_connection.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mode = *self.mode.lock().unwrap();
+        match mode {
+            MockPromptMode::Accept => {
+                self.locked.store(false, std::sync::atomic::Ordering::SeqCst);
+                let unlocked = zbus::zvariant::OwnedValue::try_from(zbus::zvariant::Value::from(vec![
+                    zbus::zvariant::OwnedObjectPath::try_from("/org/freedesktop/secrets/collection/login").unwrap(),
+                ]))
+                .unwrap();
+                Self::completed(&emitter, false, unlocked).await?;
+            }
+            MockPromptMode::Dismiss => {
+                let empty = zbus::zvariant::OwnedValue::try_from(zbus::zvariant::Value::from(Vec::<
+                    zbus::zvariant::OwnedObjectPath,
+                >::new()))
+                .unwrap();
+                Self::completed(&emitter, true, empty).await?;
+            }
+            MockPromptMode::HangUntilDismissed => {}
+        }
+        Ok(())
+    }
+
+    fn dismiss(&self) {
+        self.dismissed_called.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[zbus(signal)]
+    async fn completed(
+        emitter: &zbus::object_server::SignalEmitter<'_>,
+        dismissed: bool,
+        result: zbus::zvariant::OwnedValue,
+    ) -> zbus::Result<()>;
+}
+
+#[test]
+#[ignore = "requires scripts/browser-smoke/credentials.sh private Secret Service fixture"]
+fn unlock_and_prompt_share_one_dbus_connection_for_accept_dismiss_and_timeout() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::super::secret_service_dbus::unlock_locked_collections_on;
+    use crate::remote_browser_credential::UnlockOutcome;
+
+    let _root = fixture_root();
+
+    async_io::block_on(async {
+        let locked = Arc::new(AtomicBool::new(true));
+        let unlock_sender = Arc::new(std::sync::Mutex::new(None));
+        let mode = Arc::new(std::sync::Mutex::new(MockPromptMode::Accept));
+        let dismissed_called = Arc::new(AtomicBool::new(false));
+        let same_connection = Arc::new(AtomicBool::new(false));
+        let prompt_path = "/org/freedesktop/secrets/prompt/u1";
+
+        let _server = zbus::connection::Builder::session()
+            .unwrap()
+            .name("org.freedesktop.secrets")
+            .unwrap()
+            .serve_at(
+                "/org/freedesktop/secrets",
+                MockSecretService {
+                    locked: Arc::clone(&locked),
+                    unlock_sender: Arc::clone(&unlock_sender),
+                    prompt_path: prompt_path.into(),
+                },
+            )
+            .unwrap()
+            .serve_at(
+                "/org/freedesktop/secrets/collection/login",
+                MockSecretCollection {
+                    locked: Arc::clone(&locked),
+                },
+            )
+            .unwrap()
+            .serve_at(
+                prompt_path,
+                MockSecretPrompt {
+                    locked: Arc::clone(&locked),
+                    unlock_sender: Arc::clone(&unlock_sender),
+                    mode: Arc::clone(&mode),
+                    dismissed_called: Arc::clone(&dismissed_called),
+                    same_connection: Arc::clone(&same_connection),
+                },
+            )
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+
+        let client = zbus::Connection::session().await.unwrap();
+
+        // 1. Accept on the same D-Bus connection unlocks the login collection.
+        let outcome = unlock_locked_collections_on(&client, Duration::from_secs(5)).await;
+        assert!(
+            same_connection.load(Ordering::SeqCst),
+            "Unlock and Prompt must share one connection"
+        );
+        assert_eq!(
+            outcome,
+            UnlockOutcome::Unlocked {
+                collection: Some("login".into()),
+                already_unlocked: false,
+            }
+        );
+
+        // 2. Calling unlock when already unlocked returns already_unlocked = true.
+        let already = unlock_locked_collections_on(&client, Duration::from_secs(5)).await;
+        assert_eq!(
+            already,
+            UnlockOutcome::Unlocked {
+                collection: Some("login".into()),
+                already_unlocked: true,
+            }
+        );
+
+        // 3. Relock and dismiss the prompt.
+        locked.store(true, Ordering::SeqCst);
+        *mode.lock().unwrap() = MockPromptMode::Dismiss;
+        let dismissed = unlock_locked_collections_on(&client, Duration::from_secs(5)).await;
+        assert_eq!(
+            dismissed,
+            UnlockOutcome::Dismissed {
+                collection: Some("login".into()),
+            }
+        );
+
+        // 4. Timeout calls Prompt.Dismiss() on the same connection and returns TimedOut.
+        *mode.lock().unwrap() = MockPromptMode::HangUntilDismissed;
+        let timed_out = unlock_locked_collections_on(&client, Duration::from_millis(150)).await;
+        assert_eq!(
+            timed_out,
+            UnlockOutcome::TimedOut {
+                collection: Some("login".into()),
+            }
+        );
+        assert!(
+            dismissed_called.load(Ordering::SeqCst),
+            "timeout must call Prompt.Dismiss() so the system dialog does not stay orphaned"
+        );
+    });
 }

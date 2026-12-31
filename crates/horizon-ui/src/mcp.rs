@@ -5,10 +5,13 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod credentials_dispatch;
 mod notify_dispatch;
 mod route_dispatch;
 mod sync_sim_dispatch;
 mod test_dispatch;
+pub(crate) use credentials_dispatch::{HostToolCommand, parse_host_tool_command};
+use horizon_core::browser::manifest::credentials::{CredentialsOperation, CredentialsOutcome};
 use horizon_core::browser::manifest::testing::{AppInput, AppReport, Capabilities, CheckInput};
 pub(crate) use test_dispatch::parse_app;
 
@@ -159,12 +162,18 @@ fn current_caller() -> McpCallerIdentity {
     )
 }
 
-pub(crate) async fn check_tests() -> Capabilities {
-    test_dispatch::check(&current_caller()).await
-}
-
-pub(crate) async fn app_test(input: AppInput) -> AppReport {
-    test_dispatch::app(&current_caller(), input).await
+pub(crate) async fn run_host_tool(command: HostToolCommand) -> Option<String> {
+    let caller = current_caller();
+    match command {
+        HostToolCommand::AppTest(input) => serde_json::to_string(&test_dispatch::app(&caller, input).await).ok(),
+        HostToolCommand::TestCapabilities => serde_json::to_string(&test_dispatch::check(&caller).await).ok(),
+        HostToolCommand::BrowserCredentials(operation) => {
+            credentials_dispatch::dispatch_browser_credentials_for(&caller, operation)
+                .await
+                .ok()
+                .and_then(|outcome| serde_json::to_string(&outcome).ok())
+        }
+    }
 }
 
 #[tool_router]
@@ -264,6 +273,19 @@ impl HorizonMcpServer {
         )
         .await
         .map(Json)
+    }
+
+    #[tool(
+        name = "browser_credentials",
+        description = "Inspect remote browser provider credential readiness or prompt the person to unlock a locked OS credential store collection without allocating a session or exposing secret values. Operations: status(provider?) reports store_state (opening, available, locked, or unavailable), locked_collection (for example login on GNOME Keyring), can_unlock, unlock_in_progress, and per-provider reference readiness (present, missing, locked, store_unavailable, or checking); on Linux Horizon watches org.freedesktop.secrets NameOwnerChanged so status reflects relocking after a Secret Service daemon restart without an allocation attempt. unlock(timeout_millis?) asks the OS credential store to unlock its locked collection through Secret Service Unlock + Prompt on one D-Bus connection with a bounded human wait (5000-300000 ms, default 120000), coalescing concurrent prompts and refreshing provider readiness on success. Returns typed failure codes: unlock_dismissed, unlock_timeout, unlock_unsupported (for example macOS), store_unavailable, provider_unknown, config_invalid, host_timeout, ambiguous_host. Never pass credentials or secrets."
+    )]
+    async fn browser_credentials(
+        &self,
+        Parameters(input): Parameters<CredentialsOperation>,
+    ) -> Result<Json<CredentialsOutcome>, String> {
+        credentials_dispatch::dispatch_browser_credentials_for(&self.caller, input)
+            .await
+            .map(Json)
     }
 
     #[tool(
@@ -753,6 +775,7 @@ mod tests {
         "browser_audit",
         "browser_close",
         "browser_create",
+        "browser_credentials",
         "browser_downloads",
         "browser_duplicate",
         "browser_evaluate",
@@ -870,6 +893,7 @@ mod tests {
             horizon_tools,
             vec![
                 "app_test",
+                "browser_credentials",
                 "browser_profile",
                 "browser_route",
                 "cast",
@@ -897,6 +921,25 @@ mod tests {
                 let name = reference.strip_prefix("#/$defs/").expect("local definition");
                 assert_eq!(schema["$defs"][name]["type"], "object", "{tool_name} {prop} definition");
             }
+        }
+        let cred_tool = server
+            .get_tool("browser_credentials")
+            .expect("browser_credentials tool");
+        let cred_schema = serde_json::Value::Object((*cred_tool.input_schema).clone());
+        assert_eq!(cred_schema["type"], "object");
+        assert!(cred_schema.get("$ref").is_none());
+        let cred_encoded = cred_schema.to_string();
+        for field in ["status", "unlock", "provider", "timeout_millis"] {
+            assert!(
+                cred_encoded.contains(&format!("\"{field}\"")),
+                "browser_credentials schema missing {field}"
+            );
+        }
+        for forbidden in ["password", "secret", "token", "endpoint"] {
+            assert!(
+                !cred_encoded.contains(&format!("\"{forbidden}\"")),
+                "browser_credentials schema must never accept {forbidden}"
+            );
         }
     }
 

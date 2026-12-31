@@ -611,17 +611,75 @@ so the tool reports that a live Horizon host identity is required. A standalone
 remote host (see [Standalone remote host](#standalone-remote-host)) answers the
 tool itself from its credential files.
 
+## Secret Service unlock and relock readiness
+
+### Context
+
+On Linux, the Secret Service keeps application keys in collections such as
+`login`. The `login` collection can start locked, or it can relock when the
+Secret Service process restarts during a session. Earlier versions of Horizon
+polled cached readiness only on a ten-second interval while Settings was open.
+Horizon gave no control to unlock the collection, and `browser_create` did not
+name the locked collection or an unlock action.
+
+### Rules and limits
+
+- **No automatic prompts during reads or probes.** Readiness checks,
+  `browser_create`, usage reads and `browser_credentials` `status` never open a
+  system password prompt automatically. When `browser_create` reads a locked
+  store, it fails with `credentials_not_ready`, names the locked collection
+  when known, and names the unlock actions.
+- **One D-Bus connection for `Unlock` and `Prompt` on a worker thread.** An
+  explicit unlock request runs on a `BackgroundWork` worker thread, never on
+  the UI thread (`crates/horizon-core/src/remote_browser_credential/secret_service_dbus.rs`).
+  The Secret Service binds each `org.freedesktop.Secret.Prompt` object to the
+  caller connection. Horizon runs `Service.Unlock`, the `Completed` signal
+  subscription, `Prompt.Prompt("")`, and `Prompt.Dismiss()` on one
+  `zbus::Connection`. Concurrent unlock requests from Settings, MCP and the
+  CLI share one active prompt. The wait limit is 5 s to 300 s (120 s by
+  default), and a timeout calls `Prompt.Dismiss()` before Horizon returns
+  `unlock_timeout`. On macOS, an unlock request returns `unlock_unsupported`.
+- **Immediate relock readiness on `NameOwnerChanged`.** On Linux, Horizon runs
+  a `BackgroundWork` service thread subscribed to `NameOwnerChanged` for
+  `org.freedesktop.secrets`. When the Secret Service owner stops or changes,
+  `CredentialWorkbench` increases its generation, clears cached timestamps,
+  and polls all tracked store items on its worker thread. This update runs
+  even when Settings is closed and before any session allocation.
+- **Interface parity across UI, MCP and CLI.** Settings, the
+  `browser_credentials` MCP tool (`status` and `unlock`), and
+  `horizon browser-credentials` (`status` and `unlock`) share
+  `CredentialWorkbench` and `crates/horizon-core/src/browser/manifest/credentials.rs`.
+  When no Horizon window runs, `horizon browser-credentials` reads the
+  settings store without writes (`Config::read`) and talks to the platform
+  store directly.
+- **Limits.** Horizon never accepts, caches or returns a Secret Service
+  password. The system prompt is the only password input. When no session
+  D-Bus exists, the watcher thread stops quietly without UI repaints.
+
 ## Verification
 
 Run the automated checks on Linux or macOS with the Rust toolchain and
-`cargo nextest`. They use a loopback `WebDriver` stub and need no provider
-account or secret.
+`cargo nextest`. They use a loopback `WebDriver` stub or fake credential stores
+and need no provider account or secret.
 
 ```bash
 cargo nextest run -p horizon-ui -- remote_create_timeout
 cargo nextest run -p horizon-ui -- unpublished_startup_manifest_preserves_admitted_requester
 cargo nextest run -p horizon-ui -- ready_remote_panel_shows_in_use_until_shutdown_clears_panel_availability
 cargo nextest run -p horizon-ui -- settings::remote_recovery::tests
+cargo nextest run -p horizon-core -- remote_browser_credential
+cargo nextest run -p horizon-core -- manifest::credentials
+cargo nextest run -p horizon-ui -- browser_credentials_requests
+cargo nextest run -p horizon-ui -- browser_remote_credentials
+cargo nextest run -p horizon-ui -- settings::tests::remote
+cargo nextest run -p horizon-ui -- mcp::credentials_dispatch
+```
+
+Run the private Secret Service bus check on Linux with `dbus-run-session`,
+`gnome-keyring-daemon` and `gdbus`:
+
+```bash
+./scripts/browser-smoke/credentials.sh
 ```
 
 | ID | Input and expected result | Check |
@@ -630,3 +688,8 @@ cargo nextest run -p horizon-ui -- settings::remote_recovery::tests
 | RBS-CT-02 | A late `200 OK` session answer arrives after a create timeout, and the provider accepts `DELETE /session/{id}`. The driver deletes that exact session once without a second `POST /session`, sets the record to `released`, and frees the slot lease and local hold. | `remote_create_timeout_with_late_session_response_releases_exact_session_and_frees_lease` and [RCT-02](../testing/procedures/remote-create-timeout.md#52-rct-02-late-session-answer-released-at-once) |
 | RBS-CT-03 | A late session answer arrives after a create timeout and the provider refuses `DELETE /session/{id}`, or a create expires before panel launch or after initial manifest write. A pre-launch timeout drops the lease and sends no `POST /session`; an unpublished startup manifest keeps the admitted requester scope; a refused delete stays `unresolved` and keeps the hold until exact reconciliation proves session absence. | `remote_create_timeout_with_late_session_and_refused_delete_keeps_hold_until_exact_reconcile`, `prelaunch_slot_lease_timeout_drops_lease_and_records_no_hold`, `unpublished_startup_manifest_preserves_admitted_requester_on_timeout_and_publish_expiry`, and [RCT-03](../testing/procedures/remote-create-timeout.md#53-rct-03-refused-delete-and-boundary-timeouts) |
 | RBS-CT-04 | A remote panel starts, becomes controllable, and then closes or stops, while **Settings** shows **REMOTE ALLOCATIONS**. The status is `pending` before publication, `in_use` while the panel is live, and `pending` when the panel closes; **Reconcile** stays disabled for `pending` and `in_use` and becomes enabled for `unresolved`. | `ready_remote_panel_shows_in_use_until_shutdown_clears_panel_availability`, `remote_recovery_card_disables_reconcile_while_pending_or_in_use_and_omits_close_prompt`, and [RCT-04](../testing/procedures/remote-create-timeout.md#54-rct-04-panel-close-prompt-and-settings-card) |
+| CRED-1 | A locked store refuses `browser_create` with the collection name and unlock actions, and create succeeds after unlock. | `app::browser_remote_credentials::tests::locked_store_refuses_with_collection_and_unlock_hint_then_succeeds_after_unlock` |
+| CRED-2 | A `NameOwnerChanged` event on `org.freedesktop.secrets` updates readiness to `locked` immediately without an allocation attempt. | `remote_browser_credential::tests::relock::service_owner_change_reprobes_immediately_without_waiting_for_ttl` and `remote_browser_credential::tests::native_keyring::daemon_restart_relocked_updates_readiness_via_name_owner_changed` |
+| CRED-3 | `Unlock`, `Prompt("")`, `Completed`, `Dismissed` and timeout `Prompt.Dismiss()` share one D-Bus connection. | `remote_browser_credential::tests::native_keyring::unlock_and_prompt_share_one_dbus_connection_for_accept_dismiss_and_timeout` |
+| CRED-4 | Settings shows **Locked**, names the `login` collection, unlocks on click without UI-thread waits, and clears stale notices on relock. | `app::settings::tests::remote::locked_os_store_shows_unlock_control_fits_narrow_layout_and_recovers_readiness_on_click` and `app::browser_credentials_requests::tests::a_waiting_unlock_prompt_never_stalls_the_ui_frame_that_drains_it` |
+| CRED-5 | Dismissed prompts, timeouts, unsupported platforms, corrupt offline settings and live isolated-desktop smoke follow the contract. | [`docs/testing/procedures/remote-browser-credential-unlock.md`](../testing/procedures/remote-browser-credential-unlock.md) |

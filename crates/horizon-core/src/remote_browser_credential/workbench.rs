@@ -3,8 +3,11 @@
 //! or an unlock prompt never stalls the render loop.
 
 pub mod test_access;
+mod unlock;
 
 use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
+use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
@@ -14,11 +17,15 @@ use browserctl_core::remote::{CredentialReference, CredentialStoreKind, RemoteBr
 
 use zeroize::Zeroizing;
 
+pub use unlock::{StoreUnlocker, UnlockState};
+
+use super::secret_service_dbus::ServiceOwnerChange;
 use super::{
     CredentialLocator, CredentialReadiness, CredentialState, CredentialStores, EnvironmentCredentialStore,
     KeyringCredentialStore, RemoteCredentialError, RemoteCredentialStore, Sealed, SecretSink, SessionCredentialStore,
-    readiness,
+    UnlockOutcome, readiness,
 };
+use crate::background_work::BackgroundWork;
 use crate::named_secrets::test_grants::Grants;
 
 /// Boxed store the worker thread owns; the allocation path borrows it later.
@@ -123,6 +130,7 @@ impl Row {
 
 enum Command {
     Probe(Vec<CredentialLocator>),
+    InspectLock,
     Read(
         CredentialLocator,
         Sender<Result<Zeroizing<Vec<u8>>, RemoteCredentialError>>,
@@ -132,10 +140,24 @@ enum Command {
 }
 
 enum Event {
-    Opened(Result<(), RemoteCredentialError>),
-    Presence(CredentialLocator, Result<bool, RemoteCredentialError>),
-    Stored(CredentialLocator, Result<(), RemoteCredentialError>, Row),
-    Deleted(CredentialLocator, Result<(), RemoteCredentialError>, Row),
+    Opened(Result<Option<String>, RemoteCredentialError>),
+    Presence(CredentialLocator, Result<bool, RemoteCredentialError>, Option<String>),
+    LockStatus {
+        collection: Option<String>,
+        counted: bool,
+    },
+    Stored(
+        CredentialLocator,
+        Result<(), RemoteCredentialError>,
+        Row,
+        Option<String>,
+    ),
+    Deleted(
+        CredentialLocator,
+        Result<(), RemoteCredentialError>,
+        Row,
+        Option<String>,
+    ),
 }
 
 struct KeychainLink {
@@ -196,6 +218,19 @@ pub struct CredentialWorkbench {
     /// Commands sent to the worker whose answers have not arrived.
     in_flight: usize,
     notices: Vec<WorkbenchNotice>,
+    work: BackgroundWork,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    unlocker: StoreUnlocker,
+    can_unlock: bool,
+    locked_collection: Option<String>,
+    unlock_state: UnlockState,
+    unlock_waiters: Vec<Sender<UnlockOutcome>>,
+    unlock_events_tx: Sender<UnlockOutcome>,
+    unlock_events_rx: Receiver<UnlockOutcome>,
+    tracked_locators: BTreeMap<OsAddress, CredentialLocator>,
+    owner_changes: Option<Receiver<ServiceOwnerChange>>,
+    #[cfg(target_os = "linux")]
+    owner_watch_stop: Option<UnixStream>,
 }
 
 impl CredentialWorkbench {
@@ -218,9 +253,44 @@ impl CredentialWorkbench {
     /// Open the platform store on a worker thread.
     #[must_use]
     pub fn spawn_platform() -> Self {
-        Self::with_opener(Box::new(|| {
+        Self::spawn_platform_inner(None)
+    }
+
+    /// Open the platform store on a worker thread and wake the UI when
+    /// off-thread unlock or Secret Service owner-change events arrive.
+    #[must_use]
+    pub fn spawn_platform_with_wake(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self::spawn_platform_inner(Some(wake))
+    }
+
+    fn spawn_platform_inner(wake: Option<Arc<dyn Fn() + Send + Sync>>) -> Self {
+        let mut workbench = Self::with_opener(Box::new(|| {
             KeyringCredentialStore::open().map(|store| Box::new(store) as Box<dyn RemoteCredentialStore + Send>)
-        }))
+        }));
+        workbench.unlocker = Arc::new(KeyringCredentialStore::unlock_platform);
+        workbench.can_unlock = KeyringCredentialStore::supports_platform_unlock();
+        workbench.wake.clone_from(&wake);
+        #[cfg(target_os = "linux")]
+        {
+            let (owner_tx, owner_rx) = channel();
+            workbench.owner_watch_stop =
+                super::secret_service_dbus::spawn_owner_watcher(&workbench.work, owner_tx, wake);
+            workbench.owner_changes = Some(owner_rx);
+        }
+        workbench
+    }
+
+    /// Override the unlock implementation for tests.
+    #[must_use]
+    pub fn with_unlocker(mut self, unlocker: StoreUnlocker, can_unlock: bool) -> Self {
+        self.set_unlocker(unlocker, can_unlock);
+        self
+    }
+
+    /// Replace the unlock implementation in place for tests.
+    pub fn set_unlocker(&mut self, unlocker: StoreUnlocker, can_unlock: bool) {
+        self.unlocker = unlocker;
+        self.can_unlock = can_unlock;
     }
 
     /// Open whatever `opener` returns on a worker thread.
@@ -228,8 +298,16 @@ impl CredentialWorkbench {
     pub fn with_opener(opener: StoreOpener) -> Self {
         let (command_tx, command_rx) = channel::<Command>();
         let (event_tx, event_rx) = channel::<Event>();
+        let (unlock_events_tx, unlock_events_rx) = channel::<UnlockOutcome>();
         let store: SharedStore = Arc::new(Mutex::new(Box::new(super::FakeCredentialStore::new())));
         let worker_store = Arc::clone(&store);
+        let unlock_store = Arc::clone(&store);
+        let unlocker: StoreUnlocker = Arc::new(move |timeout| {
+            let Ok(mut guard) = unlock_store.lock() else {
+                return UnlockOutcome::Unavailable(RemoteCredentialError::StoreUnavailable);
+            };
+            guard.unlock(timeout)
+        });
         thread::Builder::new()
             .name("remote-browser-keychain".into())
             .spawn(move || worker(opener, &worker_store, &command_rx, &event_tx))
@@ -253,11 +331,25 @@ impl CredentialWorkbench {
             session_rows: BTreeMap::new(),
             in_flight: 0,
             notices: Vec::new(),
+            work: BackgroundWork::new(),
+            wake: None,
+            unlocker,
+            can_unlock: true,
+            locked_collection: None,
+            unlock_state: UnlockState::Idle,
+            unlock_waiters: Vec::new(),
+            unlock_events_tx,
+            unlock_events_rx,
+            tracked_locators: BTreeMap::new(),
+            owner_changes: None,
+            #[cfg(target_os = "linux")]
+            owner_watch_stop: None,
         }
     }
 
     /// Drain worker events. Call once per frame; cheap when idle.
     pub fn poll(&mut self) {
+        self.drain_unlock_and_owner_events();
         let mut events = Vec::new();
         let mut disconnected = false;
         if let Some(link) = &self.keychain {
@@ -274,23 +366,57 @@ impl CredentialWorkbench {
         }
         for event in events {
             match event {
-                Event::Opened(Ok(())) => self.keychain_state = KeychainState::Available,
+                Event::Opened(Ok(collection)) => {
+                    self.keychain_state = KeychainState::Available;
+                    self.locked_collection = collection;
+                    self.probe_tracked_locators(false);
+                }
                 Event::Opened(Err(error)) => self.keychain_state = KeychainState::Unavailable(error),
-                Event::Presence(locator, result) => {
+                Event::Presence(locator, result, collection) => {
                     self.in_flight = self.in_flight.saturating_sub(1);
                     self.cache_presence(&locator, state_from(&result));
+                    unlock::apply_presence_lock(
+                        &mut self.locked_collection,
+                        &mut self.unlock_state,
+                        &self.presence,
+                        &result,
+                        collection,
+                    );
                 }
-                Event::Stored(locator, result, row) => {
+                Event::LockStatus { collection, counted } => {
+                    if counted {
+                        self.in_flight = self.in_flight.saturating_sub(1);
+                    }
+                    unlock::clear_unlocked_notice_on_relock(&mut self.unlock_state, collection.is_some());
+                    self.locked_collection = collection;
+                }
+                Event::Stored(locator, result, row, collection) => {
                     self.credentials_changed();
                     self.in_flight = self.in_flight.saturating_sub(1);
-                    self.cache_presence(&locator, state_from(&result.clone().map(|()| true)));
+                    let mapped = result.clone().map(|()| true);
+                    self.cache_presence(&locator, state_from(&mapped));
+                    unlock::apply_presence_lock(
+                        &mut self.locked_collection,
+                        &mut self.unlock_state,
+                        &self.presence,
+                        &mapped,
+                        collection,
+                    );
                     self.notices
                         .push(WorkbenchNotice::new(&row, NoticeKind::StoredInKeychain, result));
                 }
-                Event::Deleted(locator, result, row) => {
+                Event::Deleted(locator, result, row, collection) => {
                     self.credentials_changed();
                     self.in_flight = self.in_flight.saturating_sub(1);
-                    self.cache_presence(&locator, state_from(&result.clone().map(|()| false)));
+                    let mapped = result.clone().map(|()| false);
+                    self.cache_presence(&locator, state_from(&mapped));
+                    unlock::apply_presence_lock(
+                        &mut self.locked_collection,
+                        &mut self.unlock_state,
+                        &self.presence,
+                        &mapped,
+                        collection,
+                    );
                     self.notices
                         .push(WorkbenchNotice::new(&row, NoticeKind::DeletedFromKeychain, result));
                 }
@@ -331,14 +457,17 @@ impl CredentialWorkbench {
     }
 
     /// Whether worker results are still expected, so the UI keeps polling
-    /// until the store has opened and every probe or write has answered.
+    /// until the store has opened and every probe, unlock, or write has answered.
     #[must_use]
     pub fn is_busy(&self) -> bool {
-        self.keychain_state == KeychainState::Opening || self.in_flight > 0
+        self.keychain_state == KeychainState::Opening || self.in_flight > 0 || self.is_unlocking()
     }
 
     fn cache_presence(&mut self, locator: &CredentialLocator, state: CredentialState) {
         if let Some(address) = os_address(locator) {
+            self.tracked_locators
+                .entry(address.clone())
+                .or_insert_with(|| locator.clone());
             self.presence.insert(address, state);
         }
     }
@@ -640,6 +769,9 @@ impl CredentialWorkbench {
             let Some(address) = os_address(&locator) else {
                 continue;
             };
+            self.tracked_locators
+                .entry(address.clone())
+                .or_insert_with(|| locator.clone());
             // A due address keeps the state that the person sees and is asked
             // again, so a relocked store replaces it with `Locked`.
             let due = self
@@ -763,10 +895,11 @@ impl RemoteCredentialStore for CachedKeychain<'_> {
 fn worker(opener: StoreOpener, shared: &SharedStore, commands: &Receiver<Command>, events: &Sender<Event>) {
     match opener() {
         Ok(store) => {
+            let locked_collection = store.locked_collection();
             if let Ok(mut slot) = shared.lock() {
                 *slot = store;
             }
-            events.send(Event::Opened(Ok(()))).ok();
+            events.send(Event::Opened(Ok(locked_collection))).ok();
         }
         Err(error) => {
             events.send(Event::Opened(Err(error))).ok();
@@ -779,12 +912,19 @@ fn worker(opener: StoreOpener, shared: &SharedStore, commands: &Receiver<Command
             Command::Probe(locators) => {
                 for locator in locators {
                     let result = store.contains(&locator);
-                    if events.send(Event::Presence(locator, result)).is_err() {
+                    let collection = (result == Err(RemoteCredentialError::Locked))
+                        .then(|| store.locked_collection())
+                        .flatten();
+                    if events.send(Event::Presence(locator, result, collection)).is_err() {
                         return;
                     }
                 }
                 continue;
             }
+            Command::InspectLock => Event::LockStatus {
+                collection: store.locked_collection(),
+                counted: true,
+            },
             // A read answers only the caller that asked for it, so an answer
             // nobody waits for any more must not end the worker.
             Command::Read(locator, answers) => {
@@ -792,16 +932,28 @@ fn worker(opener: StoreOpener, shared: &SharedStore, commands: &Receiver<Command
                 let result = store
                     .with_secret(&locator, &mut sink)
                     .and_then(|()| sink.value.take().ok_or(RemoteCredentialError::Missing));
+                if result == Err(RemoteCredentialError::Locked) {
+                    let _ = events.send(Event::LockStatus {
+                        collection: store.locked_collection(),
+                        counted: false,
+                    });
+                }
                 let _ = answers.send(result);
                 continue;
             }
             Command::Put(locator, value, row) => {
                 let result = store.put(&locator, &value);
-                Event::Stored(locator, result, row)
+                let collection = (result == Err(RemoteCredentialError::Locked))
+                    .then(|| store.locked_collection())
+                    .flatten();
+                Event::Stored(locator, result, row, collection)
             }
             Command::Delete(locator, row) => {
                 let result = store.delete(&locator);
-                Event::Deleted(locator, result, row)
+                let collection = (result == Err(RemoteCredentialError::Locked))
+                    .then(|| store.locked_collection())
+                    .flatten();
+                Event::Deleted(locator, result, row, collection)
             }
         };
         if events.send(outcome).is_err() {
