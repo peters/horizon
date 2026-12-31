@@ -1592,4 +1592,65 @@ mod tests {
         assert!(state.handoff_error.is_none());
         assert!(!state.handoff_resolution_pending);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn blocked_browser_startup_never_stalls_the_calling_thread() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::time::{Duration, Instant};
+
+        let root = tempfile::tempdir().expect("temp dir");
+        let gate_fifo = root.path().join("startup-gate.fifo");
+        let mkfifo = std::process::Command::new("mkfifo")
+            .arg(&gate_fifo)
+            .status()
+            .expect("run mkfifo");
+        assert!(mkfifo.success(), "mkfifo failed");
+
+        let browser_script = root.path().join("blocked-browser.sh");
+        std::fs::write(
+            &browser_script,
+            format!("#!/bin/sh\ncat < '{}' >/dev/null\nexit 1\n", gate_fifo.display()),
+        )
+        .expect("write blocked browser script");
+        std::fs::set_permissions(&browser_script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod blocked browser script");
+
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let fifo_for_release = gate_fifo.clone();
+        let releaser = std::thread::spawn(move || {
+            let _ = release_rx.recv_timeout(Duration::from_secs(10));
+            if let Ok(mut writer) = std::fs::OpenOptions::new().write(true).open(&fifo_for_release) {
+                use std::io::Write as _;
+                let _ = writer.write_all(b"go\n");
+            }
+        });
+
+        let config = BrowserConfig {
+            command: Some(browser_script.to_string_lossy().into_owned()),
+            profile_root: Some(root.path().join("profiles")),
+            ..BrowserConfig::default()
+        };
+        let started = Instant::now();
+        let mut state =
+            BrowserPanelState::start("ui-nonblocking-start", &config, Some("https://example.com".to_string()))
+                .expect("start local browser handle");
+        let call_elapsed = started.elapsed();
+
+        let starting_immediately = matches!(state.status, BrowserStatus::Starting) && state.loading;
+        let not_ended_yet = !state.has_ended();
+        let uncommitted_yet = state.committed_url_for_persistence().is_none();
+
+        let _ = release_tx.send(());
+        assert!(
+            call_elapsed < Duration::from_secs(2),
+            "BrowserPanelState::start blocked for {call_elapsed:?}"
+        );
+        assert!(starting_immediately);
+        assert!(not_ended_yet);
+        assert!(uncommitted_yet);
+
+        let _ = releaser.join();
+        assert!(state.shutdown_with_timeout(Duration::from_secs(5)));
+    }
 }
