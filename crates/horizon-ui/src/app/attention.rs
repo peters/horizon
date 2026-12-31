@@ -17,6 +17,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use horizon_conversation::LaneSummary;
 use horizon_core::agent_work::{
     AgentBrief, AgentNotice, PanelGitFacts, PromptDetail, ReconciledPanelSession, SessionLinkedPullRequests,
     TITLE_SETTLE_MILLIS, TurnLedger, TurnState, WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state,
@@ -72,6 +73,7 @@ pub(in crate::app) struct AttentionState {
     briefs: HashMap<String, AgentBrief>,
     prompt_details: HashMap<String, PromptDetail>,
     agent_notices: HashMap<String, Arc<Vec<AgentNotice>>>,
+    lanes: HashMap<String, Arc<LaneSummary>>,
     pending_restarts: HashSet<PanelId>,
     rebound_restarts: HashSet<PanelId>,
     indicator_checked_at: Option<Instant>,
@@ -113,6 +115,7 @@ impl AttentionState {
         self.briefs.clear();
         self.prompt_details.clear();
         self.agent_notices.clear();
+        self.lanes.clear();
         self.pending_restarts.clear();
         self.rebound_restarts.clear();
         self.indicator_checked_at = None;
@@ -231,6 +234,11 @@ impl AttentionState {
     /// The newest messages that the agent in `panel` sent to the person.
     pub(in crate::app) fn agent_notices(&self, panel: &str) -> Option<&[AgentNotice]> {
         self.agent_notices.get(panel).map(|sent| sent.as_slice())
+    }
+
+    /// The newest lane in the session log of the agent in `panel`.
+    pub(in crate::app) fn logged_lane(&self, panel: &str) -> Option<&Arc<LaneSummary>> {
+        self.lanes.get(panel)
     }
 
     /// The state of the agent panel whose local id is `panel`.
@@ -476,6 +484,7 @@ impl HorizonApp {
         if let Some(result) = latest {
             self.apply_sent_pictures(&result.sent_pictures, ctx);
             self.attention.agent_notices = result.agent_notices;
+            self.attention.lanes = result.lanes;
             if self
                 .board
                 .apply_polled_agent_sessions(&result.sessions, &result.foreign_claude_sessions)

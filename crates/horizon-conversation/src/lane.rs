@@ -18,8 +18,10 @@ use crate::why::{
 };
 
 mod kept;
+mod log;
 
 pub(crate) use kept::KeptLanes;
+pub use log::LaneLog;
 
 /// Maximum UTF-8 byte length accepted by [`parse_lane_line`].
 pub const LANE_LINE_MAX_BYTES: usize = 4_096;

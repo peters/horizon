@@ -67,9 +67,6 @@ impl WhyMemory {
         let (mut asks, asked) = derive_asks(doc, agent_active);
         self.join_asks(doc, tail.start, session_start, &mut asks);
         self.settled_end = tail.settled_end;
-        if asks.is_empty() {
-            return WhySummary::default();
-        }
         let newest_above = asks.iter().map(|ask| ask.block).find(|block| block.0 < tail.start);
         let lane = derive_lane_after(doc, &self.lanes, session_start, newest_above);
         WhySummary { asks, asked, lane }

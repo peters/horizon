@@ -3130,8 +3130,7 @@ form of the same value in the catalog.
   ignores `question`, so the away desktop strip does not change.
 
 The home makes the value from the `WhySummary` of the conversation worker.
-The why strip of the home shows the same summary, so the two cannot disagree.
-The summary keeps the asks and the plan when one turn is longer than the
+The why strip of the home shows the same summary. The summary keeps the asks and the plan when one turn is longer than the
 reader input (`CONV-291`). A
 conversation document exists only when a view or the attention reader asked
 for it. So at most once in `250` ms, before a catalog plan, the home asks the
@@ -3145,6 +3144,19 @@ conversation worker, never on the UI thread. The home keeps the converted
 value of each panel and converts again only when the worker gives a new
 summary. The catalog fingerprint includes a hash of the value, so an
 unchanged why causes no republish.
+
+The terminal is not a complete source for a plan. It loses the rows of the plan
+after a resize, a terminal reset, or a restart of the home in a long turn. Some
+agents, such as Pi, have no reader for their rows. The session log of the agent
+keeps each message. So the scan that already reads the log of Claude Code, Codex
+and Pi for `AgentBrief` also gives each message of the agent to `LaneLog`. A lane
+line counts only as the last line of a message, and a message of a subagent
+does not count. `agent_why_from_sources` uses the lane of the log when the
+summary has no lane, or has the same lane without its title or steps. A lane of
+the terminal with another slug stays, because it can be newer than the last
+scan. The lane of the log has no `question`, because the home checks an answer
+against the rows of the terminal. The scan keeps at most `4` lanes for each
+session and gives a lane only when it is at the end of the log.
 
 The publisher and protocol validation sanitize the value with
 `sanitize_agent_why`. See
@@ -3160,8 +3172,11 @@ catalog keeps the conversation document of each visible agent panel in memory.
 A lane line is agent text, so its state and plan can be wrong. A panel whose
 document needs more than `10` seconds to change again shows an older why until
 the next parse. A panel that writes more rows between two reads than one read can
-copy loses the why until the next ask or `plan:` line (`CONV-306` gives the
-rates).
+copy loses its asks until the next ask (`CONV-306` gives the rates). An agent
+without a session log that the home reads, such as Agy, also loses its plan
+until the next `plan:` line. The why strip of the home desktop does not read the
+log. After `/clear`, the plan of the earlier session can stay until the home
+knows the log of the new session.
 
 ### 23. Open waiting questions from an away device (`SYNC-170`)
 

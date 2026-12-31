@@ -10,9 +10,9 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{WhyAsk, WhySummary};
+use horizon_conversation::{LaneSummary, WhyAsk, WhySummary};
 use horizon_core::Panel;
-use horizon_core::agent_work::sync_why::{AgentQuestion, AgentWhy, agent_why_from_summary, plain_question_is_live};
+use horizon_core::agent_work::sync_why::{AgentQuestion, AgentWhy, agent_why_from_sources, plain_question_is_live};
 use horizon_core::{BackgroundWork, PeriodicGate};
 
 use super::catalog::PanelAttentionInfo;
@@ -39,6 +39,7 @@ pub(super) struct AgentWhyCache {
 #[derive(Default)]
 struct AgentWhyEntry {
     source: Option<Arc<WhySummary>>,
+    logged: Option<Arc<LaneSummary>>,
     why: Option<AgentWhy>,
     fingerprint_with_question: u64,
     fingerprint_without_question: u64,
@@ -92,32 +93,33 @@ impl AgentWhyCache {
 
     #[cfg(test)]
     pub(super) fn observe_for_test(&mut self, local_id: &str, summary: Option<Arc<WhySummary>>) {
-        self.observe(local_id, summary);
+        self.observe(local_id, summary, None);
     }
 
-    /// Converts the summary of the panel again only when the document worker gave a new one.
-    fn observe(&mut self, local_id: &str, summary: Option<Arc<WhySummary>>) {
+    /// Converts the values of the panel again only when the document worker gave a new summary, or the session log has
+    /// another lane.
+    fn observe(&mut self, local_id: &str, summary: Option<Arc<WhySummary>>, logged: Option<&Arc<LaneSummary>>) {
         if let Some(entry) = self.entries.get_mut(local_id) {
-            entry.apply(summary);
-        } else if summary.is_some() {
+            entry.apply(summary, logged);
+        } else if summary.is_some() || logged.is_some() {
             let mut entry = AgentWhyEntry::default();
-            entry.apply(summary);
+            entry.apply(summary, logged);
             self.entries.insert(local_id.to_owned(), entry);
         }
     }
 }
 
 impl AgentWhyEntry {
-    fn apply(&mut self, summary: Option<Arc<WhySummary>>) {
+    fn apply(&mut self, summary: Option<Arc<WhySummary>>, logged: Option<&Arc<LaneSummary>>) {
         let same = match (&self.source, &summary) {
             (Some(old), Some(new)) => Arc::ptr_eq(old, new),
             (None, None) => true,
             _ => false,
         };
-        if same {
+        if same && self.logged.as_ref() == logged {
             return;
         }
-        self.why = summary.as_deref().and_then(agent_why_from_summary);
+        self.why = agent_why_from_sources(summary.as_deref(), logged.map(Arc::as_ref));
         self.fingerprint_with_question = self.why.as_ref().map_or(0, |why| agent_why_fingerprint(why, true));
         self.fingerprint_without_question = self
             .why
@@ -125,6 +127,7 @@ impl AgentWhyEntry {
             .filter(|why| !why.newest_ask.is_empty() || why.lane.is_some())
             .map_or(0, |why| agent_why_fingerprint(why, false));
         self.source = summary;
+        self.logged = logged.cloned();
     }
 }
 
@@ -180,16 +183,17 @@ impl HorizonApp {
         }
         let mut oldest = None;
         for (index, panel) in self.board.panels.iter_mut().enumerate() {
-            if panel.transient
-                || !panel.visible
-                || panel.kind.conversation_agent_kind().is_none()
-                || self.sync.is_mirror_panel(panel.id)
-            {
+            if panel.transient || !panel.visible || !panel.kind.is_agent() || self.sync.is_mirror_panel(panel.id) {
                 continue;
             }
             let cache = &mut self.sync.published.agent_why;
+            let logged = self.attention.logged_lane(&panel.local_id);
+            if panel.kind.conversation_agent_kind().is_none() {
+                cache.observe(&panel.local_id, None, logged);
+                continue;
+            }
             let _ = panel.conversation_mut().poll();
-            cache.observe(&panel.local_id, panel.conversation().why_summary());
+            cache.observe(&panel.local_id, panel.conversation().why_summary(), logged);
             if !panel.child_exited()
                 && !panel.conversation_is_settled()
                 && (cache.request_due(&panel.local_id, now, AGENT_WHY_REFRESH_INTERVAL)
@@ -236,23 +240,23 @@ mod tests {
         let mut cache = AgentWhyCache::default();
         assert_eq!(cache.fingerprint("p", true), 0);
         let first = summary("Fix the build");
-        cache.observe("p", Some(Arc::clone(&first)));
+        cache.observe("p", Some(Arc::clone(&first)), None);
         let fingerprint = cache.fingerprint("p", true);
         assert_ne!(fingerprint, 0);
         assert_eq!(cache.fingerprint("p", false), fingerprint);
         assert_eq!(cache.get("p").map(|why| why.newest_ask.as_str()), Some("Fix the build"));
 
-        cache.observe("p", Some(first));
+        cache.observe("p", Some(first), None);
         assert_eq!(cache.fingerprint("p", true), fingerprint);
-        cache.observe("p", Some(summary("Fix the build")));
+        cache.observe("p", Some(summary("Fix the build")), None);
         assert_eq!(
             cache.fingerprint("p", true),
             fingerprint,
             "equal text keeps the fingerprint"
         );
-        cache.observe("p", Some(summary("Ship it")));
+        cache.observe("p", Some(summary("Ship it")), None);
         assert_ne!(cache.fingerprint("p", true), fingerprint);
-        cache.observe("p", None);
+        cache.observe("p", None, None);
         assert_eq!(cache.get("p"), None);
         assert_eq!(cache.fingerprint("p", true), 0);
     }
@@ -286,7 +290,7 @@ mod tests {
         app.refresh_agent_why_for_sync(t0);
         let question_text = "Should I merge #218?";
         let expected_id = plain_question_id("harbor", question_text);
-        app.sync.published.agent_why.observe(
+        app.sync.published.agent_why.observe_for_test(
             &local_id,
             Some(Arc::new(WhySummary {
                 asks: vec![WhyAsk {
@@ -373,6 +377,50 @@ mod tests {
         let exited = app.next_sync_catalog_at(t0 + Duration::from_millis(7)).expect("exited");
         assert_eq!(cat_q(exited), None);
         assert!(app.published_plain_question(&app.board.panels[0]).is_none());
+    }
+
+    #[test]
+    fn the_catalog_carries_the_plan_of_an_agent_without_a_reader_from_its_session_log() {
+        use horizon_conversation::{LaneState, LaneStep, LaneSummary};
+        use horizon_core::browser::BrowserPanelState;
+        use horizon_core::{Panel, PanelContent, PanelId, PanelKind};
+
+        let (_tmp, mut app) = crate::app::test_support::test_app();
+        let ws = app.board.create_workspace("Work");
+        let content = PanelContent::Browser(Box::new(BrowserPanelState::inert()));
+        let mut panel = Panel::from_content(PanelId(701), ws, PanelKind::Pi, content);
+        panel.local_id = "p-pi".into();
+        app.board.panels.push(panel);
+        let lane = LaneSummary {
+            slug: "tide".into(),
+            state: LaneState::Working,
+            title: Some("Tide report".into()),
+            steps: vec![LaneStep {
+                text: "read".into(),
+                mark: None,
+                note: None,
+            }],
+            next: None,
+            waits: None,
+            question: None,
+            block: BlockId(1),
+            fresh: true,
+        };
+        let published = |app: &mut HorizonApp, at: Instant| {
+            let catalog = app.next_sync_catalog_at(at)?;
+            Some(catalog.panels[0].summary.agent_why.clone().and_then(|why| why.lane))
+        };
+
+        let t0 = Instant::now();
+        assert_eq!(published(&mut app, t0), Some(None));
+        app.attention.set_logged_lane_for_test("p-pi", Some(lane));
+        let sent = published(&mut app, t0 + AGENT_WHY_PASS_INTERVAL)
+            .flatten()
+            .expect("lane");
+        assert_eq!((sent.title.as_str(), sent.steps.len()), ("Tide report", 1));
+        assert_eq!(published(&mut app, t0 + AGENT_WHY_PASS_INTERVAL * 2), None, "no change");
+        app.attention.set_logged_lane_for_test("p-pi", None);
+        assert_eq!(published(&mut app, t0 + AGENT_WHY_PASS_INTERVAL * 3), Some(None));
     }
 
     /// An app with one agent panel that runs `body` as a shell script.

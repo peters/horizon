@@ -11,7 +11,7 @@ const MAX_KEPT_LANES: usize = 4;
 
 /// One line for each lane, oldest first. The line of a lane is the sum of its
 /// lines from its newest `plan:` on.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KeptLanes(Vec<(BlockId, LaneLine)>);
 
 impl KeptLanes {
@@ -22,14 +22,18 @@ impl KeptLanes {
                 self.0.clear();
                 continue;
             }
-            let Some(mut line) = lane_line_in_block(block) else {
-                continue;
-            };
-            if let Some(index) = self.0.iter().position(|(_, kept)| kept.slug == line.slug) {
-                line = joined(self.0.remove(index).1, line);
+            if let Some(line) = lane_line_in_block(block) {
+                self.add(block.id, line);
             }
-            self.0.push((block.id, line));
         }
+    }
+
+    /// Add `line`, which is newer than each line that is here.
+    pub(super) fn add(&mut self, block: BlockId, mut line: LaneLine) {
+        if let Some(index) = self.0.iter().position(|(_, kept)| kept.slug == line.slug) {
+            line = joined(self.0.remove(index).1, line);
+        }
+        self.0.push((block, line));
         self.0.drain(..self.0.len().saturating_sub(MAX_KEPT_LANES));
     }
 

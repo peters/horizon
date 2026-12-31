@@ -79,6 +79,18 @@ fn done_marks_join_the_plan_that_left_the_input() {
 }
 
 #[test]
+fn a_plan_stays_when_the_input_has_no_message_of_the_person() {
+    let mut reader = Reader::default();
+    let _ = reader.read(0, None, vec![person(1, "Write the report"), agent(5, PLAN)]);
+    let summary = reader.read(500, None, vec![agent(510, PLAN), agent(520, "I read the logs.")]);
+    assert_eq!((asks(&summary), plan(&summary)), (vec![], Some(("tide", 0, 3))));
+    assert_eq!(
+        reader.read(1_000, None, vec![agent(1_010, "Done.")]),
+        WhySummary::default()
+    );
+}
+
+#[test]
 fn new_plan_replaces_the_plan_that_left_the_input() {
     let mut reader = Reader::default();
     let _ = reader.read(0, None, vec![person(1, "Write the report"), agent(5, PLAN)]);

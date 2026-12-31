@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 
-use horizon_conversation::SentPictures;
+use horizon_conversation::{LaneSummary, SentPictures};
 use horizon_core::PanelId;
 use horizon_core::agent_work::{
     AgentBrief, AgentNotice, PanelGitFacts, PanelMark, PromptDetail, ReconciledPanelSession, SessionFactsCache,
@@ -56,6 +56,7 @@ pub(super) struct AttentionResult {
     pub prompt_details: HashMap<String, PromptDetail>,
     pub sent_pictures: HashMap<String, Arc<SentPictures>>,
     pub agent_notices: HashMap<String, Arc<Vec<AgentNotice>>>,
+    pub lanes: HashMap<String, Arc<LaneSummary>>,
 }
 
 pub(super) struct AttentionWorker {
@@ -194,6 +195,7 @@ struct WorkerCache {
     prompt_details: HashMap<String, PromptDetail>,
     sent_pictures: HashMap<String, Arc<SentPictures>>,
     agent_notices: HashMap<String, Arc<Vec<AgentNotice>>>,
+    lanes: HashMap<String, Arc<LaneSummary>>,
     picture_keeper: Option<SentPictureKeeper>,
 }
 
@@ -260,7 +262,8 @@ fn poll_watched(
         || resolved.briefs != cache.briefs
         || resolved.prompt_details != cache.prompt_details
         || resolved.sent_pictures != cache.sent_pictures
-        || resolved.agent_notices != cache.agent_notices;
+        || resolved.agent_notices != cache.agent_notices
+        || resolved.lanes != cache.lanes;
     cache.ledgers.clear();
     for (local_id, record) in poll.raw_records {
         cache.ledgers.insert(local_id, record);
@@ -273,6 +276,7 @@ fn poll_watched(
     cache.prompt_details.clone_from(&resolved.prompt_details);
     cache.sent_pictures.clone_from(&resolved.sent_pictures);
     cache.agent_notices.clone_from(&resolved.agent_notices);
+    cache.lanes.clone_from(&resolved.lanes);
     if differed || force_reply {
         if reads
             .send(AttentionResult {
@@ -288,6 +292,7 @@ fn poll_watched(
                 prompt_details: resolved.prompt_details,
                 sent_pictures: resolved.sent_pictures,
                 agent_notices: resolved.agent_notices,
+                lanes: resolved.lanes,
             })
             .is_err()
         {
