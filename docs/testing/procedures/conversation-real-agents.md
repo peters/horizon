@@ -555,6 +555,19 @@ text in the history of the agent, and not only with the terminal.
    Result: The unchanged rows and the changed rows have the same left edge.
    The long line is one row.
 
+8. Ask for a reply that has a long shell command with `--` options as inline
+   code, the full path of a file, and a table with a long command in a cell. Do
+   this at 60 columns.
+
+   Result: Each command is one inline code without a space that the agent did
+   not write. The path has the look of inline code.
+
+9. Ask for one command that ends with an error. Then type `/compact`.
+
+   Result: The tool call shows the command without parentheses, with the result
+   `failed`. A quiet line `Conversation compacted` stands where the agent
+   compacted the conversation.
+
 ## 7. Pass criteria
 
 - Every applicable task (`CRA-01` to `CRA-10`) passes for Claude Code and
