@@ -1377,7 +1377,7 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
     (
         "crates/horizon-ui/src/app/browser_remote_credentials.rs",
-        "impl HorizonApp / fn advance_remote_create",
+        "impl HorizonApp / fn refuse_timed_out_prelaunch_remote_create",
         1,
         "single remote browser create request deadline",
     ),

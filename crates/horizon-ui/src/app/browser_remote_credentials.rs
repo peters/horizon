@@ -136,12 +136,7 @@ impl HorizonApp {
             self.refuse_remote_create(&pending, &refusal);
             return None;
         }
-        if pending.request.deadline_at_millis < manifest::now_millis() {
-            let refusal = CreateRefusal {
-                code: CREATE_TIMEOUT.0,
-                message: CREATE_TIMEOUT.1.into(),
-            };
-            self.refuse_remote_create(&pending, &refusal);
+        if self.refuse_timed_out_prelaunch_remote_create(&pending) {
             return None;
         }
         let Some(read) = pending.remote_credentials.as_mut() else {
@@ -161,6 +156,20 @@ impl HorizonApp {
                 self.plan_and_lease_remote(pending, read.actor, &read.target, &read.values)
             }
         }
+    }
+
+    /// Refuses a remote create whose deadline expired before any panel or
+    /// provider allocation started.
+    pub(super) fn refuse_timed_out_prelaunch_remote_create(&mut self, pending: &PendingBrowserCreate) -> bool {
+        if pending.request.deadline_at_millis >= manifest::now_millis() {
+            return false;
+        }
+        let refusal = CreateRefusal {
+            code: CREATE_TIMEOUT.0,
+            message: CREATE_TIMEOUT.1.into(),
+        };
+        self.refuse_remote_create(pending, &refusal);
+        true
     }
 
     /// Reads the workbench's answer to the create's current read, and asks for

@@ -19,6 +19,29 @@ the device with the provider confirming `done`. The Horizon-internal client
 therefore stays a WebDriver HTTP client. WebDriver BiDi, CDP and provider
 streaming are optional negotiated enhancements, never prerequisites.
 
+- `browser_create` with a remote `target` accepts `timeout_millis` from `5000`
+  to `630000` milliseconds, with a `150000` millisecond default. That upper
+  bound covers the maximum `allocation_timeout_seconds` value plus 30 seconds
+  of startup headroom.
+- If the create deadline expires before any panel opens, the host drops the
+  slot lease and reports `create_timeout` without a provider call. If the
+  create deadline expires after the remote driver starts, the host closes the
+  unpublished panel and keeps the allocation hold. It then reports
+  `remote_allocation_pending` with the safe allocation `reference` and
+  instructs the caller to use `browser_remote_allocations`.
+- `RemoteRecoveryStatus::Pending` is the status before a panel becomes
+  controllable and after a panel closes while the driver still runs. Its
+  message states that the local driver waits for a provider answer and that no
+  panel is available to close. `RemoteRecoveryStatus::InUse` tells the caller
+  to close the panel only while a controllable panel exists.
+- When a late `POST /session` answer arrives after startup cancellation, the
+  driver records the exact session ID and sends `DELETE /session/{id}` at once.
+  It never replays `POST /session` and never publishes a panel. A confirmed
+  delete sets `released` and frees the hold. An unconfirmed delete sets
+  `unresolved` and keeps the hold for exact reconciliation. A provider timeout
+  without a session ID sets `identity_unavailable` and keeps the hold. Horizon
+  never infers release from a timer or from aggregate provider usage.
+
 Three responsibilities stay in three places:
 
 | Responsibility | Lives in | Never contains |
@@ -587,3 +610,23 @@ A standalone local-browser host has no configured remote-provider credentials,
 so the tool reports that a live Horizon host identity is required. A standalone
 remote host (see [Standalone remote host](#standalone-remote-host)) answers the
 tool itself from its credential files.
+
+## Verification
+
+Run the automated checks on Linux or macOS with the Rust toolchain and
+`cargo nextest`. They use a loopback `WebDriver` stub and need no provider
+account or secret.
+
+```bash
+cargo nextest run -p horizon-ui -- remote_create_timeout
+cargo nextest run -p horizon-ui -- unpublished_startup_manifest_preserves_admitted_requester
+cargo nextest run -p horizon-ui -- ready_remote_panel_shows_in_use_until_shutdown_clears_panel_availability
+cargo nextest run -p horizon-ui -- settings::remote_recovery::tests
+```
+
+| ID | Input and expected result | Check |
+|---|---|---|
+| RBS-CT-01 | The create deadline expires before the provider answers, and the provider timeout then expires without a session ID. `browser_create` reports `remote_allocation_pending` with the safe `reference`, `browser_list` shows no panel, and `browser_remote_allocations` changes from `pending` (with no panel-close prompt) to `identity_unavailable` while the hold stays active and `POST /session` runs once. | `remote_create_timeout_closes_panel_reports_safe_reference_and_transitions_pending_to_identity_unavailable` and [RCT-01](../testing/procedures/remote-create-timeout.md#51-rct-01-delayed-allocation-past-create-and-provider-timeouts) |
+| RBS-CT-02 | A late `200 OK` session answer arrives after a create timeout, and the provider accepts `DELETE /session/{id}`. The driver deletes that exact session once without a second `POST /session`, sets the record to `released`, and frees the slot lease and local hold. | `remote_create_timeout_with_late_session_response_releases_exact_session_and_frees_lease` and [RCT-02](../testing/procedures/remote-create-timeout.md#52-rct-02-late-session-answer-released-at-once) |
+| RBS-CT-03 | A late session answer arrives after a create timeout and the provider refuses `DELETE /session/{id}`, or a create expires before panel launch or after initial manifest write. A pre-launch timeout drops the lease and sends no `POST /session`; an unpublished startup manifest keeps the admitted requester scope; a refused delete stays `unresolved` and keeps the hold until exact reconciliation proves session absence. | `remote_create_timeout_with_late_session_and_refused_delete_keeps_hold_until_exact_reconcile`, `prelaunch_slot_lease_timeout_drops_lease_and_records_no_hold`, `unpublished_startup_manifest_preserves_admitted_requester_on_timeout_and_publish_expiry`, and [RCT-03](../testing/procedures/remote-create-timeout.md#53-rct-03-refused-delete-and-boundary-timeouts) |
+| RBS-CT-04 | A remote panel starts, becomes controllable, and then closes or stops, while **Settings** shows **REMOTE ALLOCATIONS**. The status is `pending` before publication, `in_use` while the panel is live, and `pending` when the panel closes; **Reconcile** stays disabled for `pending` and `in_use` and becomes enabled for `unresolved`. | `ready_remote_panel_shows_in_use_until_shutdown_clears_panel_availability`, `remote_recovery_card_disables_reconcile_while_pending_or_in_use_and_omits_close_prompt`, and [RCT-04](../testing/procedures/remote-create-timeout.md#54-rct-04-panel-close-prompt-and-settings-card) |

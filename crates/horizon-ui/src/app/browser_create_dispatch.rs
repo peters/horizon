@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use horizon_core::browser::manifest::recovery::{REMOTE_ALLOCATION_PENDING_CODE, remote_allocation_pending_message};
 use horizon_core::browser::manifest::{
     self, BrowserCreateAuditStatus, BrowserCreateRequest, BrowserCreateResult, ManifestWorkspace,
 };
@@ -303,21 +304,34 @@ impl HorizonApp {
     }
 }
 
+pub(super) struct PublishCreateContext<'a> {
+    pub(super) live: &'a BoardFence,
+    pub(super) panel_local_id: &'a str,
+    pub(super) request: &'a BrowserCreateRequest,
+    pub(super) workspace: &'a ManifestWorkspace,
+    pub(super) backend: BackendKind,
+    pub(super) orientation: Option<horizon_core::browser::remote::RemoteOrientation>,
+    pub(super) remote_allocation_ref: Option<&'a str>,
+    pub(super) ready: &'a BrowserCreateResult,
+}
+
 /// Stamps the new panel and assigns it to the requesting agent in one locked
 /// transaction, so no other same-workspace agent can claim it in between,
 /// then audits the completion and publishes `ready`, on the coordination
 /// worker. A step that fails publishes the failure instead, and so does a
 /// create whose board retired since it was asked for. Says whether the create
 /// was published as ready.
-pub(super) fn publish_requested_create(
-    live: &BoardFence,
-    panel_local_id: &str,
-    request: &BrowserCreateRequest,
-    workspace: &ManifestWorkspace,
-    backend: BackendKind,
-    orientation: Option<horizon_core::browser::remote::RemoteOrientation>,
-    ready: &BrowserCreateResult,
-) -> bool {
+pub(super) fn publish_requested_create(context: &PublishCreateContext<'_>) -> bool {
+    let PublishCreateContext {
+        live,
+        panel_local_id,
+        request,
+        workspace,
+        backend,
+        orientation,
+        remote_allocation_ref,
+        ready,
+    } = *context;
     let fail = |code, message| {
         record_create_failure(panel_local_id, request, backend, orientation);
         complete_result(&BrowserCreateResult::failed(request, code, message));
@@ -327,6 +341,10 @@ pub(super) fn publish_requested_create(
         return fail(HOST_RETIRING.0, HOST_RETIRING.1);
     }
     if request.deadline_at_millis < manifest::now_millis() {
+        if let Some(reference) = remote_allocation_ref {
+            let message = remote_allocation_pending_message(reference);
+            return fail(REMOTE_ALLOCATION_PENDING_CODE, &message);
+        }
         return fail(CREATE_TIMEOUT.0, CREATE_TIMEOUT.1);
     }
     if let Err(error) = manifest::publish_requested_panel(

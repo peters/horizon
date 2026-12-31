@@ -190,6 +190,11 @@ impl HorizonApp {
             .panels
             .iter()
             .filter_map(|panel| {
+                // While a create is still pending, the manifest has not been
+                // stamped with the requesting owner yet; keep its admitted scope.
+                if self.browser_create_is_pending(panel.id) {
+                    return None;
+                }
                 let allocation = panel
                     .browser()
                     .and_then(horizon_core::browser::BrowserPanelState::remote_allocation)?;
@@ -248,6 +253,9 @@ fn read_remote_panel_scopes(
         .into_iter()
         .filter_map(|scope| {
             let manifest = read(&scope.local_id)?;
+            if manifest.owner.is_none() && manifest.ownership_established == Some(false) {
+                return None;
+            }
             Some((scope, manifest.owner.map(|owner| owner.name)))
         })
         .collect()

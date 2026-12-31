@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/browser/remote_session.rs,crates/horizon-core/src/browser/remote_profile/**,crates/horizon-ui/src/app/browser_remote_create.rs"
+applyTo: "crates/horizon-core/src/browser/remote_panel.rs,crates/horizon-core/src/browser/remote_session.rs,crates/horizon-core/src/browser/remote_profile/**,crates/horizon-ui/src/app/browser_remote_create.rs,crates/horizon-ui/src/app/browser_remote_credentials.rs,crates/horizon-ui/src/app/browser_remote_slots.rs,crates/horizon-ui/src/app/browser_create_dispatch.rs,crates/horizon-ui/src/app/browser_create_lifecycle.rs,crates/horizon-ui/src/app/browser_recovery.rs,crates/horizon-ui/src/app/settings/remote_recovery.rs"
 ---
 
 # Trust boundary of remote browser sessions and BrowserStack Local
@@ -47,6 +47,13 @@ architecture contract is in
 - **Portable imports stay credential-free and cannot redirect trusted providers.**
   `remote_profile` bounds imports to 256 KiB, rejects credential bindings, and
   refuses endpoint or authentication changes for existing providers.
+- **Create timeouts disclose only a safe reference and never infer release.**
+  When a create deadline expires after a remote driver starts, `remote_allocation_pending`
+  returns fixed text and the opaque allocation `reference`. It never returns raw
+  provider session IDs, endpoints, provider error text, or credentials. The host
+  closes the unpublished panel so a late `POST /session` answer triggers an exact
+  `DELETE /session/{id}` without a second `POST /session`. Capacity stays held
+  until the provider reports exact release or session absence.
 
 ## What the guarantees do not cover
 
