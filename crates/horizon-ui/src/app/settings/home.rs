@@ -85,6 +85,12 @@ impl HomePage {
         {
             self.action = Some(Edit::Inspect);
         }
+        let saved_routes = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.browser_routes.as_ref());
+        let routes_unsaved = tab == SettingsTab::HomeBrowserRoutes && self.routes.has_unsaved_changes(saved_routes);
+        let routes_older = tab == SettingsTab::HomeBrowserRoutes && self.snapshot.is_some() && saved_routes.is_none();
         let status = if self.unavailable() {
             "Unavailable"
         } else if self.writing {
@@ -93,6 +99,12 @@ impl HomePage {
             "Loading"
         } else if self.form.is_some() || self.connection.is_some() {
             "Awaiting confirmation"
+        } else if routes_unsaved {
+            "Unsaved changes"
+        } else if routes_older {
+            "Update home"
+        } else if tab == SettingsTab::HomeBrowserRoutes {
+            "Saved on home"
         } else if self.saved {
             "Saved"
         } else if matches!(tab, SettingsTab::HomeSecrets | SettingsTab::HomeConnections) {
@@ -100,7 +112,7 @@ impl HomePage {
         } else {
             "Autosave on"
         };
-        let color = if self.unavailable() {
+        let color = if self.unavailable() || routes_unsaved || routes_older {
             theme::PALETTE_YELLOW()
         } else {
             scope::accent(true)

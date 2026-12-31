@@ -38,6 +38,10 @@ impl Draft {
         self.dirty = false;
     }
 
+    pub(super) fn has_unsaved_changes(&self, saved: Option<&HomeBrowserRoutes>) -> bool {
+        saved.is_some_and(|saved| self.dirty && !same_routes(&self.routes, &saved.routes))
+    }
+
     fn to_browser_routes(&self) -> BrowserRoutes {
         BrowserRoutes(
             self.routes
@@ -244,6 +248,24 @@ mod tests {
         draft.adopt(&snapshot);
         assert_eq!(draft.routes[0].name, "fintermac");
     }
+    #[test]
+    fn draft_reports_unsaved_changes_against_the_saved_routes() {
+        let snapshot = HomeBrowserRoutes {
+            routes: vec![HomeBrowserRoute {
+                name: "fintermac".into(),
+                proxy: "socks5://127.0.0.1:1080".into(),
+            }],
+        };
+        let mut draft = Draft::default();
+        draft.routes = snapshot.routes.clone();
+        assert!(!draft.has_unsaved_changes(Some(&snapshot)));
+        draft.dirty = true;
+        assert!(!draft.has_unsaved_changes(Some(&snapshot)));
+        draft.routes[0].name = "changed".into();
+        assert!(draft.has_unsaved_changes(Some(&snapshot)));
+        assert!(!draft.has_unsaved_changes(None));
+    }
+
     #[test]
     fn routes_card_renders_rows_and_shows_the_proxy_error() {
         use crate::test_egui::DiscardTextures as _;
