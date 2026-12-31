@@ -37,8 +37,11 @@ const SECRET_PROMPT_INTERFACE: &str = "org.freedesktop.Secret.Prompt";
 #[cfg(target_os = "linux")]
 const DISMISS_TIMEOUT: Duration = Duration::from_secs(2);
 
+#[cfg(any(target_os = "linux", test))]
 const COLLECTION_PREFIX: &str = "/org/freedesktop/secrets/collection/";
+#[cfg(any(target_os = "linux", test))]
 const ALIAS_PREFIX: &str = "/org/freedesktop/secrets/aliases/";
+#[cfg(any(target_os = "linux", test))]
 const MAX_COLLECTION_NAME_LEN: usize = 64;
 
 /// Notification from the `org.freedesktop.secrets` bus-owner watcher.
@@ -51,6 +54,7 @@ pub(crate) struct ServiceOwnerChange {
 /// Extracts a safe, bounded collection identifier from a Secret Service
 /// collection or item D-Bus object path (for example `login` from
 /// `/org/freedesktop/secrets/collection/login` or `.../login/42`).
+#[cfg(any(target_os = "linux", test))]
 #[must_use]
 pub(crate) fn collection_name_from_path(path: &str) -> Option<String> {
     let rest = path
@@ -63,6 +67,7 @@ pub(crate) fn collection_name_from_path(path: &str) -> Option<String> {
 /// Extracts the parent collection object path from a Secret Service item path
 /// (for example `/org/freedesktop/secrets/collection/login` from
 /// `/org/freedesktop/secrets/collection/login/42`).
+#[cfg(any(target_os = "linux", test))]
 #[must_use]
 pub(crate) fn parent_collection_path(item_path: &str) -> Option<String> {
     let rest = item_path.strip_prefix(COLLECTION_PREFIX)?;
@@ -71,6 +76,7 @@ pub(crate) fn parent_collection_path(item_path: &str) -> Option<String> {
     Some(format!("{COLLECTION_PREFIX}{safe}"))
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn sanitize_collection_name(raw: &str) -> Option<String> {
     if raw.is_empty() || raw.len() > MAX_COLLECTION_NAME_LEN {
         return None;

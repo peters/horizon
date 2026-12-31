@@ -269,14 +269,14 @@ impl CredentialWorkbench {
         }));
         workbench.unlocker = Arc::new(KeyringCredentialStore::unlock_platform);
         workbench.can_unlock = KeyringCredentialStore::supports_platform_unlock();
-        workbench.wake.clone_from(&wake);
         #[cfg(target_os = "linux")]
         {
             let (owner_tx, owner_rx) = channel();
             workbench.owner_watch_stop =
-                super::secret_service_dbus::spawn_owner_watcher(&workbench.work, owner_tx, wake);
+                super::secret_service_dbus::spawn_owner_watcher(&workbench.work, owner_tx, wake.clone());
             workbench.owner_changes = Some(owner_rx);
         }
+        workbench.wake = wake;
         workbench
     }
 
