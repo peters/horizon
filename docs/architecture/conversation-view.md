@@ -1478,7 +1478,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   1.6.2 shows `Press up to edit queued messages` in the footer and the key
   hint `(alt+m to send immediately)` on the newest entry only. The reader did
   not know this footer. It lost the working status, the queue and **Stop**,
-  and it read the footer text as the model name. Now the three footers are one
+  and it read the footer text as the model name. Agy 1.6.7 has an arrow in the
+  same footer, `press ↑ to edit queued messages`, with the same result: the
+  live row and the queue became text of the agent. Now the four footers are one
   list (`AGY_COMPOSER_FOOTERS`) for the composer check and the model name. An
   entry without the key hint is a queued message only directly above an entry
   that has it. A `▸ Worked for 12s` row and a live status row end the queue.

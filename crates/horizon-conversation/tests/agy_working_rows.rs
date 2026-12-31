@@ -74,6 +74,19 @@ fn a_message_on_its_way_is_queued() {
     assert_eq!(blocks(&doc), ["person"]);
 }
 
+/// Agy 1.6.7 has an arrow in the footer, and a bright part of the live row that moves.
+#[test]
+fn messages_in_the_queue_below_a_task_list_are_queued() {
+    let doc = read(
+        "● Ran (ls drivhus)\n⣻ \u{1b}[0;90m1/3 steps · Running co\u{1b}[0;94mmma\u{1b}[0;90mnd... 37s\u{1b}[0m\n  ⎿  ✓ \
+         Bygg veggene\n     ● Legg taket\n     ○ Plant tomater\n▸ Mal døra\n▸ Vask vinduene (alt+m to send immediately)",
+        "  press ↑ to edit queued messages",
+    );
+    assert_eq!(blocks(&doc), ["person", "Ran ls drivhus []"]);
+    assert_eq!(status(&doc), Some("1/3 steps · Running command... 37s"));
+    assert_eq!(doc.queued_previews, ["Mal døra", "Vask vinduene"]);
+}
+
 #[test]
 fn the_selected_command_of_the_list_is_not_a_prompt() {
     let screen = format!(

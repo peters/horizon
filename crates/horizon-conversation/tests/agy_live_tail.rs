@@ -330,7 +330,12 @@ fn agy_live_tail_incremental_matches_full_build() {
 
 #[test]
 fn agy_model_name_does_not_take_the_text_of_the_composer_footer() {
-    for hint in ["? for shortcuts", "esc to cancel", "Press up to edit queued messages"] {
+    for hint in [
+        "? for shortcuts",
+        "esc to cancel",
+        "Press up to edit queued messages",
+        "press ↑ to edit queued messages",
+    ] {
         let rule = "─".repeat(70);
         let screen = format!("> Hi\n\n  Hello.\n{rule}\n>\n{rule}\n  {hint}        auto · Gemini 4 Neon · high");
         let model = extract_model_info(AgentKind::Agy, &lines(&screen)).expect("model in the footer");
