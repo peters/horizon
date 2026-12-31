@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use horizon_conversation::LaneSummary;
 use horizon_core::AttentionBoard;
 use horizon_core::agent_work::{AgentBrief, AgentContextUse, AgentNotice, PromptDetail};
 
@@ -32,6 +33,13 @@ impl AttentionState {
 
     pub(in crate::app) fn set_agent_notices(&mut self, notices: HashMap<String, Arc<Vec<AgentNotice>>>) {
         self.agent_notices = notices;
+    }
+
+    pub(in crate::app) fn set_logged_lane_for_test(&mut self, panel: &str, lane: Option<LaneSummary>) {
+        self.lanes = lane
+            .into_iter()
+            .map(|lane| (panel.to_owned(), Arc::new(lane)))
+            .collect();
     }
 
     pub(in crate::app) fn board_mut_for_test(&mut self) -> &mut AttentionBoard {

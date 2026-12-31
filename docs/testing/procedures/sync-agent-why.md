@@ -60,7 +60,8 @@ person.
    - `panel_summary_agent_why_roundtrips_sanitized_and_old_peer_ignores_field_39`;
    - `hub_relays_panel_summary_agent_why`;
    - the `agent_why_from_summary` tests in `horizon-core`;
-   - `the_catalog_of_a_home_carries_the_why_and_plan_of_an_agent_panel`.
+   - `the_catalog_of_a_home_carries_the_why_and_plan_of_an_agent_panel`;
+   - `the_catalog_carries_the_plan_of_an_agent_without_a_reader_from_its_session_log`.
 
 2. Read the output of
    `the_catalog_of_a_home_carries_the_why_and_plan_of_an_agent_panel`.

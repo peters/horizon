@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use horizon_conversation::SentPictures;
+use horizon_conversation::{LaneSummary, SentPictures};
 
 use crate::horizon_home::HorizonHome;
 use crate::panel::current_unix_millis;
@@ -74,6 +74,8 @@ pub struct ResolvedSessionFacts {
     pub agent_pictures: HashMap<String, Arc<Vec<AgentSentPicture>>>,
     /// The newest messages that the agent sent to the person with its own notification tool.
     pub agent_notices: HashMap<String, Arc<Vec<AgentNotice>>>,
+    /// The newest lane in the session log.
+    pub lanes: HashMap<String, Arc<LaneSummary>>,
 }
 
 /// Worker-side cache of transcript and session-store Git metadata keyed by file
@@ -150,6 +152,7 @@ impl SessionFactsCache {
                 let mut brief = AgentBrief::default();
                 let mut prompt_detail = None;
                 let mut sent_pictures = None;
+                let mut lane = None;
                 if let Some(rollout) = rollout_path.as_deref()
                     && let Some(rollout_scanned) = self.read_cached_jsonl(rollout, preferred_prompt_id)
                 {
@@ -164,6 +167,7 @@ impl SessionFactsCache {
                     brief = rollout_scanned.brief;
                     prompt_detail = rollout_scanned.prompt_detail;
                     sent_pictures = rollout_scanned.sent_pictures;
+                    lane = rollout_scanned.lane;
                 }
                 ScannedSessionFacts {
                     facts,
@@ -171,6 +175,7 @@ impl SessionFactsCache {
                     brief,
                     prompt_detail,
                     sent_pictures,
+                    lane,
                     ..ScannedSessionFacts::default()
                 }
             }
@@ -261,6 +266,7 @@ impl SessionFactsCache {
             sent_pictures: HashMap::new(),
             agent_pictures: HashMap::new(),
             agent_notices: HashMap::new(),
+            lanes: HashMap::new(),
         };
         for target in targets {
             let sid = observed_target_session_id(target, &reconciled);
@@ -314,6 +320,9 @@ impl SessionFactsCache {
                     .agent_notices
                     .insert(target.local_id.clone(), scanned.agent_notices);
             }
+            if let Some(lane) = scanned.lane {
+                resolved.lanes.insert(target.local_id.clone(), lane);
+            }
         }
         resolved
     }
@@ -340,7 +349,8 @@ impl SessionFactsCache {
                 || scanned.facts.pull_request.is_none()
                 || scanned.facts.model_in_use.is_none()
                 || scanned.brief.is_empty()
-                || scanned.prompt_detail.is_none())
+                || scanned.prompt_detail.is_none()
+                || scanned.lane.is_none())
             && let (Some(home), Some(sid)) = (user_home, sid)
         {
             let from_store = self.read_store_facts(home, kind, sid, preferred_prompt_id);
@@ -378,6 +388,7 @@ impl SessionFactsCache {
             if scanned.agent_notices.is_empty() {
                 scanned.agent_notices = from_store.agent_notices;
             }
+            scanned.lane = scanned.lane.or(from_store.lane);
         }
         scanned
     }

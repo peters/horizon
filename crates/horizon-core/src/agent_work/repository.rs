@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use git2::{Repository, RepositoryState, StatusOptions};
-use horizon_conversation::SentPictures;
+use horizon_conversation::{LaneSummary, SentPictures};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -264,6 +264,8 @@ pub(super) struct ScannedSessionFacts {
     pub(super) sent_pictures: Option<Arc<SentPictures>>,
     pub(super) agent_pictures: Arc<Vec<AgentSentPicture>>,
     pub(super) agent_notices: Arc<Vec<AgentNotice>>,
+    /// The newest lane, when the scan is at the end of the log.
+    pub(super) lane: Option<Arc<LaneSummary>>,
 }
 
 /// Incrementally scans structured Git branch and pull-request metadata from a
@@ -354,6 +356,7 @@ fn scan_jsonl_with_budget(
             sent_pictures: state.sent_pictures.pictures(),
             agent_pictures: state.agent_pictures.pictures(),
             agent_notices: state.agent_notices.notices(),
+            lane: state.brief.lanes.summary().map(Arc::new),
         });
     }
     let mut file = fs::File::open(path).ok()?;
@@ -383,6 +386,7 @@ fn scan_jsonl_with_budget(
             sent_pictures: state.sent_pictures.pictures(),
             agent_pictures: state.agent_pictures.pictures(),
             agent_notices: state.agent_notices.notices(),
+            lane: None,
         });
     }
     let reached_eof = scan_jsonl_from_offset(&mut file, state, scan_budget, line_budget);
@@ -397,6 +401,7 @@ fn scan_jsonl_with_budget(
         sent_pictures: state.sent_pictures.pictures(),
         agent_pictures: state.agent_pictures.pictures(),
         agent_notices: state.agent_notices.notices(),
+        lane: reached_eof.then(|| state.brief.lanes.summary().map(Arc::new)).flatten(),
     })
 }
 

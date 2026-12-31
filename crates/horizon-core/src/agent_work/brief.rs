@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use horizon_conversation::LaneLog;
 use horizon_sync_protocol::sanitize_brief_field;
 use serde_json::Value;
 
@@ -55,6 +56,7 @@ pub(super) struct JsonlBriefState {
     pub(super) result: String,
     pub(super) last_assistant_text: String,
     pub(super) pending_prompts: PendingPromptCalls,
+    pub(super) lanes: LaneLog,
 }
 
 impl JsonlBriefState {
@@ -96,6 +98,23 @@ impl JsonlBriefState {
         self.now.clear();
         self.last_assistant_text.clear();
         self.pending_prompts.clear();
+    }
+
+    fn begin_person_turn(&mut self, goal: String) {
+        if self.goal.is_empty() && !self.head_scanned {
+            self.goal = goal;
+        }
+        self.begin_turn();
+        self.lanes.person_message();
+    }
+
+    fn apply_agent_text(&mut self, text: &str) {
+        self.lanes.agent_message(text);
+        let line = sanitize_first_line(text);
+        if !line.is_empty() {
+            self.last_assistant_text.clone_from(&line);
+            self.now = line;
+        }
     }
 }
 
@@ -284,10 +303,7 @@ fn apply_claude_user(state: &mut JsonlBriefState, val: &Value) {
     let Some(goal) = goal_line(&text) else {
         return;
     };
-    if state.goal.is_empty() && !state.head_scanned {
-        state.goal = goal;
-    }
-    state.begin_turn();
+    state.begin_person_turn(goal);
 }
 
 fn apply_claude_assistant(state: &mut JsonlBriefState, val: &Value) {
@@ -322,10 +338,7 @@ fn apply_pi_message(state: &mut JsonlBriefState, val: &Value) {
             if let Some(text) = message.get("content").and_then(extract_content_text)
                 && let Some(goal) = goal_line(&text)
             {
-                if state.goal.is_empty() && !state.head_scanned {
-                    state.goal = goal;
-                }
-                state.begin_turn();
+                state.begin_person_turn(goal);
             }
         }
         Some("toolResult" | "tool") => {
@@ -367,11 +380,7 @@ fn apply_assistant_content(state: &mut JsonlBriefState, content: Option<&Value>)
         return;
     };
     if let Some(text) = content.as_str() {
-        let line = sanitize_first_line(text);
-        if !line.is_empty() {
-            state.last_assistant_text.clone_from(&line);
-            state.now = line;
-        }
+        state.apply_agent_text(text);
         return;
     }
     let Some(blocks) = content.as_array() else {
@@ -381,11 +390,7 @@ fn apply_assistant_content(state: &mut JsonlBriefState, content: Option<&Value>)
         match block.get("type").and_then(Value::as_str) {
             Some("text") => {
                 if let Some(text) = block.get("text").and_then(Value::as_str) {
-                    let line = sanitize_first_line(text);
-                    if !line.is_empty() {
-                        state.last_assistant_text.clone_from(&line);
-                        state.now = line;
-                    }
+                    state.apply_agent_text(text);
                 }
             }
             Some("tool_use" | "toolCall") => {
@@ -422,10 +427,7 @@ fn apply_codex_response_item(state: &mut JsonlBriefState, val: &Value) {
                     .and_then(|c| extract_user_content_text(c, &["input_text", "text"]))
                     && let Some(goal) = goal_line(&text)
                 {
-                    if state.goal.is_empty() && !state.head_scanned {
-                        state.goal = goal;
-                    }
-                    state.begin_turn();
+                    state.begin_person_turn(goal);
                 }
             }
             Some("assistant") => {
@@ -529,19 +531,12 @@ fn apply_codex_event_msg(state: &mut JsonlBriefState, val: &Value) {
             if let Some(text) = payload.get("message").and_then(Value::as_str)
                 && let Some(goal) = clean_real_user_goal(text)
             {
-                if state.goal.is_empty() && !state.head_scanned {
-                    state.goal = goal;
-                }
-                state.begin_turn();
+                state.begin_person_turn(goal);
             }
         }
         Some("agent_message") => {
             if let Some(text) = payload.get("message").and_then(Value::as_str) {
-                let line = sanitize_first_line(text);
-                if !line.is_empty() {
-                    state.last_assistant_text.clone_from(&line);
-                    state.now = line;
-                }
+                state.apply_agent_text(text);
             }
         }
         _ => {}
@@ -599,11 +594,7 @@ fn apply_codex_assistant_content(state: &mut JsonlBriefState, content: Option<&V
         return;
     };
     if let Some(text) = content.as_str() {
-        let line = sanitize_first_line(text);
-        if !line.is_empty() {
-            state.last_assistant_text.clone_from(&line);
-            state.now = line;
-        }
+        state.apply_agent_text(text);
         return;
     }
     let Some(blocks) = content.as_array() else {
@@ -613,11 +604,7 @@ fn apply_codex_assistant_content(state: &mut JsonlBriefState, content: Option<&V
         if matches!(block.get("type").and_then(Value::as_str), Some("output_text" | "text"))
             && let Some(text) = block.get("text").and_then(Value::as_str)
         {
-            let line = sanitize_first_line(text);
-            if !line.is_empty() {
-                state.last_assistant_text.clone_from(&line);
-                state.now = line;
-            }
+            state.apply_agent_text(text);
         }
     }
 }
@@ -704,7 +691,7 @@ mod tests {
     use horizon_sync_protocol::{MAX_BRIEF_BYTES, MAX_BRIEF_CHARS};
     use tempfile::NamedTempFile;
 
-    use crate::agent_work::repository::{JsonlGitScanState, scan_jsonl_facts_and_brief};
+    use crate::agent_work::repository::{JsonlGitScanState, scan_jsonl_facts_and_brief, scan_jsonl_session_facts};
 
     #[test]
     fn claude_fixture_skips_meta_sidechain_and_wrappers_extracts_tool_and_result() {
@@ -957,6 +944,66 @@ mod tests {
         assert_eq!(brief.goal, "Fix Codex head goal scanning");
         assert_eq!(brief.now, "");
         assert_eq!(brief.result, "Codex head scan reads past 200 KiB developer lines.");
+    }
+
+    #[test]
+    fn the_log_of_each_agent_gives_its_newest_lane() {
+        const PLAN: &str = "I start.\\n\\n[lane tide] working | title: Tide report | plan: read; write";
+        const MARK: &str = "Read.\\n\\n[lane tide] working | 1 done";
+        let claude = |text: &str| {
+            format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{text}"}}]}}}}"#)
+        };
+        let codex = |text: &str| {
+            format!(
+                r#"{{"type":"response_item","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"{text}"}}]}}}}"#
+            )
+        };
+        let pi = |text: &str| {
+            format!(
+                r#"{{"type":"message","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}]}}}}"#
+            )
+        };
+        let person = [
+            r#"{"type":"user","message":{"content":"Go on"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"user_message","message":"Go on"}}"#,
+            r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"Go on"}]}}"#,
+        ];
+        let agents: [&dyn Fn(&str) -> String; 3] = [&claude, &codex, &pi];
+        for (agent, person) in agents.into_iter().zip(person) {
+            let mut file = NamedTempFile::new().expect("temp file");
+            writeln!(file, "{}\n{person}\n{}", agent(PLAN), agent(MARK)).expect("write");
+            file.flush().expect("flush");
+            let mut state = JsonlGitScanState::default();
+            let lane = scan_jsonl_session_facts(file.path(), &mut state)
+                .and_then(|scanned| scanned.lane)
+                .expect("lane");
+            assert_eq!(lane.title.as_deref(), Some("Tide report"), "{person}");
+            assert_eq!((lane.done_count(), lane.step_count(), lane.fresh), (1, 2, true));
+
+            // The plan stays through a long turn without a lane line, and the next message makes it stale.
+            for _ in 0..500 {
+                writeln!(file, "{}", agent("Still at work.")).expect("write");
+            }
+            writeln!(file, "{person}").expect("write");
+            file.flush().expect("flush");
+            let lane = scan_jsonl_session_facts(file.path(), &mut state)
+                .and_then(|scanned| scanned.lane)
+                .expect("lane");
+            assert_eq!((lane.step_count(), lane.fresh), (2, false));
+        }
+    }
+
+    #[test]
+    fn a_subagent_gives_no_lane() {
+        let mut file = NamedTempFile::new().expect("temp file");
+        writeln!(
+            file,
+            r#"{{"type":"assistant","isSidechain":true,"message":{{"content":"[lane tide] working | title: Tide"}}}}"#
+        )
+        .expect("write");
+        file.flush().expect("flush");
+        let scanned = scan_jsonl_session_facts(file.path(), &mut JsonlGitScanState::default()).expect("scan");
+        assert_eq!(scanned.lane, None);
     }
 
     #[test]

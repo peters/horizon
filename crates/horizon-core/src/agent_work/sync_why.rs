@@ -65,6 +65,21 @@ pub const fn plain_question_is_live(attention: Attention, has_active_prompt: boo
 /// message when all are short answers. The first request is the oldest message that the summary keeps.
 #[must_use]
 pub fn agent_why_from_summary(summary: &WhySummary) -> Option<AgentWhy> {
+    agent_why_from_sources(Some(summary), None)
+}
+
+/// [`agent_why_from_summary`] with the newest lane `logged` of the session log.
+///
+/// The terminal loses the rows of a plan in a long session, and some agents have no reader for their rows. The log
+/// keeps each message. So its lane counts when the summary has none, or has the same one without title or steps.
+#[must_use]
+pub fn agent_why_from_sources(summary: Option<&WhySummary>, logged: Option<&LaneSummary>) -> Option<AgentWhy> {
+    let none = WhySummary::default();
+    let summary = summary.unwrap_or(&none);
+    let shown = summary.lane.as_ref();
+    let lane = shown
+        .filter(|shown| logged.is_none_or(|logged| !completes(logged, shown)))
+        .or(logged);
     let newest = summary
         .asks
         .iter()
@@ -82,10 +97,15 @@ pub fn agent_why_from_summary(summary: &WhySummary) -> Option<AgentWhy> {
         first_ask: first.map(|ask| ask.text.clone()).unwrap_or_default(),
         newest_ask: newest.map(|ask| ask.text.clone()).unwrap_or_default(),
         ask_count: u32::try_from(summary.asks.len()).unwrap_or(u32::MAX),
-        lane: summary.lane.as_ref().map(agent_lane_from_summary),
+        lane: lane.map(agent_lane_from_summary),
         question,
     };
     sanitize_agent_why(Some(why))
+}
+
+fn completes(logged: &LaneSummary, shown: &LaneSummary) -> bool {
+    logged.slug == shown.slug
+        && ((shown.steps.is_empty() && !logged.steps.is_empty()) || (shown.title.is_none() && logged.title.is_some()))
 }
 
 /// Block of a request that has no line in a document, so that nothing can jump to it.
@@ -254,6 +274,53 @@ mod tests {
         lane.block = BlockId(9);
         lane.question = Some("Should I merge?".into());
         assert_eq!(back.lane, summary.lane);
+    }
+
+    #[test]
+    fn the_lane_of_the_session_log_fills_what_the_terminal_lost() {
+        let lane = |slug: &str, title: Option<&str>, steps: &[&str]| LaneSummary {
+            slug: slug.into(),
+            state: LaneState::Working,
+            title: title.map(Into::into),
+            steps: steps
+                .iter()
+                .map(|text| LaneStep {
+                    text: (*text).into(),
+                    mark: None,
+                    note: None,
+                })
+                .collect(),
+            next: None,
+            waits: None,
+            question: None,
+            block: BlockId(1),
+            fresh: true,
+        };
+        let summary = |lane| WhySummary {
+            asks: vec![ask("Fix the build", None)],
+            asked: None,
+            lane,
+        };
+        let published = |shown: Option<LaneSummary>, logged: Option<&LaneSummary>| {
+            let lane = agent_why_from_sources(Some(&summary(shown)), logged)?.lane?;
+            Some((lane.slug, lane.title, lane.steps.len()))
+        };
+        let logged = lane("tide", Some("Tide report"), &["read", "write"]);
+        let whole = Some(("tide".to_owned(), "Tide report".to_owned(), 2));
+        assert_eq!(published(None, Some(&logged)), whole);
+        assert_eq!(published(Some(lane("tide", None, &[])), Some(&logged)), whole);
+
+        // The terminal has the newer lane until the next scan of the log.
+        let newer = lane("harbor", Some("Harbor fix"), &["look"]);
+        let shown = Some(("harbor".to_owned(), "Harbor fix".to_owned(), 1));
+        assert_eq!(published(Some(newer.clone()), Some(&logged)), shown);
+        assert_eq!(published(Some(newer), None), shown);
+
+        // An agent without a reader for its rows has only the log.
+        let why = agent_why_from_sources(None, Some(&logged)).expect("why");
+        assert!(why.newest_ask.is_empty() && why.question.is_none());
+        assert_eq!(why.lane.map(|lane| lane.title), Some("Tide report".to_owned()));
+        assert_eq!(agent_why_from_sources(None, None), None);
     }
 
     #[test]

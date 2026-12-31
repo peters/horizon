@@ -44,8 +44,8 @@ pub use embeds::{
 pub use lane::{
     LANE_LINE_MAX_BYTES, LANE_MAX_MARKS, LANE_MAX_SCAN_BLOCKS, LANE_MAX_STEPS, LANE_NEXT_MAX_CHARS,
     LANE_NOTE_MAX_CHARS, LANE_SLUG_MAX_CHARS, LANE_STEP_TEXT_MAX_CHARS, LANE_SUMMARY_MAX_TEXT_BYTES,
-    LANE_TITLE_MAX_CHARS, LANE_WAITS_MAX_CHARS, LaneLine, LaneMark, LaneState, LaneStep, LaneStepMark, LaneSummary,
-    derive_lane_summary, lane_line_in_block, parse_lane_line,
+    LANE_TITLE_MAX_CHARS, LANE_WAITS_MAX_CHARS, LaneLine, LaneLog, LaneMark, LaneState, LaneStep, LaneStepMark,
+    LaneSummary, derive_lane_summary, lane_line_in_block, parse_lane_line,
 };
 pub use links::is_allowed_link_target;
 pub use model::{
