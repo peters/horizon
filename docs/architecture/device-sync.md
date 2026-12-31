@@ -5518,7 +5518,10 @@ on Linux or macOS:
 - Boundary and failure cases: `pi_rpc_catalog_rejects_malformed_or_failed_output_and_sanitizes_labels`
   drops invalid JSON, failed RPC answers and option-like model IDs.
   `pi_changes_model_then_thinking_and_resets_in_place_status_lines` refuses on
-  `No API key for` and `Unknown thinking level`.
+  `No API key for` and `Unknown thinking level`, and matches the whole value
+  after `Model:` and `Thinking level:` so an in-place change from `xhigh` to
+  `high` or from `sample-mini` to `mini` grows the confirmation count from `0`
+  to `1`.
   `pi_ruled_composer_distinguishes_empty_and_non_empty_drafts` and
   `pi_screen_confirmations_and_footers_resolve_against_provider_qualified_catalog`
   protect unsent text in Pi's ruled input box and drop truncated provider

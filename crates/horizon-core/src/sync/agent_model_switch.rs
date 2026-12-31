@@ -168,8 +168,12 @@ impl Confirmation {
     }
 
     fn names_change(&self, line: &str, value: &str) -> bool {
-        if self.is_pi_marker() && !line.trim_start().starts_with(self.marker) {
-            return false;
+        if self.is_pi_marker() {
+            return line
+                .trim_start()
+                .strip_prefix(self.marker)
+                .map(str::trim)
+                .is_some_and(|v| v.eq_ignore_ascii_case(value));
         }
         text_after_value(line, value).is_some_and(|rest| {
             let level = rest.split_whitespace().next().unwrap_or_default();

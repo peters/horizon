@@ -129,7 +129,14 @@ fn agy_names_the_model_and_level_in_one_id_and_confirms_by_label() {
 fn pi_changes_model_then_thinking_and_resets_in_place_status_lines() {
     let cat = catalog(
         SyncPanelKind::Pi,
-        &[("demo-pool/sample-reasoner", "Sample Reasoner", &["off", "low", "xhigh"])],
+        &[
+            (
+                "demo-pool/sample-reasoner",
+                "Sample Reasoner",
+                &["off", "low", "high", "xhigh"],
+            ),
+            ("demo-pool/mini", "Mini", &["off"]),
+        ],
     );
     let plan = plan_model_switch(SyncPanelKind::Pi, Some(&cat), "demo-pool/sample-reasoner", "xhigh").expect("plan");
     assert_eq!(
@@ -171,6 +178,14 @@ fn pi_changes_model_then_thinking_and_resets_in_place_status_lines() {
         }
     );
 
+    // A shorter bare model ID (`mini`) must not match a longer suffix (`sample-mini`).
+    let mini_plan = plan_model_switch(SyncPanelKind::Pi, Some(&cat), "demo-pool/mini", "off").expect("mini plan");
+    let SwitchStep::Confirm(mini_confirm) = &mini_plan.steps[6] else {
+        panic!("expected mini model confirmation");
+    };
+    assert_eq!(mini_confirm.count(" Model: sample-mini\n"), 0);
+    assert_eq!(mini_confirm.count(" Model: mini\n"), 1);
+
     let effort_only = plan_pi_effort_switch(Some(&cat), "demo-pool/sample-reasoner", "off").expect("pi effort switch");
     assert_eq!(sent_text(&effort_only), ["\u{15}", "/thinking off", "\u{1b}", "\r"]);
     assert_eq!(confirmations(&effort_only), [("Thinking level:", "off".into())]);
@@ -189,6 +204,15 @@ fn pi_changes_model_then_thinking_and_resets_in_place_status_lines() {
             rejected: 1,
         }
     );
+
+    // Switching thinking level from `xhigh` -> `high` in place must grow the tally from 0 -> 1.
+    let xhigh_to_high =
+        plan_pi_effort_switch(Some(&cat), "demo-pool/sample-reasoner", "high").expect("pi xhigh to high");
+    let SwitchStep::Confirm(high_confirm) = &xhigh_to_high.steps[6] else {
+        panic!("expected high thinking confirmation");
+    };
+    assert_eq!(high_confirm.count(" Thinking level: xhigh\n"), 0);
+    assert_eq!(high_confirm.count(" Thinking level: high\n"), 1);
 }
 
 #[test]
