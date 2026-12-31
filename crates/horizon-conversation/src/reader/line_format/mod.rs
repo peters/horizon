@@ -433,7 +433,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             }
             return true;
         }
-        if let Some(cut) = parse_result_hook(plain) {
+        if let Some(cut) = self.result_hook(plain) {
             self.append_result_row(&cut, plain, terminal_line, line_no);
             return true;
         }

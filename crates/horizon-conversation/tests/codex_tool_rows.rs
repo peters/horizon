@@ -589,3 +589,10 @@ fn an_answer_row_below_a_tool_call_is_not_its_result() {
         assert_eq!(calls(&doc), [&call("Ran", "printf a", &["first", "✔ passed"])]);
     }
 }
+
+/// Codex writes one space after `└`. The next spaces are output (CONV-353).
+#[test]
+fn the_first_result_row_keeps_its_indent() {
+    let doc = document(&[RAN, "\x1b[2m  └  465 north\x1b[0m", "    \x1b[2m 1091 south\x1b[0m"]);
+    assert_eq!(calls(&doc), [&call("Ran", "printf a", &[" 465 north", " 1091 south"])]);
+}

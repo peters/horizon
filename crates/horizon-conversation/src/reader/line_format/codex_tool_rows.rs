@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use super::LineFormatState;
 use super::codex_tool_header::{is_codex_command_header, is_codex_styled_tool_header};
 use crate::model::AgentKind;
-use crate::reader::agent_common::{AGENT_TOOL_VERBS, parse_result_hook, split_verb_arg};
+use crate::reader::agent_common::{AGENT_TOOL_VERBS, MAX_RESULT_HOOK_INDENT, parse_result_hook, split_verb_arg};
 use crate::reader::common::{ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, trim_spaces};
 use crate::reader::input::{
     CellAttributes, ReaderLimits, TerminalColor, TerminalLine, clamp_utf8, is_neutral_foreground,
@@ -41,6 +41,12 @@ const QUESTIONS_LABEL: &str = "Questions";
 const QUESTION_ROW: &str = "  • ";
 const FILE_CHANGE_VERBS: [&str; 3] = ["Added", "Deleted", "Edited"];
 const DIFF_ROW_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
+const CODEX_RESULT_HOOK: PrefixKind<'static> = PrefixKind::Marker {
+    max_indent: MAX_RESULT_HOOK_INDENT,
+    glyphs: &['└'],
+    require_space_after_glyph: true,
+    max_padding: 1,
+};
 const DIFF_ROW_INDENT: &str = "    ";
 /// The header search reads at most this number of command rows.
 const MAX_COMMAND_ROWS: usize = 64;
@@ -119,6 +125,16 @@ impl LineFormatState<'_, '_> {
         let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
         let (clean_plain, clean_raw) = strip_program_key_hint_plain_and_raw(plain_part, &raw_line, Some(terminal_line));
         self.builder.append_result(clean_plain, &clean_raw, line_no);
+    }
+
+    /// Cut the result hook. Codex writes one space after `└`, and the spaces
+    /// after that one are output (CONV-353).
+    pub(super) fn result_hook<'p>(&self, plain: &'p str) -> Option<PrefixCut<'p>> {
+        if self.kind == AgentKind::Codex {
+            cut_line_prefix(plain, CODEX_RESULT_HOOK).or_else(|| parse_result_hook(plain))
+        } else {
+            parse_result_hook(plain)
+        }
     }
 
     /// Take a row that continues the active Codex tool call: a later line of

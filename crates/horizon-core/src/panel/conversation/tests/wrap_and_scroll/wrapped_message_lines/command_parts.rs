@@ -8,7 +8,7 @@ fn printed_command(reader: (AgentKind, &str, &str), parts: &[&str], result: &str
     let (header, row, end, marker) = if kind == AgentKind::Claude {
         ("⏺ Bash(", "     ", ")", "  ⎿  ")
     } else {
-        ("• Ran ", "  │ ", "", "  └  ")
+        ("• Ran ", "  │ ", "", "  └ ")
     };
     let command = format!("{header}{}{end}", parts.join(&format!("\r\n{row}")));
     let terminal = make_mirror_terminal(42, 120, 16_384);
