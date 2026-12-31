@@ -383,17 +383,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return;
         }
         if let Some(bullet) = parse_line_bullet(plain, terminal_line, plain_slice, idx, body_end, self.kind) {
-            self.person_band_bg = None;
-            self.tool_has_rail = bullet.has_rail;
-            if let Some(name) = bullet.tool_name {
-                self.builder.start_tool(name, bullet.text, bullet.closed, line_no);
-                if bullet.has_failed {
-                    self.builder.append_result("failed", "failed", line_no);
-                }
-            } else {
-                self.builder
-                    .start_prose(false, &bullet.text, terminal_line, false, line_no);
-            }
+            self.start_bullet(bullet, terminal_line, line_no);
             return;
         }
         if !in_codex_person_band
@@ -409,6 +399,20 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             && !self.try_tool_or_result_continuation(plain, terminal_line, line_no)
         {
             self.append_text_row(plain, terminal_line, line_no);
+        }
+    }
+
+    fn start_bullet(&mut self, bullet: LineBullet, terminal_line: &TerminalLine, line_no: u64) {
+        self.person_band_bg = None;
+        self.tool_has_rail = bullet.has_rail;
+        let Some(name) = bullet.tool_name else {
+            self.builder
+                .start_prose(false, &bullet.text, terminal_line, false, line_no);
+            return;
+        };
+        self.builder.start_tool(name, bullet.text, bullet.closed, line_no);
+        if bullet.has_failed {
+            self.builder.append_result("failed", "failed", line_no);
         }
     }
 
