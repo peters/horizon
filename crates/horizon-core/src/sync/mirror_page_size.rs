@@ -264,11 +264,23 @@ impl MirrorPageSizeStatus {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RequestState {
+    /// Waiting for the home to publish `size` within `PAGE_SIZE_SETTLE`.
+    Pending,
+    /// The home published `size`.
+    Confirmed,
+    /// The home published `size`, and then the connection to the home was lost.
+    /// On the first published size after reconnect, re-apply once if the home
+    /// came back at its default startup viewport; release if another device set
+    /// a different size.
+    ConfirmedBeforeOffline,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Requested {
     size: PageSize,
     at: Instant,
-    /// The home published this size after the request.
-    confirmed: bool,
+    state: RequestState,
 }
 
 /// Page size choice and claim of one mirrored browser panel. They last as long
@@ -284,7 +296,6 @@ pub struct MirrorPageSizeState {
     wanted: Option<(PageSize, Instant)>,
     requested: Option<Requested>,
     home_kept_it: bool,
-    home_was_offline: bool,
 }
 
 impl MirrorPageSizeState {
@@ -305,6 +316,11 @@ impl MirrorPageSizeState {
         self.claimed = true;
         self.prompt = true;
         self.home_kept_it = false;
+        if let Some(requested) = self.requested.as_mut()
+            && requested.state == RequestState::ConfirmedBeforeOffline
+        {
+            requested.state = RequestState::Confirmed;
+        }
     }
 
     /// The request that `drive` returned did not leave this device.
@@ -312,23 +328,18 @@ impl MirrorPageSizeState {
         self.release();
     }
 
-    /// Track whether the home of this mirrored panel is reachable. When the
-    /// home reconnects after an outage or restart while this device holds the
-    /// page-size claim, re-evaluate against the restarted home's viewport
-    /// instead of mistaking its startup default for a takeover by another device.
+    /// Track whether the home of this mirrored panel is reachable. Losing the
+    /// connection marks a confirmed claim so the first published size after
+    /// reconnect re-applies only if the home restarted at its default startup
+    /// viewport and yields if another device set a different size.
     pub fn note_home_online(&mut self, online: bool) {
         if !online {
-            self.home_was_offline = true;
             self.wanted = None;
-            return;
-        }
-        if self.home_was_offline {
-            self.home_was_offline = false;
-            if self.claimed {
-                self.requested = None;
-                self.wanted = None;
-                self.prompt = true;
-                self.home_kept_it = false;
+            if self.claimed
+                && let Some(requested) = self.requested.as_mut()
+                && requested.state == RequestState::Confirmed
+            {
+                requested.state = RequestState::ConfirmedBeforeOffline;
             }
         }
     }
@@ -350,8 +361,20 @@ impl MirrorPageSizeState {
         let mut step = PageSizeStep::default();
         if reported {
             step.recheck = self.settle(inputs.home.size, now);
+        } else if let Some(requested) = self.requested.as_mut()
+            && requested.state == RequestState::ConfirmedBeforeOffline
+        {
+            requested.state = RequestState::Confirmed;
         }
         if !self.claimed {
+            return step;
+        }
+        if reported
+            && inputs.home.size.is_none()
+            && self
+                .requested
+                .is_some_and(|requested| requested.state == RequestState::ConfirmedBeforeOffline)
+        {
             return step;
         }
         let Some(panel) = inputs.panel else {
@@ -372,7 +395,7 @@ impl MirrorPageSizeState {
             self.requested = Some(Requested {
                 size: target,
                 at: now,
-                confirmed: true,
+                state: RequestState::Confirmed,
             });
             self.prompt = false;
             self.wanted = None;
@@ -393,7 +416,11 @@ impl MirrorPageSizeState {
             self.requested = Some(Requested {
                 size: target,
                 at: now,
-                confirmed: !reported,
+                state: if reported {
+                    RequestState::Pending
+                } else {
+                    RequestState::Confirmed
+                },
             });
             step.request = Some(target);
             step.recheck = reported.then_some(PAGE_SIZE_SETTLE);
@@ -410,17 +437,38 @@ impl MirrorPageSizeState {
         let requested = self.requested.as_mut()?;
         let waited = now.saturating_duration_since(requested.at);
         if home.is_some_and(|home| same_size(home, requested.size)) {
-            requested.confirmed = true;
-        } else if requested.confirmed {
-            if home.is_some() {
-                // Another device set a size after ours. Do not take it back.
-                self.release();
+            requested.state = RequestState::Confirmed;
+            return None;
+        }
+        match requested.state {
+            RequestState::Confirmed => {
+                if home.is_some() {
+                    // Another device set a size after ours. Do not take it back.
+                    self.release();
+                }
             }
-        } else if waited >= PAGE_SIZE_SETTLE {
-            self.release();
-            self.home_kept_it = true;
-        } else {
-            return Some(PAGE_SIZE_SETTLE.saturating_sub(waited));
+            RequestState::ConfirmedBeforeOffline => {
+                let home = home?;
+                if same_size(home, crate::browser::DEFAULT_VIEWPORT) {
+                    // The home came back at its default startup viewport after
+                    // an offline gap. Re-apply this device's confirmed claim once.
+                    self.requested = None;
+                    self.wanted = None;
+                    self.prompt = true;
+                    self.home_kept_it = false;
+                } else {
+                    // Another device set a different size across the offline gap.
+                    self.release();
+                }
+            }
+            RequestState::Pending => {
+                if waited >= PAGE_SIZE_SETTLE {
+                    self.release();
+                    self.home_kept_it = true;
+                } else {
+                    return Some(PAGE_SIZE_SETTLE.saturating_sub(waited));
+                }
+            }
         }
         None
     }
@@ -443,7 +491,10 @@ impl MirrorPageSizeState {
         let Some(home) = home.size else {
             return MirrorPageSizeStatus::NotPublished;
         };
-        if let Some(requested) = self.requested.filter(|requested| !requested.confirmed) {
+        if let Some(requested) = self
+            .requested
+            .filter(|requested| requested.state == RequestState::Pending)
+        {
             return MirrorPageSizeStatus::Waiting { target: requested.size };
         }
         let target = inputs.panel.map(|panel| self.choice.target(panel));
@@ -829,6 +880,7 @@ mod tests {
 
     #[test]
     fn a_claimed_page_size_survives_a_home_restart_and_leaves_unclaimed_devices_idle() {
+        assert_eq!(crate::browser::DEFAULT_VIEWPORT, DESKTOP_PAGE_SIZE);
         let now = Instant::now();
         let mut active = MirrorPageSizeState::default();
         active.engage();
@@ -849,7 +901,7 @@ mod tests {
         };
         assert_eq!(active.drive(unframed, now + Duration::from_secs(2)).request, None);
 
-        // Home goes offline and restarts at DESKTOP_PAGE_SIZE: the claiming device re-applies PANEL.
+        // Home goes offline and restarts at DEFAULT_VIEWPORT: the claiming device re-applies PANEL.
         active.note_home_online(false);
         active.note_home_online(true);
         assert_eq!(
@@ -857,7 +909,7 @@ mod tests {
                 .drive(inputs(PANEL, DESKTOP_PAGE_SIZE), now + Duration::from_secs(5))
                 .request,
             Some(PANEL),
-            "restarted home at default desktop viewport receives the claiming device size again"
+            "restarted home at default startup viewport receives the claiming device size again"
         );
         assert_eq!(
             active.drive(inputs(PANEL, PANEL), now + Duration::from_secs(6)).request,
@@ -875,6 +927,13 @@ mod tests {
             active.status(inputs(PANEL, PANEL)),
             MirrorPageSizeStatus::Applied { home: PANEL }
         );
+        // Once re-confirmed after the drop, a later Desktop choice from another device releases the claim.
+        assert_eq!(
+            active
+                .drive(inputs(PANEL, DESKTOP_PAGE_SIZE), now + Duration::from_secs(9))
+                .request,
+            None
+        );
 
         // An unclaimed secondary device still requests nothing after reconnect.
         let mut passive = MirrorPageSizeState::default();
@@ -882,7 +941,84 @@ mod tests {
         passive.note_home_online(true);
         assert_eq!(
             passive
-                .drive(inputs((900, 700), DESKTOP_PAGE_SIZE), now + Duration::from_secs(9))
+                .drive(inputs((900, 700), DESKTOP_PAGE_SIZE), now + Duration::from_secs(10))
+                .request,
+            None
+        );
+    }
+
+    #[test]
+    fn a_reconnect_releases_a_claimed_page_size_when_another_device_changed_it() {
+        let now = Instant::now();
+        let mut device_a = MirrorPageSizeState::default();
+        device_a.engage();
+        assert_eq!(
+            device_a.drive(inputs(PANEL, DESKTOP_PAGE_SIZE), now).request,
+            Some(PANEL)
+        );
+        assert_eq!(
+            device_a
+                .drive(inputs(PANEL, PANEL), now + Duration::from_secs(1))
+                .request,
+            None
+        );
+
+        // Device A drops offline while device B clicks the page and sets Phone size.
+        device_a.note_home_online(false);
+        device_a.note_home_online(true);
+        let taken_by_b = inputs((1_200, 820), PHONE_PAGE_SIZE);
+        let step = device_a.drive(taken_by_b, now + Duration::from_secs(3));
+        assert_eq!(
+            (step.request, step.recheck),
+            (None, None),
+            "reconnecting device must not take the size back from another device"
+        );
+        assert_eq!(
+            device_a.status(taken_by_b),
+            MirrorPageSizeStatus::SetElsewhere {
+                home: PHONE_PAGE_SIZE,
+                home_kept_it: false
+            }
+        );
+        assert_eq!(
+            device_a
+                .drive(inputs((1_000, 760), PHONE_PAGE_SIZE), now + Duration::from_secs(5))
+                .request,
+            None,
+            "panel resize after releasing the claim sends no request without new user interaction"
+        );
+
+        // Even across an unframed gap after offline, another device's size still wins over a resized local panel.
+        device_a.engage();
+        assert_eq!(
+            device_a
+                .drive(inputs(PANEL, PHONE_PAGE_SIZE), now + Duration::from_secs(6))
+                .request,
+            Some(PANEL)
+        );
+        assert_eq!(
+            device_a
+                .drive(inputs(PANEL, PANEL), now + Duration::from_secs(7))
+                .request,
+            None
+        );
+        device_a.note_home_online(false);
+        device_a.note_home_online(true);
+        let unframed_resized = PageSizeInputs {
+            panel: Some((1_150, 780)),
+            home: HomePageSize {
+                size: None,
+                control: HomePageControl::Resizable,
+            },
+            can_resize: true,
+        };
+        assert_eq!(
+            device_a.drive(unframed_resized, now + Duration::from_secs(8)).request,
+            None
+        );
+        assert_eq!(
+            device_a
+                .drive(inputs((1_150, 780), (960, 640)), now + Duration::from_secs(9))
                 .request,
             None
         );
