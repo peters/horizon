@@ -127,16 +127,20 @@ guarantee that the code gives, and what the code does not guarantee.
     words for blocked and failed turns, or hook or title state inside plain
     `Shell` panels.
 - [`browser-display`](trust-boundaries/browser-display.md) (added after this audit)
-  - The host controls an explicit display. Pages and tool callers cannot select it.
+  - The host controls an explicit display, GPU devices, and Vulkan drivers. Pages and tool callers cannot select them.
   - `x11_display::launch_config` checks the local X11 display number,
     the authority path and conflicting options for local Firefox and
     local Chromium independently. Without an explicit Firefox setting, it
     requests a private display from `browserctl-core`, which uses a private
-    authority file and never changes the host environment.
-  - The operator controls access to an explicit X server. Horizon cannot
-    establish display isolation or graphics support from a display number.
-    The default Firefox system access setting grants Firefox UI privileges
-    to local clients that reach the driver port.
+    authority file and never changes the host environment. For headless Linux
+    Chromium, `browserctl-core` checks for a non-virtual GPU device,
+    `libvulkan.so.1`, and a bounded (`<= 64 KiB`) hardware Vulkan ICD on the
+    driver worker thread, falls back to SwiftShader if WebGL is unavailable,
+    and caps `graphics_renderer` strings at 256 characters.
+  - The operator controls access to an explicit X server and host GPU drivers.
+    Horizon cannot establish display isolation or driver safety from a display
+    number or device node. The default Firefox system access setting grants
+    Firefox UI privileges to local clients that reach the driver port.
 - [`browser-network-route`](trust-boundaries/browser-network-route.md) (added
   after this audit)
   - Untrusted: `browser_route` inputs, the `route` of a `browser_create`

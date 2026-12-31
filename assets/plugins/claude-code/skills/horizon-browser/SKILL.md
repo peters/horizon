@@ -65,7 +65,17 @@ reject that getter. Chromium does not install it. A remote Firefox or Chromium s
 `unsupported_by_backend` for minimization. Remote Firefox does not clear the
 native flag or install the preload. Remote Chromium does not receive the
 local automation flag. `unreported` means an older manifest omitted the
-field. That is not an established result. To run at a configured remote target instead of a
+field. That is not an established result. `automation_disclosure` describes
+`navigator.webdriver` handling only; it does not report the graphics renderer.
+Read `graphics_renderer` next to `automation_disclosure` on `browser_list` and
+`browser_panel` before running a flow that is sensitive to software rendering:
+`kind` is `hardware` (host GPU active), `software` (a software rasteriser such
+as SwiftShader or Mesa `llvmpipe`, which protected pages such as Cloudflare
+Turnstile commonly treat as an automation signal even when
+`automation_disclosure` is `common_signals_minimized`), `unavailable` (no WebGL
+context), or `unreported` (older manifest, masked renderer strings, remote
+target, or probe unavailable), with `vendor` and `renderer` holding the
+sanitized WebGL strings when reported. To run at a configured remote target instead of a
 local browser, pass `target` with its name and omit `backend`; Horizon
 resolves the provider and credentials from its configuration, and a
 refusal carries a typed code and at most the target, provider or credential
@@ -105,7 +115,19 @@ Navigation, another snapshot or query, and
 `browser_wait` can invalidate earlier refs, so reacquire a ref immediately
 before an action when the page may have changed.
 
-A local Firefox or Chromium panel on a Linux host can use WebGL on a
+On a Linux host with an accessible hardware GPU device (`/dev/dri/renderD*` or
+`/dev/nvidiactl` with `/dev/nvidia*`), `libvulkan.so.1`, and a non-software
+Vulkan ICD manifest, local headless Chromium panels automatically enable Vulkan
+ANGLE hardware acceleration (`--use-gl=angle`, `--use-angle=vulkan`, `Vulkan`
+in `--enable-features`, `--disable-vulkan-surface`, `--ignore-gpu-blocklist`)
+on the driver worker thread unless `browser.extra_args` overrides GPU, ANGLE,
+GL, Vulkan, or Ozone switches. When no usable hardware GPU or Vulkan driver is
+available, or if Vulkan startup reports WebGL unavailable, Chromium falls back
+to `--enable-unsafe-swiftshader` software WebGL. Check `graphics_renderer` on
+`browser_panel` or `browser_list` to see whether a panel is `hardware` or
+`software` rendered.
+
+A local Firefox or Chromium panel on a Linux host can also use WebGL on a
 private X11 display. Local Firefox starts its own private Xvfb display when
 `Xvfb` is installed and `HORIZON_FIREFOX_X11_DISPLAY` is not set. The host
 operator can also set `HORIZON_FIREFOX_X11_DISPLAY` (for Firefox) and/or
@@ -114,10 +136,10 @@ path before the host starts. Use the usual `browser_create` with `backend:
 firefox` or `backend: chromium`. The host selects the display, and the panel
 keeps its configured `automation_disclosure` policy. No tool argument
 selects a display. A display does not guarantee a WebGL context. Local
-Chromium always allows the SwiftShader software WebGL fallback when the host
-has no usable GL driver. On a `HORIZON_CHROMIUM_X11_DISPLAY` display it uses
-the hardware or Mesa GL driver first. `browser_panel` reports the renderer in
-`graphics_renderer`. Some pages, for example with an embedded Cloudflare
+Chromium always allows the SwiftShader software WebGL fallback unless
+`--disable-gpu` is configured. On a `HORIZON_CHROMIUM_X11_DISPLAY` display it
+uses the hardware or Mesa GL driver first. `browser_panel` reports the renderer
+in `graphics_renderer`. Some pages, for example with an embedded Cloudflare
 Turnstile widget, can refuse a SwiftShader renderer; report that to the
 operator. Check that the page draws its content. If the
 browser cannot open the display, report the launch error to the operator.
