@@ -2521,11 +2521,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   replaces **Send**; when a draft exists, both the red **Stop** button and
   the **Send** button stay visible.
 
-  With Claude Code, Codex and Agy, look for **Agent is working · Enter
-  sends**. Press Enter. The receiver gets one paste and one Enter while the
-  agent works, and the field becomes empty. Type `/compact` and press Enter.
-  The field keeps the text, the receiver gets nothing and the line shows
-  **Commands wait until the agent is ready. Draft kept.** Run
+  On a local panel or a mirrored panel connected to a home with
+  `home-message-queue-v1`, check all seven agent kinds (`Claude Code`, `Codex`,
+  `OpenCode`, `Agy`, `Kilo Code`, `Pi`, and `Grok`). Look for **Agent is
+  working · Enter sends**. Press Enter. The field becomes empty, the receiver
+  gets zero bytes while the agent works, and **1 queued** appears above the
+  composer. Expand **1 queued** on a local panel and verify the `×` control
+  removes the entry and puts the draft back when the field is empty. Queue two
+  messages while the agent works, let the turn finish, and verify the receiver
+  gets the first paste and delayed Enter once, and the second message after the
+  next turn finishes. Queue a message while the agent works and click **Stop**:
+  the receiver gets only the interrupt key, the queue clears, and the local
+  draft returns to the empty field. Type `/compact` while the agent works and
+  press Enter. The field keeps the text, the receiver gets nothing, and the
+  line shows **Commands wait until the agent is ready. Draft kept.** Run
   `cargo nextest run -p horizon-ui -- working_send`.
 
   Type ` now` after the refusal. The field shows `/compact now`.
@@ -2542,8 +2551,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   a suggestion in the prompt of the agent. Then clear the field and press `2`.
   The receiver gets the answer `2` one time.
 
-  With another agent kind, for example Grok, **Send** is disabled.
-  Include a picture and repeat
+  On a mirrored panel connected to an older home without
+  `home-message-queue-v1` (or with the older-home refusal fixture in
+  `composer_column`), an unverified working agent kind such as Grok disables
+  **Send**. Include a picture and repeat
   with a narrow panel. Look for **Not queued · Support unknown**
   between the draft and the buttons. Remove the text and leave the
   picture. The same line stays visible. Check that the field has no

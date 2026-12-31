@@ -114,20 +114,25 @@ impl PanelAgentState {
     }
 
     /// Whether the composer may send a message to an agent of `kind` in this
-    /// state. A working agent takes one only if a live check proved it
-    /// ([`AgentKind::accepts_message_while_working`]).
+    /// state. While working, any recognized agent kind enqueues into the home
+    /// panel message queue unless `kind` is `None` (for example on an older
+    /// mirrored home without `home-message-queue-v1`).
     #[must_use]
     pub const fn can_send_to(self, kind: Option<AgentKind>) -> bool {
         self.can_send() || self.takes_message_while_working(kind)
     }
 
-    /// Whether this is a working agent of a kind that keeps a new message.
+    /// Whether this is a working agent with an active home or native queue.
     #[must_use]
     pub const fn takes_message_while_working(self, kind: Option<AgentKind>) -> bool {
-        match (self, kind) {
-            (Self::Working, Some(kind)) => kind.accepts_message_while_working(),
-            _ => false,
-        }
+        matches!((self, kind), (Self::Working, Some(_)))
+    }
+
+    /// Whether this working agent's own terminal accepts direct PTY paste + Enter
+    /// bytes without a home-side message queue.
+    #[must_use]
+    pub const fn accepts_direct_pty_message_while_working(self, kind: Option<AgentKind>) -> bool {
+        matches!((self, kind), (Self::Working, Some(k)) if k.accepts_message_while_working())
     }
 
     /// Whether the composer slash-command popup may open in this state.
@@ -456,7 +461,9 @@ pub fn plan_message_submit(
     let prefix_digit = match state {
         PanelAgentState::Starting => return Err(ComposerError::AgentStarting),
         PanelAgentState::Exited => return Err(ComposerError::AgentExited),
-        PanelAgentState::Working if !state.takes_message_while_working(kind) => return Err(ComposerError::AgentBusy),
+        PanelAgentState::Working if !state.accepts_direct_pty_message_while_working(kind) => {
+            return Err(ComposerError::AgentBusy);
+        }
         PanelAgentState::Working if attachments.is_empty() && is_slash_command(text) => {
             return Err(ComposerError::CommandWhileWorking);
         }

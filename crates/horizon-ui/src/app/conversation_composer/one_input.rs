@@ -40,27 +40,32 @@ impl HorizonApp {
             .conversation_composers
             .get_mut(&write.panel_id)?;
         let (node, panel) = self.sync.remote_panel_key(write.panel_id)?;
-        Some(
-            match self.sync.subscriber()?.submit_message(&node, &panel, write.bytes)? {
-                SyncInputDispatch::Refused => Dispatched::No,
-                SyncInputDispatch::Untracked => Dispatched::WithEnter,
-                SyncInputDispatch::Tracked(receipt) => {
-                    let message = OneInputMessage {
-                        receipt,
-                        node,
-                        panel,
-                        paste: write.bytes.to_vec(),
-                        enter: message.enter.clone(),
-                        kind: message.kind,
-                        draft: message.draft.clone(),
-                        since: write.now,
-                        to_end,
-                    };
-                    composer.deliveries.begin_one_input(terminal, message);
-                    Dispatched::WithEnter
-                }
-            },
-        )
+        let sub = self.sync.subscriber()?;
+        let dispatch =
+            if write.agent_state == horizon_core::PanelAgentState::Working && sub.home_queues_working_messages() {
+                sub.submit_message_while_working(&node, &panel, write.bytes)?
+            } else {
+                sub.submit_message(&node, &panel, write.bytes)?
+            };
+        Some(match dispatch {
+            SyncInputDispatch::Refused => Dispatched::No,
+            SyncInputDispatch::Untracked => Dispatched::WithEnter,
+            SyncInputDispatch::Tracked(receipt) => {
+                let message = OneInputMessage {
+                    receipt,
+                    node,
+                    panel,
+                    paste: write.bytes.to_vec(),
+                    enter: message.enter.clone(),
+                    kind: message.kind,
+                    draft: message.draft.clone(),
+                    since: write.now,
+                    to_end,
+                };
+                composer.deliveries.begin_one_input(terminal, message);
+                Dispatched::WithEnter
+            }
+        })
     }
 
     /// Act on each message that has its result, also when its panel is not drawn.

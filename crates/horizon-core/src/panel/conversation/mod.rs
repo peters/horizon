@@ -21,6 +21,7 @@ mod free_field;
 mod grid_copy;
 mod live_line;
 mod live_menu;
+pub mod message_queue;
 pub mod model_picker;
 mod model_switch_gate;
 mod model_switch_wait;
@@ -33,6 +34,7 @@ mod screen_read;
 mod scroll_tracker;
 mod sent_cards;
 mod source;
+mod source_queue;
 mod start_page;
 pub mod stop_guard;
 pub mod stop_recovery;
@@ -350,6 +352,70 @@ impl Panel {
     pub const fn sent_pictures(&self) -> Option<&Arc<SentPictures>> {
         self.conversation.sent_pictures()
     }
+
+    /// Shared home message queue bound to this panel's current terminal, if any.
+    #[must_use]
+    pub fn message_queue(&self) -> Option<&PanelMessageQueueHandle> {
+        self.content.terminal().map(crate::terminal::Terminal::message_queue)
+    }
+
+    /// Refresh [`ConversationSource`] with the latest previews from [`Self::message_queue`].
+    pub fn sync_home_message_queue(&mut self) -> bool {
+        let Some(queue) = self.message_queue().cloned() else {
+            return false;
+        };
+        self.conversation.sync_home_queue(&queue)
+    }
+
+    /// Enqueue an ordinary message in this panel's shared home queue and immediately
+    /// refresh [`ConversationSource`] so `queued_previews` updates on the next paint.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QueueEnqueueError`] if the panel has no terminal or the message cannot be queued.
+    pub fn enqueue_home_message(
+        &mut self,
+        text: String,
+        attachments: Vec<horizon_conversation::AssetRef>,
+        local_draft: Option<horizon_conversation::ComposerDraft>,
+    ) -> Result<u64, QueueEnqueueError> {
+        let queue = self.message_queue().cloned().ok_or(QueueEnqueueError::InvalidMessage)?;
+        let id = queue.enqueue(text, attachments, local_draft)?;
+        let _ = self.conversation.sync_home_queue(&queue);
+        Ok(id)
+    }
+
+    /// Pop the oldest queued message if its `id` matches `expected_id`, refreshing `queued_previews`.
+    pub fn pop_queued_message_if(&mut self, expected_id: u64) -> Option<QueuedPanelMessage> {
+        let queue = self.message_queue()?.clone();
+        let popped = queue.pop_front_if(expected_id);
+        if popped.is_some() {
+            let _ = self.conversation.sync_home_queue(&queue);
+        }
+        popped
+    }
+
+    /// Remove the queued message at zero-based `index`, refreshing `queued_previews`.
+    pub fn remove_queued_message_at(&mut self, index: usize) -> Option<QueuedPanelMessage> {
+        let queue = self.message_queue()?.clone();
+        let removed = queue.remove_at(index);
+        if removed.is_some() {
+            let _ = self.conversation.sync_home_queue(&queue);
+        }
+        removed
+    }
+
+    /// Drain and return all queued messages (for example on Stop), refreshing `queued_previews`.
+    pub fn take_queued_messages(&mut self) -> Vec<QueuedPanelMessage> {
+        let Some(queue) = self.message_queue().cloned() else {
+            return Vec::new();
+        };
+        let drained = queue.take_all();
+        if !drained.is_empty() {
+            let _ = self.conversation.sync_home_queue(&queue);
+        }
+        drained
+    }
 }
 
 pub use clear_context::{
@@ -385,6 +451,10 @@ pub use find::{
 pub use find_worker::{ConversationFindWorker, FindOutcome, FindRequest};
 pub use live_line::{LiveInputLine, LiveLineVerdict};
 pub use live_menu::state_on_live_screen;
+pub use message_queue::{
+    HomeQueueDrainer, MAX_QUEUED_PANEL_MESSAGES, PanelMessageQueueHandle, QueueEnqueueError, QueueGateVerdict,
+    QueuedPanelMessage, document_with_home_queue, merge_queued_previews,
+};
 pub use model_picker::{
     EffortChoice, MAX_CATALOG_LABEL_CHARS, MAX_MODEL_LABEL_MATCH_CHARS, MODEL_CATALOG_UNAVAILABLE_REASON,
     MODEL_CHANGE_FAILURE_WINDOW, MODEL_CHANGE_SETTLE_WINDOW, MODEL_READ_ONLY_REASON, MODEL_UNSUPPORTED_REASON,

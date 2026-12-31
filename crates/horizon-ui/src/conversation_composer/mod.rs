@@ -49,6 +49,7 @@ pub(crate) mod popup_place;
 mod prompt_card;
 mod prompt_plan;
 mod prompt_reason;
+mod props;
 mod question_card;
 mod queued_open;
 mod recovery;
@@ -63,15 +64,11 @@ mod tray_popup;
 mod unsent;
 
 use egui::{Id, Margin, Rect, Ui};
-use horizon_conversation::{
-    AgentKind, AgentState, ComposerAction, ComposerAttachment, ComposerDraft, ImageAttachmentData, PermissionPrompt,
-    PromptHistory, Question,
-};
-use horizon_core::sync::SyncAgentModelCatalog;
+use horizon_conversation::{AgentState, ComposerAction, ComposerDraft, PromptHistory};
+pub use horizon_core::ModelSelection;
 use horizon_core::{
     ComposerLastSendResult, ModelSwitchRefusal, PanelAgentState, model_switch_state_refusal, plan_composer_messages,
 };
-pub use horizon_core::{ModelChipState, ModelSelection};
 
 pub use self::attachments::AttachmentTileCacheState;
 #[cfg(test)]
@@ -99,6 +96,7 @@ use self::model_picker::ModelPickerState;
 pub use self::paint::FieldText;
 use self::paint::{COMPOSER_MARGIN, SECTION_GAP};
 use self::prompt_reason::ComposerInlineRefusal;
+pub use self::props::{ComposerOutput, ComposerProps};
 pub use self::recovery::RecoveryStash;
 use self::recovery::{RecoveryEvent, RecoveryState, transition_recovery};
 use self::slash_popup::{SlashPopupState, slash_popup_blocked};
@@ -187,6 +185,8 @@ pub struct ComposerWidgetState {
     last_attachment_tile_screen_rects: Vec<Rect>,
     #[cfg(test)]
     last_attachment_remove_screen_rects: Vec<Option<Rect>>,
+    #[cfg(test)]
+    pub(crate) test_disable_working_queue: bool,
     accepts_input: bool,
     last_caret_activity: Option<f64>,
     height: ComposerHeightState,
@@ -256,6 +256,8 @@ impl ComposerWidgetState {
             last_attachment_tile_screen_rects: Vec::new(),
             #[cfg(test)]
             last_attachment_remove_screen_rects: Vec::new(),
+            #[cfg(test)]
+            test_disable_working_queue: false,
             accepts_input: true,
             last_caret_activity: None,
             height: ComposerHeightState::new(),
@@ -657,198 +659,6 @@ impl ComposerWidgetState {
     }
 }
 
-/// Frame inputs for [`show`].
-pub struct ComposerProps<'a> {
-    /// Stable per-panel salt used to derive egui widget IDs.
-    pub id_salt: &'a str,
-    /// Agent kind for static slash-command lookup and model-picker support.
-    pub agent_kind: Option<AgentKind>,
-    /// Current agent activity state (`Idle`, `Working`, or `Asking`).
-    pub agent_state: AgentState,
-    /// The agent works behind the card of waiting questions: Stop shows beside Send.
-    pub stop_behind_card: bool,
-    /// Whether text of a transcript is selected and thus owns the copy shortcut.
-    pub transcript_selected: bool,
-    /// Whether the panel's write rule allows the slash-command popup to open.
-    pub slash_popup_allowed: bool,
-    /// Observed lifecycle of the underlying agent program.
-    pub process_life: horizon_core::AgentProcessLife,
-    /// Home fallback shown above the docked draft, if any.
-    pub remote_fallback: Option<horizon_core::ConversationFallback>,
-    /// Whether a full-screen program is using the terminal's alternate screen buffer.
-    pub alternate_screen: bool,
-    /// Whether the conversation view is currently active and eligible for focus.
-    pub active: bool,
-    /// Pending delivery in a full transcript. Use the field hint, or the Send hint while typing.
-    pub placeholder: Option<&'a str>,
-    /// Untrusted dim prompt suggestion of the agent, accepted on empty `Tab`/`Space`.
-    pub prompt_suggestion: Option<PromptSuggestion<'a>>,
-    /// Optional model and effort chip label (for example `"Opus 5.5 · high"`).
-    pub model_label: Option<&'a str>,
-    /// Optional structured model chip state from the home-driven catalog.
-    pub model_chip: Option<&'a ModelChipState>,
-    /// Untrusted mode label from the current local terminal, if available.
-    pub terminal_mode: Option<horizon_conversation::reader::input_field::AgentModeLabel>,
-    /// Optional home-driven model catalog for the anchored model picker popup.
-    pub model_catalog: Option<&'a SyncAgentModelCatalog>,
-    /// Optional effective model and effort selection for the picker popup.
-    pub model_selection: Option<&'a ModelSelection>,
-    /// Whether a model change is currently in flight for this panel.
-    pub model_change_pending: bool,
-    /// Whether this panel is a read-only away mirror that cannot change models.
-    pub model_read_only: bool,
-    /// What the button **Clear context** needs to know of the agent.
-    pub clear_facts: ClearFacts,
-    /// Active question card shown above the composer when [`Self::agent_state`] is [`AgentState::Asking`].
-    pub question: Option<&'a Question>,
-    /// Active permission or approval prompt shown above the composer when present.
-    pub permission_prompt: Option<&'a PermissionPrompt>,
-    /// Optional clipboard image supplied by the host for this frame (no clipboard I/O in widget).
-    pub pasted_image: Option<ImageAttachmentData>,
-    /// Whether the host's file-drop router is hovering an external file drag over
-    /// this composer (driven by the host's resolved cursor position, never by
-    /// egui pointer state).
-    pub file_drop_hovered: bool,
-    /// Whether the Send button is temporarily disabled during the post-Stop
-    /// cooldown window so a trailing pointer click at the Stop coordinate
-    /// cannot fire Send after Stop flips to Send.
-    pub send_click_blocked: bool,
-    /// Whether `Enter` submission is blocked for a moment after a Stop that
-    /// restored the stopped prompt into the composer.
-    pub enter_submit_blocked: bool,
-    /// Height of the enclosing panel body in logical points, used to clamp the
-    /// text field to [`MAX_PANEL_HEIGHT_SHARE`] of the panel. When `None`,
-    /// defaults to the available height of the current `Ui`.
-    pub panel_height: Option<f32>,
-    /// Pre-planned single-source frame layout computed before the parent panel
-    /// reserves space for the composer. When `Some`, [`show`] reuses this exact
-    /// layout so reservation and field rendering cannot disagree; when `None`,
-    /// [`show`] computes it once via [`ComposerWidgetState::plan_frame_layout`].
-    pub frame_layout: Option<ComposerFrameLayout>,
-    /// Font size and line height of the composer text field when `frame_layout`
-    /// is `None`. When `frame_layout` is `Some`, its `field_text` wins.
-    pub field_text: FieldText,
-    /// Per-attachment thumbnail cache states supplied by the host, aligned by
-    /// index with [`ComposerDraft::attachments`].
-    pub attachment_thumbs: &'a [AttachmentTileCacheState],
-}
-
-impl<'a> ComposerProps<'a> {
-    /// Construct default live, active props for `id_salt`.
-    #[must_use]
-    pub const fn new(id_salt: &'a str) -> Self {
-        Self {
-            id_salt,
-            agent_kind: None,
-            agent_state: AgentState::Idle,
-            stop_behind_card: false,
-            transcript_selected: false,
-            slash_popup_allowed: true,
-            process_life: horizon_core::AgentProcessLife::Alive,
-            remote_fallback: None,
-            alternate_screen: false,
-            active: true,
-            placeholder: None,
-            prompt_suggestion: None,
-            model_label: None,
-            model_chip: None,
-            terminal_mode: None,
-            model_catalog: None,
-            model_selection: None,
-            model_change_pending: false,
-            model_read_only: false,
-            clear_facts: ClearFacts::NONE,
-            question: None,
-            permission_prompt: None,
-            pasted_image: None,
-            file_drop_hovered: false,
-            send_click_blocked: false,
-            enter_submit_blocked: false,
-            panel_height: None,
-            frame_layout: None,
-            field_text: FieldText::DEFAULT,
-            attachment_thumbs: &[],
-        }
-    }
-
-    /// Only the kept field accepts text until the home supplies a new live conversation.
-    pub(crate) fn editing_local_draft(&self) -> bool {
-        use horizon_core::{AgentProcessLife, ConversationFallback};
-
-        matches!(
-            (self.process_life, self.remote_fallback),
-            (AgentProcessLife::Ended, Some(ConversationFallback::AgentExited))
-                | (
-                    AgentProcessLife::NotStarted,
-                    Some(ConversationFallback::NotBuiltYet | ConversationFallback::Unavailable)
-                )
-        )
-    }
-
-    pub(crate) fn plain_editor(&self, state: &ComposerWidgetState) -> bool {
-        !self.card_open() && !state.recovery_stash.is_some()
-    }
-
-    /// Whether a permission card or a question card is open.
-    #[must_use]
-    pub fn card_open(&self) -> bool {
-        self.permission_prompt.is_some() || (self.agent_state == AgentState::Asking && self.question.is_some())
-    }
-}
-
-/// Result of one composer frame.
-#[derive(Clone, Debug, Default)]
-pub struct ComposerOutput {
-    /// Actions emitted during this frame.
-    pub actions: Vec<ComposerAction>,
-    /// Whether the composer text field currently holds keyboard focus.
-    pub has_focus: bool,
-    /// `true` while the anchored model picker popup was open during this frame
-    /// (including the frame it opens or closes), so the host keeps keyboard
-    /// input out of the underlying terminal.
-    pub model_picker_active: bool,
-    /// `true` on the frame the user pressed `Ctrl+Escape` to return focus to the terminal.
-    pub focus_released: bool,
-    /// Rendered height of the text field (clamped at 8 lines).
-    pub field_height: f32,
-    /// Whether the text field content exceeds the 8-line height cap and scrolls.
-    pub is_scrolling: bool,
-    /// Whether the primary action button was rendered as the Stop button.
-    pub stop_button_visible: bool,
-    /// `true` when the person edited the draft text on this frame (typed,
-    /// inserted a newline, stepped history, or clicked the `/` button).
-    pub user_edited_text: bool,
-    /// Validation or submit error currently shown in the widget, if any.
-    pub submit_error: Option<String>,
-    /// Rendered composer drop target rectangle in viewport-local egui points
-    /// (same value stored in [`ComposerWidgetState::last_drop_rect`]).
-    pub drop_rect: Option<Rect>,
-    /// Staged image attachment whose tile was clicked to open the full picture
-    /// preview modal, if any.
-    pub preview_attachment: Option<ComposerAttachment>,
-    /// Screen rectangle of the primary Send/Stop button, used in UI tests.
-    #[cfg(test)]
-    pub(crate) primary_button_rect: Option<Rect>,
-    /// Screen rectangle of the model control chip, used in UI tests.
-    #[cfg(test)]
-    pub(crate) model_chip_rect: Option<Rect>,
-    /// Screen rectangle of the `/` commands button, used in UI tests.
-    #[cfg(test)]
-    pub(crate) slash_button_rect: Option<Rect>,
-    /// Visible viewport rectangle of the multiline text field, used in UI tests.
-    #[cfg(test)]
-    pub(crate) field_rect: Option<Rect>,
-    /// Vertical scroll offset of the multiline text field, used in UI tests.
-    #[cfg(test)]
-    pub(crate) scroll_offset_y: f32,
-    /// Rendered attachment tile rectangles, aligned with [`ComposerDraft::attachments`].
-    #[cfg(test)]
-    pub(crate) attachment_tile_rects: Vec<Rect>,
-    /// Rendered attachment remove-button rectangles, aligned with [`ComposerDraft::attachments`].
-    #[cfg(test)]
-    pub(crate) attachment_remove_rects: Vec<Option<Rect>>,
-}
-
 /// Render the conversation composer and collect [`ComposerAction`]s.
 pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<'_>) -> ComposerOutput {
     let enabled = props.process_life == horizon_core::AgentProcessLife::Alive && !state.opening_questions();
@@ -930,7 +740,12 @@ fn show_with_editor(
         .slash
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
     let has_text = !state.draft.is_empty_or_whitespace();
-    let messages = plan_composer_messages(panel_state, props.agent_kind, has_text, state.last_send_result());
+    let messages = plan_composer_messages(
+        panel_state,
+        props.working_send_kind(),
+        has_text,
+        state.last_send_result(),
+    );
     let placeholder = resolve_placeholder(props, panel_state, messages.placeholder);
     let option_keys_disabled = panel_state.has_option_keys() && has_text;
     let vertical_resp = ui.vertical(|ui| {
@@ -962,28 +777,64 @@ fn show_with_editor(
     });
     let composer_frame_rect = vertical_resp.inner;
     let composer_rect = vertical_resp.response.rect;
+    finalize_editor_popups(
+        ui,
+        state,
+        props,
+        &EditorPopupContext {
+            text_edit_id,
+            frame_layout,
+            effective_selection,
+            block_notice,
+            picker_was_open,
+            enabled,
+            composer_rect,
+            composer_frame_rect,
+        },
+        &mut output,
+    );
+    output
+}
+
+struct EditorPopupContext<'a> {
+    text_edit_id: Id,
+    frame_layout: &'a ComposerFrameLayout,
+    effective_selection: &'a ModelSelection,
+    block_notice: Option<&'a str>,
+    picker_was_open: bool,
+    enabled: bool,
+    composer_rect: Rect,
+    composer_frame_rect: Rect,
+}
+
+fn finalize_editor_popups(
+    ui: &mut Ui,
+    state: &mut ComposerWidgetState,
+    props: &ComposerProps<'_>,
+    popup: &EditorPopupContext<'_>,
+    output: &mut ComposerOutput,
+) {
     let slash_accepted = show_floating_popups(
         ui,
         state,
         props,
-        text_edit_id,
-        composer_rect,
-        composer_frame_rect,
-        effective_selection,
-        block_notice,
+        popup.text_edit_id,
+        popup.composer_rect,
+        popup.composer_frame_rect,
+        popup.effective_selection,
+        popup.block_notice,
         props.agent_state == AgentState::Asking && props.question.is_some(),
-        enabled,
+        popup.enabled,
         &mut output.actions,
     );
-    tray_popup::show_tray_popup(ui, state, props, text_edit_id, enabled, &mut output);
+    tray_popup::show_tray_popup(ui, state, props, popup.text_edit_id, popup.enabled, output);
     let input_mutated =
         output.user_edited_text || output.focus_released || slash_accepted || !output.actions.is_empty();
-    settle_composer_height_after_frame(ui, state, text_edit_id, frame_layout, input_mutated);
-    state.last_drop_rect = Some(composer_rect);
-    output.drop_rect = Some(composer_rect);
-    output.model_picker_active = picker_was_open || state.popup_has_keys();
-    finalize_composer_frame(ui, state, props, text_edit_id, enabled, &mut output);
-    output
+    settle_composer_height_after_frame(ui, state, popup.text_edit_id, popup.frame_layout, input_mutated);
+    state.last_drop_rect = Some(popup.composer_rect);
+    output.drop_rect = Some(popup.composer_rect);
+    output.model_picker_active = popup.picker_was_open || state.popup_has_keys();
+    finalize_composer_frame(ui, state, props, popup.text_edit_id, popup.enabled, output);
 }
 
 /// Minimum composer reservation needed on a short panel so the action row is not clipped.

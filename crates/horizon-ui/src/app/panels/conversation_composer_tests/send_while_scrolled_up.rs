@@ -229,8 +229,31 @@ fn a_message_from_a_scrolled_up_conversation_comes_into_view_when_idle_and_durin
         let before = stage.app.live_panel_agent_state(stage.panel_id, clock.now());
         assert_eq!(before, Some(state));
         stage.send(MESSAGE);
+        if state == PanelAgentState::Working {
+            assert!(
+                stage.view().is_scroll_animating() || stage.view().is_following_tail(),
+                "queuing while working returns the scrolled-up view to the live end"
+            );
+            assert!(take_writes(&stage.writes).is_empty());
+            let up = tail.matches('\n').count();
+            let idle_tail = format!("\x1b[{up}A\x1b[J{INPUT_FIELD}");
+            feed_screen(&stage.app, stage.panel_id, idle_tail.as_bytes());
+            let _ = super::wait_for_conversation(&stage.ctx, &mut stage.app, stage.panel_id, "turn end", |conv| {
+                conv.current().is_some_and(|doc| {
+                    !doc.status
+                        .as_ref()
+                        .is_some_and(horizon_conversation::StatusLine::is_active_work)
+                })
+            });
+            stage.app.poll_delayed_composer_writes_at(&stage.ctx, clock.now());
+        }
         stage.assert_delivered(&mut clock, MESSAGE);
-        stage.reply(MESSAGE, &tail);
+        let active_tail = if state == PanelAgentState::Working {
+            INPUT_FIELD
+        } else {
+            &tail
+        };
+        stage.reply(MESSAGE, active_tail);
         stage.paint_reply(|_| {});
         stage.assert_in_view(MESSAGE);
     }

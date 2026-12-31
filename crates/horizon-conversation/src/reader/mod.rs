@@ -26,6 +26,7 @@ pub(crate) mod wrap;
 
 use crate::AgentKind;
 
+pub use common::format_queued_preview;
 pub use input::{CellAttributes, ReaderLimits, StyleRun, TerminalCell, TerminalColor, TerminalLine, TerminalLines};
 pub use input_field::{AgentInputField, extract_agent_input_field};
 pub use interrupt::{InterruptMarker, InterruptMarkerKind, extract_interrupt_marker};

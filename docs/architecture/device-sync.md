@@ -3662,6 +3662,24 @@ Enter:
   An older home does not know the mark. It would type the text and report it as
   delivered. The hub gives such a home no marked input, and the device gets
   `SubmitUnsupported`. A device without the mark keeps its two inputs.
+- **Shared home message queue while an agent works (`SYNC-247`).**
+  `home-message-queue-v1` is advertised in `Hello` by the home and away
+  subscriber and negotiated in `Welcome` by the hub when the peer supports
+  the extended `Welcome` capability list. When an away device sends a
+  `ClientInput` with `submit = true` to any of the seven agent kinds while
+  the live screen is `Working` (or `WaitingForInput` behind earlier queued
+  entries), no non-input prompt or detailed transcript view is open, and the
+  terminal input line is empty, `text_submit.rs` places the message in the
+  panel's `PanelMessageQueueHandle` (up to 16 FIFO entries), writes zero
+  bytes to the PTY, and returns `Delivered`. Slash commands return `Refused`
+  (`CommandWhileWorking`), and a composer interrupt (`Escape` or `Ctrl+C`
+  without `direct_terminal_input`) clears the panel queue. `ConversationPublisher`
+  merges the home queue previews into `doc.queued_previews` and publishes a
+  new document revision on each queue change. Both windowed and headless
+  homes drain one entry at a time once the settled live screen reaches
+  `WaitingForInput`. When idle and the queue is empty, agents without a
+  readable terminal field (`OpenCode`, `Kilo Code`, `Pi`, `Grok`) keep
+  returning `SubmitUnsupported` as before.
 - **A reply to a plain-text agent question (`SYNC-239`).**
   `ClientInputPayload::QuestionReply` (field `16` of `ClientInput`) carries
   `question_id` and `text` as its own payload, not as a mark on `raw_bytes`. An
@@ -4924,6 +4942,14 @@ itself and gives one result. The away desktop does one thing for each result:
   for an older hub or home, the device shows a notice and types nothing. The Enter of a
   second input could go to a different text. Until the result comes, **Stop** and its
   keys send nothing.
+- **Working agents use the home queue across all seven kinds (`SYNC-247`).**
+  When `Welcome.capabilities` includes `home-message-queue-v1`, an away
+  desktop enables **Send** and `Enter` while working for all seven agent
+  kinds and calls `SyncSubscriber::submit_message_while_working` so even
+  panels whose idle terminal field is unreadable send one marked input into
+  the home queue. Against an older home without `home-message-queue-v1`,
+  `OpenCode`, `Kilo Code`, `Pi`, and `Grok` stay disabled while working with
+  **Not queued · Support unknown**.
 
 The wire format does not change.
 

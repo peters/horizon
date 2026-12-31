@@ -436,6 +436,8 @@ pub struct HorizonApp {
     conversation_repaint_hook: Option<horizon_core::RepaintHook>,
     /// Delayed trailing Enter writes for conversation composer submissions.
     delayed_composer_writes: horizon_core::DelayedTerminalWrites,
+    /// Per-panel drain pacing state for the shared home message queue.
+    home_queue_drains: conversation_composer::HomeQueueDrainer,
     /// Per-panel Stop restored-prompt recovery state shared with `horizon-core`.
     stop_prompt_recoveries: std::collections::HashMap<PanelId, horizon_core::StopPromptRecovery>,
     /// Panels whose agent got the command of **Clear context** and has no result yet.

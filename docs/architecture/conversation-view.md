@@ -4370,19 +4370,32 @@ The conversation view has a text field below the conversation.
   agent works and the field is empty, the red **Stop** button (`Stop (Esc)`)
   replaces **Send**. While the agent works and a draft exists, the red **Stop**
   button and the **Send** button stay visible side by side.
-  **A message during a turn.** Claude Code, Codex and Agy take a
-  message while they work. **Send** and Enter then use the same paste
-  and delayed Enter as in an idle panel, and the hint is
-  **Agent is working · Enter sends**. This replaces the earlier rule
-  that no agent gets text during a turn. The reason for the earlier
-  rule was that a working status does not tell us what Enter does.
-  Live checks now tell us that for these agents. Claude Code 2.1.355
-  and Agy 1.6.2 put the message in a queue and run it after the turn.
-  Agy joins the messages of its queue into one request, one per line.
-  Codex 0.179.0 adds the message to the turn that runs. Each message
-  reached the agent one time. `AgentKind::accepts_message_while_working`
-  holds the list. Add an agent only after the same live check
-  ([CRA-09](../testing/procedures/conversation-real-agents.md)).
+  **A message during a turn (`CONV-354`, `SYNC-247`).** On a local panel,
+  and on a mirrored panel connected to a home that advertises
+  `home-message-queue-v1`, all seven agent kinds (`Claude Code`, `Codex`,
+  `OpenCode`, `Agy`, `Kilo Code`, `Pi`, and `Grok`) accept an ordinary
+  message while they work. The hint is **Agent is working · Enter sends**.
+  Instead of writing bytes into a busy terminal during the turn, the home
+  places the message in the panel's shared FIFO message queue
+  (`PanelMessageQueueHandle`, capped at 16 entries), merges single-line
+  previews into `doc.queued_previews`, and writes zero bytes to the PTY
+  while the agent works. When the turn ends and the settled live screen
+  reaches `WaitingForInput` with no open card, menu, model switch, context
+  clear, Stop-restore clear, or non-empty terminal input line, the home
+  drains one message at a time through the checked paste-and-Enter sequence
+  and waits for the next turn before it drains the next entry. On a local
+  panel, expanding the pending bar shows a `×` control for each home-queued
+  row that removes the row and puts its local draft back into an empty
+  field. **Stop** (`Interrupt`) clears the home queue so queued items do not
+  fire after an interrupted turn, and restores the first local draft into an
+  empty field. When a person types directly into a terminal queue, the Pi
+  reader (`reader/boxed/pi_queue.rs`) also moves dim `Steering:` and
+  `Follow-up:` rows above `↳ … to edit all queued messages` and a live Pi
+  composer into `doc.queued_previews` so they do not appear in the reply.
+  `AgentKind::accepts_message_while_working` still records which agent CLIs
+  buffer raw input on an older home without `home-message-queue-v1`
+  (`Claude Code`, `Codex`, and `Agy`, checked in
+  [CRA-09](../testing/procedures/conversation-real-agents.md)).
   A slash command is different: during a turn, `/status` opens a menu
   at once, and Codex discards `/compact`. Refuse a draft that starts
   with a slash command, keep it and show
@@ -5768,7 +5781,7 @@ write zero PTY bytes, including `Esc` while `Working`.
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `WaitingForInput` | `W/C/D` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 | `Queued` | `W/C/D` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
-| `Working` | `W/C/D` for Claude Code, Codex and Agy, else `R/C/N` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
+| `Working` | `W/C/D` for agent panels, else `R/C/N` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 | `PermissionOpen(Parsed)` | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
 | `PermissionOpen(Unknown)` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
 | `OverlayOpen` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |

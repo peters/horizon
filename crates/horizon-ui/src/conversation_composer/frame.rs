@@ -446,7 +446,8 @@ pub(super) fn show_composer_frame(
                 Some(to_global.map_or(field_result.field_rect, |transform| transform * field_result.field_rect));
         }
 
-        let frame_messages = show_field_notice(ui, state, panel_state, props.agent_kind, plain_editor, working_draft);
+        let working_kind = props.working_send_kind();
+        let frame_messages = show_field_notice(ui, state, panel_state, working_kind, plain_editor, working_draft);
         let mut insert_slash = false;
         // A release can share the frame with a paste. The field collects the pixels after the row.
         let receiving_image = was_focused
@@ -468,7 +469,7 @@ pub(super) fn show_composer_frame(
             &row_props,
             &row_result,
             ActionRowClickContext {
-                agent_kind: props.agent_kind,
+                agent_kind: working_kind,
                 height_focused: frame_layout.height_focused,
                 panel_active: props.active,
                 insert_slash,
@@ -724,7 +725,8 @@ fn build_action_row_props<'a>(
     enabled: bool,
     hint: Option<&'a str>,
 ) -> ActionRowProps<'a> {
-    let send_allowed = panel_state.can_send_to(props.agent_kind) && !props.model_change_pending;
+    let working_kind = props.working_send_kind();
+    let send_allowed = panel_state.can_send_to(working_kind) && !props.model_change_pending;
     let hold = state.submit_hold.filter(|_| send_allowed);
     let submit_notice = hold.map(super::input::SubmitHold::message).or_else(|| {
         state
@@ -755,7 +757,7 @@ fn build_action_row_props<'a>(
     let model_enabled = enabled && click_state == ModelChipClickState::CanOpen;
     ActionRowProps {
         agent_state: props.agent_state,
-        refuses_while_working: !panel_state.can_send_to(props.agent_kind),
+        refuses_while_working: !panel_state.can_send_to(working_kind),
         stop_behind_card: props.stop_behind_card
             && panel_state == PanelAgentState::QuestionOpen(QuestionCardForm::Queued),
         process_life: props.process_life,

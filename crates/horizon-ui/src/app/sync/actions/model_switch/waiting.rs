@@ -349,6 +349,14 @@ impl HorizonApp {
         self.effective_panel_model_for_publish(self.board.panel(panel_id)?)
     }
 
+    pub(in crate::app) fn has_active_model_wait(&self, panel_id: PanelId) -> bool {
+        self.sync
+            .model_waits
+            .entries
+            .get(&panel_id)
+            .is_some_and(|entry| matches!(entry.change.phase(), ModelWaitPhase::Waiting | ModelWaitPhase::Changing))
+    }
+
     fn hold_away_input(&self, panel_id: PanelId) -> Option<PanelInputHold> {
         let local_id = &self.board.panel(panel_id)?.local_id;
         match &self.sync.home_service {

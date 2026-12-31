@@ -1016,7 +1016,16 @@ home`) only when `features.conversation_view` is enabled.
   Enter then goes to that same program. The home writes no part of the text to
   the log or into the result. A prompt that opens after the last look and before
   the agent reads the Enter is the remaining gap. The two inputs of an older
-  device have the same gap.
+  device have the same gap. When the live screen of any of the seven agent
+  kinds is `Working` (or `WaitingForInput` while the panel queue already holds
+  earlier items), no non-input prompt or detailed transcript view is open, and
+  the terminal input line is empty, `text_submit.rs` places the untrusted
+  message in `PanelMessageQueueHandle` (`MAX_QUEUED_PANEL_MESSAGES = 16`,
+  `SYNC-247`), writes zero PTY bytes, refuses slash commands, clears the queue
+  on a non-direct composer interrupt, and merges sanitized single-line
+  previews (`format_queued_preview`) into `doc.queued_previews`. The home drains
+  one entry only after a settled `WaitingForInput` screen with no open prompt,
+  card, model switch, context clear, or non-empty input line.
 - **Plain-text agent questions and replies (`SYNC-238`, `SYNC-239`).** The home
   publishes `AgentWhy.question` only while the program runs, the turn of the
   agent ended, and no prompt is active in the catalog

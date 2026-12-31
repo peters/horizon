@@ -132,8 +132,12 @@ impl HorizonApp {
         }
         if !files_are_local && let Some(message) = message {
             return self.send_as_one_input(write, message).unwrap_or_else(|| {
-                self.send_mirrored_paste(write.panel_id, write.bytes, message.draft)
-                    .into()
+                if write.agent_state == PanelAgentState::Working && !message.kind.accepts_message_while_working() {
+                    Dispatched::No
+                } else {
+                    self.send_mirrored_paste(write.panel_id, write.bytes, message.draft)
+                        .into()
+                }
             });
         }
         let plan_field = choice_in_terminal(write.action, write.current_doc);

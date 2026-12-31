@@ -109,6 +109,7 @@ impl HorizonApp {
         self.attach_headless_browser_publisher_wakers(ctx);
         timing.lap(HomePhase::Sync);
         let grids_fitted = self.settle_headless_board(ctx);
+        self.poll_delayed_composer_writes(ctx);
         timing.lap(HomePhase::Panels);
         let reaped_mirrors = self.sync.reap_closed(&mut self.board);
         self.finalize_headless_persistence(ctx, now, workspace_count_before, panel_count_before);
@@ -125,12 +126,7 @@ impl HorizonApp {
             || host_io_news
             || host_activity
             || pickup_activity
-            || self.panel_starts.has_waiting()
-            || self.panel_restarts.has_in_flight()
-            || self.browser_create_host.io.work_in_flight()
-            || !self.browser_create_host.pending.is_empty()
-            || !self.browser_create_host.pending_closes.is_empty()
-            || self.board.has_pending_browser_cleanup();
+            || self.has_active_headless_work();
 
         HeadlessTickOutcome {
             phase: HeadlessTickPhase::Running,
@@ -138,6 +134,17 @@ impl HorizonApp {
             sync_activity,
             active,
         }
+    }
+
+    fn has_active_headless_work(&self) -> bool {
+        !self.delayed_composer_writes.is_empty()
+            || self.has_pending_home_message_queues()
+            || self.panel_starts.has_waiting()
+            || self.panel_restarts.has_in_flight()
+            || self.browser_create_host.io.work_in_flight()
+            || !self.browser_create_host.pending.is_empty()
+            || !self.browser_create_host.pending_closes.is_empty()
+            || self.board.has_pending_browser_cleanup()
     }
 
     /// The planned restart of the home, the wake after it, and the restarts of

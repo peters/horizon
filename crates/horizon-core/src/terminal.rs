@@ -280,6 +280,7 @@ pub struct Terminal {
     pub(crate) replay_start: ReplayStart,
     /// The row that proves a clear in the history of this terminal.
     pub(crate) clear_mark: ClearMark,
+    message_queue: crate::panel::conversation::PanelMessageQueueHandle,
     rows: u16,
     cols: u16,
     cell_width: u16,
@@ -305,6 +306,12 @@ impl Terminal {
     #[must_use]
     pub fn content_generation(&self) -> u64 {
         self.output_wake.generation()
+    }
+
+    /// Shared home message queue bound to this terminal's lifetime.
+    #[must_use]
+    pub const fn message_queue(&self) -> &crate::panel::conversation::PanelMessageQueueHandle {
+        &self.message_queue
     }
 
     /// Number of `Msg::Resize` updates dispatched to the underlying PTY.
@@ -341,6 +348,9 @@ impl Terminal {
     #[cfg(test)]
     pub(crate) fn ignore_event_loop_wakes(&mut self) {
         self.output_wake = Arc::default();
+        let wake = Arc::clone(&self.output_wake);
+        self.message_queue =
+            crate::panel::conversation::PanelMessageQueueHandle::with_wake(Arc::new(move || wake.wake_on_event()));
     }
 
     #[cfg(test)]

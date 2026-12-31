@@ -58,8 +58,8 @@ pub use model::{
 };
 pub use reader::{
     AgentInputField, AgyCoveredRows, InterruptMarker, InterruptMarkerKind, MAX_PROMPT_SUGGESTION_BYTES, ModelInfo,
-    extract_agent_input_field, extract_interrupt_marker, extract_model_info, permission::join_codex_option_rows,
-    read_model_and_session_start,
+    extract_agent_input_field, extract_interrupt_marker, extract_model_info, format_queued_preview,
+    permission::join_codex_option_rows, read_model_and_session_start,
 };
 pub use sent_pictures::{AddedCards, SentPictures};
 pub use started_with::{StartedWith, sanitize_started_with, started_with_place};

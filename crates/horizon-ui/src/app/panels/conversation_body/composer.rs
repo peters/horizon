@@ -52,6 +52,7 @@ pub(super) struct ComposerShowInput<'a> {
     pub(super) id_salt: &'a str,
     pub(super) composer_kbd_id: Id,
     pub(super) agent_state: PanelAgentState,
+    pub(super) working_queue_supported: bool,
     /// The agent works behind the card of waiting questions.
     pub(super) stop_behind_card: bool,
     pub(super) composer_active: bool,
@@ -173,6 +174,7 @@ pub(super) fn show_conversation_composer(
     let composer_props = ComposerProps {
         id_salt: input.id_salt,
         agent_kind: panel.kind.conversation_agent_kind(),
+        working_queue_supported: input.working_queue_supported,
         agent_state: input.agent_state.composer_agent_state(),
         stop_behind_card: input.stop_behind_card,
         transcript_selected: has_selected_text(ui.ctx()),

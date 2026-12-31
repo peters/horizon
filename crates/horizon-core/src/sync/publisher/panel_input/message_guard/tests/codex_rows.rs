@@ -61,11 +61,11 @@ fn home(columns: u16, screen: &str) -> Home {
     home
 }
 
-/// Codex got [`TEXT`] in its empty box and did not paint it yet.
+/// Codex got [`TEXT`] in its empty idle box and did not paint it yet.
 fn typed(columns: usize, below: &[&str]) -> Home {
     let mut home = home(
         u16::try_from(columns).expect("columns"),
-        &screen(columns, WORKING, "", below),
+        &screen(columns, "", "", below),
     );
     assert_eq!(home.submit(&message(TEXT)), None, "{below:?}");
     assert_eq!(home.writes(), paste(TEXT));

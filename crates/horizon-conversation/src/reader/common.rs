@@ -17,6 +17,17 @@ pub(crate) fn pending_preview(text: &str, clipped: bool) -> String {
     text
 }
 
+/// Format a non-empty queued-message text into one validated single-line preview.
+#[must_use]
+pub fn format_queued_preview(text: &str) -> Option<String> {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let preview = pending_preview(&collapsed, false);
+    (!preview.trim().is_empty()).then_some(preview)
+}
+
 /// Maximum number of characters kept in a tool argument preview before `…`.
 pub(crate) const MAX_TOOL_ARGUMENT_CHARS: usize = 60;
 

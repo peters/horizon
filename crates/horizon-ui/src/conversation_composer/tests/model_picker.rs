@@ -14,9 +14,9 @@ use horizon_conversation::{
     AgentKind, AgentState, ComposerAction, PermissionPrompt, Question, QuestionFocus, QuestionOption,
 };
 use horizon_core::sync::{SyncAgentEffortOption, SyncAgentModelCatalog, SyncAgentModelOption, SyncPanelKind};
-use horizon_core::{ModelSwitchRefusal, chip_state, current_label, effective_selection};
+use horizon_core::{ModelChipState, ModelSwitchRefusal, chip_state, current_label, effective_selection};
 
-use super::super::{ComposerOutput, ComposerProps, ComposerWidgetState, ModelChipState, ModelSelection};
+use super::super::{ComposerOutput, ComposerProps, ComposerWidgetState, ModelSelection};
 use super::prompt_card::sample_command_prompt;
 use super::{key_event, key_release, run_frame};
 use crate::test_egui::{DiscardTextures as _, with_theme};

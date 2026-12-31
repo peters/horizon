@@ -96,6 +96,7 @@ pub(super) fn show_sending(ui: &mut Ui, area: Rect, columns: &ViewColumns, notic
     row.add(Label::new(summary).truncate().selectable(false));
 }
 
+#[cfg(test)]
 pub(super) fn show(
     ui: &mut Ui,
     id: Id,
@@ -103,6 +104,23 @@ pub(super) fn show(
     columns: &ViewColumns,
     previews: &[String],
     interactive: bool,
+) -> Rect {
+    show_with_remove(ui, id, area, columns, previews, interactive, None, &mut None)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pending strip needs UI, persistent ID, area, column metrics, preview slice, interactivity, and optional local queue removal state"
+)]
+pub(super) fn show_with_remove(
+    ui: &mut Ui,
+    id: Id,
+    area: Rect,
+    columns: &ViewColumns,
+    previews: &[String],
+    interactive: bool,
+    removable_from: Option<usize>,
+    removed_queue_index: &mut Option<usize>,
 ) -> Rect {
     let Some(first) = previews.first() else {
         if ui.data(|data| data.get_temp::<f32>(id)).is_some() {
@@ -159,7 +177,15 @@ pub(super) fn show(
     } else if let Some(previous) = rows
         && capacity > 0.0
     {
-        let measured = show_rows(&mut child, id, previews, interactive, columns.layout.body_size);
+        let measured = show_rows(
+            &mut child,
+            id,
+            previews,
+            interactive,
+            columns.layout.body_size,
+            removable_from,
+            removed_queue_index,
+        );
         if (previous - measured).abs() > 0.5 {
             ui.data_mut(|data| data.insert_temp(id, measured));
             ui.ctx().request_repaint();
@@ -168,7 +194,15 @@ pub(super) fn show(
     Rect::from_min_max(area.min, pos2(area.right(), top))
 }
 
-fn show_rows(ui: &mut Ui, id: Id, lines: &[String], interactive: bool, size: f32) -> f32 {
+fn show_rows(
+    ui: &mut Ui,
+    id: Id,
+    lines: &[String],
+    interactive: bool,
+    size: f32,
+    removable_from: Option<usize>,
+    removed_queue_index: &mut Option<usize>,
+) -> f32 {
     let source = if interactive {
         ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL
     } else {
@@ -183,16 +217,33 @@ fn show_rows(ui: &mut Ui, id: Id, lines: &[String], interactive: bool, size: f32
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = (size * 0.35).round_ui();
             for (index, line) in lines.iter().enumerate() {
+                let queue_idx = removable_from.and_then(|start| index.checked_sub(start));
                 ui.horizontal_top(|ui| {
                     let marker = RichText::new(format!("  {}.", index + 1))
                         .size(size)
                         .color(theme::FG_SOFT());
                     ui.add(Label::new(marker).selectable(false));
-                    ui.add(
-                        Label::new(RichText::new(line).size(size).color(theme::FG()))
-                            .wrap()
-                            .selectable(false),
-                    );
+                    let remove_width = if interactive && queue_idx.is_some() {
+                        size * 2.0
+                    } else {
+                        0.0
+                    };
+                    let text_width = (ui.available_width() - remove_width).max(16.0);
+                    ui.allocate_ui_with_layout(egui::vec2(text_width, 0.0), Layout::top_down(Align::Min), |ui| {
+                        ui.add(
+                            Label::new(RichText::new(line).size(size).color(theme::FG()))
+                                .wrap()
+                                .selectable(false),
+                        );
+                    });
+                    if let Some(q_idx) = queue_idx
+                        && interactive
+                    {
+                        let btn = egui::Button::new(RichText::new("×").size(size).color(theme::FG_SOFT())).frame(false);
+                        if ui.add(btn).on_hover_text("Remove queued message").clicked() {
+                            *removed_queue_index = Some(q_idx);
+                        }
+                    }
                 });
             }
             ui.add_space(size * 0.5);

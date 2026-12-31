@@ -574,7 +574,16 @@ pub(super) fn show_conversation_body(
             composer.request_focus();
         }
     }
-    find_pre.list_rect = pending::show(
+    let home_queue_len = if is_remote {
+        0
+    } else {
+        panel
+            .message_queue()
+            .map_or(0, horizon_core::PanelMessageQueueHandle::len)
+    };
+    let removable_from = (home_queue_len > 0 && queued.len() >= home_queue_len).then(|| queued.len() - home_queue_len);
+    let mut removed_queue_index = None;
+    find_pre.list_rect = pending::show_with_remove(
         ui,
         ui.scope_id()
             .with(("pending_messages", panel.id.0, remote_stream_epoch)),
@@ -582,7 +591,17 @@ pub(super) fn show_conversation_body(
         &conv_columns,
         queued,
         conv_options.pointer_interactive,
+        removable_from,
+        &mut removed_queue_index,
     );
+    if let Some(q_idx) = removed_queue_index
+        && let Some(removed) = panel.remove_queued_message_at(q_idx)
+    {
+        if let Some(draft) = removed.local_draft {
+            composer.restore_draft_if_empty(draft);
+        }
+        ui.ctx().request_repaint();
+    }
     conv_options.list_top = Some(find_pre.list_rect.min.y - body_rect.min.y);
     conv_options.list_end = Some(split_y - body_rect.min.y);
     if find_state.is_open() && render_doc.status.is_some() {
@@ -731,7 +750,21 @@ pub(super) fn show_conversation_body(
         && !switch_gate.block_composer_writes
         && !composer.question_holds_keyboard(ui.ctx())
         && !planned_layout.card_owns_body;
-    let sends = (field_available && draft_keys).then(|| agent_state.can_send_to(panel.kind.conversation_agent_kind()));
+    let working_queue_supported = remote_sync.is_none_or(|(sub, _, _)| sub.home_queues_working_messages()) && {
+        #[cfg(test)]
+        {
+            !composer.test_disable_working_queue
+        }
+        #[cfg(not(test))]
+        {
+            true
+        }
+    };
+    let working_send_kind = panel
+        .kind
+        .conversation_agent_kind()
+        .filter(|kind| working_queue_supported || kind.accepts_message_while_working());
+    let sends = (field_available && draft_keys).then(|| agent_state.can_send_to(working_send_kind));
     let card = conversation_composer::enter_order::OpenCard::new(question.as_ref(), permission_prompt.as_ref());
     let held_enter = input::claim_field_keys(ui, composer, nav_ctx, sends, card);
     // A receipt may arrive while typing the next draft. Never resize the transcript to show it.
@@ -758,6 +791,7 @@ pub(super) fn show_conversation_body(
                 id_salt: &id_salt,
                 composer_kbd_id,
                 agent_state,
+                working_queue_supported,
                 stop_behind_card,
                 composer_active,
                 composer_enabled,
@@ -793,7 +827,7 @@ pub(super) fn show_conversation_body(
     }
 
     if held_enter && composer.submit_error().is_none() {
-        composer.explain_held_enter(agent_state, panel.kind.conversation_agent_kind());
+        composer.explain_held_enter(agent_state, working_send_kind);
         ui.ctx().request_repaint();
     }
 
