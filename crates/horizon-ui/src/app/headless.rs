@@ -581,7 +581,9 @@ mod tests {
         live_host::{LiveHostResolution, resolve_at},
         machine::{self, MachineOperation},
         notify,
+        route::{self, RouteOperation},
     };
+    use horizon_core::browser::route::{BrowserRoute, BrowserRoutes};
     use horizon_core::sync::SyncAttention;
     use horizon_core::window_wake::{self, Answer, KEEP_RUNNING_OFF};
     use horizon_core::{
@@ -887,6 +889,59 @@ mod tests {
             runner.app().remote_hosts_catalog.find("build-box").is_some(),
             "registered machine must appear in live headless catalog"
         );
+    }
+
+    fn assert_browser_route_listed(runner: &mut HeadlessHomeRunner, manifest_root: &Path, agent: &str) {
+        let actor = horizon_core::browser_actor(agent);
+        let identity = manifest::AgentIdentity::new(&actor, Some(manifest::host_instance()));
+        let req = route::enqueue_at(manifest_root, identity, RouteOperation::List, Duration::from_secs(5))
+            .expect("enqueue browser_route list");
+        let mut outcome = None;
+        wait_until(Duration::from_secs(5), "browser_route request was not answered", || {
+            let _ = runner.step_tick();
+            outcome = route::take_result_at(manifest_root, &req).expect("take browser_route result");
+            outcome.is_some()
+        });
+        let outcome = outcome.expect("outcome");
+        assert!(outcome.ok, "{outcome:?}");
+        assert_eq!(outcome.operation, "list");
+        assert_eq!(outcome.routes.len(), 1);
+        assert_eq!(outcome.routes[0].name, "proxy");
+        assert_eq!(outcome.routes[0].kind, "socks5");
+    }
+
+    #[test]
+    fn headless_ticks_answer_browser_route_requests() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (_home, store, config_path) = private_home(&temp);
+        let manifest_root = temp.path().join("route-root");
+        create_private_dir(&manifest_root);
+        let config = Config {
+            browser_routes: BrowserRoutes(vec![BrowserRoute {
+                name: "proxy".to_owned(),
+                proxy: "socks5://127.0.0.1:1080".to_owned(),
+            }]),
+            ..Config::default()
+        };
+
+        let mut runner = HeadlessHomeRunner::with_startup(
+            &config,
+            config_path,
+            store,
+            StartupDecision::Ephemeral {
+                runtime_state: Box::new(RuntimeState::default()),
+            },
+            HeadlessHomeOptions {
+                manifest_root: Some(manifest_root.clone()),
+                ..HeadlessHomeOptions::default()
+            },
+        )
+        .expect("runner");
+        runner.app_mut().session_pickup = SessionPickup::reading(temp.path().join("agent-stores"));
+
+        let agent_local = spawn_standin_claude_panel(&mut runner, temp.path());
+        assert_browser_route_listed(&mut runner, &manifest_root, &agent_local);
+        runner.shutdown();
     }
 
     fn assert_notify_person_answered(runner: &mut HeadlessHomeRunner, manifest_root: &Path, agent: &str) {
