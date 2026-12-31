@@ -187,15 +187,15 @@ that have no access to a service.
 
 10. Change the name to `fixture` and the proxy to `socks5://127.0.0.1:18080`, then select **Save on home**.
 
-   Result: The footer shows **Saved**. The button shows **Saved on home**.
+   Result: The footer shows **Saved on home**. The button shows **Saved on home**.
 
 11. Set the name to `fixture` and the proxy to `127.0.0.1:18080`, then select **Save on home**.
 
    Result: The card shows a proxy error and sends no request. The last saved route stays on the home.
 
-12. Restore the valid proxy `socks5://127.0.0.1:18080` and select **Save on home**.
+12. Restore the valid proxy `socks5://127.0.0.1:18080`.
 
-   Result: The footer shows **Saved**.
+   Result: The proxy error clears. **Save on home** is disabled because the draft matches the saved route. The footer shows **Saved on home**.
 
 13. Open a local browser panel on the home and choose **Network route** > **fixture**.
 

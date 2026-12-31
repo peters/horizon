@@ -256,8 +256,10 @@ mod tests {
                 proxy: "socks5://127.0.0.1:1080".into(),
             }],
         };
-        let mut draft = Draft::default();
-        draft.routes = snapshot.routes.clone();
+        let mut draft = Draft {
+            routes: snapshot.routes.clone(),
+            ..Default::default()
+        };
         assert!(!draft.has_unsaved_changes(Some(&snapshot)));
         draft.dirty = true;
         assert!(!draft.has_unsaved_changes(Some(&snapshot)));
