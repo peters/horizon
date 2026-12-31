@@ -421,7 +421,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         if self.try_codex_tool_row(plain, terminal_line, line_no) {
             return true;
         }
-        if self.kind == AgentKind::Codex && codex_rows::is_warning_row(plain, terminal_line) {
+        if self.kind == AgentKind::Codex && codex_rows::is_history_notice(plain, terminal_line) {
             self.builder.flush();
             return false;
         }

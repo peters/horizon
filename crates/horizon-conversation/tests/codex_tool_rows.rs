@@ -572,3 +572,20 @@ fn a_reply_that_begins_with_calling_or_called_stays_a_reply() {
     let doc = document(&[tool, "\x1b[2m  └ first\x1b[0m"]);
     assert_eq!(calls(&doc).len(), 1, "{:?}", doc.blocks);
 }
+
+/// The answer to a permission request is not output of the command above it.
+#[test]
+fn an_answer_row_below_a_tool_call_is_not_its_result() {
+    for answer in [
+        "\x1b[38;5;1m✗ \x1b[0mRequest \x1b[1mdenied\x1b[0m for codex to run \x1b[2mprintf b\x1b[0m",
+        "\x1b[38;5;2m✔ \x1b[0mYou \x1b[1mapproved\x1b[0m codex to run \x1b[2mprintf b\x1b[0m this time",
+    ] {
+        let doc = document(&[RAN, "\x1b[2m  └ first\x1b[0m", "", answer]);
+        assert_eq!(calls(&doc), [&call("Ran", "printf a", &["first"])]);
+        assert!(agent_text(&doc).contains("codex to run"), "{doc:#?}");
+    }
+    for output in ["    \x1b[38;5;2m✔ \x1b[0mpassed", "✔ passed"] {
+        let doc = document(&[RAN, "\x1b[2m  └ first\x1b[0m", output]);
+        assert_eq!(calls(&doc), [&call("Ran", "printf a", &["first", "✔ passed"])]);
+    }
+}

@@ -7,10 +7,10 @@ use crate::model::AgentKind;
 use crate::reader::agent_common::{TranscriptBuilder, has_bold_text};
 use crate::reader::claude::history::CONVERSATION_COMPACTED_LABEL;
 use crate::reader::common::trim_spaces;
-use crate::reader::input::{CellAttributes, ReaderLimits, TerminalLine};
+use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine};
 use crate::reader::raw::{RawBlock, RawBlockContent};
 
-use crate::reader::timing::is_codex_timestamp_token;
+use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
 use crate::reader::wrap::WrapInfo;
 
 /// The most rows that a wrapped interruption row continues on.
@@ -48,8 +48,8 @@ pub(super) struct CodexBoundaryRow {
 /// fixed first words of the program. Text of the agent and of the person
 /// never starts there: Codex puts a marker in the first column or indents
 /// the text. The compaction row has the marker of a reply, so only the row
-/// with exactly the words of the program counts. The same applies to the row
-/// that marks an imported session.
+/// with exactly the words of the program counts, alone or with a duration.
+/// The row that marks an imported session must have exactly its words.
 pub(super) fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: usize) -> Option<CodexBoundaryRow> {
     let plain = plain_slice.get(idx)?;
     if plain == IMPORTED_ROW {
@@ -69,7 +69,7 @@ pub(super) fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: u
             rows: 1 + continuation,
         });
     }
-    if plain == COMPACTED_ROW {
+    if is_compacted_row(plain) {
         return Some(CodexBoundaryRow {
             label: CONVERSATION_COMPACTED_LABEL.to_owned(),
             rows: 1,
@@ -77,6 +77,17 @@ pub(super) fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: u
     }
     review_boundary_row(plain_slice, idx, body_end, REVIEW_STARTED_PREFIX, "<<")
         .or_else(|| review_boundary_row(plain_slice, idx, body_end, REVIEW_FINISHED_PREFIX, ">>"))
+}
+
+/// Codex 0.180 adds the time that the work took: `• Context compacted · 49s`.
+fn is_compacted_row(plain: &str) -> bool {
+    plain.strip_prefix(COMPACTED_ROW).is_some_and(|tail| {
+        tail.is_empty()
+            || tail
+                .strip_prefix(" · ")
+                .or_else(|| tail.strip_prefix(" • "))
+                .is_some_and(is_duration_token)
+    })
 }
 
 /// Codex wraps the interruption row at a word and starts the next row in the
@@ -141,10 +152,17 @@ pub(super) fn is_dim_note_row(plain: &str) -> bool {
     is_restored_clock_row(plain) || plain.strip_prefix(CLOCK_ROW_INDENT).is_some_and(is_terminal_note)
 }
 
-/// A warning that Codex writes into the history, such as a usage notice. It is
-/// bold and starts in the first column. Codex indents the output of a tool.
-pub(super) fn is_warning_row(plain: &str, line: &TerminalLine) -> bool {
-    plain.starts_with("⚠ ") && has_bold_text(line)
+/// A row that Codex writes into the history below a tool call: a warning, such
+/// as a usage notice, in bold, or the answer to a permission request with a
+/// mark in a color. It starts in the first column. Codex indents the output of
+/// a tool.
+pub(super) fn is_history_notice(plain: &str, line: &TerminalLine) -> bool {
+    let is_answer = plain.starts_with("✗ ") || plain.starts_with("✔ ");
+    let has_color = line
+        .runs
+        .first()
+        .is_some_and(|run| run.fg != TerminalColor::DefaultForeground);
+    (plain.starts_with("⚠ ") && has_bold_text(line)) || (is_answer && has_color)
 }
 
 fn has_prefix_words(plain: &str, prefix: &str) -> bool {
@@ -333,6 +351,10 @@ mod tests {
             "• <EXTERNAL SESSION IMPORTED>",
             "• <EXTERNAL SESSION IMPORTED> into this thread",
             "  • <EXTERNAL SESSION IMPORTED>",
+            "• Context compacted · 49s",
+            "• Context compacted • 1m 05s",
+            "• Context compacted · twice",
+            "• Context compacted · 49s ago",
         ]);
         let label = |idx: usize| codex_boundary_row(&lines, idx, lines.len()).map(|row| row.label);
         assert_eq!(label(0).as_deref(), Some("Conversation interrupted"));
@@ -348,6 +370,10 @@ mod tests {
         assert_eq!(label(11).as_deref(), Some("External session imported"));
         assert_eq!(label(12), None);
         assert_eq!(label(13), None);
+        assert_eq!(label(14).as_deref(), Some("Conversation compacted"));
+        assert_eq!(label(15).as_deref(), Some("Conversation compacted"));
+        assert_eq!(label(16), None);
+        assert_eq!(label(17), None);
     }
 
     #[test]
