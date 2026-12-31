@@ -4925,7 +4925,7 @@ board for the run before and the run after.
 
 - **CV-350** Check the name, the picture and the indent of Codex tool calls
   (`CONV-350` to `CONV-353`).
-  1. Run `cargo nextest run --locked -p horizon-conversation -- codex_tool_rows broken_path file_url`.
+  1. Run `cargo nextest run --locked -p horizon-conversation -E 'binary(codex_tool_rows) + test(broken_path) + test(file_url)'`.
      Result: all tests pass.
   2. In an isolated test panel, start Codex with one MCP server. Ask it to call
      a tool of that server with an argument that is longer than one row.

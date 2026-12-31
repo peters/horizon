@@ -6902,14 +6902,17 @@ the same message without a form. The boundary cases are
 read and the paged read with the full read.
 
 For `CONV-350` to `CONV-353`, run
-`cargo nextest run -p horizon-conversation -- codex_tool_rows broken_path file_url`.
+`cargo nextest run -p horizon-conversation -E 'binary(codex_tool_rows) + test(broken_path) + test(file_url)'`.
 The rows are synthetic and have the cell styles of Codex 0.180.
 `a_call_below_its_header_has_its_name_and_argument` has a `)` at the end of a row
 in the arguments. The boundary case `a_called_header_above_other_text_keeps_its_rows`
 has rows that are not a call. `a_viewed_image_is_a_tool_call_with_its_picture`
 finds the same picture in a broken path and in the link and expects one card.
 `a_reply_that_begins_with_viewed_image_stays_a_reply` has the same words without
-the styles of the program. `rows_without_an_open_quoted_path_stay_apart` keeps
+the styles of the program. `a_viewed_image_without_a_path_on_this_computer_has_no_picture`
+has a link to another computer and a row without a link.
+`a_result_with_an_empty_first_row_stays_in_its_call` has an empty row between the
+call and its result. `rows_without_an_open_quoted_path_stay_apart` keeps
 two complete paths and a list of folders apart.
 `codex_tool_call_rows_in_tail_match_full_build` compares the incremental read
 after each row with the full read.
