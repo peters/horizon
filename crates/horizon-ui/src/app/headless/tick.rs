@@ -226,6 +226,7 @@ impl HorizonApp {
         self.settle_device_reveals_without_frame();
         let machine_activity = self.drain_machine_requests(ctx, Some(manifest_root));
         let profile_activity = self.drain_browser_profile_requests(Some(manifest_root));
+        let route_activity = self.drain_browser_route_requests(manifest_root);
         let credentials_activity = self.drain_browser_credentials_requests(Some(manifest_root));
         let notify_activity = self.drain_notify_requests(ctx, Some(manifest_root));
         #[cfg(target_os = "linux")]
@@ -236,6 +237,7 @@ impl HorizonApp {
             || device_activity
             || machine_activity
             || profile_activity
+            || route_activity
             || credentials_activity
             || notify_activity
             || forward_activity

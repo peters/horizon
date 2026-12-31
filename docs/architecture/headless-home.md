@@ -50,8 +50,9 @@ Each pass of `HorizonApp::step_headless_tick` runs these functions:
   remote `tmux` sessions through `MachineWatch`, runs port forwards, and
   schedules SSH `tmux` reconnects.
 - **Host request queues.** It publishes a `LiveHostLease` and processes
-  `browser_*`, `device_panel`, `machine`, `browser_profile`, and Linux `cast`
-  coordination queues on `HostIo`.
+  `browser_*`, `browser_route`, `device_panel`, `machine`, `browser_profile`,
+  and Linux `cast` coordination queues on `HostIo`. It claims and answers each
+  `browser_route` request, so `list` and `set` do not wait for a window.
 - **Window-wake refusals.** It claims `window-wake` requests on a worker thread
   and answers each request with `keep_running_off` because no window exists.
 - **Sync v2.** It runs `poll_sync`, publishes `SyncNodeCatalog` with live
@@ -115,6 +116,12 @@ wakes at once and `HeadlessHomeRunner::shutdown` runs these bounded steps:
 
 ## Decision
 
+**Host request queues.** A headless home claims and answers the browser
+network route queue on each pass, as a window does. The claim runs on the
+`HostIo` worker, and a claim that takes no request does not wake the loop. A
+headless home therefore answers `browser_route list` and `browser_route set`
+without an open window and does not return `host_timeout`.
+
 A stop applies each finished panel start before it ends the programs of the
 panels. A worker opens the terminal of a panel, and a later pass of the loop
 attaches it. If the stop comes between the two, the panel has no terminal yet
@@ -131,6 +138,11 @@ the process group of the recorder `script`, but the program has its own group.
 
 ## Verification
 
+- `headless_ticks_answer_browser_route_requests`: a headless pass claims a
+  queued `browser_route list` request from an agent panel and writes its answer
+  with the configured route names and kinds. Run
+  `cargo test -p horizon-ui --bin horizon headless::tests::headless_ticks_answer_browser_route_requests`.
+  A home that does not process the queue times out this test.
 - `shutdown_ends_the_program_of_a_panel_that_still_starts`: the program of a
   panel runs and ignores the hangup, but no pass attached its terminal. The stop
   attaches it, ends it and returns in less than `2 s`.

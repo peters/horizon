@@ -315,9 +315,42 @@ apply instead of opening the panel direct.
    Result: The red message goes away. The settings keep `fixture` and
    `tls-only` only.
 
+### 6.11 R11 — Answer `browser_route` in a headless home
+
+1. Stop the candidate. Start the candidate as a headless home:
+
+   ```bash
+   HOME=<home folder> ./horizon --config <work>/config.yaml home run
+   ```
+
+   Result: No window opens. `<home folder>/home-ctl/ctl.sock` exists.
+
+2. Read the new identity in `<work>/identity.json`. Start a stdio MCP client
+   with `horizon --browser-mcp`, `HOME=<home folder>`, and the two variables
+   from `<work>/identity.json`. Remove all `CLAUDE_CODE_*` variables from its
+   environment.
+
+   Result: The MCP client starts. The headless home answers `browser_list`.
+
+3. Call `browser_route` with `operation: list`.
+
+   Result: `ok: true` before the tool timeout. The answer is not `host_timeout`
+   and `routes` holds `fixture` with `kind: socks5` and `tls-only` with
+   `kind: https`.
+
+4. Call `browser_route` with `operation: set`, the `panel_id` of the `Browser`
+   panel, and `route: fixture`.
+
+   Result: `ok: true`, `route: fixture`, and `restarted: true`. `browser_list`
+   shows `route: fixture` for the panel.
+
+5. Stop the headless home.
+
+   Result: The process stops and removes `<home folder>/home-ctl/ctl.sock`.
+
 ## 7. Pass criteria
 
-- R01 to R10 give the specified results.
+- R01 to R11 give the specified results.
 - No answer, log line or panel title shows the proxy address to an agent.
 - No step loads `routed.horizon.test` without a `CONNECT` line in the fixture.
 
