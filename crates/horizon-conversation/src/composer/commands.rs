@@ -90,6 +90,17 @@ const OPENCODE_COMMANDS: &[SlashCommand] = &[SlashCommand {
     description: "Connect provider",
 }];
 
+const PI_COMMANDS: &[SlashCommand] = &[
+    SlashCommand {
+        name: "/model",
+        description: "Change model",
+    },
+    SlashCommand {
+        name: "/thinking",
+        description: "Change thinking level",
+    },
+];
+
 /// Return the static slash-command table recorded for `kind`.
 ///
 /// Kinds without recorded commands return an empty slice; the composer shows
@@ -101,7 +112,8 @@ pub const fn slash_commands_for_agent(kind: AgentKind) -> &'static [SlashCommand
         AgentKind::Codex => CODEX_COMMANDS,
         AgentKind::Agy => AGY_COMMANDS,
         AgentKind::OpenCode => OPENCODE_COMMANDS,
-        AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => &[],
+        AgentKind::Pi => PI_COMMANDS,
+        AgentKind::KiloCode | AgentKind::Grok => &[],
     }
 }
 
@@ -138,8 +150,8 @@ pub fn filter_slash_commands(kind: AgentKind, draft: &str) -> Vec<SlashCommand> 
 #[must_use]
 pub const fn model_command_for_agent(kind: AgentKind) -> Option<&'static str> {
     match kind {
-        AgentKind::Claude | AgentKind::Codex | AgentKind::Agy => Some("/model"),
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => None,
+        AgentKind::Claude | AgentKind::Codex | AgentKind::Agy | AgentKind::Pi => Some("/model"),
+        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Grok => None,
     }
 }
 
@@ -232,15 +244,20 @@ mod tests {
         assert!(filter_slash_commands(AgentKind::Claude, "/model sonnet").is_empty());
         assert!(filter_slash_commands(AgentKind::Claude, "hello").is_empty());
 
-        for kind in [AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
+        for kind in [AgentKind::KiloCode, AgentKind::Grok] {
             assert!(slash_commands_for_agent(kind).is_empty());
             assert!(filter_slash_commands(kind, "/").is_empty());
             assert_eq!(model_command_for_agent(kind), None);
         }
 
+        let pi_cmds = filter_slash_commands(AgentKind::Pi, "/");
+        assert_eq!(pi_cmds.len(), PI_COMMANDS.len());
+        assert_eq!(filter_slash_commands(AgentKind::Pi, "/th")[0].name, "/thinking");
+
         assert_eq!(model_command_for_agent(AgentKind::Claude), Some("/model"));
         assert_eq!(model_command_for_agent(AgentKind::Codex), Some("/model"));
         assert_eq!(model_command_for_agent(AgentKind::Agy), Some("/model"));
+        assert_eq!(model_command_for_agent(AgentKind::Pi), Some("/model"));
         assert_eq!(model_command_for_agent(AgentKind::OpenCode), None);
     }
 

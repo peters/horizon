@@ -6,7 +6,7 @@
 //! that the command left behind.
 
 use std::collections::HashMap;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -40,13 +40,30 @@ impl Default for RunLimits {
 /// shell takes the controlling terminal that it starts on, and the terminal of `horizon home run` must stay with
 /// Horizon. The command writes to a private temporary file, so terminal output never mixes into the catalog.
 pub(super) fn run_agent_command(command: &str, stop: &AtomicBool) -> Option<Vec<u8>> {
+    run_agent_command_with_input(command, None, stop)
+}
+
+pub(super) fn run_agent_command_with_input(command: &str, stdin: Option<&[u8]>, stop: &AtomicBool) -> Option<Vec<u8>> {
     if stop.load(Ordering::Acquire) {
         return None;
     }
     let output = tempfile::NamedTempFile::new().ok()?;
-    let script = format!("exec {command} > {}", shell_quote(output.path().to_str()?));
+    let mut input_file = None;
+    let script = if let Some(input_bytes) = stdin {
+        let mut input = tempfile::NamedTempFile::new().ok()?;
+        input.write_all(input_bytes).ok()?;
+        input.flush().ok()?;
+        let in_path = shell_quote(input.path().to_str()?);
+        let out_path = shell_quote(output.path().to_str()?);
+        input_file = Some(input);
+        format!("exec {command} < {in_path} > {out_path}")
+    } else {
+        format!("exec {command} > {}", shell_quote(output.path().to_str()?))
+    };
     let program = crate::panel::default_shell();
-    if !run_in_terminal(program, vec!["-ic".into(), script], RunLimits::default(), stop) {
+    let ok = run_in_terminal(program, vec!["-ic".into(), script], RunLimits::default(), stop);
+    drop(input_file);
+    if !ok {
         return None;
     }
     let mut bytes = Vec::new();

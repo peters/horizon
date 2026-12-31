@@ -168,6 +168,10 @@ fn starts_with_numbered_option(plain: &str) -> bool {
     (1..=2).contains(&digits) && rest.get(digits..).is_some_and(|after| after.starts_with(". "))
 }
 
+pub(crate) fn pi_composer_span(terminal_slice: &[TerminalLine], plain_slice: &[String]) -> Option<(usize, usize)> {
+    paired_composer_span(terminal_slice, plain_slice, AgentKind::Pi).map(|span| (span.upper, span.inner_lower))
+}
+
 struct ComposerSpan {
     upper: usize,
     inner_lower: usize,

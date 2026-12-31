@@ -6,6 +6,7 @@
 
 mod claude_catalog;
 mod command;
+mod pi_catalog;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,12 +22,17 @@ use serde::Deserialize;
 use command::{MAX_COMMAND_OUTPUT_BYTES, run_agent_command};
 
 /// Agent kinds whose model and effort a home can change for an away device.
-pub const MODEL_SWITCH_KINDS: [SyncPanelKind; 3] = [SyncPanelKind::Claude, SyncPanelKind::Codex, SyncPanelKind::Agy];
+pub const MODEL_SWITCH_KINDS: [SyncPanelKind; 4] = [
+    SyncPanelKind::Claude,
+    SyncPanelKind::Codex,
+    SyncPanelKind::Agy,
+    SyncPanelKind::Pi,
+];
 
 const REFRESH_EVERY: Duration = Duration::from_hours(6);
 const CLAUDE_CATALOG_CHECK_EVERY: Duration = Duration::from_mins(1);
 const RETRY_AFTER_FAILURE: Duration = Duration::from_mins(10);
-const EFFORT_ORDER: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
+const EFFORT_ORDER: [&str; 8] = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const CLAUDE_MODELS: [(&str, &str); 4] = [
     ("opus", "Opus"),
@@ -270,6 +276,7 @@ fn read_models(kind: SyncPanelKind, stop: &AtomicBool) -> Option<Vec<AgentModelO
         },
         SyncPanelKind::Codex => parse_codex_models(&run_agent_command("codex debug models", stop)?),
         SyncPanelKind::Agy => parse_agy_models(&run_agent_command("agy models", stop)?),
+        SyncPanelKind::Pi => pi_catalog::read(stop)?,
         _ => return None,
     };
     (!models.is_empty()).then_some(models)

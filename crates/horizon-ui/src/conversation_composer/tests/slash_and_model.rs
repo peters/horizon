@@ -216,25 +216,25 @@ fn slash_popup_typed_filter_and_escape_writes_nothing() {
     assert!(pick.actions.is_empty());
     assert_eq!(state.draft.text, "/effort");
 
-    // For a kind with no recorded commands (Pi), "/" is plain text and Enter submits directly.
-    let mut pi_state = ComposerWidgetState::new();
-    let mut pi_props = ComposerProps::new("slash_pi");
-    pi_props.agent_kind = Some(AgentKind::Pi);
-    let _ = run_frame(&ctx, RawInput::default(), &mut pi_state, &pi_props);
-    pi_state.draft.set_text("/custom").expect("set draft");
-    let _ = run_frame(&ctx, RawInput::default(), &mut pi_state, &pi_props);
-    assert!(!pi_state.slash_popup_open());
-    let pi_send = run_frame(
+    // For a kind with no recorded commands (Grok), "/" is plain text and Enter submits directly.
+    let mut grok_state = ComposerWidgetState::new();
+    let mut grok_props = ComposerProps::new("slash_grok");
+    grok_props.agent_kind = Some(AgentKind::Grok);
+    let _ = run_frame(&ctx, RawInput::default(), &mut grok_state, &grok_props);
+    grok_state.draft.set_text("/custom").expect("set draft");
+    let _ = run_frame(&ctx, RawInput::default(), &mut grok_state, &grok_props);
+    assert!(!grok_state.slash_popup_open());
+    let grok_send = run_frame(
         &ctx,
         RawInput {
             events: vec![key_event(Key::Enter)],
             ..Default::default()
         },
-        &mut pi_state,
-        &pi_props,
+        &mut grok_state,
+        &grok_props,
     );
     assert_eq!(
-        pi_send.actions,
+        grok_send.actions,
         vec![ComposerAction::Submit {
             text: "/custom".to_owned(),
             attachments: Vec::new(),
@@ -289,7 +289,7 @@ fn slash_popup_is_blocked_when_disallowed_or_not_idle() {
 
 #[test]
 fn model_chip_click_emits_open_model_picker_only_for_supported_kinds() {
-    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy] {
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy, AgentKind::Pi] {
         let ctx = egui::Context::default();
         let mut state = ComposerWidgetState::new();
         let mut props = ComposerProps::new("model_click_ok");
@@ -341,7 +341,7 @@ fn model_chip_click_emits_open_model_picker_only_for_supported_kinds() {
         assert!(!state.model_picker_open());
     }
 
-    for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
+    for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Grok] {
         let ctx = egui::Context::default();
         let mut state = ComposerWidgetState::new();
         let mut props = ComposerProps::new("model_click_ro");

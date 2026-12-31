@@ -36,18 +36,19 @@ account.
 - `sqlite3`.
 - No other Horizon home on port `18797`.
 - For MODEL-02: an away client with the **Full access** role that can send a
-  `SetAgentModelAction`, and Claude Code, Codex and Agy signed in on the home
-  computer.
+  `SetAgentModelAction`, and Claude Code, Codex, Agy and Pi signed in on the
+  home computer.
 
 ## 5. Setup
 
-1. Make a private folder and three fake agent commands:
+1. Make a private folder and four fake agent commands:
 
    ```sh
    export T="$(mktemp -d)"; mkdir -p "$T/bin"; mkdir -p -m 700 "$T/home/.horizon"
    printf '#!/bin/sh\necho "claude 1.0"\n' > "$T/bin/claude"
    printf '#!/bin/sh\necho "note"\necho "{\\"models\\":[{\\"slug\\":\\"gpt-test\\",\\"display_name\\":\\"GPT Test\\",\\"visibility\\":\\"list\\",\\"priority\\":1,\\"default_reasoning_level\\":\\"low\\",\\"supported_reasoning_levels\\":[{\\"effort\\":\\"low\\"},{\\"effort\\":\\"high\\"}]}]}"\n' > "$T/bin/codex"
    printf '#!/bin/sh\necho "Fetching available models..."\nprintf "gemini-test-low\\tGemini Test (Low)\\ngemini-test-high\\tGemini Test (High)\\n"\n' > "$T/bin/agy"
+   printf '#!/bin/sh\ncat >/dev/null\nprintf "%s\\n" "{\\"id\\":\\"models\\",\\"type\\":\\"response\\",\\"command\\":\\"get_available_models\\",\\"success\\":true,\\"data\\":{\\"models\\":[{\\"provider\\":\\"demo\\",\\"id\\":\\"pi-test\\",\\"name\\":\\"Pi Test\\",\\"reasoning\\":true}]}}" "{\\"id\\":\\"state\\",\\"type\\":\\"response\\",\\"command\\":\\"get_state\\",\\"success\\":true,\\"data\\":{\\"thinkingLevel\\":\\"medium\\"}}"\n' > "$T/bin/pi"
    chmod +x "$T/bin/"*
    ```
 
@@ -74,13 +75,14 @@ account.
      "SELECT kind, length(proto) FROM agent_models ORDER BY kind"
    ```
 
-   Result: three rows, with the kinds `3` (Codex), `4` (Claude Code) and
-   `6` (Agy). Each length is more than 0.
+   Result: four rows, with the kinds `3` (Codex), `4` (Claude Code), `6` (Agy)
+   and `8` (Pi). Each length is more than 0.
 
 2. Remove the fake `agy` command. Stop and start the test home again, as in
    setup step 2.
 
-   Result: after 10 seconds, the query of step 1 gives two rows, `3` and `4`.
+   Result: after 10 seconds, the query of step 1 gives three rows: `3`, `4`
+   and `8`.
 
 3. Write a model list for Claude Code in the private home folder, as Claude
    Code writes it for its own picker:
@@ -118,8 +120,8 @@ account.
 
    Result: two copies in `$T`.
 
-2. Open a Claude Code panel, a Codex panel and an Agy panel on the home. Wait
-   until each agent shows its input line.
+2. Open a Claude Code panel, a Codex panel, an Agy panel and a Pi panel on the
+   home. Wait until each agent shows its input line.
 
 3. From the away client, send `SetAgentModelAction` for each panel with a
    model and an effort from its catalog that differ from the current values.
@@ -127,7 +129,8 @@ account.
    Result: each action completes with `Delivered`. The status line of each
    agent shows the new model and level. Claude Code shows
    `Set model to …` and `Set effort level to …`, Codex shows
-   `Model changed to … for this session only` and Agy shows `Model set to …`.
+   `Model changed to … for this session only`, Agy shows `Model set to …`, and
+   Pi shows `Model: …` and `Thinking level: …`.
 
 4. Compare the settings files with the backups:
 
@@ -412,7 +415,7 @@ able to send `wait` in `SetAgentModelAction` and to show
 
 ## 7. Pass criteria
 
-- MODEL-01 step 1 gives the three kinds.
+- MODEL-01 step 1 gives the four kinds.
 - MODEL-01 step 2 gives no row for a kind whose command is missing.
 - MODEL-01 step 4 gives `1|1|0`.
 - MODEL-02 gives `Delivered` with the new model on each agent, unchanged

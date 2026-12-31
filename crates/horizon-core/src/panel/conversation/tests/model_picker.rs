@@ -196,12 +196,28 @@ fn agy_catalog() -> AgentModelCatalog {
     }
 }
 
+fn pi_catalog() -> AgentModelCatalog {
+    AgentModelCatalog {
+        node_id: String::new(),
+        kind: SyncPanelKind::Pi as i32,
+        fetched_at_ms: 1,
+        models: vec![AgentModelOption {
+            id: "demo-pool/sample-reasoner".into(),
+            label: "Sample Reasoner".into(),
+            efforts: vec!["off".into(), "low".into(), "xhigh".into()],
+            default_effort: "xhigh".into(),
+            ..AgentModelOption::default()
+        }],
+    }
+}
+
 fn catalog_for(kind: AgentKind) -> Option<(AgentModelCatalog, &'static str, &'static str)> {
     match kind {
         AgentKind::Claude => Some((claude_catalog(), "claude-sonnet-5-5", "medium")),
         AgentKind::Codex => Some((codex_catalog(), "gpt-6.2-astra", "high")),
         AgentKind::Agy => Some((agy_catalog(), "gemini-4-neon", "high")),
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => None,
+        AgentKind::Pi => Some((pi_catalog(), "demo-pool/sample-reasoner", "xhigh")),
+        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Grok => None,
     }
 }
 
@@ -246,6 +262,16 @@ fn assert_idle_switch_chunks(kind: AgentKind, decision: &ModelSwitchDecision, dr
             b"\x1b".to_vec(),
             b"\r".to_vec(),
         ],
+        AgentKind::Pi => vec![
+            b"\x15".to_vec(),
+            b"/model demo-pool/sample-reasoner".to_vec(),
+            b"\x1b".to_vec(),
+            b"\r".to_vec(),
+            b"\x15".to_vec(),
+            b"/thinking xhigh".to_vec(),
+            b"\x1b".to_vec(),
+            b"\r".to_vec(),
+        ],
         other => unreachable!("unsupported kind {other:?}"),
     };
     assert_eq!(sent_chunks(decision), expected);
@@ -282,7 +308,7 @@ fn generated_matrix_all_agent_kinds_x_all_states_x_card_open_x_draft_present() {
                     });
 
                     match kind {
-                        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => {
+                        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Grok => {
                             assert_eq!(
                                 decision,
                                 ModelSwitchDecision::Refuse {
@@ -293,7 +319,7 @@ fn generated_matrix_all_agent_kinds_x_all_states_x_card_open_x_draft_present() {
                             );
                             assert!(sent_chunks(&decision).is_empty());
                         }
-                        AgentKind::Claude | AgentKind::Codex | AgentKind::Agy => {
+                        AgentKind::Claude | AgentKind::Codex | AgentKind::Agy | AgentKind::Pi => {
                             if let Some(expected_refusal) = model_switch_state_refusal(state, card_open) {
                                 assert_eq!(
                                     decision,
@@ -394,6 +420,33 @@ fn unchanged_selection_and_claude_effort_only_switch_emit_exact_bytes() {
         vec![
             b"\x15".to_vec(),
             b"/model gpt-6.2-sol --reasoning=high".to_vec(),
+            b"\r".to_vec(),
+        ]
+    );
+
+    // 4. Changing effort only on the active Pi model emits `/thinking` directly without `/model`.
+    let pi = pi_catalog();
+    let pi_effort = decide_model_switch(&ModelSwitchInput {
+        kind: AgentKind::Pi,
+        state: PanelAgentState::WaitingForInput,
+        card_open: false,
+        draft_present: true,
+        request: ModelPickerRequest {
+            catalog: Some(&pi),
+            model_id: "demo-pool/sample-reasoner",
+            effort: "low",
+            current_model_id: Some("demo-pool/sample-reasoner"),
+            current_effort: Some("xhigh"),
+            switch_in_flight: false,
+            clearing_stopped_prompt: false,
+        },
+    });
+    assert_eq!(
+        sent_chunks(&pi_effort),
+        vec![
+            b"\x15".to_vec(),
+            b"/thinking low".to_vec(),
+            b"\x1b".to_vec(),
             b"\r".to_vec(),
         ]
     );
@@ -725,8 +778,8 @@ fn model_chip_click_state_table_covers_every_agent_kind_state_catalog_and_read_o
     }
 
     assert_eq!(
-        open_count, 3,
-        "only Claude, Codex, and Agy when WaitingForInput + !card_open + has_catalog + !read_only may open"
+        open_count, 4,
+        "only Claude, Codex, Agy, and Pi when WaitingForInput + !card_open + has_catalog + !read_only may open"
     );
     assert!(disabled_count > 0);
 }

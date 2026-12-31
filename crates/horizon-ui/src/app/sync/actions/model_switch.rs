@@ -357,6 +357,11 @@ impl HorizonApp {
             };
         };
         let catalog = self.sync.agent_model_catalog(Config::to_sync_panel_kind(panel_kind));
+        let active_pi_model = (kind == horizon_conversation::AgentKind::Pi && !effort.is_empty())
+            .then(|| self.board.panel(panel_id))
+            .flatten()
+            .and_then(|panel| self.effective_panel_model_for_publish(panel))
+            .map(|in_use| in_use.model);
         decide_model_switch(&ModelSwitchInput {
             kind,
             state: readiness.state,
@@ -366,7 +371,7 @@ impl HorizonApp {
                 catalog: catalog.as_ref(),
                 model_id,
                 effort,
-                current_model_id: None,
+                current_model_id: active_pi_model.as_deref(),
                 current_effort: None,
                 switch_in_flight: self.sync.has_active_model_switch(panel_id),
                 clearing_stopped_prompt: readiness.clearing_stopped_prompt,

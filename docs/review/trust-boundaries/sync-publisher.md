@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/home_health.rs,crates/horizon-core/src/sync/home_health/**,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_file_worker.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/pull_requests_node.rs,crates/horizon-core/src/sync/pull_requests_node/**,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/sync/repo_clone_node.rs,crates/horizon-core/src/sync/repo_clone_node/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/browser/handoff.rs,crates/horizon-core/src/browser/mod.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/device_mirror_status.rs,crates/horizon-ui/src/app/headless/tick.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/agent_why.rs,crates/horizon-core/src/agent_work/sync_why.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/agent_models/**,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/home_health.rs,crates/horizon-core/src/sync/home_health/**,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_file_worker.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/pull_requests_node.rs,crates/horizon-core/src/sync/pull_requests_node/**,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/sync/repo_clone_node.rs,crates/horizon-core/src/sync/repo_clone_node/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/browser/handoff.rs,crates/horizon-core/src/browser/mod.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/device_mirror_status.rs,crates/horizon-ui/src/app/headless/tick.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/agent_why.rs,crates/horizon-core/src/agent_work/sync_why.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -529,10 +529,11 @@ The rules give no guarantee about the time of a removal on a home without a hub 
 ## Agent model catalogs
 
 A home with `read_agent_models` runs the model list commands of its coding
-agents (`claude --version`, `codex debug models` and `agy models`) in
-`crates/horizon-core/src/sync/agent_models.rs`. The output of these commands is
-untrusted text: an agent update can change its format, and the shell startup
-files of the person can write text before it.
+agents (`claude --version`, `codex debug models`, `agy models` and
+`pi --mode rpc`) in `crates/horizon-core/src/sync/agent_models.rs` and
+`crates/horizon-core/src/sync/agent_models/pi_catalog.rs`. The output of these
+commands is untrusted text: an agent update can change its format, and the
+shell startup files of the person can write text before it.
 
 For Claude Code, the home first reads the model list that Claude Code keeps for
 its own model picker, in `cache/model-catalog/*-cc.json` under
@@ -566,7 +567,9 @@ change with an update.
   service stops.
 - **The parsers drop what they do not know.** The Codex parser reads the first
   JSON value and keeps only listed models. The Agy parser reads only lines with
-  a tab. Each model ID and effort must pass `is_valid_agent_model_id` and
+  a tab. The Pi parser reads JSONL RPC answers (`get_available_models` and
+  `get_state`) and at most 1 MiB of `<pi agent dir>/settings.json` for thinking
+  defaults. Each model ID and effort must pass `is_valid_agent_model_id` and
   `is_valid_agent_effort`, so an ID cannot start with `-` or hold a space or a
   control character. The publisher sets `node_id` on each catalog.
 - **Not guaranteed:** that a published model works for the account of the
@@ -586,8 +589,9 @@ untrusted text: the agent writes it, and its format can change with an update.
   already reads for the branch, from the same offset, with the same limits
   (64 KiB for each line, 16 MiB for each poll), off the UI thread.
 - **Only fixed records count.** A Claude Code `api-request` record with
-  `querySource` `repl_main_thread` and a Codex `turn_context` record give the
-  value. A record with `isSidechain` or another record type gives nothing.
+  `querySource` `repl_main_thread`, a Codex `turn_context` record, and Pi
+  `model_change` and `thinking_level_change` records give the value. A record
+  with `isSidechain` or another record type gives nothing.
 - **The values are checked twice.** The model ID must pass
   `is_valid_agent_model_id` and the level `is_valid_agent_effort`, in the
   scan and again in protocol validation. A value that fails is dropped.

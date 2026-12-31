@@ -35,7 +35,9 @@
 //!      (recorded in `horizon-core::sync::agent_model_switch` and `reader/common.rs`).
 //!    - `Agy`: `Model set to <name>` (recorded in
 //!      `horizon-core::sync::agent_model_switch` and `reader/common.rs`).
-//!    - `OpenCode`, `KiloCode`, `Pi`, `Grok`: no confirmation line is recorded in
+//!    - `Pi`: `Model: <id>`, `Default model: <provider/id>`,
+//!      `Thinking level: <level>`, and `Default thinking level: <level>`.
+//!    - `OpenCode`, `KiloCode`, `Grok`: no confirmation line is recorded in
 //!      the repository; after a model or effort command without a newer live
 //!      footer below it, the chip stays neutral (`None`).
 //!
@@ -64,6 +66,7 @@
 //!   (`╰─ sample model ────────────────────────────────────────────────╯`).
 
 mod agy;
+mod pi;
 mod session_start;
 
 use serde::{Deserialize, Serialize};
@@ -80,6 +83,7 @@ use crate::reader::common::{
 use crate::reader::input::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines, clamp_utf8, is_zero_width};
 use crate::reader::wrap::compute_wrap_info;
 use agy::{parse_agy_confirmation, parse_agy_status_line};
+use pi::{parse_pi_confirmation, parse_pi_footer_line};
 use session_start::SessionStart;
 
 /// Maximum byte length of a parsed model display name.
@@ -452,13 +456,16 @@ fn detect_invalidation(
             // These two draw their banner for the session that the person
             // selects. The command alone can end with no selection.
             let banner_proves_resume = matches!(kind, AgentKind::Claude | AgentKind::Codex);
-            if cmd.eq_ignore_ascii_case("/clear") || (is_resume && !banner_proves_resume) {
+            if cmd.eq_ignore_ascii_case("/clear")
+                || (kind == AgentKind::Pi && cmd.eq_ignore_ascii_case("/new"))
+                || (is_resume && !banner_proves_resume)
+            {
                 return Some(Invalidation::SessionStart);
             }
             if is_resume || cmd.eq_ignore_ascii_case("/model") {
                 return Some(Invalidation::ModelAndEffort);
             }
-            if cmd.eq_ignore_ascii_case("/effort") {
+            if cmd.eq_ignore_ascii_case("/effort") || (kind == AgentKind::Pi && cmd.eq_ignore_ascii_case("/thinking")) {
                 return Some(Invalidation::EffortOnly);
             }
         }
@@ -557,7 +564,8 @@ fn parse_proved_confirmation_line(
             }
             parse_agy_confirmation(strip_agent_reply_prefix(trimmed))
         }
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => None,
+        AgentKind::Pi => parse_pi_confirmation(line, &windowed[idx]),
+        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Grok => None,
     }
 }
 
@@ -912,20 +920,6 @@ fn parse_boxed_footer_line(line: &str, mode_prefix: &str, provider_suffixes: &[&
     }
     let model = sanitize_bounded(candidate, MAX_MODEL_NAME_BYTES);
     (!model.is_empty()).then_some(ModelInfo { model, effort: None })
-}
-
-fn parse_pi_footer_line(line: &str) -> Option<ModelInfo> {
-    // Recorded form (`c18-pi-draft.txt`): `  sample-model · 10%`
-    let t = trim_spaces(line);
-    let (left, right) = t.split_once('·')?;
-    if !trim_spaces(right).ends_with('%') {
-        return None;
-    }
-    let candidate = sanitize_bounded(trim_spaces(left), MAX_MODEL_NAME_BYTES);
-    (!candidate.is_empty() && !is_border(&candidate)).then_some(ModelInfo {
-        model: candidate,
-        effort: None,
-    })
 }
 
 fn parse_grok_footer_line(line: &str) -> Option<ModelInfo> {
