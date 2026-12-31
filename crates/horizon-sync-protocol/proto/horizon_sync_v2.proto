@@ -2344,6 +2344,9 @@ message PushAlertState {
   repeated string acked_request_ids = 9;
   repeated PushAlertPullRequest watched_pull_requests = 10;
   bool watches_pull_requests = 11;
+  // The receiver of this message, when it is the device that registered the push target. Empty for each
+  // other device, from an older home, and for a target without a known owner.
+  string target_device_id = 12;
 }
 
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.

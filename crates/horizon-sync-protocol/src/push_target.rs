@@ -210,6 +210,9 @@ impl PushAlertState {
         {
             return Err(Invalid::InvalidPayload("push_alert_state.len"));
         }
+        if !self.target_device_id.is_empty() {
+            validate_sync_id(&self.target_device_id, "push_alert_state.target_device_id")?;
+        }
         if self.home_key_id.is_empty() != self.home_signing_public_key.is_empty() {
             return Err(Invalid::InvalidPayload("push_alert_state.home_signing_key"));
         }
@@ -415,6 +418,7 @@ mod tests {
             acked_request_ids: vec!["req-1".into(), "req-2".into()],
             watched_pull_requests: Vec::new(),
             watches_pull_requests: false,
+            target_device_id: String::new(),
         };
         assert_eq!(
             round_trip(EnvelopePayload::PushAlertState(state.clone())),
@@ -513,7 +517,7 @@ mod tests {
             assert!(with_num.validate().is_err());
         }
 
-        // Old bytes without fields 10 and 11 decode to an empty list and `false`.
+        // Old bytes without fields 10 to 12 decode to an empty list, `false` and no owner.
         let old = PushAlertState {
             node_id: "home-1".into(),
             target_configured: true,
@@ -523,6 +527,7 @@ mod tests {
             panic!("expected PushAlertState");
         };
         assert!(decoded_old.watched_pull_requests.is_empty() && !decoded_old.watches_pull_requests);
+        assert!(decoded_old.target_device_id.is_empty());
 
         let pr = |number| PushAlertPullRequest {
             repository: "example/app".into(),
@@ -543,6 +548,15 @@ mod tests {
         state.watched_pull_requests.push(pr(21));
         assert!(state.validate().is_err());
         state.watched_pull_requests = vec![pr(0)];
+        assert!(state.validate().is_err());
+
+        state.watched_pull_requests.clear();
+        state.target_device_id = "away-1".into();
+        assert_eq!(
+            round_trip(EnvelopePayload::PushAlertState(state.clone())),
+            EnvelopePayload::PushAlertState(state.clone())
+        );
+        state.target_device_id = "away 1".into();
         assert!(state.validate().is_err());
     }
 }

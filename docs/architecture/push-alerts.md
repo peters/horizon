@@ -87,6 +87,20 @@ persistence, `push-target-v1` hub routing, background home runtime
     holds its alerts, as before. The next `PushTargetRegister` sets the owner.
     An earlier version ignores the field, uses its own rule, and removes the
     field at its next save.
+- **The owner knows that it is the owner (`SYNC-249`):** a home has one push
+  target, and the last registration takes it. Each device sees
+  `target_configured`, but a device did not know if the alerts go to it. If a
+  device sends a changed value by itself, for example the time zone of its
+  quiet hours, it can take the alerts from another device without a sign.
+  - `PushAlertState.target_device_id` (`12`) has the device ID of the owner. The
+    hub sends it only to that device and removes it for each other device, so
+    no device learns the ID of another one.
+  - A device registers again without an action of the person only when the value
+    is its own ID. The switch and the settings of the person can still take the
+    target, as before.
+  - An empty value means another owner, an older home, or a target without a
+    stored owner. A device then sends nothing by itself.
+  - A change of the owner changes the state, so each connected device gets it.
   - Limits: a person who reads the question on another away device also gets the
     alert. After a restart of the home, a held prompt becomes eligible 10
     seconds after the start, so a device that connects later than that can get
@@ -374,6 +388,10 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   without an owner keeps the earlier rule. A changed owner keeps the pending
   deliveries. Stores load in both directions between versions with the same
   signing identity.
+- The hub gives `target_device_id` to the owner only, in the reply to a call and
+  in a broadcast, also after the owner changed
+  (`only_the_owner_of_the_push_target_learns_that_the_alerts_go_to_it`). A
+  cleared target has no owner, and old bytes give an empty value.
 - Sound suppression inside 5 minutes and sound restored after 5 minutes.
 - 12/hour alert cap deferring open prompts and emitting one summary digest
   (with `panel_unhandled_count` scoped to the named panel) when the window

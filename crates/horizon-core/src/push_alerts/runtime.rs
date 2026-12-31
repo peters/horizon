@@ -833,6 +833,13 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport, S: PullRequestListSource
             &self.persisted.seen_command_ids,
         );
         state.watched_pull_requests = watch::wire_watched(&self.persisted.watched_pull_requests);
+        // The hub sends it only to the owner.
+        state.target_device_id = self
+            .persisted
+            .target
+            .as_ref()
+            .and_then(|target| target.owner_device_id.clone())
+            .unwrap_or_default();
         state
     }
 
@@ -1355,6 +1362,7 @@ mod tests {
         send_env(&mut ws, EnvelopePayload::PushTargetRegister(sample_register(None)));
         let registered = recv_push_state_matching(&mut ws, &|s| s.target_configured);
         assert_eq!(registered.unhandled.len(), 1);
+        assert_eq!(registered.target_device_id, "away-1");
         let stored = PersistedPushState::load(&dir.path().join(PUSH_ALERTS_FILENAME));
         let target = stored.expect("load").expect("present").target.expect("target");
         assert_eq!(target.owner_device_id.as_deref(), Some("away-1"));
@@ -1386,6 +1394,7 @@ mod tests {
         );
         let cleared = recv_push_state_matching(&mut ws, &|s| !s.target_configured);
         assert!(!cleared.target_configured);
+        assert!(cleared.target_device_id.is_empty());
 
         svc.record_local_input(0);
         svc.record_local_input(1_700_000_000);

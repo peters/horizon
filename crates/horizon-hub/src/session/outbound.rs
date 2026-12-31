@@ -134,7 +134,7 @@ fn collect_urgent(st: &mut HubState, conn_id: u64, step: &mut Step) -> Result<Op
     }
     crate::push_target::retry_snapshot_if_needed(slot, config.push_target.as_ref());
     if let Some(state) = slot.push_target.take_outbound() {
-        step.push(crate::push_target::wrap_state(state));
+        step.push(crate::push_target::wrap_state(state, &slot.device_id));
     }
     let mut drained_control = false;
     for _ in 0..MAX_CONTROL_PER_STEP {

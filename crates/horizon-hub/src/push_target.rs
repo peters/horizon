@@ -400,7 +400,11 @@ pub(crate) fn broadcast(st: &mut HubState, state: &PushAlertState) -> usize {
     delivered
 }
 
-pub(crate) fn wrap_state(state: PushAlertState) -> EnvelopePayload {
+/// Only the owner of the push target gets its own device ID. Each other device gets an empty value.
+pub(crate) fn wrap_state(mut state: PushAlertState, receiver_device_id: &str) -> EnvelopePayload {
+    if state.target_device_id != receiver_device_id {
+        state.target_device_id.clear();
+    }
     EnvelopePayload::PushAlertState(state)
 }
 
