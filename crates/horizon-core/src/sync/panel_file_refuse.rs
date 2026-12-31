@@ -147,8 +147,18 @@ const DATA_EXTENSIONS: &[&str] = &[
 const SECRET_TEXT_EXTENSIONS: &[&str] = &["pem", "key", "p8", "ppk", "tfstate", "tfvars", "kdbx", "ovpn"];
 const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown"];
 
-/// The end of the first line of a PEM or OpenSSH private key of each kind.
-const PRIVATE_KEY_MARK: &[u8] = b"PRIVATE KEY-----";
+/// Text that a private key of a common format has in its first lines.
+const PRIVATE_KEY_MARKS: &[&[u8]] = &[
+    // PEM and OpenSSH, of each kind.
+    b"PRIVATE KEY-----",
+    // OpenPGP.
+    b"PRIVATE KEY BLOCK-----",
+    // SSH2.
+    b"PRIVATE KEY ----",
+    b"PuTTY-User-Key-File-",
+    // age.
+    b"AGE-SECRET-KEY-",
+];
 
 /// The reason why the home does not serve a text file, or `None` when it can serve it.
 ///
@@ -181,9 +191,9 @@ pub(crate) fn refused_text(rel: &Path, below_home: bool, first_bytes: &[u8]) -> 
             return Some("secret_text_name");
         }
     }
-    let holds_key = first_bytes
-        .windows(PRIVATE_KEY_MARK.len())
-        .any(|part| part == PRIVATE_KEY_MARK);
+    let holds_key = PRIVATE_KEY_MARKS
+        .iter()
+        .any(|mark| first_bytes.windows(mark.len()).any(|part| part == *mark));
     holds_key.then_some("private_key_text")
 }
 
@@ -226,15 +236,26 @@ mod tests {
         ] {
             assert_eq!(text(path, false), Some("secret_text_name"), "{path}");
         }
-        let key = b"-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n";
-        assert_eq!(
-            refused_text(Path::new("project/id_deploy"), true, key),
-            Some("private_key_text")
-        );
-        assert_eq!(
-            refused_text(Path::new("project/notes.md"), true, key),
-            Some("private_key_text")
-        );
+        for first_line in [
+            "-----BEGIN PRIVATE KEY-----",
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----",
+            "-----BEGIN OPENSSH PRIVATE KEY-----",
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+            "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----",
+            "PuTTY-User-Key-File-3: ssh-ed25519",
+            "AGE-SECRET-KEY-1SYNTHETIC",
+        ] {
+            let key = format!("{first_line}\nabc\n");
+            for path in ["project/backup.asc", "project/id_deploy", "project/notes.md"] {
+                assert_eq!(
+                    refused_text(Path::new(path), true, key.as_bytes()),
+                    Some("private_key_text"),
+                    "{path}: {first_line}"
+                );
+            }
+        }
+        let public = b"-----BEGIN PGP PUBLIC KEY BLOCK-----\nabc\n";
+        assert_eq!(refused_text(Path::new("project/release.asc"), true, public), None);
     }
 
     #[test]

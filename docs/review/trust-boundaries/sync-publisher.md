@@ -416,8 +416,8 @@ input.
      A file name never makes a file acceptable. For text, `refused_text` then
      refuses more: a hidden file or folder in the real path and `Library` of
      the home folder (Markdown is permitted there), a name that holds a secret
-     by custom, and the first line of a private key in the first part. A
-     complete upload of the same panel is exempt. The
+     by custom, and the mark of a private key (`PRIVATE_KEY_MARKS`) in the first
+     part. A complete upload of the same panel is exempt. The
      [decision for text](../../architecture/panel-file-text.md) gives the
      reasons. A token in a file with an ordinary name in a visible folder is
      not found.

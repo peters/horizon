@@ -44,8 +44,9 @@ rule that only adds text would open the sign-in files.
   - The home refuses names that hold a secret by custom, for example
     `*.pem`, `*.key` and `*.tfstate`, and data files such as `credentials*`,
     `secret*` and `auth.json`. Source code such as `credentials.rs` is served.
-  - The home refuses text with the first line of a private key in its first
-    part, also in Markdown.
+  - The home refuses text with the mark of a private key in its first part, also
+    in Markdown: PEM, OpenSSH, SSH2, OpenPGP, PuTTY and age. This also refuses
+    a document or source file that quotes such a mark.
   - A complete upload of the same panel is exempt. A device sent that file.
 - **The desktop client does not declare the capability.** It has no view for
   the text of a remote file. It gets the same refusal as before.
