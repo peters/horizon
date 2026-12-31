@@ -235,6 +235,9 @@ pub const AGENT_REPORT_TOOL_NAME: &str = "Agent report";
 /// A shell command the person ran directly from the prompt of the agent program.
 pub(crate) const PERSON_SHELL_TOOL_NAME: &str = "Shell (you)";
 
+/// A picture that Codex viewed. The argument is one path and not a command.
+pub(crate) const VIEWED_IMAGE_TOOL_NAME: &str = "Viewed image";
+
 /// One tool invocation inside a [`BlockBody::ToolRun`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCall {

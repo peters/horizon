@@ -687,11 +687,38 @@ fn a_viewed_image_with_a_long_name_or_spaces_keeps_its_path() {
     let url = "file:///srv/high%20tide.png";
     let first = viewed_image(url, "high");
     let next = format!("  \x1b[2m\x1b]8;;{url}\x1b\\tide.png\x1b]8;;\x1b\\\x1b[0m");
-    let doc = document(&[&first, &next]);
-    assert_eq!(calls(&doc), [&call("Viewed image", "'/srv/high tide.png'", &[])]);
-    assert_eq!(pictures(&doc), ["/srv/high tide.png"]);
-    let doc = document(&[&viewed_image("file://other-host/srv/pier.png", "pier.png")]);
-    assert_eq!(calls(&doc), [&call("Viewed image", "pier.png", &[])]);
+    let below = "\x1b[2m• \x1b[0;1mViewed image\x1b[0m";
+    for rows in [&[&first, next.as_str()][..], &[below, next.as_str()]] {
+        let doc = document(rows);
+        assert_eq!(calls(&doc), [&call("Viewed image", "/srv/high tide.png", &[])]);
+        assert_eq!(pictures(&doc), ["/srv/high tide.png"]);
+    }
+}
+
+/// The argument is one path and not a command, so no sign in it has a meaning.
+#[test]
+fn a_viewed_image_has_its_picture_with_any_sign_in_the_path() {
+    for (url, path) in [
+        ("file:///srv/Pat's%20tide.png", "/srv/Pat's tide.png"),
+        ("file:///srv/tide%5B1%5D.png", "/srv/tide[1].png"),
+        ("file:///srv/$tide.png", "/srv/$tide.png"),
+        ("file:///srv/%E6%BD%AE%F0%9F%8C%8A.png", "/srv/潮🌊.png"),
+    ] {
+        let doc = document(&[&viewed_image(url, "tide.png")]);
+        assert_eq!(calls(&doc), [&call("Viewed image", path, &[])]);
+        assert_eq!(pictures(&doc), [path]);
+    }
+}
+
+/// A file with the same name in the folder of the panel is a different file.
+#[test]
+fn a_viewed_image_without_a_path_on_this_computer_has_no_picture() {
+    let no_link = "\x1b[2m• \x1b[0;1mViewed image \x1b[0;2mpier.png\x1b[0m";
+    for row in [&viewed_image("file://other-host/srv/pier.png", "pier.png"), no_link] {
+        let doc = document(&[row]);
+        assert_eq!(calls(&doc), [&call("Viewed image", "pier.png", &[])]);
+        assert!(pictures(&doc).is_empty(), "{doc:#?}");
+    }
 }
 
 #[test]
@@ -701,6 +728,7 @@ fn a_reply_that_begins_with_viewed_image_stays_a_reply() {
         "\x1b[2m• \x1b[0;1mViewed image\x1b[0m pier.png",
         "\x1b[2m• \x1b[0;1mViewed image\x1b[0m \x1b]8;;file:///srv/pier.png\x1b\\pier.png\x1b]8;;\x1b\\",
         "\x1b[2m• \x1b[0;1;38;5;5mViewed image \x1b[0;2mpier.png\x1b[0m",
+        "\x1b[2m• \x1b[0;1mViewed image\x1b[0m",
     ] {
         let doc = document(&[reply]);
         assert!(calls(&doc).is_empty(), "{reply:?}: {doc:#?}");

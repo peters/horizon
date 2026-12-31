@@ -3711,20 +3711,26 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     with eight spaces. The reader joins these rows. The call ends at a `)` that
     is not dim, because Codex draws the arguments dim and its own `)` normal. A
     `)` in the arguments is thus not the end. The rows with four spaces are the
-    result. If the rows are not a call, the header keeps the name `Called`. In
+    result, also when an empty row is between them and the call. If the rows are
+    not a call, the header keeps the name `Called`. In
     the arguments, a row that ends in a word follows `CONV-155`.
   - **A picture that Codex viewed (`CONV-351`).** The row
     `• Viewed image pier.png` shows only the name. The folder is in the link of
     the name. The reader makes a tool call with the path from the link. The
     proof is a bold label and a dim name, because a reply has no dim text. A
-    link to another computer gives no path. The path is a guess, so
-    `CONV-194` decides if a card shows.
+    link to another computer gives no path and no card, because a file with the
+    same name in the folder of the panel is a different file. When the name does
+    not fit on the row of the label, it is on the row below, and only its link
+    proves it. The path is one path and not a command, so no sign in it has a
+    meaning. The path is a guess, so `CONV-194` decides if a card shows.
   - **A picture path on two result rows (`CONV-352`).** Codex breaks a long JSON
     result after a slash or a hyphen, also in a path. The second part looked
     like a path in the folder of the panel. The search for pictures now joins
     the rows when the first row ends in an open double quote with an absolute
-    path. It reads at most four rows. The shown result does not change. A path
-    without quotes has no proof: a list of folders has the same form.
+    path. A quote directly after a word closes a text, so it opens no path. The
+    search reads at most four rows for one path. The shown result does not
+    change. A path without quotes has no proof: a list of folders has the same
+    form.
   - **The first row of a result (`CONV-353`).** Codex writes `└` and one space.
     Claude Code writes `⎿` and two spaces. The reader removed two spaces for
     both, so the first row of a Codex result was one column to the left.

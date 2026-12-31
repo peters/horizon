@@ -13,7 +13,7 @@ mod variables;
 use std::collections::HashSet;
 use std::ops::Range;
 
-use crate::model::{AgentKind, AssetRef, DocumentLimits, Embed, EmbedKind, ToolCall};
+use crate::model::{AgentKind, AssetRef, DocumentLimits, Embed, EmbedKind, ToolCall, VIEWED_IMAGE_TOOL_NAME};
 use crate::reader::agent_common::uploads::rejoin_split_upload_paths;
 use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
 use crate::reader::{RawDocument, RawParagraph};
@@ -250,6 +250,7 @@ pub fn find_embeds_in_attached_markers(_agent: AgentKind, person_text: &str, max
 /// - In a result line, a bare file name (for example a line of `ls`) makes an embed only
 ///   after a known output prefix such as `Wrote `; other tokens need a folder part.
 /// - An absolute path in double quotes that continues on the next result line is one path.
+/// - The argument of a picture that Codex viewed is one absolute path, with any sign in it.
 ///
 /// Each asset is a [guess](AssetRef::is_guess): the text can name a file that is not on this
 /// computer.
@@ -264,6 +265,13 @@ pub fn find_embeds_in_tool_call(call: &ToolCall, max_embeds: usize) -> Vec<Embed
 
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+
+    if call.name == VIEWED_IMAGE_TOOL_NAME {
+        if call.argument.starts_with('/') {
+            push_embed_if_valid(&mut out, &mut seen, &call.argument, true, limit);
+        }
+        return out.into_iter().map(into_guess).collect();
+    }
 
     let argument = rejoin_split_upload_paths(&call.argument);
     let dir = scan_tool_argument(
@@ -284,10 +292,12 @@ pub fn find_embeds_in_tool_call(call: &ToolCall, max_embeds: usize) -> Vec<Embed
         scan_tool_preview_line(&line, &dir, &mut out, &mut seen, limit);
     }
 
-    for embed in &mut out {
-        embed.asset = std::mem::take(&mut embed.asset).into_guess();
-    }
-    out
+    out.into_iter().map(into_guess).collect()
+}
+
+fn into_guess(mut embed: Embed) -> Embed {
+    embed.asset = embed.asset.into_guess();
+    embed
 }
 
 /// Characters of a shell variable or a command substitution that the text does not resolve.

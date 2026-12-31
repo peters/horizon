@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::LineFormatState;
 use super::codex_tool_rows::is_program_bold;
 use crate::links::local_file_url_path;
-use crate::model::AgentKind;
+use crate::model::{AgentKind, VIEWED_IMAGE_TOOL_NAME};
 use crate::reader::common::{PrefixKind, cut_line_prefix, parse_tool_call, trim_spaces};
 use crate::reader::input::{CellAttributes, ReaderLimits, StyleRun, TerminalLine, clamp_utf8};
 use crate::reader::split_words::is_split;
@@ -17,7 +17,6 @@ const CALL_HOOK: &str = "  └ ";
 /// The indent of the rows that continue a call. Its result has `RESULT_INDENT`.
 const CALL_INDENT: &str = "        ";
 const RESULT_INDENT: &str = "    ";
-const VIEWED_IMAGE: &str = "Viewed image";
 const VIEWED_ROW_INDENT: &str = "  ";
 
 /// A tool call and the number of terminal rows that it takes.
@@ -114,20 +113,31 @@ fn closes_call(row: &TerminalLine) -> bool {
 
 /// Read `• Viewed image <name>`. The label is bold and the name is dim, and a
 /// reply never has dim text. The name is a link to the file, so the argument
-/// is the full path. A long name continues on the rows below with its link.
+/// is the full path. A long name continues on the rows below with its link, or
+/// starts there when no part of it fits on the row of the label.
 fn viewed_image(rows: &[TerminalLine]) -> Option<CallCell> {
     let (header, below) = rows.split_first()?;
-    let label_end = BULLET.len() + VIEWED_IMAGE.len();
-    let name = trim_spaces(header.text.strip_prefix(BULLET)?.strip_prefix(VIEWED_IMAGE)?);
+    let label_end = BULLET.len() + VIEWED_IMAGE_TOOL_NAME.len();
+    let beside = header.text.strip_prefix(BULLET)?.strip_prefix(VIEWED_IMAGE_TOOL_NAME)?;
     if !is_program_bold(header, BULLET.len(), label_end) {
         return None;
     }
+    let is_below = beside.trim().is_empty();
+    let (name_row, name_start) = if is_below {
+        let row = below.first().filter(|row| row.text.starts_with(VIEWED_ROW_INDENT))?;
+        (row, VIEWED_ROW_INDENT.len())
+    } else {
+        (header, label_end)
+    };
     let is_dim =
         |run: &StyleRun| run.attributes.contains(CellAttributes::DIM) && !run.attributes.contains(CellAttributes::BOLD);
-    if name.is_empty() || !visible_runs(header, label_end).all(is_dim) {
+    if !visible_runs(name_row, name_start).all(is_dim) {
         return None;
     }
-    let link = visible_runs(header, label_end).next()?.link_uri.clone();
+    let link = visible_runs(name_row, name_start).next()?.link_uri.clone();
+    if is_below && link.is_none() {
+        return None;
+    }
     let path = link.as_deref().and_then(local_file_url_path);
     let is_same_link = |row: &&TerminalLine| {
         link.is_some()
@@ -136,19 +146,10 @@ fn viewed_image(rows: &[TerminalLine]) -> Option<CallCell> {
             && visible_runs(row, 0).all(|run| run.link_uri.as_ref().map(Arc::as_ref) == link.as_deref())
     };
     Some(CallCell {
-        name: VIEWED_IMAGE.to_owned(),
-        argument: path.map_or_else(|| name.to_owned(), quoted_if_it_has_spaces),
+        name: VIEWED_IMAGE_TOOL_NAME.to_owned(),
+        argument: path.unwrap_or_else(|| trim_spaces(&name_row.text[name_start..]).to_owned()),
         rows: 1 + below.iter().take_while(is_same_link).count(),
     })
-}
-
-/// The search for pictures reads the argument as shell words.
-fn quoted_if_it_has_spaces(path: String) -> String {
-    if path.contains(char::is_whitespace) {
-        format!("'{path}'")
-    } else {
-        path
-    }
 }
 
 fn visible_runs(line: &TerminalLine, start: usize) -> impl Iterator<Item = &StyleRun> {
