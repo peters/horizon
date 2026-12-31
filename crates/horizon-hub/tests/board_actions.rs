@@ -140,6 +140,7 @@ fn sample_node_publish_with_machine() -> NodePublish {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -277,6 +278,7 @@ fn publish_machines(ws_home: &mut ClientWs, catalog_rev: u64, machines: Vec<Mach
             pending_restart: None,
             health: None,
             desktops: Vec::new(),
+            ..Default::default()
         }),
     );
 }

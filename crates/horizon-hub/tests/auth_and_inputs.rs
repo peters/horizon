@@ -245,6 +245,7 @@ fn publish_prompt_panel(ws_node: &mut WebSocket<TcpStream>) {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     };
     send_payload(ws_node, EnvelopePayload::NodePublish(msg));
 }
@@ -465,6 +466,7 @@ fn assert_cursor_bounds_enforced(
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     };
     send_payload(ws_node, EnvelopePayload::NodePublish(pub_many));
     assert_recv(
@@ -596,6 +598,7 @@ fn pairing_code_binds_requested_node_id_and_allows_dual_sessions_with_isolation(
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     };
     send_payload(&mut publisher_ws, EnvelopePayload::NodePublish(pub_msg));
     assert_recv(
@@ -805,6 +808,7 @@ fn sync_probe_answers_without_leaking_secrets_or_penalizing_auth_limiter() {
             pending_restart: None,
             health: None,
             desktops: Vec::new(),
+            ..Default::default()
         }),
     );
     std::thread::sleep(Duration::from_millis(40));

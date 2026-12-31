@@ -103,6 +103,7 @@ type PublishSignature = (
 
 #[derive(Default)]
 struct PublisherRuntime {
+    run_id: u64,
     store_id: Option<String>,
     initial_synced: bool,
     catalog_rev: Option<u64>,
@@ -289,6 +290,14 @@ pub(super) fn current_video_capabilities(cfg: &SyncPublisherConfig, slot: &Publi
     }
 }
 
+fn fresh_publisher_run_id() -> u64 {
+    let bytes = uuid::Uuid::new_v4().into_bytes();
+    let raw = u64::from_le_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ]);
+    if raw == 0 { 1 } else { raw }
+}
+
 pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<PublisherSlot>) {
     let fold = cfg.node_id.bytes().fold(0u64, |a, b| a.rotate_left(5) ^ u64::from(b));
     let (mut delay, mut rng) = (cfg.reconnect_min, (now_ms() ^ fold) | 1);
@@ -308,6 +317,7 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
     let mut health_sampler = HomeHealthSampler::new(cfg.horizon_root.clone());
     health_sampler.sample_if_due(&slot.home_health, Instant::now(), now_ms());
     let mut rt = PublisherRuntime {
+        run_id: fresh_publisher_run_id(),
         encode_budget: EncodeBudgetController::new(cfg.device_mirror.encode_budget_percent),
         browser_exporter,
         device_exporter: DeviceFrameExporter::new(cfg.device_mirror, Arc::clone(&slot.device_video_library)),
@@ -447,7 +457,7 @@ impl SessionCtx<'_> {
             (msg.workspaces, msg.panels, msg.machines) = (workspaces, panel_summaries, machines);
             msg.agent_models = models.catalogs.to_vec();
             (msg.pending_restart, msg.desktops) = (cat.pending_restart.clone(), cat.desktops.clone());
-            msg.health = self.slot.home_health.snapshot();
+            (msg.health, msg.run_id) = (self.slot.home_health.snapshot(), self.rt.run_id);
             for catalog in &mut msg.agent_models {
                 catalog.node_id.clone_from(&self.cfg.node_id);
             }

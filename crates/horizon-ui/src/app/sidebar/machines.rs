@@ -926,6 +926,7 @@ mod tests {
                 pending_restart: None,
                 health: None,
                 desktops: Vec::new(),
+                ..SyncNodeSummary::default()
             }],
             workspaces: Vec::new(),
             panels: Vec::new(),

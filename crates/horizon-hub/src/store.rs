@@ -351,6 +351,7 @@ impl HubStore {
                     pending_restart,
                     health: None,
                     desktops: Vec::new(),
+                    run_id: 0,
                 })
             },
         )?;

@@ -155,6 +155,7 @@ fn send_node_publish(node_ws: &mut ClientWs, node_id: &str, catalog_rev: u64, pa
             pending_restart: None,
             health: None,
             desktops: Vec::new(),
+            ..Default::default()
         }),
     );
 }

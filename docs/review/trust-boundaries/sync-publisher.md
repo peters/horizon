@@ -1529,6 +1529,8 @@ can send the action without a physical click. `browser_handoff` with
 watchers and `user_active` is `false`, and refuses with `handoff_active` while
 any mirror watches or a person controls the panel. On a headless home,
 `crates/horizon-ui/src/app/headless/tick.rs` attaches a `SyncPublisherBridge`
-waker that wakes the loop only when an away `BrowserAction` arrives, and
+waker that wakes the loop only when an away `BrowserAction` arrives,
+`SyncPublisher` generates one random non-zero `NodePublish.run_id` per publisher
+instance without persisting it, and
 `BrowserFrameExporter` resets `last_field_focus` alongside `last_scroll_overlay`
 on session reset and watch changes.

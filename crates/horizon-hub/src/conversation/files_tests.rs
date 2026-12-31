@@ -118,6 +118,7 @@ fn make_hub_state() -> (tempfile::TempDir, HubState, mio::Poll, mio::Poll) {
         conversations: ConversationRelayState::default(),
         node_health: HashMap::new(),
         node_desktops: std::collections::HashMap::new(),
+        node_run_ids: std::collections::HashMap::new(),
     };
     assert!(handle_conversation_subscribe(
         &mut st,

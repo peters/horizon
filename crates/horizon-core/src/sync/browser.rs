@@ -2,7 +2,8 @@ mod exporter;
 mod picture_status;
 
 use std::io::Cursor;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use browserctl_core::{
@@ -126,6 +127,7 @@ struct SyncBrowserMirrorInner {
     frame_slot: Arc<FrameSlot>,
     role: Mutex<DeviceRole>,
     home_online: AtomicBool,
+    home_run_id: AtomicU64,
     meta: Mutex<Option<BrowserPanelMeta>>,
     picture: Mutex<Option<AwayBrowserPicture>>,
     scroll_overlay: Mutex<Option<PageScrollState>>,
@@ -155,6 +157,7 @@ impl SyncBrowserMirrorHandle {
             frame_slot,
             role: Mutex::new(role),
             home_online: AtomicBool::new(true),
+            home_run_id: AtomicU64::new(0),
             meta: Mutex::new(initial_meta),
             picture: Mutex::new(None),
             scroll_overlay: Mutex::new(None),
@@ -194,6 +197,7 @@ impl SyncBrowserMirrorHandle {
 
     pub fn set_home_online(&self, online: bool) {
         let changed = self.0.home_online.swap(online, Ordering::AcqRel) != online;
+        let cleared_run = !online && self.0.home_run_id.swap(0, Ordering::AcqRel) != 0;
         let mut cleared_picture = false;
         if changed && !online {
             let mut guard = self.0.picture.lock().unwrap_or_else(PoisonError::into_inner);
@@ -201,7 +205,19 @@ impl SyncBrowserMirrorHandle {
                 cleared_picture = true;
             }
         }
-        if changed || cleared_picture {
+        if changed || cleared_run || cleared_picture {
+            self.0.dirty.store(true, Ordering::Release);
+            self.wake();
+        }
+    }
+
+    #[must_use]
+    pub fn home_run_id(&self) -> Option<NonZeroU64> {
+        NonZeroU64::new(self.0.home_run_id.load(Ordering::Acquire))
+    }
+
+    pub fn set_home_run_id(&self, run_id: u64) {
+        if self.0.home_run_id.swap(run_id, Ordering::AcqRel) != run_id {
             self.0.dirty.store(true, Ordering::Release);
             self.wake();
         }

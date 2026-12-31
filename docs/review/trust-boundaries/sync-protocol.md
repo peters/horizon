@@ -527,11 +527,12 @@ and `load_avg_1m_x100` to `0..=MAX_HOME_LOAD_AVG_X100` (`1_000_000`). It clamps
 `memory_used_bytes` to `memory_total_bytes`, `disk_avail_bytes` to
 `disk_total_bytes`, and `sampled_at_ms` with `clamp_machine_timestamp_ms`.
 
-`sanitize_board_summary` clears `NodeSummary.health` whenever `node.online` is
-`false`. `sanitize_pong_node_health` drops invalid `node_id` values and empty
+`sanitize_board_summary` clears `NodeSummary.health` and sets
+`NodeSummary.run_id` (field `9`, matching `NodePublish.run_id` field `10`,
+`SYNC-96`) to `0` whenever `node.online` is `false`. `sanitize_pong_node_health` drops invalid `node_id` values and empty
 snapshots and still accepts the `Pong`. It deduplicates entries by `node_id`
 and keeps at most `MAX_SYNC_NODES` (`32`) entries. Older peers ignore the
-additive fields, and the numbers give no authority.
+additive fields, and the numbers and `run_id` give no authority.
 
 ## Allowed desktops of a node (`SYNC-243`)
 

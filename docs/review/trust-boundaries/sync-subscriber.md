@@ -1634,9 +1634,10 @@ The catalog can be stale. Give each request a different button identity.
 Send a return action only from a device with **Full access** (`SyncSubscriber::role`)
 and only while `SyncBrowserMirrorHandle::is_home_online` is `true` for the
 token that the person saw. When the home node goes offline or the subscriber
-session disconnects, clear active picture format metadata, refuse outbound
-`BrowserAction` commands, and show the connection-lost notice so no delayed
-action enters the outbox. A delivery result does not clear a handoff.
+session disconnects, clear active picture format metadata and RAM-only
+`NodeSummary.run_id` (`SyncSubscriberCache` never writes `run_id` to SQLite),
+refuse outbound `BrowserAction` commands, and show the connection-lost notice so
+no delayed action enters the outbox. A delivery result does not clear a handoff.
 Keep the control available for a retry until the home changes the request.
 The home checks identity and the hub enforces the role.
 

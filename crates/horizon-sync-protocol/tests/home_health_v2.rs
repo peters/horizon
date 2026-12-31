@@ -75,6 +75,7 @@ fn home_health_roundtrips_across_ping_pong_node_publish_and_board_summary() {
                 display_name: "Home A".into(),
                 online: true,
                 health: Some(health),
+                run_id: 0x5150_a11ce,
                 ..Default::default()
             },
             NodeSummary {
@@ -82,6 +83,7 @@ fn home_health_roundtrips_across_ping_pong_node_publish_and_board_summary() {
                 display_name: "Home B".into(),
                 online: false,
                 health: Some(health),
+                run_id: 0xdead_beef,
                 ..Default::default()
             },
         ],
@@ -90,9 +92,14 @@ fn home_health_roundtrips_across_ping_pong_node_publish_and_board_summary() {
         panic!("expected BoardSummary");
     };
     assert_eq!(clean_board.nodes[0].health, Some(health));
+    assert_eq!(clean_board.nodes[0].run_id, 0x5150_a11ce);
     assert_eq!(
         clean_board.nodes[1].health, None,
         "offline NodeSummary must strip stale health"
+    );
+    assert_eq!(
+        clean_board.nodes[1].run_id, 0,
+        "offline NodeSummary must strip RAM-only run_id"
     );
 }
 
@@ -260,11 +267,12 @@ fn additive_health_fields_are_backward_and_forward_compatible_with_legacy_peers(
         display_name: "Home A".into(),
         online: true,
         health: Some(health),
+        run_id: 99,
         ..Default::default()
     };
     let old_node = LegacyNodeSummary::decode(new_node.encode_to_vec().as_slice()).expect("old peer decodes node");
     assert_eq!((old_node.node_id.as_str(), old_node.online), ("home-a", true));
     let node_from_old =
         NodeSummary::decode(old_node.encode_to_vec().as_slice()).expect("new peer decodes legacy NodeSummary");
-    assert_eq!(node_from_old.health, None);
+    assert_eq!((node_from_old.health, node_from_old.run_id), (None, 0));
 }

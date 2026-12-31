@@ -284,6 +284,7 @@ fn sample_publish(node_id: &str, ws_id: &str, panel_ids: &[&str], rev: u64) -> N
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     }
 }
 

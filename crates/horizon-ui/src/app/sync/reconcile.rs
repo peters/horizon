@@ -519,7 +519,12 @@ impl SyncController {
                 keep_local: keep_local_layout,
             };
             let panel_changed = update_existing_panel(b, pid, ws_id, target_name, ps, layout);
-            let browser_changed = sync_existing_browser_mirror(self.pub_sub.1.as_ref(), b, pid, kind, on);
+            let node_run_id = sum
+                .nodes
+                .iter()
+                .find(|n| n.node_id == ps.node_id && n.online)
+                .map_or(0, |n| n.run_id);
+            let browser_changed = sync_existing_browser_mirror(self.pub_sub.1.as_ref(), b, pid, kind, on, node_run_id);
             let device_changed = sync_existing_device_mirror(self.pub_sub.1.as_ref(), b, pid, kind, ps);
             return badge_changed || remote_changed || panel_changed || browser_changed || device_changed;
         }
@@ -603,6 +608,7 @@ fn sync_existing_browser_mirror(
     pid: PanelId,
     kind: PanelKind,
     node_online: bool,
+    node_run_id: u64,
 ) -> bool {
     if kind != PanelKind::Browser {
         return false;
@@ -615,8 +621,11 @@ fn sync_existing_browser_mirror(
         return false;
     };
     let online = node_online && sub.is_some_and(horizon_core::sync::SyncSubscriber::is_online);
-    let mut changed = mirror.is_home_online() != online;
+    let next_run_id = if online { node_run_id } else { 0 };
+    let mut changed =
+        mirror.is_home_online() != online || mirror.home_run_id().map_or(0, std::num::NonZeroU64::get) != next_run_id;
     mirror.set_home_online(online);
+    mirror.set_home_run_id(next_run_id);
     if let Some(sub) = sub {
         let next_role = sub.role();
         if mirror.role() != next_role {

@@ -61,6 +61,7 @@ fn machine_summary_has_no_ssh_secret_fields_and_roundtrips_with_sanitization() {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     };
     let EnvelopePayload::NodePublish(clean) = roundtrip(EnvelopePayload::NodePublish(publish)).expect("publish") else {
         panic!("expected NodePublish");
@@ -129,6 +130,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     }))
     .expect_err("too many machines");
     assert!(matches!(
@@ -158,6 +160,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     }))
     .expect_err("duplicate machine");
     assert!(matches!(
@@ -181,6 +184,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
             pending_restart: None,
             health: None,
             desktops: Vec::new(),
+            ..Default::default()
         }))
         .is_err()
     );
@@ -209,6 +213,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
             pending_restart: None,
             health: None,
             desktops: Vec::new(),
+            ..Default::default()
         }))
         .is_err()
     );
@@ -537,6 +542,7 @@ fn workspace_summary_layout_preset_golden_roundtrip_and_unknown_enum_sanitizatio
             pending_restart: None,
             health: None,
             desktops: Vec::new(),
+            ..Default::default()
         }))
         .expect("publish with layout") else {
             panic!("expected NodePublish");
@@ -562,6 +568,7 @@ fn workspace_summary_layout_preset_golden_roundtrip_and_unknown_enum_sanitizatio
             pending_restart: None,
             health: None,
             desktops: Vec::new(),
+            ..Default::default()
         }))
         .expect("unknown layout enum should sanitize") else {
             panic!("expected NodePublish");
@@ -761,6 +768,7 @@ fn machine_summary_activity_timestamps_roundtrip_clamp_future_and_old_peer_compa
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     }))
     .expect("node publish") else {
         panic!("expected NodePublish");

@@ -226,6 +226,7 @@ impl SyncSubscriberCache {
                 n.online = false;
                 n.health = None;
                 n.desktops.clear();
+                n.run_id = 0;
             });
             board = Some(s);
         }
@@ -295,7 +296,9 @@ impl SyncSubscriberCache {
     }
 
     pub(super) fn save_board_summary(&mut self, summary: &BoardSummary, gone: &[(String, String)]) -> PubResult<()> {
-        let proto = encode_env(EnvelopePayload::BoardSummary(summary.clone()))?;
+        let mut clean = summary.clone();
+        clean.nodes.iter_mut().for_each(|n| n.run_id = 0);
+        let proto = encode_env(EnvelopePayload::BoardSummary(clean))?;
         let tx = imm_tx(&mut self.0)?;
         let sid = &summary.store_id;
         let _ = (!sid.is_empty()).then(|| set_meta(&tx, "store_id", sid)).transpose()?;

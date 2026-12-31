@@ -374,6 +374,7 @@ fn sort_order_roundtrips_through_sanitization_and_unknown_fields() {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     };
     let EnvelopePayload::NodePublish(clean_pub) = roundtrip_wire(EnvelopePayload::NodePublish(pub_msg)) else {
         panic!("expected node publish");
@@ -539,6 +540,7 @@ fn panel_summary_owner_fields_roundtrip_and_normalize_empty_timestamp() {
         pending_restart: None,
         health: None,
         desktops: Vec::new(),
+        ..Default::default()
     };
     let EnvelopePayload::NodePublish(clean_pub) = roundtrip_wire(EnvelopePayload::NodePublish(pub_msg)) else {
         panic!("expected NodePublish");

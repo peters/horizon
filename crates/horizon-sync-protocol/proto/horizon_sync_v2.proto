@@ -219,6 +219,8 @@ message NodeSummary {
   HomeHealth health = 7;
   // The desktops that the online node can open, from its last `NodePublish`. Kept in hub RAM only.
   repeated DesktopTarget desktops = 8;
+  // Non-zero RAM-only identifier of the online node's current publisher run, from its last `NodePublish` (0 when offline, before the first `NodePublish` of a session, or from an older node or hub).
+  uint64 run_id = 9;
 }
 
 // Whether the private network of the home reaches the computer of a `DesktopTarget`.
@@ -539,6 +541,8 @@ message NodePublish {
   HomeHealth health = 8;
   // The desktops that this node can open. Stored in hub RAM only.
   repeated DesktopTarget desktops = 9;
+  // Non-zero identifier of this publisher run. Stored in hub RAM only.
+  uint64 run_id = 10;
 }
 
 // One model that an agent kind offers on a home, with the effort levels that the agent accepts for it.

@@ -1371,12 +1371,18 @@ page-size takeover, engine choices, hand-back and page input, and shows
 under the toolbar (or `Connection to the home is lost. Waiting for the home to reconnect…`
 when no frame exists yet). The height of the offline line is added back to the
 `SYNC-96` fit size so the home does not resize the page when the line appears or
-clears. When the home connects again after an offline gap, a device that holds
-a confirmed page-size claim keeps the claim across a temporary `None` size
-before a restored panel's first frame, requests its target size once when the
-home publishes its default startup viewport (`1280 × 800`), and releases the
-claim without a request when the home publishes a different size that another
-device set. An unclaimed device sends no request. On a headless home,
+clears. Each `SyncPublisher` instance generates one non-zero `run_id` for its
+process lifetime and sends it in `NodePublish.run_id` (field `10`). The hub
+keeps `run_id` in RAM only, clears it on disconnect or node takeover before the
+pre-publish `BoardSummary`, and enriches `NodeSummary.run_id` (field `9`) only
+for online active nodes. When a device holds a confirmed page-size claim on
+`run_id` `R1`, it ignores pre-publish summaries (`run_id == 0`) that still
+carry SQLite's old viewport, releases the claim without a request whenever the
+same run `R1` publishes any different size (including **Desktop** `1280 × 800`),
+and re-applies its target size once when a new run `R2 != R1` publishes its
+default startup viewport (`1280 × 800`) while releasing if `R2` already has
+another device's non-default size. An unclaimed device sends no request. On a
+headless home,
 `SyncPublisherBridge`
 wakes the loop when an away `BrowserAction` arrives, and each shared-profile
 Chromium panel opens in its own browser window (`newWindow: true`) so restored

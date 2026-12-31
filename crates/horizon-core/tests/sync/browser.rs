@@ -489,6 +489,32 @@ fn assert_mirror_recovers_actions(
     }));
 }
 
+fn assert_mirror_offline_blocks_actions(mirror_panel: &mut BrowserPanelState, pre_restart_seq: u64) {
+    assert_eq!(
+        mirror_panel.sync_mirror_home_page_size().and_then(|h| h.run_id),
+        None,
+        "offline mirror clears RAM-only home run_id"
+    );
+    assert!(
+        mirror_panel.sync_mirror_picture().is_none(),
+        "offline mirror clears active picture format metadata"
+    );
+    assert_eq!(
+        mirror_panel.frame_slot.latest().expect("kept frame").seq,
+        pre_restart_seq,
+        "last frame remains available while offline notice is displayed"
+    );
+    assert!(
+        !mirror_panel.try_send(BrowserCommand::Reload),
+        "offline mirror must not stage stale browser commands"
+    );
+    mirror_panel.hand_back();
+    assert!(
+        mirror_panel.handoff_error.is_some(),
+        "offline hand-back reports connection failure instead of staging silently"
+    );
+}
+
 #[test]
 fn mirrored_browser_panel_recovers_picture_and_input_after_home_restart_and_reports_offline_during_outage() {
     let BrowserSyncFixture {
@@ -524,9 +550,17 @@ fn mirrored_browser_panel_recovers_picture_and_input_after_home_restart_and_repo
     assert!(wait_until(Duration::from_secs(4), || {
         mirror_panel.drain_events();
         mirror_panel.is_sync_mirror_online()
+            && mirror_panel
+                .sync_mirror_home_page_size()
+                .and_then(|h| h.run_id)
+                .is_some()
             && mirror_panel.handoff_token() == 77
             && mirror_panel.frame_slot.latest().is_some()
     }));
+    let initial_run_id = mirror_panel
+        .sync_mirror_home_page_size()
+        .and_then(|h| h.run_id)
+        .expect("initial home run_id");
     let pre_restart_seq = mirror_panel.frame_slot.latest().expect("initial frame").seq;
 
     // Simulate horizon-home shutting down on SIGTERM during an update/restart.
@@ -535,24 +569,7 @@ fn mirrored_browser_panel_recovers_picture_and_input_after_home_restart_and_repo
         mirror_panel.drain_events();
         !mirror_panel.is_sync_mirror_online()
     }));
-    assert!(
-        mirror_panel.sync_mirror_picture().is_none(),
-        "offline mirror clears active picture format metadata"
-    );
-    assert_eq!(
-        mirror_panel.frame_slot.latest().expect("kept frame").seq,
-        pre_restart_seq,
-        "last frame remains available while offline notice is displayed"
-    );
-    assert!(
-        !mirror_panel.try_send(BrowserCommand::Reload),
-        "offline mirror must not stage stale browser commands"
-    );
-    mirror_panel.hand_back();
-    assert!(
-        mirror_panel.handoff_error.is_some(),
-        "offline hand-back reports connection failure instead of staging silently"
-    );
+    assert_mirror_offline_blocks_actions(&mut mirror_panel, pre_restart_seq);
 
     // Restart the home publisher for node-a with its persisted bearer token and the same panel_id.
     let url = format!("ws://{}/sync", hub.local_addr());
@@ -566,10 +583,14 @@ fn mirrored_browser_panel_recovers_picture_and_input_after_home_restart_and_repo
         78,
     ));
 
-    // Picture, online status, updated handoff token, wheel scrolling, reload, and hand-back all recover.
+    // Picture, online status, new home run_id, updated handoff token, wheel scrolling, reload, and hand-back recover.
     assert!(wait_until(Duration::from_secs(5), || {
         mirror_panel.drain_events();
         mirror_panel.is_sync_mirror_online()
+            && mirror_panel
+                .sync_mirror_home_page_size()
+                .and_then(|h| h.run_id)
+                .is_some_and(|run_id| run_id != initial_run_id)
             && mirror_panel.handoff_token() == 78
             && mirror_panel
                 .frame_slot

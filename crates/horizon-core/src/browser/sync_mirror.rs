@@ -241,9 +241,11 @@ impl BrowserPanelState {
     /// a panel that is not a mirror.
     #[must_use]
     pub fn sync_mirror_home_page_size(&self) -> Option<HomePageSize> {
-        self.sync_mirror
-            .as_ref()
-            .map(|handle| handle.with_meta(HomePageSize::from_meta))
+        self.sync_mirror.as_ref().map(|handle| {
+            let mut home = handle.with_meta(HomePageSize::from_meta);
+            home.run_id = handle.home_run_id();
+            home
+        })
     }
 
     /// The picture format that this mirrored panel receives now. `None` on a
