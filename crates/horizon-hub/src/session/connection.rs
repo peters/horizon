@@ -14,8 +14,8 @@ use tungstenite::Message;
 use super::outbound::collect_outbound_step;
 use super::writer::{CountedStream, SessionSocket, SessionWriter, fatal_error, refuse, session_config, would_block};
 use super::{
-    SessionFlow, env_of, handle_inbound_binary, has_outbound_pending, register_session, touch_session_device,
-    unregister_session,
+    SessionEnd, SessionFlow, env_of, handle_inbound_binary, has_outbound_pending, register_session,
+    touch_session_device, unregister_session,
 };
 use crate::auth::UpgradeCallback;
 use crate::server::SharedHub;
@@ -46,6 +46,8 @@ struct ConnCtx<'a> {
     last_rx: Instant,
     last_ping: Instant,
     ping_seq: u64,
+    /// Why the loop ended. `unregister_session` keeps an earlier cause that the hub gave the slot.
+    end: SessionEnd,
 }
 
 pub(crate) fn run_socket(stream: TcpStream, shared: &Arc<SharedHub>, stop: &AtomicBool) {
@@ -53,7 +55,7 @@ pub(crate) fn run_socket(stream: TcpStream, shared: &Arc<SharedHub>, stop: &Atom
         return;
     };
     let last_frame = ctx.io_loop();
-    unregister_session(shared, ctx.conn_id);
+    unregister_session(shared, ctx.conn_id, ctx.end);
     ctx.finish(last_frame);
 }
 
@@ -106,7 +108,7 @@ fn open_session<'a>(mut stream: TcpStream, shared: &'a Arc<SharedHub>, stop: &'a
     let disconnect = Arc::new(AtomicBool::new(false));
     let conn_id = register_session(shared, &auth, &hello, Arc::clone(&disconnect), waker, &mut ws)?;
     if ws.get_ref().inner().set_nonblocking(true).is_err() {
-        unregister_session(shared, conn_id);
+        unregister_session(shared, conn_id, SessionEnd::ConnectionLost);
         return None;
     }
     Some(ConnCtx {
@@ -125,6 +127,7 @@ fn open_session<'a>(mut stream: TcpStream, shared: &'a Arc<SharedHub>, stop: &'a
         last_rx: Instant::now(),
         last_ping: Instant::now(),
         ping_seq: 0,
+        end: SessionEnd::HubStopped,
     })
 }
 
@@ -155,11 +158,11 @@ impl ConnCtx<'_> {
         // A large frame can arrive for longer than the limit, and a complete one can wait for its turn.
         let last_sign_of_life = self.last_rx.max(self.ws.get_ref().last_arrival());
         if last_sign_of_life.elapsed() >= self.silence_to {
-            return ControlFlow::Break(None);
+            return self.break_with(SessionEnd::Silent, None);
         }
         // The next step stays in the bounded queues of the slot until nothing waits here.
         if self.writer.is_empty() && self.queue_next_step().is_err() {
-            return ControlFlow::Break(None);
+            return self.break_with(SessionEnd::InternalError, None);
         }
         let had_output = !self.writer.is_empty();
         let permits_direct = |payload: &EnvelopePayload| {
@@ -168,10 +171,11 @@ impl ConnCtx<'_> {
                 .direct_desktops
                 .permits_queued(self.conn_id, Some(payload))
         };
-        if self.writer.advance_checked(&mut self.ws, permits_direct).is_err()
-            || self.writer.stalled_for() >= self.write_stall_to
-        {
-            return ControlFlow::Break(None);
+        if self.writer.advance_checked(&mut self.ws, permits_direct).is_err() {
+            return self.break_with(SessionEnd::ConnectionLost, None);
+        }
+        if self.writer.stalled_for() >= self.write_stall_to {
+            return self.break_with(SessionEnd::WriteStalled, None);
         }
         let no_more_input = self.read_available()?;
         let idle = || !had_output && self.writer.is_empty() && !has_outbound_pending(self.shared, self.conn_id);
@@ -179,6 +183,11 @@ impl ConnCtx<'_> {
             let _ = self.poll.poll(&mut self.events, Some(POLL_READ_TIMEOUT));
         }
         ControlFlow::Continue(())
+    }
+
+    fn break_with<T>(&mut self, cause: SessionEnd, last_frame: Option<EnvelopePayload>) -> SessionFlow<T> {
+        self.end = cause;
+        ControlFlow::Break(last_frame)
     }
 
     fn queue_next_step(&mut self) -> Result {
@@ -202,12 +211,14 @@ impl ConnCtx<'_> {
             let message = match self.ws.read() {
                 Ok(message) => message,
                 Err(tungstenite::Error::Io(ref e)) if would_block(e) => return ControlFlow::Continue(true),
-                Err(_) => return ControlFlow::Break(None),
+                Err(_) => return self.break_with(SessionEnd::ConnectionLost, None),
             };
             match message {
                 Message::Binary(bytes) => {
                     self.last_rx = Instant::now();
-                    handle_inbound_binary(self.shared, self.conn_id, &bytes)?;
+                    if let ControlFlow::Break(last_frame) = handle_inbound_binary(self.shared, self.conn_id, &bytes) {
+                        return self.break_with(SessionEnd::Refused, last_frame);
+                    }
                 }
                 Message::Ping(_) => {
                     self.last_rx = Instant::now();
@@ -219,13 +230,11 @@ impl ConnCtx<'_> {
                     touch_session_device(self.shared, self.conn_id);
                 }
                 Message::Text(_) => {
-                    return ControlFlow::Break(Some(fatal_error(
-                        "binary_required",
-                        "text WebSocket frames are not permitted",
-                    )));
+                    let error = fatal_error("binary_required", "text WebSocket frames are not permitted");
+                    return self.break_with(SessionEnd::Refused, Some(error));
                 }
                 Message::Frame(_) => {}
-                Message::Close(_) => return ControlFlow::Break(None),
+                Message::Close(_) => return self.break_with(SessionEnd::ClosedByPeer, None),
             }
         }
         ControlFlow::Continue(false)

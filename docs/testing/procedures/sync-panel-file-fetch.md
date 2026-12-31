@@ -166,7 +166,7 @@ Enable `sync.allow_panel_file_fetch` in the home settings and restart the test h
 
    ```bash
    cargo nextest run -p horizon-sync-protocol -- client_info
-   cargo nextest run -p horizon-hub --test client_software_hello
+   cargo nextest run -p horizon-hub --test client_software_hello --test session_end_log
    cargo nextest run -p horizon-core --lib client_info sync_refusal_logs_distinguish_preview_and_fetch_path_scope_and_client_metadata
    ```
 
@@ -194,6 +194,19 @@ Enable `sync.allow_panel_file_fetch` in the home settings and restart the test h
    and `reason`, and does not contain the requested file path. Both request paths
    allow the same roots through `resolve_panel_file_location`; `path_scope` tells
    which request the client sent.
+
+3. Close the away client. Read the home log output.
+
+   Result: The log has one `sync session ended` line for the session, with the same
+   `device_id`, `client_software` and `client_version` as the connect line.
+   `reason` is `closed_by_peer` or `connection_lost`, and `duration_ms` agrees
+   with the time that the client was connected (`SYNC-248`).
+
+4. Connect the away client again. Revoke the device on the home. Read the home log
+   output.
+
+   Result: The log has one more `sync session ended` line, and its `reason` is
+   `access_ended`.
 
 ### 5.11 `PFILE-11`: Start an upload again after a dead link
 

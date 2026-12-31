@@ -1,5 +1,6 @@
 pub(crate) mod client_info;
 mod connection;
+mod end;
 mod input_status;
 mod outbound;
 mod panel_cursor;
@@ -9,6 +10,7 @@ mod writer;
 
 pub(crate) use self::client_info::SessionClientInfo;
 pub(crate) use self::connection::run_socket;
+pub(crate) use self::end::SessionEnd;
 pub(crate) use self::panel_cursor::{PanelCursor, PanelCursors, ensure_cursor};
 pub(crate) use self::writer::fatal_error;
 
@@ -86,6 +88,8 @@ pub(crate) struct SessionSlot {
     pub(crate) client: SessionClientInfo,
     client_run: Option<replace::ClientRun>,
     pub(crate) disconnect: Arc<AtomicBool>,
+    connected_at: Instant,
+    end_cause: Option<SessionEnd>,
     pub(crate) visible_panels: HashSet<(String, String)>,
     pub(crate) cursors: PanelCursors,
     pub(crate) dispatched_inputs: HashSet<(String, u64)>,
@@ -128,6 +132,8 @@ impl SessionSlot {
             client,
             client_run: None,
             disconnect,
+            connected_at: Instant::now(),
+            end_cause: None,
             visible_panels: HashSet::new(),
             cursors: PanelCursors::new(),
             dispatched_inputs: HashSet::new(),
@@ -331,9 +337,8 @@ fn take_over_node(st: &mut HubState, node_id: &str, conn_id: u64) -> bool {
         return false;
     };
     direct::sweep(st, Instant::now());
-    if let Some(prev) = st.sessions.get(&prev_id) {
-        prev.disconnect.store(true, Ordering::Release);
-        prev.wake();
+    if let Some(prev) = st.sessions.get_mut(&prev_id) {
+        prev.end(SessionEnd::Replaced);
     }
     true
 }
@@ -653,11 +658,11 @@ fn touch_session_device(shared: &Arc<SharedHub>, conn_id: u64) {
     let _ = st.store.touch_device_seen(&dev_id, now_ms);
 }
 
-fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
+fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64, cause: SessionEnd) {
     let now_ms = unix_now_ms();
     let mut st = shared.lock();
     let _ = flush_and_distribute(&mut st, now_ms);
-    if release_session(&mut st, conn_id, now_ms) {
+    if release_session(&mut st, conn_id, cause, now_ms) {
         shared.refresh_online_devices(&st);
     }
 }
@@ -674,11 +679,12 @@ fn end_node_work(st: &mut HubState, node_id: &str) {
 }
 
 /// Removes the session and ends all work of the hub for it. The result is `false` when it was not registered.
-fn release_session(st: &mut HubState, conn_id: u64, now_ms: u64) -> bool {
+fn release_session(st: &mut HubState, conn_id: u64, cause: SessionEnd, now_ms: u64) -> bool {
     let Some(mut slot) = st.sessions.remove(&conn_id) else {
         return false;
     };
-    slot.disconnect.store(true, Ordering::Release);
+    slot.end(cause);
+    end::log_ended(&slot);
     direct::sweep(st, Instant::now());
     let _ = st.store.touch_device_seen(&slot.device_id, now_ms);
     on_panel_file_client_disconnect(st, conn_id);
@@ -695,7 +701,6 @@ fn release_session(st: &mut HubState, conn_id: u64, now_ms: u64) -> bool {
     if !watched_dev.is_empty() {
         recompute_device_demands(st, watched_dev);
     }
-    slot.wake();
     if let Some(nid) = slot.node_id
         && st.active_node_conn.get(&nid) == Some(&conn_id)
     {

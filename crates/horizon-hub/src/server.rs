@@ -38,7 +38,7 @@ use crate::repo_clone::{
     RepoCloneRelayState, on_device_revoked as on_repo_clone_device_revoked,
     on_node_disconnect as on_repo_clone_node_disconnect, sweep_expired_repo_clones,
 };
-use crate::session::{PanelCursor, SessionSlot, ensure_cursor, run_socket};
+use crate::session::{PanelCursor, SessionEnd, SessionSlot, ensure_cursor, run_socket};
 use crate::store::{PanelHead, sql_i64};
 use crate::{HubConfig, HubDeviceStatus, HubStore, IssuedPairingCode, MAX_CONCURRENT_SESSIONS, Result, unix_now_ms};
 
@@ -352,9 +352,8 @@ impl HubHandle {
     fn signal_and_join_listeners(&self) {
         if !self.stop.swap(true, Ordering::AcqRel) {
             let mut st = self.shared.lock();
-            for slot in st.sessions.values() {
-                slot.disconnect.store(true, Ordering::Release);
-                slot.wake();
+            for slot in st.sessions.values_mut() {
+                slot.end(SessionEnd::HubStopped);
             }
             stop_network_share_locked(&mut st, "hub_stopped");
             self.shared.refresh_online_devices(&st);
@@ -677,10 +676,9 @@ pub(crate) fn disconnect_device_sessions(st: &mut HubState, shared: &SharedHub, 
 fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) -> bool) {
     let mut device_ids = Vec::new();
     let mut node_ids = Vec::new();
-    for (&cid, slot) in &st.sessions {
+    for (&cid, slot) in &mut st.sessions {
         if is_target(&slot.device_id) {
-            slot.disconnect.store(true, Ordering::Release);
-            slot.wake();
+            slot.end(SessionEnd::AccessEnded);
             device_ids.push(slot.device_id.clone());
             if let Some(nid) = &slot.node_id
                 && st.active_node_conn.get(nid) == Some(&cid)

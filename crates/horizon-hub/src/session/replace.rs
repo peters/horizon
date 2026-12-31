@@ -5,7 +5,7 @@
 
 use horizon_sync_protocol::{CLIENT_INSTANCE_BYTES, Hello};
 
-use super::release_session;
+use super::{SessionEnd, release_session};
 use crate::server::HubState;
 
 /// One run of a client and the number of the connection. There is no `Debug`, so no log can show it.
@@ -41,7 +41,7 @@ pub(super) fn end_older_sessions(st: &mut HubState, device_id: &str, run: &Clien
         return false;
     }
     for (conn_id, _) in of_this_run {
-        release_session(st, conn_id, now_ms);
+        release_session(st, conn_id, SessionEnd::Replaced, now_ms);
     }
     true
 }
