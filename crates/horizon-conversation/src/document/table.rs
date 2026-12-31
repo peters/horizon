@@ -1,7 +1,7 @@
 //! Conversion of pipe-delimited table [`RawParagraph`]s into Horizon Markdown
 //! tables via [`crate::markdown::write::table`].
 
-use crate::markdown::parse::{allowed_https_link, truncate_utf8};
+use super::prose::convert_runs;
 use crate::markdown::write;
 use crate::model::{DocumentLimits, Inline};
 use crate::reader::RawParagraph;
@@ -131,13 +131,5 @@ fn extract_cell_inlines(para: &RawParagraph, start: usize, end: usize) -> Vec<In
     }
     let cell_start = start + lead;
     let cell_end = cell_start + trimmed.len();
-    para.runs_in(cell_start, cell_end, true)
-        .into_iter()
-        .take(DocumentLimits::MAX_INLINES_PER_SPAN)
-        .map(|run| Inline {
-            text: truncate_utf8(&run.text, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
-            style: run.style,
-            link: run.link_uri.as_deref().and_then(allowed_https_link).map(str::to_owned),
-        })
-        .collect()
+    convert_runs(para, para.runs_in(cell_start, cell_end, true))
 }

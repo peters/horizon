@@ -21,8 +21,10 @@ pub(super) fn mark(wrap: &mut WrapInfo, lines: &[TerminalLine]) {
 /// Append the next row of a table cell. `splits_words` is true for a program
 /// that can end a row inside a word.
 pub(super) fn append_cell_row(cell: &mut RawParagraph, row: RawParagraph, splits_words: bool) {
-    if cell.text.is_empty() || (splits_words && is_split(&cell.text, &row.text)) {
+    if cell.text.is_empty() {
         cell.append(row, "");
+    } else if splits_words && is_split(&cell.text, &row.text) {
+        cell.append_split(row);
     } else {
         cell.append_wrapped(row);
     }

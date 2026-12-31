@@ -368,10 +368,16 @@ workstation. The receiver examines the block again.
   `U+202A`..`U+202E`, `U+2060`..`U+2069`, `U+FEFF`). Both the Markdown parser
   and `ConversationDocument::validate` enforce this rule. Other targets become
   plain text in the parser and fail validation in the model. A surface opens a
-  link only after a click. In a submitted prompt, the reader also requires
-  an explicit OSC 8 link whose full visible label equals the target byte
-  for byte (`CONV-133`). A different label stays plain text. The reader
-  never uses the target to replace the text or to identify a file.
+  link only after a click. In a submitted prompt, the visible text of a link
+  must equal its target byte for byte (`CONV-133`). It is an OSC 8 link or a
+  complete HTTPS address that passes `is_visible_address`. An OSC 8 link with a
+  different label stays plain text. The reader never uses the target to replace
+  the text.
+- **Links to files.** In a reply, a label of a `file://` link gets the style of
+  inline code when it is the path of the target (`CONV-345`). The target must
+  pass `is_valid_embed_path_syntax` after the percent decoding, which refuses
+  control and bidi characters and network paths. The document gets no target and
+  no text that the terminal does not show, and the reader opens no file.
 - **Turn outline rows.** Each row label in the wide-mode turn outline
   (`conversation_view/outline.rs`) comes from untrusted `Person` block nodes
   and passes through one shared sanitiser
@@ -769,7 +775,11 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   have the same permitted HTTPS target. Only omit a wrap space if the
   combined text equals that target byte for byte. This changes neither
   the target nor the click rules. Never join arbitrary address fragments.
-- **Visible local addresses.** In a reply paragraph or heading, the reader
+- **Visible addresses.** In a reply, the reader makes a complete visible HTTPS
+  address without an OSC 8 link a link of the document. The visible text is the
+  target. The text must stand in one style run, outside inline code. An address
+  at a row end or across a row end stays text, because the program can have cut
+  it there. In a reply paragraph, heading or table cell, the reader
   can show the destination of a local OSC 8 link after the label as plain
   text. The renderer can offer a click on the visible address. There is no
   HTTP target field in the document. An explicit link owns its whole label.

@@ -15,6 +15,7 @@ pub use document::{
     select_pages_to_release,
 };
 pub mod embeds;
+mod file_links;
 pub mod highlight;
 pub mod lane;
 pub mod links;

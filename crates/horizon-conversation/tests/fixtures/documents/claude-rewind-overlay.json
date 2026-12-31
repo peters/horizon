@@ -561,7 +561,17 @@
           {
             "Paragraph": [
               {
-                "text": "Use WebFetch to fetch https://example.com/ and tell me the page title.",
+                "text": "Use WebFetch to fetch ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/",
+                "style": 0,
+                "link": "https://example.com/"
+              },
+              {
+                "text": " and tell me the page title.",
                 "style": 0,
                 "link": null
               }
