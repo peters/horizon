@@ -1265,6 +1265,13 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   text and inline code as a paragraph. Find the text color from all rows of
   the table, because a cell or a row can hold only code. The heading keeps
   only its links: a program paints its labels, and that paint is not code.
+- **Inline code across a wrap (`CONV-344`).** A program drops the space at the
+  end of a row that it wraps. The reader put a plain space between the two
+  parts, so one command showed as two codes, and a copy of one code was not
+  complete. `RawParagraph::append_wrapped` now adds the space to the code when
+  the code ends the first row and starts the next one. Text and table cells use
+  this one rule. A link is not code. Limit: two codes with only the wrap between
+  them become one.
 - **Lists inside a reply (`CONV-123`).** For Claude Code and Codex, first
   apply the wrap rule above. Keep the column of each separate list marker
   after the two spaces at the left of the reply. Count spaces only.
@@ -1483,6 +1490,13 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   space on the row above. Only a word that did not fit continues the item. Agy
   wraps an item up to two columns before the edge that prose reaches, so this
   test permits two columns.
+
+  Agy also ends a row after a hyphen, a period or a comma in a word
+  (`CONV-174`). In prose, a space can follow each of these signs, so the reader
+  joins the parts only with more proof in the words. When the styles show that
+  both parts are one inline code, the sign is the proof: the reader joins
+  `run.py --` and `count 3` to `run.py --count 3`. A second `--` below, and a
+  period alone such as in `cp a .`, keep their space.
 
   A table has one rule below its heading. A row continues the record above it
   only when this comparison succeeds for each filled cell. A row that fills

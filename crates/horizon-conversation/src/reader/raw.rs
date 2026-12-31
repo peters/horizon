@@ -543,6 +543,30 @@ impl RawParagraph {
         }
     }
 
+    /// Append the next row of the same prose line. The terminal drops the space
+    /// at a wrap, so inline code on both sides of the wrap is one code span.
+    pub(crate) fn append_wrapped(&mut self, next: Self) {
+        let end = self.text.len();
+        let goes_on = |last: &ParagraphSpan, first: &ParagraphSpan| {
+            last.range.end == end
+                && first.range.start == 0
+                && last.style == first.style
+                && last.style.contains(InlineStyle::CODE)
+                && last.link_uri.is_none()
+                && first.link_uri.is_none()
+        };
+        if end + 1 < ReaderLimits::MAX_TEXT_BYTES
+            && let Some((last, first)) = self.spans.last_mut().zip(next.spans.first())
+            && goes_on(last, first)
+        {
+            last.range.end += 1;
+            self.text.push(' ');
+            self.append(next, "");
+        } else {
+            self.append(next, " ");
+        }
+    }
+
     fn add_code_token(&mut self, start: usize, end: usize, class: TokenClass) {
         if start >= end
             || end > self.text.len()

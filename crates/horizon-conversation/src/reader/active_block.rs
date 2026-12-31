@@ -341,7 +341,11 @@ impl ActiveBlock {
             } else {
                 " "
             };
-            last.append(continuation, separator);
+            if separator == " " && !*is_person {
+                last.append_wrapped(continuation);
+            } else {
+                last.append(continuation, separator);
+            }
         }
 
         *new_para = fence.closed;

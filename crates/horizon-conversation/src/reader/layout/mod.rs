@@ -114,7 +114,12 @@ where
         split_words::mark(&mut wrap, &terminal_lines[..end]);
     }
     if rules.code_style == CodeStyle::Columns {
-        wrap.follow_columns(&normalized.lines[..end], &normalized.in_table, rules.min_window_width);
+        wrap.follow_columns(
+            &normalized.lines[..end],
+            &terminal_lines[..end],
+            &normalized.in_table,
+            rules.min_window_width,
+        );
     }
     let max_line_width = wrap.max_line_width;
     let earliest_max_line_width_line = wrap

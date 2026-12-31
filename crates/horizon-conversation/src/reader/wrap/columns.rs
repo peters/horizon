@@ -8,7 +8,9 @@
 use std::collections::HashSet;
 
 use super::{LONE_BULLET, MIN_WRAP_COLS, RowFlow, WrapInfo, first_word_display_width, str_display_width};
+use crate::reader::input::TerminalLine;
 use crate::reader::layout::CODE_MARK;
+use crate::reader::split_words::code_goes_on;
 
 /// Agy wraps the text of an item up to this number of columns before the edge
 /// that prose reaches.
@@ -42,7 +44,13 @@ pub(crate) fn item_marker(body: &str) -> Option<ItemMarker> {
 impl WrapInfo {
     /// Correct the flow of the rows below and in list items, and find the
     /// words that the program broke.
-    pub(crate) fn follow_columns(&mut self, plain: &[String], in_table: &HashSet<usize>, min_window_width: usize) {
+    pub(crate) fn follow_columns(
+        &mut self,
+        plain: &[String],
+        lines: &[TerminalLine],
+        in_table: &HashSet<usize>,
+        min_window_width: usize,
+    ) {
         let wrap_cols = self.max_line_width.max(min_window_width).max(MIN_WRAP_COLS);
         let mut numbers: Vec<(usize, u64)> = Vec::new();
         let mut in_person = false;
@@ -73,8 +81,11 @@ impl WrapInfo {
                 } else {
                     self.item_flow(idx, row, (above, text), wrap_cols)
                 };
-                if self.flow[idx].is_wrapped() && breaks_word(text, body) {
-                    self.flow[idx] = RowFlow::SplitWord;
+                if self.flow[idx].is_wrapped() {
+                    let in_code = code_goes_on(&lines[idx - 1], &lines[idx]);
+                    if breaks_word(text, body) || (in_code && breaks_code(text, body)) {
+                        self.flow[idx] = RowFlow::SplitWord;
+                    }
                 }
             }
             if starts_item {
@@ -136,6 +147,24 @@ fn breaks_word(above: &str, body: &str) -> bool {
         || (first.is_lowercase() && (stem.contains('/') || next.contains('_')))
 }
 
+/// The same for two rows of one inline code. A hyphen, a period or a comma in
+/// code seldom has a space after it, so these signs prove more than in prose.
+/// A row that ends at `--` is almost always the start of an option such as
+/// `--config`. The rare `run -- name` loses its space there.
+fn breaks_code(above: &str, body: &str) -> bool {
+    let last = above.rsplit(' ').next().unwrap_or_default();
+    let Some(first) = body.chars().next() else {
+        return false;
+    };
+    if last.ends_with('-') {
+        return first.is_alphanumeric() || (first == '-' && last != "--");
+    }
+    if let Some(stem) = last.strip_suffix('.') {
+        return first.is_alphanumeric() && stem.ends_with(|ch| ch != '.');
+    }
+    last.strip_suffix(',').is_some_and(|stem| stem.contains(['{', ',']))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,11 +194,36 @@ mod tests {
         for (above, body) in [
             ("vann om morgen-", "og kveldstid"),
             ("verdien er -", "tom"),
+            ("vann og jord --", "det holder"),
             ("Vann i dag.", "så i morgen"),
             ("Se drivhus/logg.", "Der er alt"),
             ("det er 100.", "Neste"),
         ] {
             assert!(!breaks_word(above, body), "{above} {body}");
+        }
+    }
+
+    #[test]
+    fn a_wrap_in_code_breaks_a_word_after_more_signs() {
+        for (above, body) in [
+            ("vann.py --", "liter 3"),
+            ("vann.py -", "-liter 3"),
+            ("vann.py --bed-", "2"),
+            ("drivhus.sensor.", "enabled = true"),
+            ("bed.", "2"),
+            ("src/{jord.rs,vann.rs,", "lys/*}"),
+            ("src/{jord.rs,", "vann.rs}"),
+        ] {
+            assert!(breaks_code(above, body), "{above} {body}");
+        }
+        for (above, body) in [
+            ("vann.py --", "--liter 3"),
+            ("vann.py --bed", "2"),
+            ("cd ..", "drivhus"),
+            ("kopier alt .", "drivhus"),
+            ("vann(bed,", "liter)"),
+        ] {
+            assert!(!breaks_code(above, body), "{above} {body}");
         }
     }
 }

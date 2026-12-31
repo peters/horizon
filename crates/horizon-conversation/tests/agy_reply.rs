@@ -5,7 +5,7 @@ mod outline;
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, Inline, Node};
+use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, Inline, InlineStyle, Node};
 use outline::outline;
 
 const MUTED: &str = "\u{1b}[38;5;7m";
@@ -223,4 +223,67 @@ fn short_records_stay_apart() {
         table_rows("   Vekst  │ Mai\n  ────────┼───────\n   Tomat  │ Ja\n   Agurk  │ Nei\n"),
         ["Vekst | Mai", "Tomat | Ja", "Agurk | Nei"]
     );
+}
+
+fn code_texts(spans: &[Inline]) -> Vec<&str> {
+    let is_code = |span: &&Inline| span.style.contains(InlineStyle::CODE);
+    spans.iter().filter(is_code).map(|span| span.text.as_str()).collect()
+}
+
+/// Asserts the inline code of the first paragraph of the reply.
+fn assert_code(rows: &str, expected: &[&str]) {
+    let doc = read(&format!("> Hvordan vanner jeg?\n\n{rows}"));
+    let nodes = doc.blocks.iter().find_map(|block| match &block.body {
+        BlockBody::Agent(nodes) => Some(nodes),
+        _ => None,
+    });
+    let Some([Node::Paragraph(spans), ..]) = nodes.map(Vec::as_slice) else {
+        panic!("a paragraph: {:?}", doc.blocks);
+    };
+    assert_eq!(code_texts(spans), expected);
+}
+
+#[test]
+fn inline_code_across_a_wrap_is_one_code_span() {
+    let rows = "  Kjør kommandoen \u{1b}[0;94mvann.py --bed\u{1b}[0m\n  \u{1b}[0;94mtomat --liter 3\u{1b}[0m i kveld, og se etter bladlus.\n";
+    assert_code(rows, &["vann.py --bed tomat --liter 3"]);
+}
+
+#[test]
+fn a_wrap_in_a_word_of_inline_code_adds_no_space() {
+    for (above, below) in [
+        ("vann.py --", "liter 3"),
+        ("drivhus.sensor.", "enabled = true"),
+        ("src/{jord.rs,vann.rs,", "lys/*}"),
+    ] {
+        let rows = format!(
+            "  Gå ut i drivhuset og kjør kommandoen \u{1b}[0;94m{above}\u{1b}[0m\n  \u{1b}[0;94m{below}\u{1b}[0m i kveld, og se etter bladlus.\n"
+        );
+        assert_code(&rows, &[&format!("{above}{below}")]);
+    }
+}
+
+#[test]
+fn two_code_spans_on_one_row_stay_apart() {
+    let rows = "  Det er \u{1b}[0;94m26\u{1b}[0m \u{1b}[0;94mtomater\u{1b}[0m i bedet, og alle har det godt.\n";
+    assert_code(rows, &["26", "tomater"]);
+}
+
+#[test]
+fn inline_code_that_wraps_in_a_cell_is_one_code_span() {
+    let code = |text: &str| format!("\u{1b}[0;94m{text}\u{1b}[0m");
+    let doc = read(&format!(
+        "> Vis bedene.\n\n   Bed     │ Plante\n  ─────────┼──────────\n   Nord    │ {}\n           │ {}\n",
+        code("Tomat"),
+        code("rød 40"),
+    ));
+    let table = doc.blocks.iter().find_map(|block| match &block.body {
+        BlockBody::Agent(nodes) => nodes.iter().find_map(|node| match node {
+            Node::Table { rows, .. } => Some(rows),
+            _ => None,
+        }),
+        _ => None,
+    });
+    let cells: Vec<_> = table.expect("a table")[0].iter().map(|cell| code_texts(cell)).collect();
+    assert_eq!(cells, [vec![], vec!["Tomat rød 40"]]);
 }
