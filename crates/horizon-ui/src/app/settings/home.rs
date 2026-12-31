@@ -43,6 +43,7 @@ pub(super) struct HomePage {
     form: Option<SecretForm>,
     routes: routes::Draft,
     writing: bool,
+    routes_writing: bool,
     saved: bool,
 }
 
@@ -63,6 +64,7 @@ impl HomePage {
             form: None,
             routes: routes::Draft::default(),
             writing: false,
+            routes_writing: false,
             saved: false,
         }
     }
@@ -156,7 +158,16 @@ impl HomePage {
         self.app_review = Ok(None);
         self.routes.reset();
         self.writing = false;
+        self.routes_writing = false;
         self.error = error;
+    }
+
+    fn fail_routes_save(&mut self, error: Error) {
+        self.pending = None;
+        self.action = None;
+        self.writing = false;
+        self.routes_writing = false;
+        self.routes.fail(error.to_string());
     }
 
     fn accept_snapshot(&mut self, snapshot: Snapshot) {
@@ -188,7 +199,9 @@ impl HomePage {
                     self.pending = None;
                     self.saved = self.writing;
                     self.writing = false;
+                    self.routes_writing = false;
                 }
+                Some(Err(error)) if self.routes_writing => self.fail_routes_save(error),
                 Some(Err(error)) => self.invalidate(Some(error)),
                 None => {}
             }
@@ -204,6 +217,10 @@ impl HomePage {
     pub(super) fn submit(&mut self, subscriber: Option<&SyncSubscriber>, ctx: &egui::Context) {
         let Some(edit) = self.action.take() else { return };
         let writing = !matches!(edit, Edit::Inspect | Edit::CheckTests);
+        let routes_writing = matches!(edit, Edit::BrowserRoutes(_));
+        if routes_writing {
+            self.routes.clear_error();
+        }
         let initial_read = self.snapshot.is_none() && matches!(edit, Edit::Inspect);
         self.leave_tab();
         let request = self
@@ -216,6 +233,7 @@ impl HomePage {
                 self.pending = Some(pending);
                 self.error = None;
                 self.writing = writing;
+                self.routes_writing = routes_writing;
             }
             // The other view may have closed with one request still in
             // flight. Only an unsent initial read can wait for that slot.
@@ -224,6 +242,7 @@ impl HomePage {
                 ctx.request_repaint_after(Duration::from_millis(100));
                 return;
             }
+            Err(error) if routes_writing => self.fail_routes_save(error),
             Err(error) => self.invalidate(Some(error)),
         }
         ctx.request_repaint();

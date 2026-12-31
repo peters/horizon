@@ -19,6 +19,7 @@ const SCHEME_NOTE: &str = "socks5:// also looks up site names at the proxy. http
 pub(super) struct Draft {
     routes: Vec<HomeBrowserRoute>,
     dirty: bool,
+    error: Option<String>,
 }
 
 impl Draft {
@@ -30,12 +31,22 @@ impl Draft {
         if !self.dirty || same_routes(&self.routes, saved) {
             self.routes = saved.to_vec();
             self.dirty = false;
+            self.error = None;
         }
     }
 
     pub(super) fn reset(&mut self) {
         self.routes.clear();
         self.dirty = false;
+        self.error = None;
+    }
+
+    pub(super) fn fail(&mut self, error: String) {
+        self.error = Some(error);
+    }
+
+    pub(super) fn clear_error(&mut self) {
+        self.error = None;
     }
 
     pub(super) fn has_unsaved_changes(&self, saved: Option<&HomeBrowserRoutes>) -> bool {
@@ -97,12 +108,20 @@ pub(super) fn render(ui: &mut Ui, snapshot: Option<&HomeBrowserRoutes>, draft: &
             draft.routes.remove(index);
             draft.dirty = true;
         }
+        if changed || remove.is_some() {
+            draft.error = None;
+        }
         draft.dirty |= changed;
         if draft.routes.is_empty() {
             scope.note_row(
                 ui,
                 "No browser routes yet. Add one to send a browser panel through a proxy.",
             );
+        }
+        if let Some(error) = &draft.error {
+            scope.body_row(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(error).color(theme::PALETTE_RED()).size(12.0)).wrap());
+            });
         }
         if let Err(error) = &valid {
             scope.body_row(ui, |ui| {
@@ -136,6 +155,7 @@ pub(super) fn render(ui: &mut Ui, snapshot: Option<&HomeBrowserRoutes>, draft: &
             proxy: "socks5://127.0.0.1:1080".to_string(),
         });
         draft.dirty = true;
+        draft.error = None;
     }
     (save && valid.is_ok() && draft.dirty).then(|| Edit::BrowserRoutes(draft.to_browser_routes()))
 }
@@ -266,6 +286,21 @@ mod tests {
         draft.routes[0].name = "changed".into();
         assert!(draft.has_unsaved_changes(Some(&snapshot)));
         assert!(!draft.has_unsaved_changes(None));
+        draft.fail("The routes changed on the home. Reload before saving.".into());
+        draft.adopt(&super::super::Snapshot {
+            browser_routes: Some(HomeBrowserRoutes {
+                routes: vec![HomeBrowserRoute {
+                    name: "saved".into(),
+                    proxy: "socks5://127.0.0.1:1080".into(),
+                }],
+            }),
+            ..Default::default()
+        });
+        assert_eq!(draft.routes[0].name, "changed");
+        assert!(
+            draft.error.is_some(),
+            "a refresh must keep the failed save error while the draft is dirty"
+        );
     }
 
     #[test]
@@ -311,7 +346,9 @@ mod tests {
         draft.routes[0].proxy = "not-a-proxy".into();
         draft.dirty = true;
         let out = ctx
-            .run_ui(raw, |ui| assert!(render(ui, Some(&snapshot), &mut draft).is_none()))
+            .run_ui(raw.clone(), |ui| {
+                assert!(render(ui, Some(&snapshot), &mut draft).is_none());
+            })
             .discard_textures();
         let texts: Vec<_> = out
             .shapes
@@ -326,5 +363,26 @@ mod tests {
             "{texts:?}"
         );
         assert!(texts.iter().any(|text| text == "Save on home"), "{texts:?}");
+
+        draft.fail("The routes changed on the home. Reload before saving.".into());
+        let out = ctx
+            .run_ui(raw, |ui| {
+                assert!(render(ui, Some(&snapshot), &mut draft).is_none());
+            })
+            .discard_textures();
+        let texts: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|text| text == "The routes changed on the home. Reload before saving."),
+            "{texts:?}"
+        );
     }
 }
