@@ -76,7 +76,7 @@ fn format_painted(para: &RawParagraph, level: u8) -> Option<String> {
                 || run.style.contains(InlineStyle::CODE))
     });
     (is_title && runs.iter().flat_map(|run| run.text.bytes()).eq(title.bytes()))
-        .then(|| write::heading(level, &convert_runs(runs)))
+        .then(|| write::heading(level, &convert_runs(para, runs)))
 }
 
 pub(super) fn format(para: &RawParagraph) -> Option<String> {
@@ -109,6 +109,6 @@ pub(super) fn format(para: &RawParagraph) -> Option<String> {
     {
         return None;
     }
-    let inlines = convert_runs(runs);
+    let inlines = convert_runs(para, runs);
     Some(write::heading(level, &inlines))
 }

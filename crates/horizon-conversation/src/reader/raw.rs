@@ -5,6 +5,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::file_links::{file_path, has_one_label, shows_path};
 use crate::{AgentKind, CodeToken, DocumentLimits, InlineStyle, PermissionPrompt, QuestionFocus, TokenClass};
 
 use super::claude::history::is_muted_fg;
@@ -12,6 +13,7 @@ use super::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, cl
 use super::layout::{CODE_MARK, QUOTE_BAR, preferred_prose_color, prose_word_starts_runs};
 use super::wrap::{LONE_BULLET, is_pipe_table_row, list_marker_display_width, reply_marker_body};
 
+mod cut_words;
 mod table_cell;
 
 use table_cell::inline_style;
@@ -136,6 +138,8 @@ pub struct RawParagraph {
     list_content_column: Option<usize>,
     /// A later part of a wrapped line may contribute text, never a file grant.
     display_only: Vec<Range<usize>>,
+    /// Words with an address that end at a wrap, which can have cut them.
+    cut_words: Vec<Box<str>>,
 }
 
 impl RawParagraph {
@@ -162,6 +166,7 @@ impl RawParagraph {
             code_tokens: Vec::new(),
             list_indents: Vec::new(),
             display_only: Vec::new(),
+            cut_words: Vec::new(),
         }
     }
 
@@ -327,7 +332,7 @@ impl RawParagraph {
     }
 
     /// Omit a separator only when both OSC 8 labels together already
-    /// spell their common HTTPS destination, byte for byte.
+    /// spell their common HTTPS destination, byte for byte, or their file path.
     pub(super) fn completes_address(&self, next: &Self) -> bool {
         if self.spans.last().is_none_or(|span| span.link_uri.is_none())
             || next.spans.first().is_none_or(|span| span.link_uri.is_none())
@@ -340,11 +345,12 @@ impl RawParagraph {
         let Some((right, other)) = next.link_ranges().next() else {
             return false;
         };
-        left.end == self.text.len()
-            && right.start == 0
-            && target == other
-            && target.strip_prefix(&self.text[left]) == Some(&next.text[right])
-            && crate::is_allowed_link_target(target)
+        if left.end != self.text.len() || right.start != 0 || target != other {
+            return false;
+        }
+        let label = [&self.text[left], &next.text[right]].concat();
+        (label == target && crate::is_allowed_link_target(target))
+            || file_path(target).is_some_and(|path| shows_path(&label, &path))
     }
 
     /// Return the inferred prose foreground color for this paragraph, if known.
@@ -468,6 +474,7 @@ impl RawParagraph {
             .drain(..)
             .map(|span| span.start - removed..span.end - removed)
             .collect();
+        fixed.cut_words = std::mem::take(&mut self.cut_words);
         *self = fixed;
     }
 
@@ -518,6 +525,7 @@ impl RawParagraph {
         let appended = clamp_utf8(&other.text, remaining);
         self.text.push_str(appended);
         let max_end = self.text.len();
+        self.cut_words.extend(other.cut_words);
         self.display_only.extend(
             other
                 .display_only
@@ -544,23 +552,28 @@ impl RawParagraph {
     }
 
     /// Append the next row of the same prose line. The terminal drops the space
-    /// at a wrap, so inline code on both sides of the wrap is one code span.
+    /// at a wrap, so inline code on both sides of the wrap is one code span, and
+    /// the label of a link that shows its destination is one label.
     pub(crate) fn append_wrapped(&mut self, next: Self) {
+        self.note_wrap();
         let end = self.text.len();
         let goes_on = |last: &ParagraphSpan, first: &ParagraphSpan| {
             last.range.end == end
                 && first.range.start == 0
-                && last.style == first.style
-                && last.style.contains(InlineStyle::CODE)
-                && last.link_uri.is_none()
-                && first.link_uri.is_none()
+                && last.link_uri == first.link_uri
+                && match last.link_uri.as_deref() {
+                    None => last.style == first.style && last.style.contains(InlineStyle::CODE),
+                    Some(target) => has_one_label(target),
+                }
         };
         if end + 1 < ReaderLimits::MAX_TEXT_BYTES
-            && let Some((last, first)) = self.spans.last_mut().zip(next.spans.first())
+            && let Some((last, first)) = self.spans.last().zip(next.spans.first())
             && goes_on(last, first)
         {
-            last.range.end += 1;
+            let style = last.style & first.style;
+            let link = last.link_uri.clone();
             self.text.push(' ');
+            self.add_span(end..end + 1, style, link);
             self.append(next, "");
         } else {
             self.append(next, " ");

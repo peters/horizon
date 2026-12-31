@@ -128,26 +128,126 @@ fn prompt_links_require_an_exact_visible_https_target() {
         ("https://example.org/\u{202e}x", "https://example.org/\u{202e}x"),
         ("https://example.org/ ", "https://example.org/"),
     ] {
-        let doc = prompt(&format!("{URL} {}", anchor(target, label)));
+        let doc = prompt(&format!("See {}", anchor(target, label)));
         assert_eq!(
             doc.blocks[0].body,
-            person(vec![inline(&format!("{URL} {label}"), None)])
+            person(vec![inline(&format!("See {label}"), None)]),
+            "{target}"
         );
     }
 }
 
 #[test]
-fn only_the_marked_occurrence_is_a_link_and_markdown_stays_literal() {
+fn an_address_is_a_link_with_and_without_a_mark_and_markdown_stays_literal() {
     let prefix = format!("**α** `code` [plain]({URL}) (");
-    let doc = prompt(&format!("{prefix}{}). {URL}", anchor(URL, URL)));
+    let doc = prompt(&format!("{prefix}{}). <{URL}>.", anchor(URL, URL)));
     assert_eq!(
         doc.blocks[0].body,
         person(vec![
             inline(&prefix, None),
             inline(URL, Some(URL)),
-            inline(&format!("). {URL}"), None)
+            inline("). <", None),
+            inline(URL, Some(URL)),
+            inline(">.", None)
         ])
     );
+}
+
+#[test]
+fn a_plain_address_in_a_prompt_is_a_link_for_each_agent() {
+    for (kind, person_row, reply_row) in [
+        (AgentKind::Agy, "\x1b[1;34m> See {}\x1b[0m", "  Ready"),
+        (AgentKind::Claude, "❯ See {}", "● Ready"),
+        (AgentKind::Codex, "\x1b[1;2m› \x1b[22mSee {}", "• Ready"),
+    ] {
+        let row = person_row.replace("{}", URL);
+        let doc = build(
+            kind,
+            &TerminalLines::from_raw_lines(0, [row.as_str(), "", reply_row]),
+            None,
+        );
+        assert_eq!(doc.validate(), Ok(()));
+        assert_eq!(
+            doc.blocks[0].body,
+            person(vec![inline("See ", None), inline(URL, Some(URL))]),
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn a_local_a_cut_or_an_incomplete_address_in_a_prompt_is_text() {
+    for text in [
+        "http://demo-hub:8846/#plan",
+        "http://example.org/orchard",
+        "https://example.org/orchard…",
+        "https://example.org/a%20b",
+        "see:https://example.org/orchard",
+    ] {
+        assert_eq!(prompt(text).blocks[0].body, person(vec![inline(text, None)]), "{text}");
+    }
+
+    // The program cut the address at the edge of the terminal.
+    let head = format!("{URL}/from-the-old-garden-in-the-north");
+    let rows = [
+        &format!("\x1b[1m> {head}\x1b[0m"),
+        "\x1b[1m  -and-west\x1b[0m",
+        "",
+        "  Ready",
+    ];
+    let doc = build(AgentKind::Agy, &TerminalLines::from_raw_lines(0, rows), None);
+    assert_eq!(
+        doc.blocks[0].body,
+        person(vec![inline(&format!("{head} -and-west"), None)])
+    );
+}
+
+const PROMPT_FORMS: [(AgentKind, &str, &str); 3] = [
+    (AgentKind::Agy, "> ", "  Ready"),
+    (AgentKind::Claude, "❯ ", "● Ready"),
+    (AgentKind::Codex, "› ", "• Ready"),
+];
+
+#[test]
+fn an_address_that_a_wrap_cut_after_a_sign_is_text() {
+    let head = format!("{URL}/from-the-old-garden-in-the-north/and-the-south");
+    for (kind, mark, reply) in PROMPT_FORMS {
+        for (above, below) in [("/index.", "html"), ("?", "bed=2"), ("/index.).", "Go")] {
+            let rows = [&format!("{mark}See {head}{above}"), &format!("  {below}"), "", reply];
+            let doc = build(kind, &TerminalLines::from_raw_lines(0, rows), None);
+            assert_eq!(
+                doc.blocks[0].body,
+                person(vec![inline(&format!("See {head}{above} {below}"), None)]),
+                "{kind:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cut_address_after_a_wrapped_upload_path_is_text() {
+    let upload = format!(
+        "/home/demo/.local/state/horizon/panel-files/node-{}/panel-{}/01234567-0123-4123-8123-0123456789ab.png",
+        "a".repeat(32),
+        "b".repeat(64)
+    );
+    let (start, end) = upload.split_at(100);
+    let head = format!("{URL}/from-the-old-garden-in-the-north/index");
+    for (kind, mark, reply) in PROMPT_FORMS {
+        let rows = [
+            &format!("{mark}{start}"),
+            &format!("  {end} {head}"),
+            "  able.html",
+            "",
+            reply,
+        ];
+        let doc = build(kind, &TerminalLines::from_raw_lines(0, rows), None);
+        let BlockBody::Person(nodes) = &doc.blocks[0].body else {
+            panic!("a prompt: {:?}", doc.blocks);
+        };
+        let text = format!("{upload} {head} able.html");
+        assert_eq!(nodes[0], Node::Paragraph(vec![inline(&text, None)]), "{kind:?}");
+    }
 }
 
 #[test]

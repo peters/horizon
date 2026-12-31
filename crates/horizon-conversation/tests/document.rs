@@ -215,11 +215,14 @@ const MUTED_WORDS_NOT_CODE: &str = "Keeps muted gray words in a prose row as pla
 const SINGLE_SELECT_CURSOR: &str = "Gives the option row that has the terminal cursor in a single-select question";
 
 const NO_PROOF_OF_A_CLEAR: &str = "The text `/clear` is no clear, so it and the turns above it stay (CONV-334)";
+const PROMPT_ADDRESS: &str = "A complete HTTPS address in a prompt is a link (CONV-133)";
 const PERSON_INDENTATION: &str = "Keeps the indentation of an indented row in the message of the person";
 
 /// Every manifest entry whose `ConversationDocument` intentionally differs from
 /// `main`, paired with the specific reviewed reason.
 const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
+    ("claude-model-confirmed.json", PROMPT_ADDRESS),
+    ("claude-plain-turn1.json", PROMPT_ADDRESS),
     ("claude-after-clear.json", NO_PROOF_OF_A_CLEAR),
     ("claude-resumed.json", NO_PROOF_OF_A_CLEAR),
     (

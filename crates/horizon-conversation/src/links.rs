@@ -138,6 +138,16 @@ pub fn visible_markdown_address(text: &str) -> Option<std::ops::Range<usize>> {
 /// Byte ranges in the entire displayed paragraph. A change of style inside
 /// a word must not turn a rejected address into a shorter clickable one.
 pub fn visible_local_addresses(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
+    visible_addresses(text).filter(|range| is_local_address(&text[range.clone()]))
+}
+
+/// The same for complete HTTPS addresses, which can travel in a document.
+pub(crate) fn visible_https_addresses(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
+    visible_addresses(text).filter(|range| is_allowed_link_target(&text[range.clone()]))
+}
+
+/// An address that a program cut with an ellipsis is not complete.
+fn visible_addresses(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
     let spaces = [' ', '\t', '\r', '\n'];
     let mut end = 0;
     text.split_inclusive(spaces).filter_map(move |word| {
@@ -150,7 +160,8 @@ pub fn visible_local_addresses(text: &str) -> impl Iterator<Item = std::ops::Ran
         let value = start.trim_end_matches(spaces).trim_end_matches([
             ')', ']', '}', '"', '\'', '>', '`', '»', '”', '’', '.', ',', ';', ':', '!', '?', '…',
         ]);
-        is_local_address(value).then_some(offset..offset + value.len())
+        let is_cut = start[value.len()..].starts_with('…') || start[value.len()..].starts_with("...");
+        (!is_cut && is_visible_address(value)).then_some(offset..offset + value.len())
     })
 }
 
@@ -198,14 +209,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn visible_local_addresses_use_whole_tokens_and_preserve_case() {
+    fn visible_addresses_use_whole_tokens_and_preserve_case() {
         let plan = "http://demo-hub:8846/#plan";
         let report = "HTTP://Desk2:65535/folder/report.pdf#part_2";
         let mixed = format!("📄 ({plan}). See https://example.org/help, then <{report}>!");
-        let values = visible_local_addresses(&mixed)
-            .map(|range| &mixed[range])
-            .collect::<Vec<_>>();
-        assert_eq!(values, [plan, report]);
+        let values = visible_addresses(&mixed).map(|range| &mixed[range]).collect::<Vec<_>>();
+        assert_eq!(values, [plan, "https://example.org/help", report]);
         let longest = "a".repeat(63);
         for address in [
             "http://a:1",
@@ -248,10 +257,15 @@ mod tests {
             "http://desk:80\"@other",
             &format!("x{plan}"),
             &format!("file:///{plan}"),
-            &format!("https://example.invalid/?to={plan}"),
+            "https://example.org@other/",
+            "https://example.org/a,b",
+            "https://example.org/very/long…",
+            "https://example.org/very/long...",
+            "x=https://example.org/help",
+            "https://example.org/\u{202e}help",
             &format!("http://bad:80/{plan}"),
         ] {
-            assert!(visible_local_addresses(word).next().is_none(), "{word}");
+            assert!(visible_addresses(word).next().is_none(), "{word}");
         }
     }
 
@@ -265,7 +279,7 @@ mod tests {
         ] {
             let text = format!("[Se blått kart]({url})");
             assert_eq!(visible_markdown_address(&text).map(|range| &text[range]), Some(url));
-            assert!(visible_local_addresses(&text).next().is_none());
+            assert!(visible_addresses(&text).next().is_none());
         }
         for item in [
             format!("Example [Map]({local})"),

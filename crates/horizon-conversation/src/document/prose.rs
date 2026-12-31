@@ -17,7 +17,7 @@ use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
 use crate::reader::{RawParagraph, ReaderLimits};
 
 use self::next_number::ListNumbers;
-use self::reply_links::convert_runs;
+pub(super) use self::reply_links::convert_runs;
 
 use super::table::format_table_paragraph;
 use super::trim_embeds_recursive;
@@ -113,7 +113,7 @@ fn push_person_text(
     if escaped.is_empty() {
         return;
     }
-    if !para.has_links() {
+    if !para.has_links() && !text.contains("://") {
         md_blocks.push(escaped);
         return;
     }
@@ -438,7 +438,7 @@ impl PlainRuns {
         } else {
             self.start = Some(start);
         }
-        self.inlines.extend(convert_runs(para.runs_in(start, end, false)));
+        self.inlines.extend(convert_runs(para, para.runs_in(start, end, false)));
     }
 }
 
@@ -598,7 +598,7 @@ fn format_list_level(
                 break;
             }
             lines.next();
-            let runs = convert_runs(para.runs_in(body_start, body_end, false));
+            let runs = convert_runs(para, para.runs_in(body_start, body_end, false));
             let mut item_md = write::paragraph(&runs);
             if matches!(lines.peek(), Some(ClassifiedLine::ListItem { indent, .. }) if *indent > level) {
                 let child_md = format_list_level(para, lines, level + 1);

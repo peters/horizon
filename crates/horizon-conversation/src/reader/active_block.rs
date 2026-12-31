@@ -684,11 +684,17 @@ fn should_join_with_newline(
 }
 
 fn append_row(above: &mut RawParagraph, row: RawParagraph, separator: &str, is_person: bool) {
-    if separator == " " && !is_person {
-        above.append_wrapped(row);
-    } else {
-        above.append(row, separator);
+    if separator == " " {
+        if !is_person {
+            above.append_wrapped(row);
+            return;
+        }
+        above.note_wrap();
+    } else if separator.is_empty() {
+        above.append_split(row);
+        return;
     }
+    above.append(row, separator);
 }
 
 #[cfg(test)]

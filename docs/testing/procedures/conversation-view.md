@@ -740,8 +740,8 @@ that names the design.
 
      Result: The tests pass for the default foreground and for the neutral
      RGB band. A live draft and a menu item do not start a person block.
-     A different label, an HTTP target and a URL without an OSC 8 link stay
-     plain text.
+     An OSC 8 link with a different label and an HTTP target stay plain text.
+     A complete HTTPS address is a link with and without an OSC 8 link.
   2. In an empty test folder, open a new Codex panel with this command.
 
      ```bash
@@ -1773,7 +1773,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   gets the interrupt key. Do the same steps on an away panel. Result: the
   same.
 - **CV-27** Click an `https` link. Result: it opens. Make the agent print a
-  `file:` link and a `javascript:` link. Result: they are plain text.
+  `file:` link and a `javascript:` link. Result: they are not links. When
+  the label of the `file:` link is its path, the path has the look of inline code
+  (`CONV-345`).
 - **CV-27a** Display a colored OSC 8 `https` link inside parentheses, for
   example `(tide guide (https://example.com/tides)).`, next to an unlinked
   colored inline code token such as `water_depth` in dark and light themes.
@@ -1788,7 +1790,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   must deliver the exact address with its port and fragment. Click the
   label, the parentheses, the same address in a submitted prompt and
   `http://demo-hub:70000/#plan`. These clicks must deliver nothing.
-  The HTTPS link must still open its own target. Switch to **Terminal**
+  The HTTPS link must still open its own target. Show the plain text
+  `See https://example.invalid/kart.` in a reply. A click on the address must
+  deliver it without the period. Switch to **Terminal**
   and back. The reply must keep the same text and links.
   Use `https://example.invalid:8443/entry/archive/tide-facts/june-2026#plan`
   for a second OSC 8 link. Show the address across two rows.

@@ -415,10 +415,16 @@ the next word with the same column rules as the previous line.
    counts with the width that the program drew. The fixture
    `c21-claude-wrapped-table` has such a prompt above its table.
 
-   A submitted prompt can contain an OSC 8 link (`CONV-133`). The reader
+   A submitted prompt can contain a link (`CONV-133`). The reader
    applies the link after the Markdown step so the parser cannot change the
-   target. The full label must equal the target byte for byte, and the
-   target must pass the shared HTTPS check. A terminal style change inside
+   target. The full label of an OSC 8 link must equal the target byte for
+   byte, and the target must pass the shared HTTPS check. Codex writes OSC 8
+   for an address in a prompt and Agy does not, so the same message had a link
+   in only one of them. Now a complete visible HTTPS address is also a link.
+   The visible text is the target, so it cannot show one address and open
+   another. A local HTTP address stays text there. The program can cut a long
+   address at a wrap, so an address at the end of a wrapped row also stays
+   text. A terminal style change inside
    the label does not split the link. If the Markdown step changes the
    text, the reader discards the link offsets for that paragraph. At the
    inline limit, the rest of the text stays visible as plain text.
@@ -6421,11 +6427,21 @@ short:
 - Horizon never gets an image or other content from the network because a
   conversation names it. An embed can only name a file that the panel file
   path permits.
+- Agy writes a link to a file, with its path as the label. Claude Code and Codex
+  write the path as inline code. The target cannot travel, so the path of Agy was
+  usual text, and a path with spaces was not in one piece. The reader gives the
+  label the style of inline code when it is the path (`CONV-345`,
+  `file_links.rs`). Another label stays as it is, because the document must not
+  name a file that the terminal does not show.
 - Keep document link targets HTTPS-only. A named terminal link to a local
   page in a reply would otherwise lose its destination. Show that local
   address as text after the title, once per label, when the text fits.
   A click on a complete visible local address in reply prose can open
   that exact address. Require a single host name and an explicit port.
+  A complete visible HTTPS address without a terminal link becomes a link of
+  the document, because not each program writes such links. The reader decides
+  this and not each view, so the desktop and the away devices agree. Only the
+  reader knows where the program wrapped a row, and an address there can be cut.
   Do not infer the destination from the title or a partial word. Keep
   submitted prompts under `CONV-133`.
   A cell of a table in a reply uses the same rule (`CONV-284`), because
@@ -7293,10 +7309,14 @@ first loaded message. Neither jump changes the caret or selection. Plain
 `Home` and `End` move the caret while the messages stay still. Navigation
 sends no input to the terminal.
 
-For `CONV-21`, run `cargo test -p horizon-conversation --test wrapped_reply_links`
+For `CONV-21` and `CONV-345`, run
+`cargo nextest run -p horizon-conversation --test wrapped_reply_links --test file_links`,
+`cargo nextest run -p horizon-ui -- visible_local_address raw_reply_address`
 and [CV-27b](../testing/procedures/conversation-view.md#63-drawing).
 Check the full address in the reply and the target of each click.
 Different links and code must keep their original separation.
+A label that is the path of its file must be inline code. Another label, and a
+file on another computer, must stay plain text.
 
 For `CONV-17`, run `cargo test -p horizon-core --lib wrapped_command`
 and [CV-23](../testing/procedures/conversation-view.md#63-drawing).
@@ -7905,8 +7925,7 @@ Compare incremental reads with a full read after each change.
    evidence. `a_colored_live_marker_is_the_input_box` checks the draft and
    the status, and `a_colored_marker_needs_the_band_and_a_plain_neutral_space`
    checks the limits.
-   A different label, a URL
-   without OSC 8 and a target that
+   A different label, a local address and a target that
    fails the HTTPS check stay plain text
    (`submitted_prompt_keeps_one_matching_https_link`,
    `prompt_links_require_an_exact_visible_https_target`). The test
