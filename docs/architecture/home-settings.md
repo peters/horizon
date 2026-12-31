@@ -224,7 +224,9 @@ under **Home**, adds a route, and saves it. The home stores the route and a
 browser panel can choose it. A stale revision is refused without a local
 save, and an invalid name or proxy shows the route error before any request.
 A failed route save keeps the draft in the card and shows the home error
-until the next successful save, reload or change of connection.
+until the next successful save, an edit of the draft, or a change of
+connection. A failed reload or an error on another home page keeps the
+route draft as well.
 Run `sync_home_settings_edit_replaces_browser_routes_and_changes_the_revision`
 when the browser route action or snapshot changes.
 

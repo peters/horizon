@@ -156,7 +156,6 @@ impl HomePage {
         self.snapshot = None;
         self.test_rows.clear();
         self.app_review = Ok(None);
-        self.routes.reset();
         self.writing = false;
         self.routes_writing = false;
         self.error = error;
@@ -189,6 +188,7 @@ impl HomePage {
         }
         let session = self.session(config, subscriber);
         if self.session != session.ok() || (session.is_err() && self.error != session.err()) {
+            self.routes.reset();
             self.invalidate(session.err());
             self.session = session.ok();
         }
