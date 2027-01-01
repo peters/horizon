@@ -214,10 +214,14 @@ untrusted input.
 - **The Agy input gives no turn ID.** `agy::translate` opens a turn at a
   `PreInvocation` only when the ledger of the panel has no open turn, gives
   the turn the prompt ID `agy-<time>`, and closes only the open turn at `Stop`.
-  It ignores every call from another conversation of the process except a
-  `SessionStart`, which starts a new conversation (`clear`). It reads only the
-  conversation ID, the event name, `cwd`, `transcriptPath` and
-  `terminationReason`, never `lastUserInput` or tool arguments.
+  When `Stop` maps to a normal `Stop` and `fullyIdle` is `false`, `agy::translate`
+  sets `background_tasks` to `1` so the panel shows `Background` instead of
+  `Done` while subagents or background tasks still run; a later `PreInvocation`
+  resets the count to `0`. It ignores every call from another conversation of
+  the process except a `SessionStart`, which starts a new conversation
+  (`clear`). It reads only the conversation ID, the event name, `cwd`,
+  `transcriptPath`, `terminationReason` and `fullyIdle`, never `lastUserInput`
+  or tool arguments.
 - **The Grok input names its turn only at a prompt and at a turn end.**
   `grok::translate` gives a tool event the last turn of the ledger, and gives a
   notification or the end of the session only an open turn. A turn end applies

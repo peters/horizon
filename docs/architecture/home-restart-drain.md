@@ -156,7 +156,7 @@ Agy gives no turn ID, so the ledger of the panel decides:
 | `SessionStart` | `SessionStart` (`startup`; `clear` for a new conversation in the same panel) |
 | `PreInvocation` with no open turn | `UserPromptSubmit` with the prompt ID `agy-<time>` |
 | `PreInvocation` in an open turn | none |
-| `Stop` in an open turn | `Stop`; `Interrupt` for `USER_CANCELED`; `StopFailure` for `ERROR` |
+| `Stop` in an open turn | `Stop` (with `background_tasks = 1` when `fullyIdle` is `false`, so the panel enters `Background` instead of `Done` while subagents or background tasks run); `Interrupt` for `USER_CANCELED`; `StopFailure` for `ERROR` |
 
 - Calls from another conversation of the same process, for example a
   subagent, do not change the turn of the panel. Only a `SessionStart` changes
@@ -320,3 +320,17 @@ An independent job can still run. The new process needs this information.
   [the Device Sync ADR](device-sync.md).
 - A process of the same user can write a notice. Its reason then reaches the
   Claude Code sessions of the home as text.
+
+## Verification
+
+- Run `cargo nextest run -p horizon-core restart_drain` and
+  `cargo nextest run -p horizon-ui agent_work_hook`.
+- `agent_work_hook::agy::tests::stop_with_background_work_keeps_background_attention_until_fully_idle`
+  checks the normal flow and the boundaries: an Agy `Stop` with
+  `fullyIdle: false` moves the panel to `Background` rather than `Done`,
+  subagent calls do not change the panel turn, the next `PreInvocation` returns
+  the panel to `Working`, a final `Stop` with `fullyIdle: true` moves it to
+  `Done`, and `USER_CANCELED`, `ERROR`, or a non-boolean `fullyIdle` value set
+  no background count.
+- Follow [the restart notice procedure](../testing/procedures/restart-notice-hook.md)
+  for end-to-end checks on a home (`NOTICE-01` to `NOTICE-06`).

@@ -473,7 +473,10 @@ Prove these results:
    ```
 
    Result: The status shows `Agent panels that work now: 1.` Read the status
-   again every 2 seconds. It shows `1` until the Agy turn ends, then `0`.
+   again every 2 seconds. It shows `1` until the Agy turn ends, then `0`. When
+   an Agy turn pauses with `fullyIdle: false` while a subagent or background
+   task runs, the panel shows **Background** rather than **Done** until the
+   final `Stop` with `fullyIdle: true`.
 
 5. Read the Agy panel and the log of the home:
 

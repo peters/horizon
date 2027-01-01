@@ -4,7 +4,10 @@
 //! object on stdin and reads a JSON object from stdout. It gives no turn
 //! identifier, so the ledger of the panel decides when a model call opens a
 //! turn: the first `PreInvocation` after a closed turn opens one, and `Stop`
-//! closes the open turn. Only identifiers and paths are read from the input.
+//! closes the open turn (recording `background_tasks = 1` when `fullyIdle` is
+//! `false` so subagents and background tasks stay in `Background` rather than
+//! `Done`). Only identifiers, paths and turn status fields are read from the
+//! input.
 
 use std::path::PathBuf;
 
@@ -21,6 +24,7 @@ struct AgyInput {
     cwd: PathBuf,
     transcript_path: Option<PathBuf>,
     termination_reason: Option<String>,
+    fully_idle: Option<bool>,
 }
 
 impl AgyInput {
@@ -33,6 +37,7 @@ impl AgyInput {
             cwd: PathBuf::from(text("cwd")?),
             transcript_path: text("transcriptPath").map(PathBuf::from),
             termination_reason: text("terminationReason"),
+            fully_idle: value.get("fullyIdle").and_then(Value::as_bool),
         })
     }
 }
@@ -101,8 +106,10 @@ fn lifecycle_event(input: &AgyInput, ledger: Option<&TurnLedger>, now: i64) -> O
                 Some("ERROR") => "StopFailure",
                 _ => "Stop",
             };
+            let background_tasks = (name == "Stop" && input.fully_idle == Some(false)).then_some(1);
             open_prompt.map(|prompt| HookEvent {
                 prompt_id: Some(prompt),
+                background_tasks,
                 ..event(name)
             })
         }
@@ -193,6 +200,97 @@ mod tests {
         assert_eq!(stop("USER_CANCELED"), "Interrupt");
         assert_eq!(stop("ERROR"), "StopFailure");
         assert_eq!(stop("MAX_INVOCATIONS"), "Stop");
+    }
+
+    #[test]
+    fn stop_with_background_work_keeps_background_attention_until_fully_idle() {
+        use horizon_core::{Attention, AttentionBoard};
+
+        let mut turn_ledger = TurnLedger::default();
+        let mut board = AttentionBoard::default();
+        let apply = |bytes: &[u8], now: i64, turn_ledger: &mut TurnLedger, board: &mut AttentionBoard| {
+            let call = translate(bytes, Some(turn_ledger), now).expect("valid input");
+            if let Some(hook) = call.lifecycle {
+                turn_ledger.apply(&hook.event, now);
+                let _ = board.observe_ledger("agy-panel", turn_ledger, now);
+            }
+        };
+
+        apply(
+            &input(PRE_INVOCATION, "c1", &serde_json::json!({})),
+            100,
+            &mut turn_ledger,
+            &mut board,
+        );
+        assert_eq!(board.state("agy-panel"), Attention::Working);
+
+        // Parent pauses while subagents or background tasks run (`fullyIdle: false`).
+        apply(
+            &input(
+                "Stop",
+                "c1",
+                &serde_json::json!({"terminationReason": "NO_TOOL_CALL", "fullyIdle": false}),
+            ),
+            200,
+            &mut turn_ledger,
+            &mut board,
+        );
+        assert_eq!(turn_ledger.state, TurnState::Finished);
+        assert_eq!(turn_ledger.background_tasks, 1);
+        assert_eq!(board.state("agy-panel"), Attention::Background);
+
+        // Subagent calls stay foreign and do not flip the panel to Done.
+        apply(
+            &input(PRE_INVOCATION, "sub-1", &serde_json::json!({})),
+            250,
+            &mut turn_ledger,
+            &mut board,
+        );
+        apply(
+            &input("Stop", "sub-1", &serde_json::json!({"fullyIdle": true})),
+            260,
+            &mut turn_ledger,
+            &mut board,
+        );
+        assert_eq!(board.state("agy-panel"), Attention::Background);
+
+        // Subagent wakeup resumes the parent turn, then final Stop with `fullyIdle: true` reaches Done.
+        apply(
+            &input(PRE_INVOCATION, "c1", &serde_json::json!({})),
+            300,
+            &mut turn_ledger,
+            &mut board,
+        );
+        assert_eq!(turn_ledger.background_tasks, 0);
+        assert_eq!(board.state("agy-panel"), Attention::Working);
+
+        apply(
+            &input(
+                "Stop",
+                "c1",
+                &serde_json::json!({"terminationReason": "NO_TOOL_CALL", "fullyIdle": true}),
+            ),
+            400,
+            &mut turn_ledger,
+            &mut board,
+        );
+        assert_eq!(turn_ledger.background_tasks, 0);
+        assert_eq!(board.state("agy-panel"), Attention::Done);
+
+        // Boundary cases: `USER_CANCELED` and `ERROR` never record background work, and non-boolean `fullyIdle` defaults to none.
+        let working = ledger("c1", TurnState::Working, Some("p"));
+        for extra in [
+            serde_json::json!({"terminationReason": "USER_CANCELED", "fullyIdle": false}),
+            serde_json::json!({"terminationReason": "ERROR", "fullyIdle": false}),
+            serde_json::json!({"terminationReason": "NO_TOOL_CALL", "fullyIdle": "no"}),
+        ] {
+            let ev = translate(&input("Stop", "c1", &extra), Some(&working), 500)
+                .expect("valid")
+                .lifecycle
+                .expect("closes")
+                .event;
+            assert_eq!(ev.background_tasks, None, "{extra}");
+        }
     }
 
     #[test]
