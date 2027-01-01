@@ -1,15 +1,15 @@
-//! Joins listed pull requests to the open, catalog-visible Claude panel that linked them first.
+//! Joins listed pull requests to the open, catalog-visible agent panel that linked them first.
 
 use std::collections::{HashMap, HashSet};
 
-use horizon_sync_protocol::{PanelKind, PullRequestRow, validate_sync_id};
+use horizon_sync_protocol::{PanelKind, PullRequestRow, is_agent_panel_kind, validate_sync_id};
 
 use crate::agent_work::SessionLinkedPullRequests;
 use crate::sync::SyncNodeCatalog;
 use crate::sync::catalog::published_panels;
 
-/// Attaches the oldest matching Claude panel ID from `links` to each row, considering only
-/// Claude panels that the catalog publishes to away devices.
+/// Attaches the oldest matching agent panel ID from `links` to each row, considering only
+/// agent panels that the catalog publishes to away devices.
 pub(crate) fn attach_panel_ids_for_catalog(
     rows: &mut [PullRequestRow],
     links: &HashMap<String, SessionLinkedPullRequests>,
@@ -19,30 +19,30 @@ pub(crate) fn attach_panel_ids_for_catalog(
     if rows.is_empty() || links.is_empty() {
         return;
     }
-    let visible_claude: HashSet<&str> = published_panels(catalog, direct)
+    let visible_agents: HashSet<&str> = published_panels(catalog, direct)
         .into_iter()
-        .filter(|p| p.summary.kind == PanelKind::Claude as i32)
+        .filter(|p| PanelKind::try_from(p.summary.kind).is_ok_and(is_agent_panel_kind))
         .map(|p| p.summary.panel_id.as_str())
         .collect();
-    attach_panel_ids(rows, links, &visible_claude);
+    attach_panel_ids(rows, links, &visible_agents);
 }
 
-/// Sets `panel_id` on each row whose `(repository, number)` matches a linked pull request of a visible Claude panel.
+/// Sets `panel_id` on each row whose `(repository, number)` matches a linked pull request of a visible agent panel.
 ///
 /// Repository names match without ASCII case. When two panels linked the same pull request, the oldest record wins
 /// (a known timestamp beats a missing timestamp, with panel ID as a deterministic tie-breaker). Panels absent from
-/// `visible_claude_panels` are ignored so an away device never receives an ID outside its catalog.
+/// `visible_agents` are ignored so an away device never receives an ID outside its catalog.
 pub(crate) fn attach_panel_ids(
     rows: &mut [PullRequestRow],
     links: &HashMap<String, SessionLinkedPullRequests>,
-    visible_claude_panels: &HashSet<&str>,
+    visible_agents: &HashSet<&str>,
 ) {
-    if rows.is_empty() || links.is_empty() || visible_claude_panels.is_empty() {
+    if rows.is_empty() || links.is_empty() || visible_agents.is_empty() {
         return;
     }
     let mut owners: HashMap<(String, u64), (i64, &str)> = HashMap::new();
     for (panel_id, panel_links) in links {
-        if !visible_claude_panels.contains(panel_id.as_str())
+        if !visible_agents.contains(panel_id.as_str())
             || validate_sync_id(panel_id, "pull_request_row.panel_id").is_err()
         {
             continue;
@@ -156,13 +156,40 @@ mod tests {
     }
 
     #[test]
+    fn sync_pull_requests_node_panel_join_accepts_all_published_agents() {
+        use crate::sync::{SyncPanelKind, SyncPanelRegistration};
+
+        let mut catalog = SyncNodeCatalog::default();
+        let mut links = HashMap::new();
+        let mut rows = Vec::new();
+        for (number, kind) in (1_u64..).zip([
+            SyncPanelKind::Claude,
+            SyncPanelKind::Codex,
+            SyncPanelKind::Agy,
+            SyncPanelKind::Pi,
+            SyncPanelKind::Grok,
+        ]) {
+            let id = format!("panel-{number}");
+            catalog
+                .panels
+                .push(SyncPanelRegistration::new(&id, "ws", "Agent", kind, None));
+            links.insert(id, links_of(&[("example/board", number, None)]));
+            rows.push(pr_row("example/board", number));
+        }
+        attach_panel_ids_for_catalog(&mut rows, &links, &catalog, false);
+        for row in rows {
+            assert_eq!(row.panel_id, format!("panel-{}", row.number));
+        }
+    }
+
+    #[test]
     fn sync_pull_requests_node_panel_join_uses_catalog_visibility_rules() {
         use horizon_sync_protocol::MAX_SYNC_PANELS_PER_WORKSPACE;
 
         use crate::sync::{SyncPanelKind, SyncPanelRegistration};
 
         let mut catalog = SyncNodeCatalog::default();
-        // A non-Claude panel in the catalog must not claim a pull request.
+        // A shell panel in the catalog must not claim a pull request.
         catalog.panels.push(SyncPanelRegistration::new(
             "panel-shell",
             "ws-1",
@@ -170,7 +197,7 @@ mod tests {
             SyncPanelKind::Shell,
             None,
         ));
-        // Fill workspace ws-1 to MAX_SYNC_PANELS_PER_WORKSPACE so the trailing Claude panel is excluded by catalog rules.
+        // Fill workspace ws-1 to MAX_SYNC_PANELS_PER_WORKSPACE so the trailing agent panel is excluded by catalog rules.
         for idx in 1..MAX_SYNC_PANELS_PER_WORKSPACE {
             catalog.panels.push(SyncPanelRegistration::new(
                 &format!("panel-fill-{idx}"),

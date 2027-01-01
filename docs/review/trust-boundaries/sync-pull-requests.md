@@ -32,7 +32,8 @@ The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`,
 - The state and description of a commit status on a merge commit, or on a
   different commit of a default branch. Other people with status access in a
   repository can write arbitrary text in it.
-- Transcript `pr-link` JSONL records of local Claude Code sessions on the home.
+- Local session logs. Claude Code writes `pr-link` records. Agy, Codex, Pi and
+  Grok record terminal calls and their results.
 
 ## Guarantees of the protocol
 
@@ -129,13 +130,23 @@ The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`,
   that is not valid, and sets `truncated`.
 - A failure gives a status only. The error text of `gh` stays in the log of the
   home. The reply contains no token and no account name.
-- Linked pull requests of open Claude panels stay in memory only, capped at 64
-  per panel, and are read off the UI thread during the existing incremental
-  transcript scan. Only Claude panels published in the catalog can appear in
-  `panel_id`, and `GithubReferenceReply` leaves `panel_id` empty.
+- The existing worker keeps up to 64 distinct links per agent panel in memory.
+  A terminal call must show `gh pr create`, a matching successful result
+  and one pull request address on its own line. Check the GitHub host, the
+  repository name and the number. A message or a lookup alone gives no link.
+  A background task ID must come from the matching Agy command step.
+  Accept the result only from the same sender in a complete system record.
+  Read the exit status before the output. A failed result consumes the ID.
+- Only an agent panel in the published catalog can appear in `panel_id`.
+  `GithubReferenceReply` leaves `panel_id` empty. A transcript cannot add a row
+  to the list from GitHub or change its review or merge state.
 
 ## Not guaranteed
 
+- That the agent owns a pull request. A program that can write the transcript
+  can also supply a false link. The link only helps the person find a panel.
+- That all calls have a link. A wrapper, missing result, long record or
+  ambiguous output can leave the field empty.
 - That a lookup stays in the repositories that the person works with. A **Full
   access** device can ask about each item that the account of `gh` can read. This
   is not new access: a device with this role can already write in a terminal of

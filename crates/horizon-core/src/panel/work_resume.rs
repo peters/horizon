@@ -474,54 +474,9 @@ fn saved_rollout_header(session_id: &str) -> Option<()> {
 }
 
 fn saved_grok_history(session_id: &str) -> Option<()> {
-    use std::path::{Component, Path, PathBuf};
-
-    let mut components = Path::new(session_id).components();
-    if !matches!(components.next(), Some(Component::Normal(_)))
-        || components.next().is_some()
-        || session_id.contains(['/', '\\'])
-    {
-        return None;
-    }
-    let connection = crate::local_store::open_read_only_sqlite(&crate::local_store::grok_sessions_db_path()?).ok()?;
-    let mut query = connection
-        .prepare("SELECT substr(cwd, 1, 4097) FROM session_docs WHERE session_id = ?1 LIMIT 2")
-        .ok()?;
-    let mut rows = query.query([session_id]).ok()?;
-    let cwd: String = rows.next().ok()??.get(0).ok()?;
-    if cwd.len() > 4096 || rows.next().ok()?.is_some() {
-        return None;
-    }
-    let cwd = Path::new(cwd.trim()).components().collect::<PathBuf>();
-    let directory = crate::local_store::grok_home_dir()?.join("sessions");
-    let mut candidate = None;
-    for (index, entry) in std::fs::read_dir(directory).ok()?.enumerate() {
-        if index >= 4096 {
-            return None;
-        }
-        let entry = entry.ok()?;
-        if !entry.file_type().ok()?.is_dir() {
-            continue;
-        }
-        let name = entry.file_name();
-        let mut decoded = url::form_urlencoded::parse(name.to_str()?.as_bytes());
-        let Some((decoded_cwd, value)) = decoded.next() else {
-            continue;
-        };
-        if !value.is_empty()
-            || decoded.next().is_some()
-            || Path::new(decoded_cwd.as_ref()).components().collect::<PathBuf>() != cwd
-        {
-            continue;
-        }
-        if candidate
-            .replace(entry.path().join(session_id).join("chat_history.jsonl"))
-            .is_some()
-        {
-            return None;
-        }
-    }
-    let header = readable_session_header(&candidate?)?;
+    let home = crate::local_store::grok_home_dir()?;
+    let path = crate::runtime_state::AgentSessionCatalog::grok_history_in(&home, session_id)?;
+    let header = readable_session_header(&path)?;
     let content = header.get("content")?;
     match header.get("type")?.as_str()? {
         "system" | "assistant" | "tool_result" => content.is_string(),

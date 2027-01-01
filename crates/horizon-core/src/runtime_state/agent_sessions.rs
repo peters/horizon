@@ -843,6 +843,14 @@ impl AgentSessionCatalog {
 
 fn find_session_transcript_in_home(home: &Path, kind: PanelKind, session_id: &str) -> Option<PathBuf> {
     match kind {
+        PanelKind::Grok => {
+            let grok_home = if crate::local_store::user_home_dir().as_deref() == Some(home) {
+                crate::local_store::grok_home_dir()?
+            } else {
+                home.join(".grok")
+            };
+            AgentSessionCatalog::grok_history_in(&grok_home, session_id)
+        }
         PanelKind::Claude => {
             let projects_dir = home.join(".claude/projects");
             if !projects_dir.is_dir() {

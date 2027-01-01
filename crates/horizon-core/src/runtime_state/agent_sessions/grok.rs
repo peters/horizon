@@ -1,9 +1,9 @@
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::{Error, Result};
 use crate::local_store::{grok_sessions_db_path, open_read_only_sqlite};
 
-use super::{AgentSessionRecord, PanelKind, normalize_cwd};
+use super::{AgentSessionCatalog, AgentSessionRecord, PanelKind, normalize_cwd};
 
 /// Cap on catalog rows: the picker and binding bootstrap only consume
 /// recent sessions, and unbounded tables would slow every startup.
@@ -85,5 +85,63 @@ fn normalize_updated_at(value: i64) -> i64 {
         value.saturating_mul(1000)
     } else {
         value
+    }
+}
+
+impl AgentSessionCatalog {
+    /// Resolve the unique history file for this indexed session. Resume and
+    /// the attention worker must agree on the decoded working directory.
+    pub(crate) fn grok_history_in(grok_home: &Path, session_id: &str) -> Option<PathBuf> {
+        let mut components = Path::new(session_id).components();
+        if !matches!(components.next(), Some(Component::Normal(_)))
+            || components.next().is_some()
+            || session_id.contains(['/', '\\'])
+        {
+            return None;
+        }
+        let directory = grok_home.join("sessions");
+        let connection = open_read_only_sqlite(&directory.join("session_search.sqlite")).ok()?;
+        connection.busy_timeout(std::time::Duration::ZERO).ok()?;
+        let mut query = connection
+            .prepare("SELECT substr(cwd, 1, 4097) FROM session_docs WHERE session_id = ?1 LIMIT 2")
+            .ok()?;
+        let mut rows = query.query([session_id]).ok()?;
+        let cwd: String = rows.next().ok()??.get(0).ok()?;
+        if cwd.len() > 4096 || rows.next().ok()?.is_some() {
+            return None;
+        }
+        let cwd = Path::new(cwd.trim()).components().collect::<PathBuf>();
+        let mut candidate = None;
+        for (index, entry) in std::fs::read_dir(directory).ok()?.enumerate() {
+            if index >= 4096 {
+                return None;
+            }
+            let entry = entry.ok()?;
+            if !entry.file_type().ok()?.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let mut decoded = url::form_urlencoded::parse(name.to_str()?.as_bytes());
+            let Some((decoded_cwd, value)) = decoded.next() else {
+                continue;
+            };
+            if !value.is_empty()
+                || decoded.next().is_some()
+                || Path::new(decoded_cwd.as_ref()).components().collect::<PathBuf>() != cwd
+            {
+                continue;
+            }
+            if candidate
+                .replace(entry.path().join(session_id).join("chat_history.jsonl"))
+                .is_some()
+            {
+                return None;
+            }
+        }
+        let path = candidate?;
+        if !path.parent()?.symlink_metadata().ok()?.is_dir() || !path.symlink_metadata().ok()?.is_file() {
+            return None;
+        }
+        Some(path)
     }
 }

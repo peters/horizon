@@ -1,8 +1,7 @@
-//! Bounded in-memory tracking of pull requests linked by a Claude Code session.
-//!
-//! Claude Code writes `{"type":"pr-link","prNumber":...,"prUrl":...,"prRepository":...,"timestamp":...}`
-//! records to its JSONL transcript. This module parses those records during the
-//! existing incremental transcript scan without adding a second watcher or store.
+//! Pull requests that an agent linked or created in this session.
+//! Read them during the existing incremental scan without another watcher or store.
+
+mod created;
 
 use std::sync::Arc;
 
@@ -12,13 +11,14 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::repository::MAX_PULL_REQUEST_NUMBER;
+pub(super) use created::PrCreations;
 
-/// Maximum number of distinct pull requests retained in memory per Claude panel.
+/// Maximum number of distinct pull requests retained in memory per agent panel.
 pub const MAX_LINKED_PULL_REQUESTS: usize = 64;
 
 const GITHUB_PULL_PREFIX: &str = "https://github.com/";
 
-/// One pull request linked in a Claude Code session transcript.
+/// One pull request linked in an agent session transcript.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedPullRequest {
     pub repository: String,
@@ -26,7 +26,7 @@ pub struct LinkedPullRequest {
     pub linked_at_ms: Option<i64>,
 }
 
-/// Bounded in-memory set of pull requests linked by one Claude session.
+/// Bounded in-memory set of pull requests linked by one agent session.
 ///
 /// Uses copy-on-write sharing (`Arc`) so cloning and comparing unchanged facts
 /// on each worker poll stays O(1).
@@ -159,7 +159,7 @@ pub fn parse_pr_link_record(val: &Value) -> Option<LinkedPullRequest> {
     Some(LinkedPullRequest {
         repository,
         number,
-        linked_at_ms: parse_timestamp_ms(val),
+        linked_at_ms: parse_timestamp_ms(&val["timestamp"]),
     })
 }
 
@@ -199,7 +199,7 @@ fn parse_github_pr_url(raw: &str) -> Option<(&str, u64)> {
 }
 
 fn parse_timestamp_ms(val: &Value) -> Option<i64> {
-    match val.get("timestamp")? {
+    match val {
         Value::String(raw) => {
             let parsed = OffsetDateTime::parse(raw, &Rfc3339).ok()?;
             i64::try_from(parsed.unix_timestamp_nanos().div_euclid(1_000_000)).ok()
@@ -208,6 +208,9 @@ fn parse_timestamp_ms(val: &Value) -> Option<i64> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod creation_tests;
 
 #[cfg(test)]
 mod tests {
@@ -350,7 +353,7 @@ mod tests {
     fn incremental_scan_handles_partial_last_line_shorter_file_and_sidechain() {
         let dir = tempfile::tempdir().expect("tempdir");
         let tx = dir.path().join("session.jsonl");
-        let mut state = JsonlGitScanState::default();
+        let mut state = JsonlGitScanState::for_agent(PanelKind::Claude);
 
         // Sidechain pr-link is ignored; partial last line waits for the rest.
         let initial = concat!(
