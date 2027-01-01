@@ -125,7 +125,7 @@ workstation. The receiver examines the block again.
   only an entry of that panel's own in-memory `PanelMessageQueueHandle` and
   restores its own local draft when the field is empty; a terminal-parsed or
   mirrored preview never gets a removal control or copies peer text into the
-  draft (`CONV-354`). For Pi, `reader/boxed/pi_queue.rs` accepts only dim
+  draft (`CONV-354`). For Pi, `reader/pi/queue.rs` accepts only dim
   `Steering:` and `Follow-up:` rows directly above `↳ … to edit all queued
   messages` and a live paired Pi composer.
   The follow-up list can have plain message rows. Require the full live
@@ -404,8 +404,8 @@ workstation. The receiver examines the block again.
   boxes and a 24-line footer-scan cap that stops at transcript markers), a live
   Codex composer span (paired borders or borderless shaded `BOLD`-only `›`
   input band, plus attached slash, `@` file, queued-input, bottom-band overlay,
-  and footer chrome), paired composer borders (Agy, Grok, Pi), or the `╹▀▀▀▀`
-  bottom edge (`OpenCode`, Kilo Code). Answer text above that box stays in the
+  and footer chrome), or paired composer borders (Agy, Grok,
+  Pi). Answer text above that box stays in the
   conversation. A Codex status line of two rows is footer chrome only directly
   below the shaded box, with a break that the width of the window forces
   (`CONV-192`). Other rows below the box are footer chrome only by their place:
@@ -456,7 +456,7 @@ workstation. The receiver examines the block again.
   and change how its own output is grouped. This grants no file access and
   sends no input.
   Inside the body, fenced code blocks and quoted lines keep literal chrome text
-  in line-format and boxed-format readers. When an unlabeled code block carries
+  in the line-format and Pi readers. When an unlabeled code block carries
   ANSI/SGR colors, those runs map to bounded `TokenClass` tokens capped at
   `DocumentLimits::MAX_CODE_TOKENS` without changing code text. An unclosed
   outer-bordered boxed table fragment that is immediately abutted (zero blank
@@ -575,7 +575,7 @@ workstation. The receiver examines the block again.
   token, interrupt, thinking, or hook clause), and a completed turn marker
   (`Worked for <duration>` with optional `•` or `·` timestamp,
   `▸ Worked for ...`,
-  `✻ Worked for ...`, `▸ Thought for ...`, `○ Thought for ...`, `▣ ...`) or
+  `✻ Worked for ...`, `▸ Thought for ...`, `○ Thought for ...`) or
   idle `? for shortcuts` footer below it always wins. Stated limit: a bare
   column-0 `* Loading…` (Unicode ellipsis with no parenthesised clause) or
   `* Loading… (5s)` placed directly above an idle Claude Code input box with no
@@ -624,8 +624,8 @@ workstation. The receiver examines the block again.
     italic text or a fully muted `› Message from ` row, with its indented
     continuation rows that have no cell in the default upright text style,
     up to the first empty row), program-
-    appended muted parenthesised key hints on tool headers/results, an
-    `OpenCode` or Kilo Code `▣` or `+ Thought` line, or a boxed startup banner.
+    appended muted parenthesised key hints on tool headers/results, or
+    a boxed startup banner.
     Chromatic Claude Code `●` or `⏺` background completion notices become tool
     events (`BlockBody::ToolRun`) rather than agent prose.
   - A Claude Code recap between blank rows (`CONV-115`). The reader

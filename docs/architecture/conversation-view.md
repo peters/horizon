@@ -39,7 +39,7 @@ view** command in the command palette change the view. The action has no default
 key binding; you can bind a key in **Settings > Shortcuts**.
 
 - Conversation is the default view for the agent kinds Claude Code, Codex,
-  OpenCode, Agy, Kilo Code, Pi and Grok. Terminal is the only view of a shell
+  Agy, Pi and Grok. Terminal is the only view of a shell
   panel, an SSH panel and a command panel.
 - When Horizon resumes an exact Codex session with the default command
   and no remaining arguments after the automatic mode check, it passes
@@ -114,8 +114,8 @@ key binding; you can bind a key in **Settings > Shortcuts**.
     as a flag of the fallback, because the away device has no terminal text
     that the reader can use.
   - Limits: the rule applies to Claude Code, Codex and Agy. Grok draws its
-    start on the full screen, and the reader knows no input field of OpenCode,
-    KiloCode and Pi. An away desktop with a home from before `SYNC-246` shows
+    start on the full screen, and the reader knows no input field of Pi.
+    An away desktop with a home from before `SYNC-246` shows
     the terminal of that home.
 - When a live panel waits for its first conversation document, keep the
   terminal visible. Give the reader 350 ms to finish before adding a
@@ -474,10 +474,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   input box, and an ordinary space after the cursor of an option. Thus a draft
   that starts with `1.` is not the first option of a form. The start of a box
   or a table gives a question only together with a cursor or a key footer,
-  because a reply can contain a diagram. For Agy, Grok, and Pi, paired composer borders bound the trim; for
-  `OpenCode` and Kilo Code, the `╹▀▀▀▀` bottom edge bounds it. Without a
-  complete box, the reader trims only borders, empty prompts, dim placeholders,
-  and footer hints at the tail.
+  because a reply can contain a diagram. For Agy, Grok, and Pi, paired composer borders bound the trim.
+  Without a complete box, the reader trims only borders, empty prompts, dim
+  placeholders, and footer hints at the tail.
 - **Line-format body (Codex, Agy, Grok).** Outside fenced code and quotes, the
   reader drops borders, empty prompts, and timed progress markers. A progress
   marker starts with `▸`, `▾`, `○`, or `●` and then `thought for` or
@@ -646,7 +645,7 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   Keep examples in code fences. Each pair keeps its place and its
   original detail. The rows do not identify which hook ran or whether
   the message arrived. They cannot cause a retry.
-- **Claude Code and boxed-format body.** Claude Code drops borders, empty
+- **Claude Code body.** The reader drops borders, empty
   prompts, collapsed thinking previews (italic muted previews ending with
   `(ctrl+o to expand)`, `∴` thinking previews, and standalone 2-space-indented
   muted `Thought for <duration>` rows), program notice spans, and footer hint
@@ -830,9 +829,7 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   footer also shows `? for shortcuts`. Wrapped drafts inside the input box, idle
   answers that quote spinner glyphs or `esc to interrupt` in prose, quotes, tool
   results, or code blocks, and lines that start with conversation or prompt
-  markers stay idle and keep their text verbatim. `OpenCode` and Kilo Code drop
-  `▣` turn footers and `+ Thought` lines outside fenced code blocks when
-  indented at most 5 spaces.
+  markers stay idle and keep their text verbatim.
 - **Shared chrome.** All families skip startup banners at the top and remove
   embedded boxed banners outside fenced code blocks, model/effort and dismissed
   overlay command echoes with their `⎿` result lines, and embedded prompt menus.
@@ -1771,8 +1768,8 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
   `BlockBody::Person` turn boundary (`join_before_line`) and appends that line
   as an end sentinel during the parse. `check_page_join` examines each seam
   against `ReaderStability`. It checks tail look-back windows, open fences,
-  sentinel parity, session chrome, redraw duplicates, ANSI layout, boxed
-  context, boundary tables, and embed budgets. If a seam is not safe,
+  sentinel parity, session chrome, redraw duplicates, ANSI layout, the
+  band color of Pi, boundary tables, and embed budgets. If a seam is not safe,
   `build_paged_document` reparses across the seam up to
   `ReaderLimits::MAX_PARSED_LINES` instead of an approximation.
 - **Window rule for memory.** `select_pages_to_release` and
@@ -4285,7 +4282,7 @@ The conversation view has a text field below the conversation.
   indicator, even when the speed indicator disappears. A model name can
   end in that word. The longest catalog name therefore matches first.
   The menu can show the remaining word as a level only if that model offers it.
-  `OpenCode`, `KiloCode`, `Pi`, and `Grok` have no recorded confirmation lines
+  `Grok` has no recorded confirmation line
   in the repository, so after a model command with no newer live footer below it
   the chip stays neutral. When a local panel has a home-driven model catalog
   (`AgentModelCache` in `horizon-core::sync::agent_models`: Claude Code's
@@ -4378,8 +4375,8 @@ The conversation view has a text field below the conversation.
   button and the **Send** button stay visible side by side.
   **A message during a turn (`CONV-354`, `SYNC-247`).** On a local panel,
   and on a mirrored panel connected to a home that advertises
-  `home-message-queue-v1`, all seven agent kinds (`Claude Code`, `Codex`,
-  `OpenCode`, `Agy`, `Kilo Code`, `Pi`, and `Grok`) accept an ordinary
+  `home-message-queue-v1`, all five agent kinds (`Claude Code`, `Codex`,
+  `Agy`, `Pi`, and `Grok`) accept an ordinary
   message while they work. The hint is **Agent is working · Enter sends**.
   Instead of writing bytes into a busy terminal during the turn, the home
   places the message in the panel's shared FIFO message queue
@@ -4390,7 +4387,7 @@ The conversation view has a text field below the conversation.
   clear, Stop-restore clear, or non-empty terminal input line, the home
   sends all waiting messages as one text through the checked paste-and-Enter
   sequence. When a person types directly into a terminal queue, the Pi
-  reader (`reader/boxed/pi_queue.rs`) also moves dim `Steering:` and
+  reader (`reader/pi/queue.rs`) also moves dim `Steering:` and
   `Follow-up:` rows above `↳ … to edit all queued messages` and a live Pi
   composer into `doc.queued_previews` so they do not appear in the reply.
   `AgentKind::accepts_message_while_working` still records which agent CLIs
@@ -4401,7 +4398,7 @@ The conversation view has a text field below the conversation.
   queues of their own. After a Stop, Claude Code, Codex and Grok start on the
   messages in their queue at once, and Agy and Pi put them back into the
   field. The home therefore keeps each message itself until the agent can
-  read it, and the rule is the same for all seven kinds. The cost is that an
+  read it, and the rule is the same for all five kinds. The cost is that an
   agent does not read a message in the middle of its work. **Send now** is the
   way around that: it stops the agent, and then the agent gets all waiting
   messages. A command that runs in that moment stops too, but Codex lets it
@@ -4409,18 +4406,16 @@ The conversation view has a text field below the conversation.
   often corrects an earlier message with a later one. After a **Stop** the
   messages stay, because the person wanted the agent to stand still. They go
   out only with **Send now**, and a new message does not take them with it.
-  OpenCode and Kilo Code answer the first Escape with a question for a second
-  one, and two Escapes in one write count as one. The home sends the second
-  Escape after 120 ms. An Escape that a person types in the Terminal view
-  also keeps the messages, but the home adds no key to it. The queue is in
-  memory only, so a restart of the home removes it.
+  Each agent except Grok stops at the first key, so the home sends one Escape.
+  Grok can need a second Ctrl+C (`SYNC-252`). A Stop key that a person types in
+  the Terminal view also keeps the messages, but the home adds no key to it.
+  The queue is in memory only, so a restart of the home removes it.
   The home keeps a message only when it knows that the agent works. It reads
   that in the conversation of the panel. Grok and Pi draw their own full screen,
   and Horizon reads no conversation from it. For these two the hooks of the
   agent give the state (`SYNC-252`).
-  Limit: OpenCode and Kilo Code also draw on the full screen, and no hook of
-  them reports a turn. A message to such a panel goes directly to the agent,
-  which puts it in its own queue.
+  Limit: without such a report, for example for Grok with a start command of its
+  own, a message goes directly to the agent, which puts it in its own queue.
   **Messages that wait look unsent (`CONV-356`).** A closed line with
   **2 queued** told nobody that the agent did not have the messages, and it
   hid the way to change them. Conversation therefore shows each waiting
@@ -4490,7 +4485,7 @@ The conversation view has a text field below the conversation.
   the text (`CONV-162`). An option key that comes first in the frame is an
   answer and does not wait.
 
-  An agent that has no check of its queue (OpenCode, Kilo Code, Pi and
+  An agent that has no check of its queue (Pi and
   Grok) still refuses a message during a turn. In the ordinary editor, show
   **Not queued · Support unknown** below a draft, including a
   picture alone. Use the existing padding so an attachment count or
@@ -6285,8 +6280,8 @@ These checks affect only the text in the document.
     sharpness at 50 % and 200 % zoom) remain `Not tested`; `CONV-08` and
     `CONV-36` to `CONV-39` remain `Not built`.
   - Agy (needs operator sign-in), Grok (not tested; browser sign-in and
-    alternate screen default), Pi (executable absent), OpenCode and Kilo Code
-    (not installed) were not checked with real programs.
+    alternate screen default), and Pi (executable absent)
+    were not checked with real programs.
 
 ### 10. Screen-reading rules need a check with the real program before merge
 

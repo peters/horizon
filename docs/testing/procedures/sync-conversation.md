@@ -126,7 +126,7 @@ names, tailnet names, IP addresses, or local paths in any report.
 - The same candidate Horizon build on both computers (and on any separate
   `horizon-hub` if used).
 - One supported coding agent installed on the home workstation (for example
-  Claude Code, Codex, OpenCode, or Agy).
+  Claude Code, Codex, or Agy).
 - An isolated `HORIZON_HOME` directory on each computer so user settings stay
   untouched.
 

@@ -320,7 +320,7 @@ The MCP server `horizon-browser` gives the browser tools to an agent.
 |---|---|
 | Claude Code, Agy | Automatic |
 | Codex, Grok | Automatic with the default command of the preset |
-| OpenCode, KiloCode, Pi | Not automatic |
+| Pi | Not automatic |
 
 - An agent sees and controls only the browser panels of its own workspace.
 - An agent opens one panel for each engine. It opens more panels only when you

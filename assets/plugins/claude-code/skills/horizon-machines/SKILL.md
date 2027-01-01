@@ -50,7 +50,7 @@ tool (`--browser-mcp`).
 - **`list`** returns all registered machines from `machines.json`.
 - **`open`** focuses an existing SSH panel matching `(name, session)` or opens
   a new `tmux` SSH panel in the active workspace (`preset` defaults to `shell`
-  and accepts `shell`, `claude`, `codex`, `open_code`, `agy`, `kilo_code`,
+  and accepts `shell`, `claude`, `codex`, `agy`,
   `pi`, `grok`; optional `folder` overrides any workspace **Remote folder** or
   machine default folder for that panel without mutating `machines.json` or the
   workspace's **Remote folder**; when `session` is omitted, passing `preset` or
@@ -63,8 +63,8 @@ tool (`--browser-mcp`).
   auto`, `agy --mode auto`, `grok --permission-mode auto`) and the preset
   arguments select no other mode; for Codex and Grok the machine checks
   `--help` first, so an earlier program starts without the mode. Codex also
-  starts without it when its `config.toml` sets `approvals_reviewer`. `open_code`,
-  `kilo_code`, and `pi` have no such mode and start unchanged. Horizon never
+  starts without it when its `config.toml` sets `approvals_reviewer`.
+  `pi` has no such mode and starts unchanged. Horizon never
   adds a mode that removes the sandbox or approves everything.
 
 A person can also add or remove any discovered SSH config or Tailscale host in

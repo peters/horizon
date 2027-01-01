@@ -69,7 +69,7 @@ What makes it nice to live with:
     <td width="50%" valign="top">
       <img src="assets/readme/agents.png" width="100%" alt="The sidebar marks one agent with Needs you, and its panel shows a question with two answers" />
       <h3>See who needs you</h3>
-      <p>Run Claude Code, Codex, Grok, OpenCode, Agy, KiloCode and Pi, as a conversation or as a terminal. Most of them can tell Horizon that they wait for an answer. The sidebar shows it, and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> takes you there.</p>
+      <p>Run Claude Code, Codex, Grok, Agy and Pi, as a conversation or as a terminal. Most of them can tell Horizon that they wait for an answer. The sidebar shows it, and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> takes you there.</p>
       <p><a href="docs/first-steps.md#open-an-agent-panel">Open an agent →</a></p>
     </td>
   </tr>

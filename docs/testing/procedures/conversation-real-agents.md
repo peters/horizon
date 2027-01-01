@@ -34,8 +34,6 @@ real-agent rounds exposed on Claude Code and Codex.
 | Agy | `CRA-01`, `CRA-02`, `CRA-05`, `CRA-06`, `CRA-07`, `CRA-09`, `CRA-10`, `CRA-11` | `CRA-09` checked with real Agy 1.6.2. Steps 1 to 5 of `CRA-11` checked with recordings of real Agy 1.6.2. The other tasks are not checked. |
 | Grok | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; requested browser sign-in approval and enters alternate screen by default. |
 | Pi | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested past launch; the installed executable was absent on the test machine. |
-| OpenCode | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; not installed on the test machine. |
-| Kilo Code | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; not installed on the test machine. |
 
 ## 3. Safety
 

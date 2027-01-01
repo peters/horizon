@@ -328,8 +328,8 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   **Delivery unknown**, check **Terminal** before sending again.
   The program's own queue has a separate count.
 - **Send or draft while the agent works.** On a local panel and on a mirrored
-  panel connected to a home with `home-message-queue-v1`, all seven agent kinds
-  (`Claude Code`, `Codex`, `OpenCode`, `Agy`, `Kilo Code`, `Pi`, and `Grok`)
+  panel connected to a home with `home-message-queue-v1`, all five agent kinds
+  (`Claude Code`, `Codex`, `Agy`, `Pi`, and `Grok`)
   show **Agent is working · Enter sends**. Pressing **Send** or `Enter` holds
   the message in the panel's FIFO queue on the home (up to 16 entries) without
   writing bytes into the running turn, lists it in **N queued** above the
@@ -342,7 +342,7 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   Without a report, for example with a custom start command, the message goes
   directly to the agent.
   Against an
-  older home without `home-message-queue-v1`, `OpenCode`, `Kilo Code`, `Pi`,
+  older home without `home-message-queue-v1`, `Pi`
   and `Grok` keep the grey send arrow and **Not queued · Support unknown**
   below the draft; send the draft yourself when **Send** is enabled. Switching
   views leaves the draft in place.

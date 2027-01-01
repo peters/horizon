@@ -21,12 +21,10 @@ review is not an automatic mode. Horizon never selects such a mode.
 | Claude Code | `--permission-mode auto` | Claude Code 2.1.83 | A classifier model reviews each action before it runs. |
 | Agy | `--mode auto` | Agy 1.3.5 | Edits in the workspace and sandboxed commands run. An action with a high risk still asks. |
 | Grok | `--permission-mode auto` | Not documented | A classifier checks each tool call. A call that it does not permit asks. |
-| OpenCode | None | - | `--auto` approves each action without a review. Horizon does not pass it. |
-| KiloCode | None | - | `--auto` approves each action without a review. Horizon does not pass it. |
 | Pi | None | - | Pi has no approval requests and no sandbox. |
 
 Sources: the `--help` text of each program, the permission documents of Claude
-Code, Codex, Antigravity, Grok Build, OpenCode and Kilo, and the Pi README.
+Code, Codex, Antigravity and Grok Build, and the Pi README.
 
 The account or the organization can make a mode unavailable. Claude Code, Agy
 and Grok then start in their manual mode. Codex applies the policy of the

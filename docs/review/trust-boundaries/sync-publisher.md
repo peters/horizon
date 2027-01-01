@@ -1017,7 +1017,7 @@ home`) only when `features.conversation_view` is enabled.
   Enter then goes to that same program. The home writes no part of the text to
   the log or into the result. A prompt that opens after the last look and before
   the agent reads the Enter is the remaining gap. The two inputs of an older
-  device have the same gap. When the live screen of any of the seven agent
+  device have the same gap. When the live screen of any of the five agent
   kinds is `Working` (or `WaitingForInput` while the panel queue already holds
   earlier items), no non-input prompt or detailed transcript view is open, and
   the terminal input line is empty, `text_submit.rs` places the untrusted
@@ -1034,9 +1034,9 @@ home`) only when `features.conversation_view` is enabled.
   the live screen before an interrupt key goes out. It keeps the entries only when
   the key stops a working agent, or when the key is a Stop of the composer and the
   turn ended a moment ago. The same key to a card or a menu keeps nothing. The
-  second Escape for OpenCode and Kilo Code goes out with
-  `write_input_if_untouched`, so an input of a person between the two keys
-  cancels it. It cannot answer a prompt that the person opened after the Stop.
+  second Ctrl+C for Grok goes out with `write_input_if_untouched`, so an input
+  of a person between the two keys cancels it. It cannot answer a prompt that
+  the person opened after the Stop.
 - **The waiting messages on other devices (`SYNC-250`).** The home publishes the
   full text of each entry to each paired device, also to a device that can only
   view. Such a device already sees the same text in the conversation and in the

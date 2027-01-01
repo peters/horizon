@@ -74,7 +74,7 @@ A separate task checks which mode label the current screen shows.
    Result: Each test passes. The tests show these facts:
 
    - Codex, Claude Code, Agy and Grok get the arguments of their mode.
-   - OpenCode, KiloCode and Pi get no arguments.
+   - Pi gets no arguments.
    - No default argument holds `danger`, `yolo`, `bypass`, `skip` or `always`.
    - Arguments that select a mode, and a custom command, stay unchanged.
      `--profile` and a `-c` override of a mode setting select a mode.

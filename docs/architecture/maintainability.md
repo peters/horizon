@@ -50,14 +50,14 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `reader/common.rs` owns shared line classifiers and row helpers;
   `reader/active_block.rs` owns block assembly (`ActiveBlock`, `ContinuationSink`); `reader/agent_common/` (`mod.rs`, `tail.rs`) owns the shared
   transcript builder, footer trimming, status, quote, and row-style helpers
-  used by the line-format and boxed families, and its `codex_status_rows.rs`
+  used by the line-format and Pi families, and its `codex_status_rows.rs`
   owns the proof of the Codex status rows below the input box; `reader/claude/` (`mod.rs`, `blank_marker.rs`,
   `question.rs`) owns the Claude Code reader and trailing question card parser;
   `reader/line_format/` (`mod.rs`) owns the Codex, Agy, and Grok readers; and
-  `reader/boxed/` (`mod.rs`) owns the OpenCode, Kilo Code, and Pi readers,
-  including sidebar cropping. The crate has no UI, PTY, or I/O dependencies and
-  does not depend on `horizon-core` or `horizon-ui`, so desktop rendering and
-  sync layers can share the same data model and reader.
+  `reader/pi/` (`mod.rs`, `queue.rs`) owns the Pi reader. The crate has no UI,
+  PTY, or I/O dependencies and does not depend on `horizon-core` or
+  `horizon-ui`, so desktop rendering and sync layers can share the same data
+  model and reader.
 - `markdown/` owns plain-text escaping (`markdown/mod.rs`), structured Markdown
   writers (`markdown/write.rs`), and the bounded `pulldown-cmark` parser
   (`markdown/parse.rs`) that enforces `DocumentLimits` and trust-boundary rules

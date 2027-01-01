@@ -361,7 +361,7 @@ pointer near the target, move it with `mousemove_relative`, then click.
    ```yaml
    presets:
      - name: Width probe
-       kind: open_code
+       kind: pi
        command: /path/to/width-agent
    ```
 
@@ -699,7 +699,7 @@ writes one line with a count at each start, so the count shows each restart.
        color: "#c678dd"
        position: [1500, 800]
        terminals:
-         - {name: probe-agent, kind: open_code, command: $RIG/restart-agent, position: [1520, 860], size: [700, 300]}
+         - {name: probe-agent, kind: pi, command: $RIG/restart-agent, position: [1520, 860], size: [700, 300]}
    YAML
    ```
 

@@ -42,9 +42,9 @@ need a real window, a real agent or two machines.
 
 - The isolated desktop fixture (`python3 scripts/device-smoke/serve.py --native-view`).
 - The candidate binary, with its SHA-256 recorded in the report.
-- The seven agent programs, signed in for the test account: Claude Code,
-  Codex, OpenCode, Agy, Kilo Code, Pi and Grok. If an agent program is not
-  available, record its tasks as Not tested.
+- The five agent programs, signed in for the test account: Claude Code,
+  Codex, Agy, Pi and Grok. If an agent program is not available, record its
+  tasks as Not tested.
 - A demo project with synthetic content (`tide-pool`) in the fixture home.
 - For `CV-60` to `CV-63`: a second machine with the same candidate, and a
   Tailscale network between the two machines.
@@ -2522,21 +2522,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   the **Send** button stay visible.
 
   On a local panel or a mirrored panel connected to a home with
-  `home-message-queue-v1`, check all seven agent kinds (`Claude Code`, `Codex`,
-  `OpenCode`, `Agy`, `Kilo Code`, `Pi`, and `Grok`). Look for **Agent is
+  `home-message-queue-v1`, check all five agent kinds (`Claude Code`, `Codex`,
+  `Agy`, `Pi`, and `Grok`). Look for **Agent is
   working · Enter sends**. Press Enter. The field becomes empty, the receiver
   gets zero bytes while the agent works, and the message appears above the
   composer as a bubble with a dashed line (`CV-356`). Queue two
   messages while the agent works, let the turn finish, and verify the receiver
   gets one paste with both messages and an empty line between them, and one
   delayed Enter. Queue two messages while the agent works and click **Stop**.
-  The receiver gets only the interrupt key (two Escapes for OpenCode and Kilo
-  Code), the two messages stay, and nothing goes out when the agent waits for
-  input. Send a third message. The receiver gets only the third message, and
-  the two messages stay. Type `/compact` while the agent works and
-  press Enter. The field keeps the text, the receiver gets nothing, and the
-  line shows **Commands wait until the agent is ready. Draft kept.** Run
-  `cargo nextest run -p horizon-ui -- working_send`.
+  The receiver gets only the interrupt key, the two messages stay, and nothing
+  goes out when the agent waits for input. Send a third message. The receiver
+  gets only the third message, and the two messages stay. Type `/compact` while
+  the agent works and press Enter. The field keeps the text, the receiver gets
+  nothing, and the line shows **Commands wait until the agent is ready. Draft
+  kept.** Run `cargo nextest run -p horizon-ui -- working_send`.
 
   Type ` now` after the refusal. The field shows `/compact now`.
 
@@ -5024,9 +5023,9 @@ board for the run before and the run after.
       the answer of the home.
   14. Set the role of the away desktop to **View and approve**. Look at the bubbles.
       Result: the texts show. **Edit**, **Delete** and **Send all now** are off.
-  15. Open a panel with OpenCode, which starts on the full screen. Send a message
-      while it works.
-      Result: the message goes directly to OpenCode. Horizon shows no bubble and no
+  15. Make a Grok preset with a start command of its own, for example a script that
+      starts `grok`. Open a panel from it. Send a message while Grok works.
+      Result: the message goes directly to Grok. Horizon shows no bubble and no
       count beside the tabs.
   16. Let Claude Code ask for a permission while a message waits.
       Result: the line says **When you have answered**, and there is no button to

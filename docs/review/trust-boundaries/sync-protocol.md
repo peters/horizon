@@ -224,7 +224,7 @@ input.
   and `SubmitUnsupported` (`9`) go only to a device that sent the field.
   `CAPABILITY_HOME_MESSAGE_QUEUE_V1` (`"home-message-queue-v1"`, `SYNC-247`)
   declares that the home enqueues `ClientInput.submit` messages sent while any
-  of the seven agent kinds works without changing wire message definitions.
+  of the five agent kinds works without changing wire message definitions.
   `ClientInput.question_answer` (field `15`) names the question that a digit answers
   (`SYNC-190`). Sanitizing keeps it only on `RawBytes` without `submit` and without
   `direct_terminal_input`. The title and the label have the limit of the question
