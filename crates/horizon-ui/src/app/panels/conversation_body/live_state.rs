@@ -11,8 +11,8 @@ use alacritty_terminal::term::TermMode;
 use horizon_conversation::{Block, BlockBody, ConversationDocument};
 use horizon_core::sync::{RemoteConversationStatus, SyncSubscriber};
 use horizon_core::{
-    AgentProcessLife, ConversationFallback, Panel, PanelAgentState, PanelId, active_status_text,
-    derive_agent_state_with_status, state_on_live_screen,
+    AgentProcessLife, ConversationFallback, Panel, PanelAgentState, PanelId, ReportedTurn, Terminal,
+    active_status_text, derive_agent_state_with_status, state_on_live_screen,
 };
 
 use super::super::super::panel_chrome::view_toggle::remote_fallback;
@@ -144,11 +144,33 @@ pub(super) fn inactive_mirror_state(remote: Option<ConversationFallback>) -> Opt
 
 /// Derive the live effective [`PanelAgentState`] for `panel_id` at `now`,
 /// using the synced remote document for away panels and the local source for
-/// local panels.
+/// local panels. An agent that draws its own full screen says itself what it does.
 pub(in crate::app) fn live_panel_agent_state_from_board(
     board: &horizon_core::Board,
     sync: &SyncController,
     panel_id: PanelId,
+    now: Instant,
+) -> Option<PanelAgentState> {
+    let turn = board.panel(panel_id)?.terminal().and_then(Terminal::reported_turn);
+    agent_state_from_board(board, sync, panel_id, turn, now)
+}
+
+/// The same from the screen alone. A full-screen agent is then on its own screen in each state, for a caller that reads
+/// or writes its conversation.
+pub(in crate::app) fn screen_agent_state_from_board(
+    board: &horizon_core::Board,
+    sync: &SyncController,
+    panel_id: PanelId,
+    now: Instant,
+) -> Option<PanelAgentState> {
+    agent_state_from_board(board, sync, panel_id, None, now)
+}
+
+fn agent_state_from_board(
+    board: &horizon_core::Board,
+    sync: &SyncController,
+    panel_id: PanelId,
+    turn: Option<ReportedTurn>,
     now: Instant,
 ) -> Option<PanelAgentState> {
     let panel = board.panel(panel_id)?;
@@ -166,7 +188,8 @@ pub(in crate::app) fn live_panel_agent_state_from_board(
         process_life,
         alternate_screen,
         panel.agent_status(),
-    );
+    )
+    .with_reported_turn(turn);
     Some(panel.stop_guard().effective_agent_state(
         input.state_for_write(raw_state),
         panel.agent_status(),

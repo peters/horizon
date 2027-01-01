@@ -1,10 +1,11 @@
 //! Key-class classifier for the Stop guard: which outgoing panel actions are
 //! interrupt-like, and on which [`InterruptPath`] they travel.
 
-use horizon_conversation::{ComposerAction, ForwardedKey};
+use horizon_conversation::{AgentKind, ComposerAction, ForwardedKey};
 
 use super::InterruptPath;
 use crate::panel::conversation::composer::PanelAgentState;
+use crate::terminal::is_lone_escape;
 
 /// Outgoing panel action evaluated by [`classify_interrupt_like_action`] before
 /// bytes are written to a panel's PTY.
@@ -98,6 +99,18 @@ pub fn is_interrupt_like_terminal_bytes(mut bytes: &[u8]) -> bool {
         bytes = &bytes[consumed..];
     }
     true
+}
+
+/// Whether `bytes` are a key that ends the open turn of an agent of `kind`. Esc closes only a view of Grok, and Ctrl+C
+/// clears only the message field of Pi.
+#[must_use]
+pub fn stops_agent(kind: AgentKind, bytes: &[u8]) -> bool {
+    is_interrupt_like_terminal_bytes(bytes)
+        && match kind {
+            AgentKind::Grok => !is_lone_escape(bytes),
+            AgentKind::Pi => is_lone_escape(bytes),
+            AgentKind::Claude | AgentKind::Codex | AgentKind::OpenCode | AgentKind::Agy | AgentKind::KiloCode => true,
+        }
 }
 
 fn parse_interrupt_like_prefix(bytes: &[u8]) -> Option<usize> {

@@ -2,9 +2,11 @@ use std::collections::VecDeque;
 
 use alacritty_terminal::term::TermMode;
 use egui::Key;
+use horizon_conversation::AgentKind;
 use horizon_core::{
-    AgentStatus, InterruptDecision, InterruptPath, OutgoingPanelAction, Panel, PanelKind, ShortcutBinding, ShortcutKey,
-    ShortcutModifiers, SshConnectionStatus, classify_interrupt_like_action, is_interrupt_like_terminal_bytes,
+    AgentStatus, InterruptDecision, InterruptPath, OutgoingPanelAction, Panel, PanelKind, ReportedTurn,
+    ShortcutBinding, ShortcutKey, ShortcutModifiers, SshConnectionStatus, Terminal, classify_interrupt_like_action,
+    stops_agent,
 };
 
 use super::super::grid_viewport::GridViewport;
@@ -81,7 +83,9 @@ pub(crate) fn handle_terminal_keyboard_input(
         .stop_guard()
         .decide_interrupt(InterruptPath::for_terminal_handler(card_or_overlay_open), now)
         != InterruptDecision::Swallow;
-    let agent_works = panel.agent_status() == AgentStatus::Working && !card_or_overlay_open;
+    let reports_work = panel.terminal().and_then(Terminal::reported_turn) == Some(ReportedTurn::Works);
+    let works = reports_work || (panel.agent_status() == AgentStatus::Working && !card_or_overlay_open);
+    let working_agent = panel.kind.conversation_agent_kind().filter(|_| works);
     let Some(terminal) = panel.terminal_mut() else {
         return KeyboardInputOutcome::default();
     };
@@ -96,7 +100,7 @@ pub(crate) fn handle_terminal_keyboard_input(
         forwarder: KeyboardInputForwarder::default(),
         ime_enabled,
         card_or_overlay_open,
-        agent_works,
+        working_agent,
         terminal_interrupt_allowed,
         wrote_pty_input: false,
         keyboard,
@@ -140,7 +144,8 @@ struct KeyboardDispatch<'a, 'b> {
     forwarder: KeyboardInputForwarder,
     ime_enabled: bool,
     card_or_overlay_open: bool,
-    agent_works: bool,
+    /// The agent whose turn is open, with no card or menu in front of it.
+    working_agent: Option<AgentKind>,
     terminal_interrupt_allowed: bool,
     wrote_pty_input: bool,
     keyboard: &'a mut TerminalKeyboardContext<'b>,
@@ -327,7 +332,7 @@ impl KeyboardDispatch<'_, '_> {
             self.keyboard.input_blocked,
             self.keyboard.input_blocked_triggered,
         );
-        if wrote && self.agent_works && is_interrupt_like_terminal_bytes(bytes) {
+        if wrote && self.working_agent.is_some_and(|kind| stops_agent(kind, bytes)) {
             // This key stops the agent, so its messages wait for the person (CONV-355).
             self.terminal.message_queue().keep_all();
         }

@@ -44,7 +44,9 @@ use crate::agents::AgentStatus;
 
 use super::composer::PanelAgentState;
 
-pub use interrupt_keys::{OutgoingPanelAction, classify_interrupt_like_action, is_interrupt_like_terminal_bytes};
+pub use interrupt_keys::{
+    OutgoingPanelAction, classify_interrupt_like_action, is_interrupt_like_terminal_bytes, stops_agent,
+};
 
 /// Stop window. Chosen from real Claude Code and Codex stop-burst recordings
 /// where the agent returns to idle in 100-150 ms, the prompt restore arrives

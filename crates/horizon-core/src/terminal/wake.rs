@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use super::RuntimeTitle;
 use super::answer_input::can_answer;
+use super::turn_signal::TurnSignal;
 
 static NEXT_TERMINAL_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -31,13 +32,15 @@ const UNREAD: u8 = 1;
 const DRAW_ON_EVENT: u8 = 2;
 
 /// The inputs of a person or a program that went to the process.
-struct Inputs {
+pub(super) struct Inputs {
     count: u64,
     last_at: Instant,
     /// Wall clock, because the hook events and the titles that it is compared with have no other time.
     lone_escape_at_millis: Option<i64>,
     /// The last input that can be the answer to a question of the program.
     answer_at_millis: Option<i64>,
+    /// What a full-screen agent reports, with the inputs that its report does not know yet.
+    pub(super) turn: TurnSignal,
 }
 
 impl Default for Inputs {
@@ -47,12 +50,13 @@ impl Default for Inputs {
             last_at: Instant::now(),
             lone_escape_at_millis: None,
             answer_at_millis: None,
+            turn: TurnSignal::default(),
         }
     }
 }
 
 /// `Esc` alone, in the two forms that Horizon sends.
-fn is_lone_escape(bytes: &[u8]) -> bool {
+pub(crate) fn is_lone_escape(bytes: &[u8]) -> bool {
     matches!(bytes, b"\x1b" | b"\x1b[27u")
 }
 
@@ -130,6 +134,10 @@ impl OutputWakeState {
     /// The process and how many counted inputs it has.
     pub(super) fn prompt_inputs(&self) -> (u64, u64) {
         (self.instance_id(), self.input_count())
+    }
+
+    pub(super) const fn inputs(&self) -> &Mutex<Inputs> {
+        &self.inputs
     }
 
     fn wake_sync(&self) {
@@ -214,6 +222,7 @@ impl OutputWakeState {
             inputs.lone_escape_at_millis = Some(crate::panel::current_unix_millis());
         }
         inputs.answer_at_millis = answer_at_millis.or(inputs.answer_at_millis);
+        inputs.turn.hear(bytes, crate::panel::current_unix_millis);
         Some(inputs.count)
     }
 

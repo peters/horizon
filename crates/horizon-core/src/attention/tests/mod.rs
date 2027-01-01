@@ -373,6 +373,7 @@ mod parallel_calls;
 mod real_recordings;
 mod reconcile;
 mod restart;
+mod turn_report;
 
 #[test]
 fn a_waiting_title_alone_names_no_cause() {

@@ -150,7 +150,7 @@ pub use panel::conversation::{
     plan_forwarded_key, plan_message_submit, plan_panel_submit, plan_panel_submit_with_input_field,
     plan_permission_option_bytes, plan_question_option_bytes, plan_question_skip_bytes, plan_question_submit_bytes,
     plan_question_tab_switch_bytes, question_skip_refusal, question_submit_refusal, queued_message_preview, row_action,
-    state_on_live_screen, strip_bracketed_paste, text_matches, validate_delayed_submit_write,
+    state_on_live_screen, stops_agent, strip_bracketed_paste, text_matches, validate_delayed_submit_write,
     validate_remote_raw_bytes, validate_remote_raw_bytes_with_input_field, validate_step,
 };
 pub use panel::{
@@ -191,8 +191,9 @@ pub use shortcuts::{AppShortcuts, ShortcutBinding, ShortcutKey, ShortcutModifier
 pub use ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ssh_hosts};
 pub use terminal::{
     CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, ClickableSpan, ClipboardTarget, ClipboardWrite, LineMarkJump,
-    LineMarkStep, OutputWake, PtySizePolicy, SyncInputObserver, SyncTerminalHandle, Terminal, TerminalGridSize,
-    TerminalSpawnOptions, Wake, clear_marker, file_url_to_path, open_url, resolve_pty_grid_size, reveal_path,
+    LineMarkStep, OutputWake, PtySizePolicy, ReportedTurn, SyncInputObserver, SyncTerminalHandle, Terminal,
+    TerminalGridSize, TerminalSpawnOptions, TurnReport, Wake, clear_marker, file_url_to_path, open_url,
+    resolve_pty_grid_size, reveal_path,
 };
 pub use transcript::PanelTranscript;
 pub use util::truncate_chars;

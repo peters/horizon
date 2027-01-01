@@ -476,7 +476,7 @@ pub use source::{
 pub use stop_guard::{
     InterruptDecision, InterruptPath, OutgoingPanelAction, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopGuard,
     active_status_text, classify_interrupt_like_action, clear_holds_interrupt, decide_interrupt,
-    is_interrupt_like_terminal_bytes,
+    is_interrupt_like_terminal_bytes, stops_agent,
 };
 pub use text_size::ConversationTextSize;
 pub use worker::{CONVERSATION_WORKER_QUEUE_LIMIT, ConversationWorker, RepaintHook};

@@ -68,7 +68,7 @@ pub(super) use kept_draft::{DockedComposerFrame, FallbackComposer, FallbackCompo
 use live_state::panel_process_life_and_alt_screen;
 pub(in crate::app) use live_state::{
     ConversationInput, current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
-    queued_questions_are_current,
+    queued_questions_are_current, screen_agent_state_from_board,
 };
 
 impl HorizonApp {

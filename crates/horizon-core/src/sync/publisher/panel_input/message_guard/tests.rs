@@ -30,6 +30,7 @@ mod placeholder;
 mod plain_question;
 mod question_digit;
 mod reply;
+mod reported_turn;
 mod submit;
 mod transcript_view;
 

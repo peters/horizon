@@ -18,7 +18,7 @@ pub(super) fn can_answer(mut bytes: &[u8]) -> bool {
 }
 
 /// The input after the report that `bytes` starts with, or `None` when it starts with no report.
-fn after_report(bytes: &[u8]) -> Option<&[u8]> {
+pub(super) fn after_report(bytes: &[u8]) -> Option<&[u8]> {
     match bytes {
         [ESC, b'[', b'I' | b'O', rest @ ..] => Some(rest),
         [ESC, b'[', b'M', button, position @ ..] => {

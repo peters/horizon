@@ -13,12 +13,13 @@ use horizon_conversation::{
 use horizon_core::sync::SyncSubscriber;
 use horizon_core::{
     AgentStatus, CONVERSATION_MIN_BUILD_INTERVAL, InterruptPath, Panel, PanelAgentState, PanelId,
-    PanelMessageQueueHandle, QueueGateVerdict, QueuedBatch, STOP_POST_COOLDOWN, StopPromptRecovery, Terminal,
-    active_permission, active_question, active_status_text, check_input_field_for_composer_send, follow_up_steps,
-    plan_message_submit, strip_bracketed_paste,
+    PanelMessageQueueHandle, QueueGateVerdict, QueuedBatch, ReportedTurn, STOP_POST_COOLDOWN, StopPromptRecovery,
+    Terminal, active_permission, active_question, active_status_text, check_input_field_for_composer_send,
+    follow_up_steps, plan_message_submit, strip_bracketed_paste,
 };
 
 use super::HorizonApp;
+use crate::app::panels::conversation_body::screen_agent_state_from_board;
 
 const NOTHING_WAITS: &str = "no message waits any more";
 const NOT_RUNNING: &str = "the agent does not run now";
@@ -46,6 +47,19 @@ impl HorizonApp {
                 .is_some_and(SyncSubscriber::home_queues_working_messages);
         }
         true
+    }
+
+    /// As [`Self::live_panel_agent_state`], from the screen alone: a full-screen agent takes no command of Horizon.
+    pub(in crate::app) fn screen_agent_state(&self, panel_id: PanelId, now: Instant) -> Option<PanelAgentState> {
+        screen_agent_state_from_board(&self.board, &self.sync, panel_id, now)
+    }
+
+    /// The turn of a local agent that draws its own full screen, from its own reports (`SYNC-252`).
+    fn reported_turn(&self, panel_id: PanelId) -> Option<ReportedTurn> {
+        self.board
+            .panel(panel_id)
+            .and_then(Panel::terminal)
+            .and_then(Terminal::reported_turn)
     }
 
     /// Whether a local composer submission should enter [`PanelMessageQueueHandle`]
@@ -137,13 +151,16 @@ impl HorizonApp {
         let queue = queue.ok_or(NOTHING_WAITS)?;
         let field = panel.conversation().input_field().clone();
         let state = self.live_panel_agent_state(panel_id, now).ok_or(NOT_RUNNING)?;
+        let reported = self.reported_turn(panel_id);
         match state {
             PanelAgentState::Working | PanelAgentState::WaitingForInput => {}
             PanelAgentState::QuestionOpen(_) | PanelAgentState::PermissionOpen(_) => return Err(ANSWER_FIRST),
+            PanelAgentState::OverlayOpen if reported == Some(ReportedTurn::Asks) => return Err(ANSWER_FIRST),
             PanelAgentState::OverlayOpen | PanelAgentState::AlternateScreen => return Err(CLOSE_MENU_FIRST),
             PanelAgentState::Starting | PanelAgentState::Exited => return Err(NOT_RUNNING),
         }
-        if check_input_field_for_composer_send(state, &field, false).is_err() {
+        let typed_text = reported.is_some() && panel.terminal().is_some_and(Terminal::agent_field_has_text);
+        if typed_text || check_input_field_for_composer_send(state, &field, false).is_err() {
             return Err(FIELD_HAS_TEXT);
         }
         // A second key a moment after a Stop opens a menu in some agents.
@@ -208,6 +225,13 @@ impl HorizonApp {
         let Some(panel) = self.board.panel_mut(panel_id) else {
             return false;
         };
+        if let Some(terminal) = panel.terminal().filter(|terminal| terminal.reported_turn().is_some()) {
+            // No document says more than the report of a full-screen agent. An Enter without a turn ends with no event.
+            if let Some(left) = terminal.turn_report_wait() {
+                ctx.request_repaint_after(left);
+            }
+            return true;
+        }
         if !panel.conversation().has_repaint_hook() {
             let wake_ctx = ctx.clone();
             panel
@@ -239,28 +263,17 @@ impl HorizonApp {
     ) -> Option<(AgentKind, QueuedBatch, Result<TerminalWritePlan, ComposerError>)> {
         let panel = self.board.panel(panel_id)?;
         let kind = panel.kind.conversation_agent_kind()?;
-        if panel.stop_guard().is_enter_submit_blocked(now) || panel.detect_agent_status() == AgentStatus::Working {
-            return None;
-        }
-        let doc = panel.conversation().current().filter(|d| d.has_conversation_form)?;
-        if active_permission(Some(&doc)).is_some()
-            || active_question(Some(&doc)).is_some()
-            || active_status_text(Some(&doc)).is_some()
-        {
+        if panel.stop_guard().is_enter_submit_blocked(now) {
             return None;
         }
         let terminal = panel.terminal()?;
-        let batch = terminal.message_queue().waiting_batch()?;
-        let field = panel.conversation().input_field();
-        let text = if field.is_non_empty() {
-            let typed = terminal.input_count();
-            if !self.home_queue_drains.field_holds_stopped_prompt(panel_id, typed, now) {
-                return None;
-            }
-            format!("\n\n{}", batch.text)
-        } else {
-            batch.text.clone()
+        let separator = match terminal.reported_turn() {
+            Some(ReportedTurn::Rests) if !terminal.agent_field_has_text() => "",
+            Some(_) => return None,
+            None => self.separator_from_field(panel, terminal, now)?,
         };
+        let batch = terminal.message_queue().waiting_batch()?;
+        let text = format!("{separator}{}", batch.text);
         let plan = plan_message_submit(
             &text,
             &[],
@@ -271,6 +284,27 @@ impl HorizonApp {
             false,
         );
         Some((kind, batch, plan))
+    }
+
+    /// What goes between the text in the field of an agent and the waiting messages, or `None` while the document of the
+    /// agent shows that it takes no message now.
+    fn separator_from_field(&self, panel: &Panel, terminal: &Terminal, now: Instant) -> Option<&'static str> {
+        if panel.detect_agent_status() == AgentStatus::Working {
+            return None;
+        }
+        let doc = panel.conversation().current().filter(|d| d.has_conversation_form)?;
+        if active_permission(Some(&doc)).is_some()
+            || active_question(Some(&doc)).is_some()
+            || active_status_text(Some(&doc)).is_some()
+        {
+            return None;
+        }
+        if !panel.conversation().input_field().is_non_empty() {
+            return Some("");
+        }
+        self.home_queue_drains
+            .field_holds_stopped_prompt(panel.id, terminal.input_count(), now)
+            .then_some("\n\n")
     }
 
     /// How long a Stop a moment ago still keeps the messages out. A key too soon after it can cancel the Stop.
