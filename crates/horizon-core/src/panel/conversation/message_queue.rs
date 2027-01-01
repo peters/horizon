@@ -97,6 +97,8 @@ struct QueueInner {
     items: VecDeque<QueuedPanelMessage>,
     /// When a device last wrote a key that stops the agent.
     away_stop_at: Option<Instant>,
+    /// The hook of the agent asked for messages at least one time.
+    asks_between_steps: bool,
 }
 
 /// Cloneable, thread-safe handle to a panel's shared home message queue.
@@ -264,6 +266,43 @@ impl PanelMessageQueueHandle {
         .is_some()
     }
 
+    /// Remove and return the messages of `ids`. If one of them is gone, nothing changes.
+    pub(crate) fn take_messages(&self, ids: &[u64]) -> Option<Vec<QueuedPanelMessage>> {
+        self.change(|inner| {
+            let found: Vec<_> = inner
+                .items
+                .iter()
+                .filter(|item| ids.contains(&item.id))
+                .cloned()
+                .collect();
+            (found.len() == ids.len()).then(|| {
+                inner.items.retain(|item| !ids.contains(&item.id));
+                found
+            })
+        })
+    }
+
+    /// Put messages that did not reach the agent back in front of the others.
+    pub(crate) fn put_back(&self, messages: Vec<QueuedPanelMessage>) {
+        let _ = self.change(|inner| {
+            for message in messages.into_iter().rev() {
+                inner.items.push_front(message);
+            }
+            Some(())
+        });
+    }
+
+    /// Record that the agent asks for its messages between two steps of a turn.
+    pub fn note_asked_between_steps(&self) {
+        let _ = self.change(|inner| (!std::mem::replace(&mut inner.asks_between_steps, true)).then_some(()));
+    }
+
+    /// Whether a message goes to the agent at its next step, and not only when the agent is done.
+    #[must_use]
+    pub fn goes_between_steps(&self) -> bool {
+        self.lock().asks_between_steps
+    }
+
     /// Remove and return the queued message whose unique `id` matches `expected_id`.
     #[must_use]
     pub fn remove_by_id(&self, expected_id: u64) -> Option<QueuedPanelMessage> {
@@ -429,6 +468,14 @@ impl HomeQueueDrainer {
         self.send_now.get(&panel_id).is_some_and(|stopped| {
             stopped.input_count == input_count && now.saturating_duration_since(stopped.at) < SEND_NOW_LIFE
         })
+    }
+
+    /// Whether "Send now" stopped the agent of `panel_id` a moment ago and its messages did not go out yet.
+    #[must_use]
+    pub fn is_sending_now(&self, panel_id: PanelId, now: Instant) -> bool {
+        self.send_now
+            .get(&panel_id)
+            .is_some_and(|stopped| now.saturating_duration_since(stopped.at) < SEND_NOW_LIFE)
     }
 
     /// Tracked panel IDs with active post-drain gates.

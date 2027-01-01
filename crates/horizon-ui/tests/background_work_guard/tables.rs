@@ -277,8 +277,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 93;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 165;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 95;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 169;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -409,6 +409,20 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         2,
         SpawnClass::NotWindow,
         "remote machine watch SSH reader thread",
+    ),
+    (
+        "crates/horizon-core/src/message_pickup/server.rs",
+        "fn accept",
+        2,
+        SpawnClass::NotWindow,
+        "one bounded wait for each hook that asks for its messages",
+    ),
+    (
+        "crates/horizon-core/src/message_pickup/server.rs",
+        "fn start",
+        2,
+        SpawnClass::NotWindow,
+        "socket for the hooks that ask for their messages",
     ),
     (
         "crates/horizon-core/src/named_secrets/workbench.rs",

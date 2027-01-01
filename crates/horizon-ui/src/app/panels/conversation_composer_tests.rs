@@ -29,6 +29,7 @@ mod idle_and_layout;
 mod keys_after_fallback;
 mod long_press;
 mod lost_action;
+mod message_pickup;
 mod mirror_drop;
 mod mirrored_question;
 mod model_picker;

@@ -205,6 +205,7 @@ impl HorizonApp {
                 queued_panels.push(panel.id);
             }
         }
+        self.poll_message_pickups(ctx, &queued_panels, now);
         if queued_panels.is_empty() {
             if !self.home_queue_drains.is_empty() {
                 for panel_id in self.home_queue_drains.gated_panels() {
@@ -308,7 +309,7 @@ impl HorizonApp {
     }
 
     /// How long a Stop a moment ago still keeps the messages out. A key too soon after it can cancel the Stop.
-    fn stop_quiet_time(&self, panel_id: PanelId, now: Instant) -> Option<Duration> {
+    pub(super) fn stop_quiet_time(&self, panel_id: PanelId, now: Instant) -> Option<Duration> {
         let panel = self.board.panel(panel_id)?;
         let local = panel.stop_guard().last_stop_at().and_then(|at| {
             STOP_POST_COOLDOWN

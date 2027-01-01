@@ -109,7 +109,7 @@ const IDLE_PI: &[u8] = concat!(
 )
 .as_bytes();
 
-fn all_working_and_idle_kinds() -> [(PanelKind, &'static [u8], &'static [u8]); 5] {
+pub(super) fn all_working_and_idle_kinds() -> [(PanelKind, &'static [u8], &'static [u8]); 5] {
     [
         (PanelKind::Claude, WORKING_CLAUDE, IDLE_CLAUDE),
         (PanelKind::Codex, WORKING_CODEX, IDLE_CODEX),
@@ -119,7 +119,7 @@ fn all_working_and_idle_kinds() -> [(PanelKind, &'static [u8], &'static [u8]); 5
     ]
 }
 
-fn working_panel(
+pub(super) fn working_panel(
     ctx: &egui::Context,
     app: &mut super::HorizonApp,
     clock: &TestClock,
@@ -211,13 +211,13 @@ fn show_idle(ctx: &egui::Context, app: &mut super::HorizonApp, id: PanelId, scre
 }
 
 /// The messages that stand on the home, each with its mark "kept after a Stop".
-fn waiting(app: &super::HorizonApp, id: PanelId) -> Vec<(String, bool)> {
+pub(super) fn waiting(app: &super::HorizonApp, id: PanelId) -> Vec<(String, bool)> {
     let panel = app.board.panel(id).expect("panel");
     let queue = panel.message_queue().expect("queue").entries();
     queue.into_iter().map(|item| (item.text, item.kept)).collect()
 }
 
-fn queue_two(ctx: &egui::Context, app: &mut super::HorizonApp, writes: &super::CapturedWrites) {
+pub(super) fn queue_two(ctx: &egui::Context, app: &mut super::HorizonApp, writes: &super::CapturedWrites) {
     for text in ["Use blue", "Only the locks"] {
         let _ = frame(ctx, app, vec![Event::Text(text.into())]);
         press_enter(ctx, app);
@@ -230,7 +230,7 @@ fn stop_key(kind: PanelKind) -> Vec<u8> {
     if kind == PanelKind::Grok { b"\x03" } else { b"\x1b" }.to_vec()
 }
 
-const BOTH: &[u8] = b"\x1b[200~Use blue\n\nOnly the locks\x1b[201~";
+pub(super) const BOTH: &[u8] = b"\x1b[200~Use blue\n\nOnly the locks\x1b[201~";
 
 #[test]
 fn stop_keeps_the_messages_of_every_agent_and_a_later_message_goes_out_alone() {

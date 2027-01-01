@@ -69,6 +69,12 @@ While you develop, run `python3 scripts/test-focus.py`: it selects the tests fro
 - For a new or changed public MCP tool or operation, update the relevant Horizon skills in both bundled copies. Update supporting references, embedded assets, installation support, and coverage checks in the same PR.
 - Run `python3 scripts/check-horizon-mcp-skills.py` after a skill or MCP change. Keep user-owned installed skills and active Horizon processes intact during a local refresh.
 
+### Agent parity
+
+- Horizon supports five coding agents: Claude Code, Codex, Agy, Pi and Grok. Build each agent feature for all agents that can support it, in the same task. A feature for one agent alone is not complete.
+- Before you write that an agent cannot support a feature, examine its hooks, extensions, settings and keys, and try the real program. Use the native way of each agent, and keep the behavior that the person sees the same.
+- In the ADR and the PR, name each agent: how it has the feature, or why it cannot have it. Cover each supported agent with a test.
+
 ### Browser Interface Parity
 
 - Treat browser features as capabilities shared by the UI, CLI, and MCP by default.

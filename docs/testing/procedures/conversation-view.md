@@ -5033,7 +5033,8 @@ board for the run before and the run after.
      `Count only the locks`.
      Result: the agent reads nothing. Above the field are two bubbles with a dashed
      line, each with **Edit** and **Delete**. Below them are **2 not sent yet**,
-     **When Claude is done** and the button **Send all now**.
+     **When Claude is done** and the button **Send all now**. The stand-in agent has
+     no hooks; with hooks, `CV-359` applies.
   4. Click the tab **Terminal**.
      Result: **2 not sent yet** is beside the tabs. The terminal keeps its size.
   5. Click **2 not sent yet**.
@@ -5085,7 +5086,8 @@ board for the run before and the run after.
      `Count only the locks`.
      Result: Grok reads nothing. **2 not sent yet** is beside the tabs.
   6. Let the command end.
-     Result: Grok gets one text with the two messages and an empty line between them.
+     Result: Grok gets one text with the two messages and an empty line between them
+     (`SYNC-255`).
   7. Do steps 4 and 5 again. Press Ctrl+C in the terminal.
      Result: Grok stops. The two messages stay, and the text is **2 not sent**.
   8. Send `Go on`.
@@ -5102,6 +5104,32 @@ board for the run before and the run after.
       Result: the results are the same.
   12. Start Grok with a command of its own and do steps 4 and 5.
       Result: the messages go directly to Grok. Horizon shows no count.
+- **CV-359** Check that an agent takes its messages between two steps (`SYNC-255`).
+  1. Run `cargo nextest run --locked -p horizon-core -p horizon-ui -- message_pickup between_two_steps`.
+     Result: all tests pass.
+  2. Open a panel of Claude Code on an isolated home. Send this message: `Run
+     "sleep 15; echo A", "sleep 15; echo B" and "sleep 15; echo C", each in its own
+     tool call. Then say that you are done.`
+  3. While the first command runs, send `Write BANANA as the last line`. Then send
+     `Write in capital letters`.
+     Result: two bubbles wait above the field. The line below them says **At
+     Claude's next step**.
+  4. Let the first command end.
+     Result: the bubbles go away. The conversation shows one message of the person
+     with the two texts, before the second command. The agent does not stop, and
+     its last answer follows the two messages.
+  5. Do step 2 again. While a command runs, send a message.
+     Result: one bubble waits with the same line.
+  6. Click **Edit** before the command ends. Let the command end.
+     Result: the agent gets nothing. The text is in the field.
+  7. Send the text and click **Stop** before the command ends. Send `Go on`.
+     Result: the agent gets only `Go on`, and the first message stays.
+  8. Let a subagent run a command while a message waits.
+     Result: the message goes to the main agent, not to the subagent.
+  9. Do steps 2 to 7 with Codex, Agy, Pi and Grok. Use the Stop key of the agent.
+     Result: the results are the same, with the name of the agent in step 3.
+  10. End the Horizon of the home while a command runs.
+      Result: the agent goes on without an error of its hook.
 - **CV-358** Check the message field below the terminal of Grok and Pi (`CONV-357`).
   1. Run `cargo nextest run --locked -p horizon-ui -- full_screen_field reported_turn`.
      Result: all tests pass.

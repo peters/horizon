@@ -27,6 +27,7 @@ fn local_message_queue(panel: &Panel) -> Option<SyncPanelMessageQueue> {
     });
     Some(SyncPanelMessageQueue {
         messages: messages.collect(),
+        between_steps: queue.goes_between_steps(),
     })
 }
 

@@ -22,8 +22,8 @@ use super::repository::{
     resolve_panel_git_facts, scan_jsonl_session_facts_for,
 };
 use super::{
-    PI_EXTENSION_FILE, ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState, WORK_EXECUTABLE_ENV,
-    WORK_KIND_CLAUDE, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore,
+    GROK_FOLLOW_UP_ENV, PI_EXTENSION_FILE, ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState,
+    WORK_EXECUTABLE_ENV, WORK_KIND_CLAUDE, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore,
 };
 
 const MISSING_TRANSCRIPT_COOLDOWN: Duration = Duration::from_secs(2);
@@ -735,6 +735,7 @@ impl WorkLaunch<'_> {
         ] {
             env.insert(key.to_owned(), value.to_owned());
         }
+        integration.prefer_steering(env, std::env::var_os(GROK_FOLLOW_UP_ENV).is_some());
         Some(Arc::new(WorkOwner {
             store,
             panel: self.panel.to_owned(),
@@ -793,6 +794,14 @@ impl WorkIntegration {
             Self::CodexUserHooks => "codex",
             Self::AgyUserHooks => "agy",
             Self::GrokUserHooks => "grok",
+        }
+    }
+
+    /// Lets Grok read a message at its next step, as the other agents do (`SYNC-255`). A value of the person stays.
+    fn prefer_steering(self, env: &mut HashMap<String, String>, inherited: bool) {
+        if self == Self::GrokUserHooks && !inherited {
+            env.entry(GROK_FOLLOW_UP_ENV.to_owned())
+                .or_insert_with(|| "steer".to_owned());
         }
     }
 
@@ -1200,6 +1209,16 @@ mod tests {
         let mut command = "grok --resume session-1".to_owned();
         integration.add_to(&mut command, "/p");
         assert_eq!(command, "grok --resume session-1");
+
+        let mut env = [].into();
+        integration.prefer_steering(&mut env, false);
+        assert_eq!(env[GROK_FOLLOW_UP_ENV], "steer");
+        env.insert(GROK_FOLLOW_UP_ENV.to_owned(), "queue".to_owned());
+        integration.prefer_steering(&mut env, false);
+        assert_eq!(env[GROK_FOLLOW_UP_ENV], "queue", "the value of the panel stays");
+        env.clear();
+        integration.prefer_steering(&mut env, true);
+        assert!(env.is_empty(), "the value that Horizon got stays");
     }
 
     #[test]

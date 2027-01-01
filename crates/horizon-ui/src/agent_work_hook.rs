@@ -9,6 +9,7 @@ use horizon_core::agent_work::{
     WORK_RESTORED_SESSION_ENV, WORK_ROOT_ENV, WORK_SESSION_ENV, WorkStore, codex_hook_is_from_its_panel,
     codex_permission_reviewed_by_agent, codex_session_is_interactive,
 };
+use horizon_core::message_pickup::{announce, pick_up, takes_messages_between_steps};
 use horizon_core::restart_drain::{NoticeStore, RESTART_CONTEXT};
 
 mod agy;
@@ -68,6 +69,7 @@ pub(crate) fn run_if_requested() -> bool {
     let now = i64::try_from(now).unwrap_or(i64::MAX);
     let HookAnswer {
         terminal_sequence,
+        moment,
         result,
     } = context.answer(io::stdin().lock(), now);
     if let Some(sequence) = terminal_sequence {
@@ -79,10 +81,21 @@ pub(crate) fn run_if_requested() -> bool {
         print_terminal_sequence(&sequence);
         return true;
     }
+    if moment == Moment::TurnBegins {
+        announce(&context.root, &context.panel, &context.owner, context.kind);
+    }
+    let between_steps = moment == Moment::BetweenSteps;
     if context.kind == PanelKind::Agy {
         // Agy reads a JSON object from every hook, also when nothing changes.
         let notice = result.as_ref().ok().and_then(Option::as_ref);
-        println!("{}", agy::output(notice.map(|output| output.context.as_str())));
+        let message = between_steps.then(|| context.pick_up_messages()).flatten();
+        println!(
+            "{}",
+            agy::output(notice.map(|output| output.context.as_str()), message.as_deref())
+        );
+    } else if between_steps {
+        // Horizon types the messages while the agent waits for this hook, so they come before its next step.
+        let _ = context.pick_up_messages();
     }
     match result {
         Ok(Some(_)) if context.kind == PanelKind::Agy => {}
@@ -119,10 +132,22 @@ struct HookOutput {
     context: String,
 }
 
+/// Where the agent of the panel stands, as far as a message of its person is concerned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Moment {
+    /// The agent got a prompt and takes its next messages between the steps.
+    TurnBegins,
+    /// The agent ended a step and can take a message now.
+    BetweenSteps,
+    /// A subagent, a stopped tool, or an agent that takes no message in the middle of a turn.
+    Other,
+}
+
 /// What one run of the hook gives to its program.
 struct HookAnswer {
     /// The bytes that Claude Code prints to its terminal.
     terminal_sequence: Option<String>,
+    moment: Moment,
     result: Result<Option<HookOutput>, HookError>,
 }
 
@@ -132,6 +157,29 @@ enum Applied {
     Agy(agy::AgyCall),
     /// An event that does not change the turn of the panel, such as one of a Codex or Grok subagent.
     Ignored,
+}
+
+impl Applied {
+    fn moment(&self) -> Moment {
+        match self {
+            Self::Lifecycle(input) => match input.event.hook_event_name.as_str() {
+                "UserPromptSubmit" => Moment::TurnBegins,
+                "PostToolUse" => Moment::BetweenSteps,
+                "PostToolUseFailure" if input.event.is_interrupt != Some(true) => Moment::BetweenSteps,
+                _ => Moment::Other,
+            },
+            Self::Agy(call) if call.event != agy::PRE_INVOCATION || call.foreign => Moment::Other,
+            Self::Agy(call) if call.lifecycle.is_some() => Moment::TurnBegins,
+            Self::Agy(_) => Moment::BetweenSteps,
+            Self::Ignored => Moment::Other,
+        }
+    }
+}
+
+/// Whether a subagent sent this input. Claude Code and Codex name it, and its messages are not for it.
+fn names_a_subagent(input: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(input)
+        .is_ok_and(|input| input.get("agent_id").is_some_and(|agent| !agent.is_null()))
 }
 
 struct HookContext {
@@ -184,10 +232,23 @@ impl HookContext {
         // The ledger knows of this hook before the hook waits for its input.
         let begun = self.store.begin_hook(&self.panel, &self.owner);
         let input = HookInput::read_bytes(self.kind, input);
-        HookAnswer {
-            terminal_sequence: input.as_ref().ok().and_then(|input| self.clear_sequence(input)),
-            result: self.record(begun, input, now),
+        let terminal_sequence = input.as_ref().ok().and_then(|input| self.clear_sequence(input));
+        let from_subagent = input.as_ref().is_ok_and(|input| names_a_subagent(input));
+        let mut moment = Moment::Other;
+        let result = self.record(begun, input, now, &mut moment);
+        if from_subagent || !takes_messages_between_steps(self.kind) {
+            moment = Moment::Other;
         }
+        HookAnswer {
+            terminal_sequence,
+            moment,
+            result,
+        }
+    }
+
+    /// Lets Horizon give the waiting messages of the panel to the agent. Returns the text that only the hook can give.
+    fn pick_up_messages(&self) -> Option<String> {
+        pick_up(&self.root, &self.panel, &self.owner, self.kind)
     }
 
     /// The marker of a clear, which Claude Code prints before it erases the screen. Horizon then keeps the rows in view.
@@ -207,6 +268,7 @@ impl HookContext {
         begun: io::Result<String>,
         input: io::Result<Vec<u8>>,
         now: i64,
+        moment: &mut Moment,
     ) -> Result<Option<HookOutput>, HookError> {
         let token = begun.map_err(|error| self.fail(error))?;
         let applied = match input.and_then(|input| self.apply(&input, now)) {
@@ -222,6 +284,7 @@ impl HookContext {
         self.store
             .finish_hook(&self.panel, &self.owner, &token)
             .map_err(|error| self.fail(error))?;
+        *moment = applied.moment();
         let input = match applied {
             Applied::Lifecycle(input) => input,
             Applied::Agy(call) => return Ok(self.agy_notice(&call, now)),
@@ -922,6 +985,72 @@ mod tests {
         );
         assert_eq!(run("Stop", "c1", 1_400), None);
         assert_eq!(state().0, TurnState::Finished);
+    }
+
+    #[test]
+    fn only_the_agent_of_the_panel_asks_for_messages_and_only_between_two_steps() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let context = |kind| {
+            let context = HookContext {
+                root: temp.path().to_path_buf(),
+                store: WorkStore::new(temp.path()),
+                panel: format!("{kind:?}"),
+                owner: "owner".into(),
+                kind,
+                restored_session: None,
+            };
+            context
+                .store
+                .register_owner(&context.panel, kind, "owner", None, temp.path())
+                .expect("register");
+            context
+        };
+        let moment = |context: &HookContext, event: &serde_json::Value| {
+            let answer = context.answer(event.to_string().as_bytes(), 1_000);
+            assert!(answer.result.is_ok(), "{event}: {:?}", answer.result.err());
+            answer.moment
+        };
+
+        let transcript = temp.path().join("s1.jsonl");
+        std::fs::write(&transcript, "{}\n").expect("transcript");
+        for kind in [PanelKind::Claude, PanelKind::Codex, PanelKind::Pi] {
+            let context = context(kind);
+            let turn = if kind == PanelKind::Codex {
+                "turn_id"
+            } else {
+                "prompt_id"
+            };
+            let event = |name: &str| {
+                serde_json::json!({
+                    "session_id": "s1", turn: "p1", "hook_event_name": name, "tool_name": "Bash",
+                    "tool_use_id": "u1", "cwd": temp.path(), "transcript_path": transcript,
+                })
+            };
+            for (name, expected) in [
+                ("UserPromptSubmit", Moment::TurnBegins),
+                ("PreToolUse", Moment::Other),
+                ("PostToolUse", Moment::BetweenSteps),
+                ("PostToolUseFailure", Moment::BetweenSteps),
+            ] {
+                assert_eq!(moment(&context, &event(name)), expected, "{kind:?} {name}");
+            }
+            let mut stopped = event("PostToolUseFailure");
+            stopped["is_interrupt"] = true.into();
+            assert_eq!(
+                moment(&context, &stopped),
+                Moment::Other,
+                "{kind:?}: the person stopped it"
+            );
+            let mut subagent = event("PostToolUse");
+            subagent["agent_id"] = "helper".into();
+            assert_eq!(moment(&context, &subagent), Moment::Other, "{kind:?}: a subagent");
+        }
+
+        let agy = context(PanelKind::Agy);
+        let call = |conversation: &str| serde_json::json!({"conversationId": conversation, "hookEventName": "PreInvocation", "cwd": temp.path()});
+        assert_eq!(moment(&agy, &call("c1")), Moment::TurnBegins, "the prompt itself");
+        assert_eq!(moment(&agy, &call("c1")), Moment::BetweenSteps, "a later model call");
+        assert_eq!(moment(&agy, &call("subagent")), Moment::Other);
     }
 
     #[test]

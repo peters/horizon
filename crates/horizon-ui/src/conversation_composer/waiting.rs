@@ -88,7 +88,13 @@ impl WaitingMessages {
             .iter()
             .filter(|message| !self.gone.contains(&message.message_id));
         let messages: Vec<_> = messages.cloned().collect();
-        (!messages.is_empty()).then(|| Arc::new(SyncPanelMessageQueue { messages }))
+        let between_steps = queue.between_steps;
+        (!messages.is_empty()).then(|| {
+            Arc::new(SyncPanelMessageQueue {
+                messages,
+                between_steps,
+            })
+        })
     }
 
     pub(crate) fn stands_in_queue(&self, message_id: u64) -> bool {
@@ -169,6 +175,7 @@ mod tests {
         });
         Arc::new(SyncPanelMessageQueue {
             messages: messages.collect(),
+            between_steps: false,
         })
     }
 

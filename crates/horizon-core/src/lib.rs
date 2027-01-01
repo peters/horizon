@@ -24,6 +24,7 @@ mod local_store;
 pub mod machine_forward;
 pub mod machine_watch;
 pub mod machines_file;
+pub mod message_pickup;
 #[cfg(unix)]
 pub mod mobile_build;
 pub mod named_secrets;
