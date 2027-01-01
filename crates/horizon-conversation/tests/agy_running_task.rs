@@ -137,3 +137,87 @@ fn agy_running_task_incremental_matches_full_build() {
         previous = Some(full);
     }
 }
+
+#[test]
+fn agy_subagent_and_task_strips_with_more_row_keep_conversation_open() {
+    let rule = "─".repeat(120);
+    let mid_turn_rows = [
+        "● Messaged 1 subagent",
+        "● Ran 2 commands (python3 - <<'PY' imp... ×2)",
+        "… 11 more actions (1 read, 3 commands, 7 tools) …",
+        "● Called 2 MCP tools (greenhouse-monitor/read_beds ×2)",
+        "● Ran 2 commands (ls -la /work/greenhouse · mkdir -p -m 700 /work/out) (ctrl+o to expand)",
+        "⠿ 2/6 steps · Working...",
+        "  └ ✓ Inspect bed schedule and run moisture join",
+        "    ✓ Run baseline valve check and hits",
+        "    ● Run read-only scan on bed sensors",
+        "    ● Run weather station label check",
+        "    ● Run irrigation log and tank check",
+        "    ○ Verify new readings locally and update counts",
+        "",
+        &rule,
+        "> ",
+        &rule,
+        "  ● Agent(self: Bed Sensor Shard 3) · Gemini Carbon  Editing files · 16m58s",
+        "  ● Agent(self: Bed Sensor Shard 2) · Gemini Carbon  Thresholds validated with strict bounds... ·",
+        "  ● Agent(self: Weather Label Reader) · Gemini Carbon  Waiting for 1 background task · 18m16s",
+        "  ↓ 1 more",
+        &rule,
+        "esc to cancel             Gemini Carbon · high · 4 subagents · /agents · AI Credits",
+    ]
+    .join("\n");
+    for screen in [
+        mid_turn_rows.clone(),
+        format!("> Check greenhouse sensors across beds\n\n{mid_turn_rows}"),
+    ] {
+        let input = lines(&screen);
+        let doc = build(AgentKind::Agy, &input, None);
+        assert_eq!(doc.validate(), Ok(()));
+        assert!(doc.has_conversation_form);
+        assert_eq!(doc.permission_prompt, None);
+        assert_eq!(
+            doc.status.as_ref().map(|s| s.text.as_str()),
+            Some("2/6 steps · Working..."),
+            "{doc:#?}"
+        );
+        assert_eq!(tool_names(&doc), ["Messaged", "Ran", "Called", "Ran"], "{doc:?}");
+        assert!(agent_text(&doc).is_empty(), "{:?}", agent_text(&doc));
+        assert_eq!(
+            horizon_conversation::extract_agent_input_field(AgentKind::Agy, &input),
+            horizon_conversation::AgentInputField::Empty
+        );
+    }
+
+    // Combined task and subagent strips (in one strip or separated by a rule) also cut cleanly.
+    for combined_strip in [
+        "  ● [18:07:26] cargo test running\n  ↓ 2 more\n  ○ Agent(research) · Gemini Carbon  Reading · 12s\n  ↓ 1 more"
+            .to_owned(),
+        format!(
+            "  ● [18:07:26] cargo test running\n{rule}\n  ● Agent(image-generator: Cover) · Gemini Carbon  Running · 4s"
+        ),
+    ] {
+        let with_both = format!(
+            "> Check build\n● Ran (cargo check)\n⡿ Working...\n{rule}\n>\n{rule}\n{combined_strip}\n{rule}\nesc to cancel"
+        );
+        let both_doc = read(&with_both);
+        assert_eq!(both_doc.permission_prompt, None, "{combined_strip}");
+        assert_eq!(both_doc.status.as_ref().map(|s| s.text.as_str()), Some("Working..."));
+        assert!(agent_text(&both_doc).is_empty(), "{:?}", agent_text(&both_doc));
+    }
+
+    // Counterexamples: a lone `↓ 1 more` row, six leading spaces, or more than four subagent rows fail closed.
+    for bad_strip in [
+        "  ↓ 1 more".to_owned(),
+        "      ● Agent(self: Worker) · Gemini Carbon  Editing · 1s".to_owned(),
+        (1..=5)
+            .map(|n| format!("  ● Agent(self: Worker {n}) · Gemini Carbon  Editing · {n}s"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    ] {
+        let bad = format!("> Check build\n● Ran (cargo check)\n{rule}\n>\n{rule}\n{bad_strip}\n{rule}\nesc to cancel");
+        assert!(
+            read(&bad).permission_prompt.is_some(),
+            "unproved strip must stay guarded: {bad_strip}"
+        );
+    }
+}

@@ -13,8 +13,8 @@ const AGY_QUEUE_MARKER: &str = "▸ ";
 const AGY_QUEUE_HINT: &str = " (alt+m to send immediately)";
 /// Stay inside the 26-row mutable tail of the line-format incremental reader.
 const MAX_TAIL_ROWS: usize = 24;
-/// The row below a queued message while Agy hands it to the agent.
-const AGY_QUEUE_SENDING: &str = "⎿  Sending to agent...";
+/// The text after the hook below a queued message while Agy hands it to the agent.
+const AGY_QUEUE_SENDING_TEXT: &str = "Sending to agent...";
 const MAX_QUEUED_ENTRY_ROWS: usize = 8;
 const MAX_TIP_CONT_ROWS: usize = 2;
 
@@ -37,7 +37,7 @@ impl AgyLiveTail {
         }
         let mut cut = trim_blank_end(lines, end);
         let first = cut.saturating_sub(MAX_TAIL_ROWS);
-        let is_sending = cut > first && lines[cut - 1].trim_start() == AGY_QUEUE_SENDING;
+        let is_sending = cut > first && is_agy_queue_sending(&lines[cut - 1]);
         if is_sending {
             cut -= 1;
         }
@@ -128,7 +128,7 @@ fn read_queued_entry(lines: &[String], first: usize, end: usize) -> Option<(usiz
         }
         if (idx < last || !hinted)
             && (parse_line_format_live_status(AgentKind::Agy, row).is_some()
-                || ["● ", "○ ", "⏺ ", "└ ", "> "]
+                || ["● ", "○ ", "⏺ ", "└ ", "⎿ ", "> "]
                     .iter()
                     .any(|prefix| strip_left(row, MAX_RESULT_HOOK_INDENT).starts_with(prefix)))
         {
@@ -192,12 +192,16 @@ fn agy_tip_start(lines: &[String], first: usize, end: usize) -> Option<usize> {
 }
 
 /// The task list that Agy 1.6 hangs below its live row. The row itself has the
-/// count of the finished tasks.
+/// count of the finished tasks. Agy 1.6.2 draws `⎿` and Agy 1.6.7 draws `└`.
 fn agy_task_list_start(lines: &[String], first: usize, end: usize) -> Option<usize> {
-    let is_task = |text: &str| ["● ", "○ ", "✓ "].iter().any(|mark| text.starts_with(mark));
+    let is_task = |text: &str| {
+        ["● ", "○ ", "✓ ", "✗ ", "✘ ", "– ", "- ", "⊘ "]
+            .iter()
+            .any(|mark| text.starts_with(mark))
+    };
     for idx in (first..end).rev() {
         let row = lines[idx].trim_start();
-        if row.strip_prefix('⎿').is_some_and(|rest| is_task(rest.trim_start())) {
+        if strip_agy_hook(&lines[idx]).is_some_and(is_task) {
             return Some(idx);
         }
         if !lines[idx].starts_with([' ', '\t']) || row.is_empty() {
@@ -207,20 +211,23 @@ fn agy_task_list_start(lines: &[String], first: usize, end: usize) -> Option<usi
     None
 }
 
-fn is_agy_tip_head(plain: &str) -> bool {
+fn strip_agy_hook(plain: &str) -> Option<&str> {
     let indent = plain.bytes().take_while(|&b| b == b' ').count();
     if indent > MAX_RESULT_HOOK_INDENT {
-        return false;
+        return None;
     }
-    let Some(after_hook) = plain[indent..].strip_prefix('└') else {
-        return false;
-    };
+    let after_hook = plain[indent..].strip_prefix(['└', '⎿'])?;
     let pad = after_hook.bytes().take_while(|&b| b == b' ').count();
-    if !(1..=2).contains(&pad) {
-        return false;
-    }
-    after_hook[pad..]
-        .strip_prefix("Tip: ")
+    (1..=2).contains(&pad).then_some(&after_hook[pad..])
+}
+
+fn is_agy_queue_sending(plain: &str) -> bool {
+    strip_agy_hook(plain) == Some(AGY_QUEUE_SENDING_TEXT)
+}
+
+fn is_agy_tip_head(plain: &str) -> bool {
+    strip_agy_hook(plain)
+        .and_then(|rest| rest.strip_prefix("Tip: "))
         .is_some_and(|body| !trim_spaces(body).is_empty())
 }
 
@@ -230,5 +237,8 @@ fn is_agy_tip_continuation(plain: &str) -> bool {
         return false;
     }
     let rest = trim_spaces(&plain[indent..]);
-    !rest.is_empty() && !["└", "▸", "● ", "○ ", "⏺ ", "> "].iter().any(|p| rest.starts_with(p))
+    !rest.is_empty()
+        && !["└", "⎿", "▸", "● ", "○ ", "⏺ ", "> "]
+            .iter()
+            .any(|p| rest.starts_with(p))
 }

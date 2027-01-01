@@ -306,23 +306,47 @@ const AGY_MENU_KEYS: &str = "↑/↓ Navigate · enter Select · tab Complete";
 const AGY_MENU_FOOTER_ROWS: usize = 4;
 const AGY_MENU_MAX_ROWS: usize = 24;
 
-/// Agy lists its running tasks between the composer and the footer rule:
-/// `● [18:07:26] <command> running`. Return the composer rule above the
-/// strip, so the strip is cut with the composer (CONV-143).
+/// Agy lists its running tasks and subagents between the composer and the
+/// footer rule: `● [18:07:26] <command> running`, `● Agent(<role>) · …`, and
+/// `↓ <n> more`. Return the composer rule above one or two such strips, so the
+/// strips are cut with the composer (CONV-143, CONV-147).
 fn agy_task_strip_top(plain_slice: &[String], lower: usize) -> Option<usize> {
-    for (rows, idx) in (0..lower).rev().enumerate() {
+    let first = agy_single_strip_top(plain_slice, lower)?;
+    Some(agy_single_strip_top(plain_slice, first).unwrap_or(first))
+}
+
+const AGY_STRIP_SECTION_MAX_ROWS: usize = 4;
+
+fn agy_single_strip_top(plain_slice: &[String], lower: usize) -> Option<usize> {
+    let mut task_rows = 0usize;
+    let mut subagent_rows = 0usize;
+    let mut pending_more = false;
+    for idx in (0..lower).rev() {
         let plain = &plain_slice[idx];
         if is_composer_rule(plain, AgentKind::Agy) {
-            return (rows > 0).then_some(idx);
+            return (!pending_more && (task_rows > 0 || subagent_rows > 0)).then_some(idx);
         }
-        if rows >= AGY_TASK_STRIP_MAX_ROWS || !is_agy_task_row(plain) {
+        if is_agy_strip_more_row(plain) {
+            if pending_more {
+                return None;
+            }
+            pending_more = true;
+        } else if is_agy_task_row(plain) {
+            task_rows += 1 + usize::from(std::mem::replace(&mut pending_more, false));
+            if task_rows > AGY_STRIP_SECTION_MAX_ROWS {
+                return None;
+            }
+        } else if is_agy_subagent_row(plain) {
+            subagent_rows += 1 + usize::from(std::mem::replace(&mut pending_more, false));
+            if subagent_rows > AGY_STRIP_SECTION_MAX_ROWS {
+                return None;
+            }
+        } else {
             return None;
         }
     }
     None
 }
-
-const AGY_TASK_STRIP_MAX_ROWS: usize = 4;
 
 /// `● [HH:MM:SS] <command> <state>`. The dot blinks to `○` or is not drawn.
 fn is_agy_task_row(plain: &str) -> bool {
@@ -346,6 +370,35 @@ fn is_agy_task_row(plain: &str) -> bool {
             }
         });
     is_clock && !trim_spaces(command).is_empty()
+}
+
+/// `● Agent(<type>: <role>) · <model>  <activity> · <duration>`. The dot can
+/// blink or show completion, and a narrow screen can cut the right end.
+fn is_agy_subagent_row(plain: &str) -> bool {
+    if plain.bytes().take_while(|&b| b == b' ').count() > 2 {
+        return false;
+    }
+    let row = trim_spaces(plain);
+    let rest = ["● ", "○ ", "✓ ", "✗ ", "✘ "]
+        .iter()
+        .find_map(|glyph| row.strip_prefix(glyph))
+        .unwrap_or(row);
+    let Some(inside) = rest.strip_prefix("Agent(") else {
+        return false;
+    };
+    inside.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_')
+        && (inside.contains(')') || inside.ends_with("...") || inside.ends_with('…'))
+}
+
+/// `  ↓ 1 more` at the bottom of a task or subagent strip.
+fn is_agy_strip_more_row(plain: &str) -> bool {
+    if plain.bytes().take_while(|&b| b == b' ').count() > 4 {
+        return false;
+    }
+    trim_spaces(plain)
+        .strip_prefix("↓ ")
+        .and_then(|rest| rest.strip_suffix(" more"))
+        .is_some_and(|count| !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn grok_boxed_composer_start(plain_slice: &[String], tail: usize) -> Option<usize> {
