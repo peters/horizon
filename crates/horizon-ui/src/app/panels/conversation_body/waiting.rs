@@ -86,6 +86,7 @@ pub(super) fn show(
         count,
         kept,
         asks: input.asks,
+        between_steps: queue.between_steps,
         agent: input.agent,
         notice,
     };
@@ -290,6 +291,7 @@ struct GroupLine<'a> {
     count: usize,
     kept: bool,
     asks: bool,
+    between_steps: bool,
     agent: &'a str,
     /// Why the last action did nothing.
     notice: Option<&'a str>,
@@ -307,6 +309,7 @@ impl GroupLine<'_> {
             Some(notice) => (notice.to_owned(), theme::PALETTE_YELLOW()),
             None if self.kept => ("You stopped the agent".to_owned(), theme::FG_SOFT()),
             None if self.asks => ("When you have answered".to_owned(), theme::FG_SOFT()),
+            None if self.between_steps => (format!("At {}'s next step", self.agent), theme::FG_SOFT()),
             None => (format!("When {} is done", self.agent), theme::FG_SOFT()),
         };
         let icon = ICON_SIZE * zoom;

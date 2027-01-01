@@ -333,8 +333,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   show **Agent is working · Enter sends**. Pressing **Send** or `Enter` holds
   the message in the panel's FIFO queue on the home (up to 16 entries) without
   writing bytes into the running turn, lists it in **N queued** above the
-  composer, and delivers all waiting messages together as one text once the
-  agent waits for input. **Stop** keeps the waiting messages, and they do not go
+  composer, and delivers all waiting messages together as one text. An agent with
+  the hooks of Horizon gets them at its next step, after a tool call, and works
+  on. Without hooks, or without another step, they go out when the agent waits
+  for input. **Stop** keeps the waiting messages, and they do not go
   out by themselves after it. Slash commands wait until the agent is idle.
   For Grok and Pi on the full screen, the hooks of the agent tell the home when
   the agent works, and **Conversation** shows the message field below the

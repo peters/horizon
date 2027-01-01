@@ -117,13 +117,16 @@ fn lifecycle_event(input: &AgyInput, ledger: Option<&TurnLedger>, now: i64) -> O
     }
 }
 
-/// The stdout of an Agy hook: the restart notice as a system message before
-/// the next model call, or an empty object, which changes nothing.
-pub(super) fn output(notice: Option<&str>) -> serde_json::Value {
-    notice.map_or_else(
-        || serde_json::json!({}),
-        |notice| serde_json::json!({"injectSteps": [{"systemMessage": {"systemMessage": notice}}]}),
-    )
+/// The stdout of an Agy hook: the restart notice as a system message and the message of the person, both before the next
+/// model call, or an empty object, which changes nothing.
+pub(super) fn output(notice: Option<&str>, message: Option<&str>) -> Value {
+    let notice = notice.map(|text| serde_json::json!({"systemMessage": {"systemMessage": text}}));
+    let message = message.map(|text| serde_json::json!({"userMessage": text}));
+    let steps: Vec<Value> = notice.into_iter().chain(message).collect();
+    if steps.is_empty() {
+        return serde_json::json!({});
+    }
+    serde_json::json!({"injectSteps": steps})
 }
 
 #[cfg(test)]
@@ -325,10 +328,15 @@ mod tests {
 
     #[test]
     fn the_output_injects_the_notice_as_a_system_message() {
-        assert_eq!(output(None), serde_json::json!({}));
+        assert_eq!(output(None, None), serde_json::json!({}));
         assert_eq!(
-            output(Some("Horizon restarts in 3 min.")),
+            output(Some("Horizon restarts in 3 min."), None),
             serde_json::json!({"injectSteps": [{"systemMessage": {"systemMessage": "Horizon restarts in 3 min."}}]})
+        );
+        assert_eq!(
+            output(Some("Notice"), Some("Use blue")),
+            serde_json::json!({"injectSteps": [{"systemMessage": {"systemMessage": "Notice"}}, {"userMessage": "Use blue"}]}),
+            "the words of the person are a message of the person"
         );
     }
 }

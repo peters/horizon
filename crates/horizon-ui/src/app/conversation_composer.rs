@@ -5,6 +5,7 @@ mod clear_context;
 mod dispatch;
 mod file_picker;
 mod home_queue;
+mod message_pickup;
 mod offline;
 mod one_input;
 mod waiting_messages;
@@ -46,6 +47,7 @@ pub(in crate::app) use dispatch::native_paste_pending;
 use dispatch::{Dispatched, OutgoingMessage};
 pub(in crate::app) use file_picker::ComposerFilePicker;
 pub(in crate::app) use horizon_core::HomeQueueDrainer;
+pub(in crate::app) use message_pickup::MessagePickups;
 
 const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
 

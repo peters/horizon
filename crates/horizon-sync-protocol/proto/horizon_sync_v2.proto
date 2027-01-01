@@ -441,6 +441,8 @@ message QueuedPanelMessage {
 // The messages of one agent, oldest first. The home holds them in memory only.
 message PanelMessageQueue {
   repeated QueuedPanelMessage messages = 1;
+  // The messages go to the agent at its next step. Without it, they go out when the agent is done.
+  bool between_steps = 2;
 }
 
 // Where a model change stands that waits, or waited, for the agent.

@@ -33,7 +33,10 @@ fn published(messages: Vec<QueuedPanelMessage>) -> Option<PanelMessageQueue> {
         panels: vec![PanelSummary {
             panel_id: "p1".into(),
             workspace_id: "w1".into(),
-            message_queue: Some(PanelMessageQueue { messages }),
+            message_queue: Some(PanelMessageQueue {
+                messages,
+                between_steps: true,
+            }),
             ..PanelSummary::default()
         }],
         ..NodePublish::default()

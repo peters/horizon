@@ -131,6 +131,7 @@ impl HorizonApp {
         let remote_browser_credentials = spawn_remote_browser_credentials(config, egui_ctx);
         let named_secrets = spawn_named_secrets(config, session_store.home(), egui_ctx);
         let settings_io = super::settings_io::SettingsIo::with_context(egui_ctx);
+        let home_root = session_store.home().root().to_path_buf();
 
         let bootstrap = AppBootstrap {
             config_path,
@@ -148,6 +149,9 @@ impl HorizonApp {
             settings_io,
         };
         let mut app = Self::initial_state(config, bootstrap);
+        if !cfg!(test) {
+            app.message_pickups.serve(home_root, egui_ctx);
+        }
         app.restart_seed_wake = super::restart_wake::SeedWake::armed(restart_seed_panels);
         app.restore_saved_session_deletion_notice();
 
@@ -277,7 +281,7 @@ impl HorizonApp {
             transcript_deletes: super::transcript_deletes::PendingTranscriptDeletes::default(),
             keep_running: super::keep_running::KeepRunning::default(),
             window_wake: super::keep_running::WindowWakeWorker::default(),
-            pending_close_workspace_panels: None, restart_drain: None, restart_wake: None, restart_seed_wake: None, agent_updates: AgentUpdateRestarts::default(), conversation_worker: horizon_core::ConversationWorker::new(), conversation_find_worker: horizon_core::ConversationFindWorker::new(), conversation_image_worker: horizon_core::conversation_assets::ConversationImageWorker::new(), conversation_embed_opener: super::panels::default_conversation_embed_opener(), conversation_repaint_hook: None, delayed_composer_writes: horizon_core::DelayedTerminalWrites::new(), home_queue_drains: super::conversation_composer::HomeQueueDrainer::new(), stop_prompt_recoveries: std::collections::HashMap::new(), pending_clears: std::collections::HashMap::new(), composer_attachments: super::conversation_composer::ComposerAttachmentStager::new(), composer_file_picker: None,
+            pending_close_workspace_panels: None, restart_drain: None, restart_wake: None, restart_seed_wake: None, agent_updates: AgentUpdateRestarts::default(), conversation_worker: horizon_core::ConversationWorker::new(), conversation_find_worker: horizon_core::ConversationFindWorker::new(), conversation_image_worker: horizon_core::conversation_assets::ConversationImageWorker::new(), conversation_embed_opener: super::panels::default_conversation_embed_opener(), conversation_repaint_hook: None, delayed_composer_writes: horizon_core::DelayedTerminalWrites::new(), home_queue_drains: super::conversation_composer::HomeQueueDrainer::new(), message_pickups: super::conversation_composer::MessagePickups::default(), stop_prompt_recoveries: std::collections::HashMap::new(), pending_clears: std::collections::HashMap::new(), composer_attachments: super::conversation_composer::ComposerAttachmentStager::new(), composer_file_picker: None,
         }
     }
 }

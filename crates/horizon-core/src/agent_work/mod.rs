@@ -71,6 +71,8 @@ pub use transcript::{
 pub const WORK_ROOT_ENV: &str = "HORIZON_WORK_ROOT";
 pub const WORK_PANEL_ENV: &str = "HORIZON_WORK_PANEL";
 pub const WORK_OWNER_ENV: &str = "HORIZON_WORK_OWNER";
+/// What Grok does with a message that it gets during a turn: `queue` or `steer`.
+pub(crate) const GROK_FOLLOW_UP_ENV: &str = "GROK_FOLLOW_UP_BEHAVIOR";
 pub const WORK_KIND_ENV: &str = "HORIZON_WORK_KIND";
 /// The value of [`WORK_KIND_ENV`] in the launch of a Claude Code panel.
 pub(crate) const WORK_KIND_CLAUDE: &str = "claude";

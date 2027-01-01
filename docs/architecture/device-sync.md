@@ -3717,6 +3717,28 @@ Enter:
   when the home reports a turn, because only such a home keeps a message back
   while the agent works or asks. The other values of the summary do not say
   this: an agent without a report also shows no state.
+- **An agent takes its messages between two steps (`SYNC-255`).** With the queue
+  of `SYNC-247` alone, an agent reads a message only at the end of its turn. A
+  turn can take an hour, and **Send now** stops the work. The work hooks of all
+  five agents run between two steps, and the agent waits for them.
+  The hook chooses only the time. It does not give the message as hook context:
+  in a test with the real programs, Claude Code and Agy read such a text as an
+  instruction of a stranger and did not follow it. The message goes through the
+  input that the agent reads as the words of its person. The home types it into
+  Claude Code, Codex, Pi and Grok while the hook waits. Agy keeps a typed message
+  until its turn ends, but its hook can add a user message.
+  Grok has the same behavior as Agy by default. `GROK_FOLLOW_UP_BEHAVIOR=steer`
+  changes that. A message that a person types in the terminal of Grok then also
+  goes into the running turn, as with Claude Code, Codex and Pi.
+  A file cannot carry the messages, because the app thread must not wait for a
+  disk, and **Edit** and the hook could then have the same message. The hook
+  therefore asks the running Horizon on a socket in `<home>/pickup/`
+  (`message_pickup`). The queue in memory decides who has the message. The app
+  thread never waits for a hook.
+  Limits: an agent that only thinks or writes has no step, so its messages wait
+  for the end of the turn. A Grok that started before this function keeps the
+  rule of `SYNC-252`. An agent without the hooks of Horizon does the same. A home
+  with a path that is too long for a socket has no pickup.
 - **A device reads and changes the waiting messages (`SYNC-250`).** A preview
   is one short line of the conversation document, so a device could not edit a
   message, and it could not say which message to remove. `PanelSummary.message_queue`

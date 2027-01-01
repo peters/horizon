@@ -4411,10 +4411,10 @@ The conversation view has a text field below the conversation.
   queues of their own. After a Stop, Claude Code, Codex and Grok start on the
   messages in their queue at once, and Agy and Pi put them back into the
   field. The home therefore keeps each message itself until the agent can
-  read it, and the rule is the same for all five kinds. The cost is that an
-  agent does not read a message in the middle of its work. **Send now** is the
-  way around that: it stops the agent, and then the agent gets all waiting
-  messages. A command that runs in that moment stops too, but Codex lets it
+  read it, and the rule is the same for all five kinds. The agent asks for its
+  messages between two steps of a turn and works on (`SYNC-255`). **Send now** is
+  for a message that cannot wait for that: it stops the agent, and then the agent
+  gets all waiting messages. A command that runs in that moment stops too, but Codex lets it
   run on in the background. The messages go out together because the person
   often corrects an earlier message with a later one. After a **Stop** the
   messages stay, because the person wanted the agent to stand still. They go

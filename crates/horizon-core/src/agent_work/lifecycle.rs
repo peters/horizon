@@ -22,8 +22,8 @@ use super::repository::{
     resolve_panel_git_facts, scan_jsonl_session_facts_for,
 };
 use super::{
-    PI_EXTENSION_FILE, ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState, WORK_EXECUTABLE_ENV,
-    WORK_KIND_CLAUDE, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore,
+    GROK_FOLLOW_UP_ENV, PI_EXTENSION_FILE, ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState,
+    WORK_EXECUTABLE_ENV, WORK_KIND_CLAUDE, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore,
 };
 
 const MISSING_TRANSCRIPT_COOLDOWN: Duration = Duration::from_secs(2);
@@ -734,6 +734,11 @@ impl WorkLaunch<'_> {
             (WORK_EXECUTABLE_ENV, executable),
         ] {
             env.insert(key.to_owned(), value.to_owned());
+        }
+        if integration == WorkIntegration::GrokUserHooks {
+            // Grok then reads a message at its next step, as the other agents do (`SYNC-255`).
+            env.entry(GROK_FOLLOW_UP_ENV.to_owned())
+                .or_insert_with(|| "steer".to_owned());
         }
         Some(Arc::new(WorkOwner {
             store,
