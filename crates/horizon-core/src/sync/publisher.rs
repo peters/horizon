@@ -941,9 +941,8 @@ fn build_panel_summaries(
         item.agent_why = sanitize_agent_why(item.agent_why.take());
         item.agent_model_wait = sanitize_agent_model_wait(item.agent_model_wait.take());
         item.message_queue = sanitize_message_queue(item.message_queue.take());
-        // Keep brief_goal, brief_now, and brief_result in the republish signature
-        // so brief updates trigger catalog publication; rapid brief-only updates
-        // are throttled in the home producer to at most once every 2 s per panel.
+        // Keep brief_goal, brief_now and brief_result in the republish signature, so a brief update is published.
+        // The home producer throttles brief-only updates to at most one every 2 s per panel.
         let mut norm = item.clone();
         (
             norm.tail_line_no,

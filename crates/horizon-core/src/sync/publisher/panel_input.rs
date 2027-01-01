@@ -900,14 +900,7 @@ pub(super) fn evaluate_panel_input(
             (_, None) if is_prompt_action => {
                 oc = InputOutcome::PromptStale;
             }
-            (Some(t), Some(b)) => {
-                let stop = stop_key::StopKey::read(inp, panel, t, &b);
-                match (t.write_counted_input(&b), stop) {
-                    (Some(typed), Some(stop)) => stop.went_out(t, typed, now),
-                    (Some(_), None) => {}
-                    (None, _) => oc = InputOutcome::TargetMissing,
-                }
-            }
+            (Some(t), Some(b)) if stop_key::write(inp, panel, t, &b, now) => {}
             _ => oc = InputOutcome::TargetMissing,
         }
     }

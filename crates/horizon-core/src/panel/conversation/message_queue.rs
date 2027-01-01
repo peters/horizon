@@ -265,6 +265,7 @@ impl PanelMessageQueueHandle {
     }
 
     /// Remove the messages of `ids`. Returns whether all of them were still there; if not, nothing changes.
+    #[must_use]
     pub fn take_batch(&self, ids: &[u64]) -> bool {
         self.change(|inner| {
             let found = inner.items.iter().filter(|item| ids.contains(&item.id)).count();
@@ -274,6 +275,7 @@ impl PanelMessageQueueHandle {
     }
 
     /// Remove and return the queued message whose unique `id` matches `expected_id`.
+    #[must_use]
     pub fn remove_by_id(&self, expected_id: u64) -> Option<QueuedPanelMessage> {
         self.change(|inner| {
             let position = inner.items.iter().position(|item| item.id == expected_id)?;

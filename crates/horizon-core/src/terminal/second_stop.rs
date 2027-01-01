@@ -79,7 +79,7 @@ mod tests {
             kitty_keyboard: false,
         })
         .expect("terminal");
-        let writes: Arc<Mutex<Vec<(Vec<u8>, Instant)>>> = Arc::default();
+        let writes = Arc::new(Mutex::new(Vec::<(Vec<u8>, Instant)>::new()));
         let seen = Arc::clone(&writes);
         let away = terminal.sync_handle().with_input_observer(Arc::new(move |bytes, at| {
             seen.lock().expect("writes").push((bytes.to_vec(), at));
