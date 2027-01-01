@@ -142,6 +142,38 @@ fn make_code_doc(target_bytes: usize) -> ConversationDocument {
 }
 
 #[test]
+fn text_size_reuses_slot_content_only_for_the_same_document() {
+    use super::virtual_list::VirtualListState;
+    use super::{HistoryExtentInput, block_layout_cache_key, metrics_for_test};
+
+    let mut list = VirtualListState::default();
+    let sync = |list: &mut VirtualListState, doc: &ConversationDocument, zoom| {
+        let metrics = metrics_for_test(zoom, ResolvedTheme::Dark);
+        let inputs = block_layout_cache_key(BlockId(0), 0, 720.0, 1.0, false, true, &metrics).inputs;
+        super::cache::reset_content_hash_count();
+        list.sync_document(doc, inputs, false, &metrics);
+        list.slots()[0].content_hash
+    };
+    let mut doc = make_code_doc(64 * 1024);
+    let original = sync(&mut list, &doc, 1.0);
+    list.set_scroll_offset_y(200.0);
+    assert_eq!(sync(&mut list, &doc, 1.5), original);
+    assert_eq!(super::cache::content_hash_bytes(), 0, "only text size changed");
+
+    doc = make_code_doc(4096);
+    doc.revision += 1;
+    let revised = sync(&mut list, &doc, 0.8);
+    assert_ne!(revised, original, "a revision can change text under the same id");
+    list.stage_history_inputs(HistoryExtentInput {
+        history_generation: 1,
+        ..Default::default()
+    });
+    doc.blocks = make_code_doc(2048).blocks;
+    let replaced = sync(&mut list, &doc, 1.0);
+    assert_ne!(replaced, revised, "a new history can reuse both the id and revision");
+}
+
+#[test]
 fn idle_frame_large_code_block_does_zero_hashing_and_equal_counts() {
     let _theme = with_theme(ResolvedTheme::Dark);
 

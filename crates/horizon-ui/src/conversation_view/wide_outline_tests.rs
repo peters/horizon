@@ -733,6 +733,92 @@ fn current_outline_row_stays_in_view_after_text_size_change() {
 }
 
 #[test]
+fn text_size_lays_out_only_nearby_turns_and_keeps_the_last_turn_visible() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = Context::default();
+    let mut view = ConversationView::new(325);
+    let mut doc = make_doc(2048, 1);
+    for block in doc.blocks.iter_mut().step_by(4) {
+        *block = person_block(block.id.line(), "Short");
+    }
+    let size = vec2(2200.0, 800.0);
+    let mut time = 0.0;
+    for zoom in [1.0, 1.5, 0.8, 1.0] {
+        let options = ConversationViewOptions {
+            zoom,
+            ..Default::default()
+        };
+        view.outline_state_mut().reset_test_counters();
+        let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, time, vec![]));
+        time += 0.1;
+        let outline = view.outline_state();
+        let rect = outline.last_outline_rect().expect("wide outline");
+        let rows = outline.last_row_rects();
+        let (id, _, last) = rows.last().expect("visible rows");
+        assert_eq!(*id, doc.blocks[doc.blocks.len() - 2].id);
+        assert!(last.bottom() <= rect.bottom() + 0.5, "tail clipped at {zoom}");
+        assert!(rows.windows(2).all(|pair| pair[0].2.bottom() < pair[1].2.top()));
+        assert!(
+            outline.galley_layouts() < 50,
+            "at {zoom}, laid out {} rows for {} visible rows",
+            outline.galley_layouts(),
+            rows.len()
+        );
+        view.outline_state_mut().reset_test_counters();
+        let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, time, vec![]));
+        time += 0.1;
+        assert_eq!(view.outline_state().galley_layouts(), 0);
+    }
+}
+
+#[test]
+fn scrolling_up_keeps_the_wheel_distance_when_new_turns_wrap() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = Context::default();
+    let mut view = ConversationView::new(326);
+    let doc = make_doc(80, 1);
+    let size = vec2(1680.0, 500.0);
+    let options = ConversationViewOptions::default();
+    let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.0, vec![]));
+    let over = view.outline_state().last_outline_rect().expect("outline").center();
+    view.outline_state_mut().reset_test_counters();
+    for step in 1..=6 {
+        let (id, _, before) = view.outline_state().last_row_rects()[0];
+        let input = raw_input(size, f64::from(step) / 10.0, vec![Event::PointerMoved(over)]);
+        let distance = 144.0;
+        let _ = ctx
+            .run_ui(input, |ui| {
+                ui.input_mut(|input| input.smooth_scroll_delta.y = distance);
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                    let _ = view.show(ui, &doc, options);
+                });
+            })
+            .discard_textures();
+        let (_, _, after) = view
+            .outline_state()
+            .last_row_rects()
+            .iter()
+            .find(|row| row.0 == id)
+            .expect("old top row still in view");
+        assert!(
+            (after.top() - before.top() - distance).abs() < 0.5,
+            "step {step} moved the row by {}",
+            after.top() - before.top()
+        );
+    }
+    assert!(
+        view.outline_state().galley_layouts() > 0,
+        "the wheel must expose new rows"
+    );
+    let (id, _, before) = view.outline_state().last_row_rects()[1];
+    view.release_layout_cache();
+    let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.8, vec![]));
+    let (restored, _, after) = view.outline_state().last_row_rects()[1];
+    assert_eq!(restored, id, "return to the panel must keep the outline position");
+    assert!((before.top() - after.top()).abs() < 0.5);
+}
+
+#[test]
 fn steady_and_pointer_only_frames_do_not_walk_all_outline_rows() {
     let _guard = with_theme(ResolvedTheme::Dark);
     let ctx = Context::default();

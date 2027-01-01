@@ -113,9 +113,10 @@ impl VirtualListState {
         } else {
             metrics.scroll_pad_top
         };
-        let pin_before_sync = self
-            .pin_before_sync(geometry_changed, prev_scroll_pad_top)
-            .map(|pin| self.surviving_pin(pin, doc, prev_scroll_pad_top));
+        let mut pin_before_sync = self.pin_before_sync(geometry_changed, prev_scroll_pad_top);
+        if doc_changed {
+            pin_before_sync = pin_before_sync.map(|pin| self.surviving_pin(pin, doc, prev_scroll_pad_top));
+        }
         let tail_place = if geometry_changed {
             None
         } else {
@@ -345,8 +346,15 @@ impl VirtualListState {
             HashMap::new()
         };
 
+        // A reflow invalidates heights, but the same document still has the same block bodies.
+        let same_document = !self.is_document_new(doc);
         for (idx, block) in doc.blocks.iter().enumerate() {
-            let (content_hash, has_embed) = hash_block_body_meta(&block.body);
+            let (content_hash, has_embed) = if same_document {
+                let slot = &self.slots[idx];
+                (slot.content_hash, slot.has_embed)
+            } else {
+                hash_block_body_meta(&block.body)
+            };
             let hidden_trailing_question =
                 hide_trailing_question && idx + 1 == doc.blocks.len() && matches!(block.body, BlockBody::Question(_));
             let prev_slot = if geometry_changed {

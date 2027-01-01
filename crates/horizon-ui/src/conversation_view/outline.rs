@@ -21,8 +21,9 @@ use super::{exact_clicked, exact_hovered};
 
 mod frame;
 mod galley;
+mod rows;
 
-use galley::{CachedOutlineGalley, OutlineGalleyKey, RowSpec, layout_header_galley, layout_outline_row_galley};
+use galley::{CachedOutlineGalley, OutlineGalleyKey, RowSpec, layout_header_galley};
 
 /// Header label painted at the top of the wide-mode turn outline.
 pub(super) const OUTLINE_HEADER_LABEL: &str = "Turns";
@@ -69,6 +70,8 @@ struct OutlineRow {
     block_id: BlockId,
     content_hash: u64,
     text: String,
+    /// The height for the current row key survives the release of the galley.
+    measured_height: f32,
     cached_galley: Option<CachedOutlineGalley>,
 }
 
@@ -93,6 +96,8 @@ pub(super) struct TurnOutlineState {
     /// Top and bottom of each row in list coordinates, for `row_spans_key`.
     row_spans: Vec<(f32, f32)>,
     row_spans_key: Option<OutlineGalleyKey>,
+    /// Rows known to have a galley for this key, including both keyboard neighbours.
+    measured_rows: std::ops::Range<usize>,
     cached_header: Option<CachedOutlineGalley>,
     scroll_offset_y: f32,
     last_content_height: f32,
@@ -133,7 +138,7 @@ impl TurnOutlineState {
         for row in &mut self.rows {
             row.cached_galley = None;
         }
-        self.row_spans_key = None;
+        self.measured_rows = 0..0;
     }
 
     /// Synchronize loaded `Person` rows with `doc` when `(doc.revision, history_generation)`
@@ -174,6 +179,7 @@ impl TurnOutlineState {
                     block_id: block.id,
                     content_hash,
                     text,
+                    measured_height: 0.0,
                     cached_galley: None,
                 });
             }
@@ -187,7 +193,7 @@ impl TurnOutlineState {
             self.keep_current_in_view = true;
         }
         self.rows = new_rows;
-        self.row_spans_key = None;
+        self.row_spans.clear();
     }
 
     /// Rect in which the outline takes the wheel. `None` below the wide step and
@@ -300,44 +306,16 @@ impl TurnOutlineState {
         );
         let viewport_height = list_rect.height().max(0.0);
 
-        if self.row_spans_key != Some(spec.key) || self.row_spans.len() != self.rows.len() {
-            self.rebuild_row_spans(ui, &spec);
-        }
-        let content_height = self.row_spans.last().map_or(0.0, |span| span.1);
-        // A lower list hides its last row, for example when the composer grows.
-        // Show the current row again if it was in view.
-        if viewport_height < self.last_viewport_height
-            && let Some(&(top, bottom)) = current_index.and_then(|idx| self.row_spans.get(idx))
-        {
-            self.keep_current_in_view |=
-                top >= self.scroll_offset_y && bottom <= self.scroll_offset_y + self.last_viewport_height;
-        }
-        self.last_content_height = content_height;
-        self.last_viewport_height = viewport_height;
-
-        let row_geometry = Some((text_width.to_bits(), font_size.to_bits()));
-        if self.last_row_geometry != row_geometry {
-            self.last_row_geometry = row_geometry;
-            self.keep_current_in_view = true;
-        }
-        let max_scroll = (content_height - viewport_height).max(0.0);
-        self.scroll_offset_y = self.scroll_offset_y.clamp(0.0, max_scroll);
-        if current_block != self.last_current_block || self.keep_current_in_view {
-            self.last_current_block = current_block;
-            self.keep_current_in_view = false;
-            if let Some(span) = current_index.and_then(|idx| self.row_spans.get(idx).copied()) {
-                self.scroll_span_into_view(span);
-            }
-        }
+        let rows = self.prepare_rows(ui, &spec, viewport_height, current_index);
 
         let header_painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(outline_rect));
         header_painter.galley(header_pos, header_galley, muted_text(metrics.theme));
 
-        if viewport_height < 1.0 {
+        if rows.is_empty() {
             return TurnOutlineOutput::default();
         }
 
-        self.paint_visible_rows(ui, frame, &spec, list_rect, current_block)
+        self.paint_visible_rows(ui, frame, &spec, list_rect, current_block, rows)
     }
 
     /// Scroll the list by the least distance that shows the row `span` in full.
@@ -366,16 +344,11 @@ impl TurnOutlineState {
         spec: &RowSpec,
         list_rect: Rect,
         current_block: Option<BlockId>,
+        range: std::ops::Range<usize>,
     ) -> TurnOutlineOutput {
         let mut output = TurnOutlineOutput::default();
         let scroll_y = self.scroll_offset_y;
-        let vis_top = scroll_y;
-        let vis_bottom = scroll_y + list_rect.height();
         let pointer_interactive = frame.pointer_interactive;
-        let first = self
-            .row_spans
-            .partition_point(|span| span.1 <= vis_top)
-            .saturating_sub(1);
         let half_gap = spec.gap * 0.5;
         let pixels_per_point = ui.ctx().pixels_per_point();
         let bar_width = (OUTLINE_ACCENT_BAR_WIDTH * pixels_per_point).round().max(1.0) / pixels_per_point;
@@ -387,10 +360,9 @@ impl TurnOutlineState {
                 .layout(Layout::top_down(Align::Min)),
             |list_ui| {
                 list_ui.set_clip_rect(list_ui.clip_rect().intersect(list_rect));
-                let rows = self.rows.get(first..).unwrap_or_default();
-                let spans = self.row_spans.get(first..).unwrap_or_default();
+                let rows = &self.rows[range.clone()];
+                let spans = &self.row_spans[range];
                 for (row, &(y, row_bottom)) in rows.iter().zip(spans) {
-                    let below_view = y >= vis_bottom;
                     #[cfg(test)]
                     {
                         self.last_rows_visited = self.last_rows_visited.saturating_add(1);
@@ -464,9 +436,6 @@ impl TurnOutlineState {
                     if pointer_click || kbd_click {
                         output.clicked_block = Some(row.block_id);
                     }
-                    if below_view {
-                        break;
-                    }
                 }
             },
         );
@@ -513,39 +482,6 @@ impl TurnOutlineState {
             galley: Arc::clone(&galley),
         });
         galley
-    }
-
-    /// Lay out each row that has no galley for `spec.key` and record the top and
-    /// bottom of every row. This is the only walk over all rows; `show` calls it
-    /// when the rows or the row geometry changed, not on a steady frame.
-    fn rebuild_row_spans(&mut self, ui: &Ui, spec: &RowSpec) {
-        #[cfg(test)]
-        {
-            self.row_span_rebuilds = self.row_span_rebuilds.saturating_add(1);
-        }
-        self.row_spans.clear();
-        self.row_spans.reserve(self.rows.len());
-        let mut y = 0.0_f32;
-        for (idx, row) in self.rows.iter_mut().enumerate() {
-            if idx > 0 {
-                y += spec.gap;
-            }
-            if row.cached_galley.as_ref().is_none_or(|cached| cached.key != spec.key) {
-                #[cfg(test)]
-                {
-                    self.galley_layouts = self.galley_layouts.saturating_add(1);
-                }
-                let galley = layout_outline_row_galley(ui, &row.text, spec);
-                row.cached_galley = Some(CachedOutlineGalley { key: spec.key, galley });
-            }
-            let row_h = row
-                .cached_galley
-                .as_ref()
-                .map_or(spec.line_height, |cached| cached.galley.size().y.max(spec.line_height));
-            self.row_spans.push((y, y + row_h));
-            y += row_h;
-        }
-        self.row_spans_key = Some(spec.key);
     }
 }
 

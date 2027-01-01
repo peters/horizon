@@ -114,7 +114,6 @@ struct PanelUiOutcome {
     command: Option<PanelCommand>,
     rename_action: RenameEditAction,
     set_view: Option<PanelView>,
-    set_text_size: Option<ConversationTextSize>,
     details: DetailsDrawerOutcome,
     #[cfg(target_os = "linux")]
     cast_slot: Option<CastButtonSlot>,
@@ -612,7 +611,8 @@ impl HorizonApp {
                         &mut self.panel_render_caches.open_text_size_menu,
                     );
                     if let Some(selected) = text_size_tool.selected {
-                        outcome.set_text_size = Some(selected);
+                        // The transcript and the draft read the panel size later in this pass.
+                        self.set_panel_conversation_text_size(ctx, panel_id, selected);
                         outcome.request_focus();
                     }
                     if text_size_tool.has_focus {

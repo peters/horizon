@@ -200,6 +200,52 @@ fn select_text_size_from_menu(
 }
 
 #[test]
+fn text_size_changes_on_the_frame_that_selects_the_menu_row() {
+    let (_temp, ctx, mut app) = test_app_with_config_and_startup(
+        &fixture_config(),
+        StartupDecision::Ephemeral {
+            runtime_state: Box::new(RuntimeState::default()),
+        },
+    );
+    let id = add_static_panel(&mut app, PanelKind::Claude, SYNTHETIC_CLAUDE_TRANSCRIPT, [952.0, 760.0]);
+    let initial = settle_conversation_build(&ctx, &mut app, id);
+    let button = find_exact_text_rect(&initial, "Auto").expect("text size tool");
+    app.canvas_view.pan_offset[1] += 140.0 - button.center().y;
+    let _ = frame(&ctx, &mut app, Vec::new());
+    let field = app.panel_render_caches.conversation_composers[&id]
+        .last_field_screen_rect()
+        .expect("draft field");
+    let _ = click_at(&ctx, &mut app, field.center());
+    let mut output = frame(&ctx, &mut app, vec![Event::Text("Harbor".into())]);
+    assert_eq!(app.panel_render_caches.conversation_composers[&id].draft.text, "Harbor");
+    let height = |output: &FullOutput, needle: &str| {
+        collect_texts(output)
+            .into_iter()
+            .find(|(text, _)| text.contains(needle))
+            .unwrap_or_else(|| panic!("expected visible {needle}"))
+            .1
+            .height()
+    };
+    for (from, to) in [("Auto", "150 %"), ("150 %", "Auto")] {
+        let button = find_exact_text_rect(&output, from).expect("text size tool");
+        let _ = click_at(&ctx, &mut app, button.center());
+        let menu = frame(&ctx, &mut app, Vec::new());
+        let row = find_exact_text_rect(&menu, to).expect("text size choice");
+        let selected = click_at(&ctx, &mut app, row.center());
+        output = frame(&ctx, &mut app, Vec::new());
+        for text in ["Oslo tide table", "Harbor"] {
+            let before = height(&menu, text);
+            let after = height(&output, text);
+            assert!((before - after).abs() > 1.0, "{text} must change from {from} to {to}");
+            assert!(
+                (height(&selected, text) - after).abs() < 0.5,
+                "{text} must show {to} without waiting for another repaint"
+            );
+        }
+    }
+}
+
+#[test]
 fn text_size_menu_gets_the_click_over_the_draft() {
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
         &fixture_config(),

@@ -56,6 +56,12 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   change the text size of the focused Conversation panel without changing the
   terminal size or writing to the agent. Text size is local to the device and
   not sent over Device Sync.
+  Apply the choice before the panel draws the messages and the draft in
+  the same frame. A quiet panel can otherwise show the old size until
+  another frame. A change of size needs new heights. Reuse the content
+  hash and the embed flag of each block if the revision, history
+  generation and block count stay the same. Only a change of document
+  needs a search for the old reading position by content.
 - The focused panel can cover a menu in its own layer and take a click
   on a choice. The **Text size** menu uses the top layer for paint and
   input (`CONV-104`). The menu keeps its right edge at the tool where
@@ -2068,7 +2074,14 @@ the full document in each frame and has no block model.
   stays the same.
   The outline keeps the top and bottom of each row (`row_spans`) for one
   galley key. A binary search finds the current row and the first visible
-  row. A steady frame skips rows outside the view.
+  row. A new text size can change all the row heights. Give each row
+  without a measurement one line, the minimum height. Measure the rows
+  that can be in view and one row at each end for keyboard focus.
+  Correct the positions before paint. This keeps the current turn in
+  view without text layout for all the earlier turns. A scroll can
+  bring more rows into view. A steady frame reuses the measurements.
+  When the panel goes out of view, release its galleys. Keep the row
+  heights for the same key so the list returns to the same position.
   At the end of the conversation, the current row is the newest turn and the
   list shows it. The reading line is at the top of the view, so it gives an
   older turn when the last turns are short, and the list then hid the turn that
@@ -8135,7 +8148,21 @@ The **WHY** strip and sheet in a short panel (`CONV-66`, `CONV-103`)
 - [Step CV-108](../testing/procedures/conversation-view.md) checks both
   heights in a real window.
 
-The **Text size** menu (`CONV-104`)
+The **Text size** menu (`CONV-80`, `CONV-97` and `CONV-104`)
+
+- `text_size_changes_on_the_frame_that_selects_the_menu_row` checks the
+  message and the draft on the frame that selects **150 %** or **Auto**.
+- `text_size_reuses_slot_content_only_for_the_same_document` checks that
+  a size change alone reads no bytes for the block hashes. A new
+  revision or history generation must replace the hash of changed text.
+- `text_size_lays_out_only_nearby_turns_and_keeps_the_last_turn_visible`
+  checks a list of 2,048 turns with short and long rows. The last row
+  stays in view and the next idle frame needs no text layout.
+- `scrolling_up_keeps_the_wheel_distance_when_new_turns_wrap` checks that
+  a newly measured row adds no movement to a wheel step. The visible
+  row keeps its position when the panel leaves the screen and returns.
+- [CV-84](../testing/procedures/conversation-view.md#63-drawing) checks
+  the menu in a narrow panel and a wide panel.
 
 - `text_size_menu_fits_below_then_above_with_window_margins` checks that
   the full menu opens below the tool and moves above it near the bottom.
