@@ -12,6 +12,7 @@ use horizon_core::agent_work::{
 use horizon_core::restart_drain::{NoticeStore, RESTART_CONTEXT};
 
 mod agy;
+mod grok;
 mod session_end;
 
 #[derive(Debug)]
@@ -129,8 +130,8 @@ struct HookAnswer {
 enum Applied {
     Lifecycle(HookInput),
     Agy(agy::AgyCall),
-    /// An event of a Codex subagent.
-    Subagent,
+    /// An event that does not change the turn of the panel, such as one of a Codex or Grok subagent.
+    Ignored,
 }
 
 struct HookContext {
@@ -149,6 +150,7 @@ impl HookContext {
             "codex" => PanelKind::Codex,
             "pi" => PanelKind::Pi,
             "agy" => PanelKind::Agy,
+            "grok" => PanelKind::Grok,
             _ => return None,
         };
         let root = PathBuf::from(std::env::var_os(WORK_ROOT_ENV)?);
@@ -223,8 +225,7 @@ impl HookContext {
         let input = match applied {
             Applied::Lifecycle(input) => input,
             Applied::Agy(call) => return Ok(self.agy_notice(&call, now)),
-            // An event of a Codex subagent does not change the turn of the panel.
-            Applied::Subagent => return Ok(None),
+            Applied::Ignored => return Ok(None),
         };
         let resume = self.resume_context(&input, now).map_err(|error| self.fail(error))?;
         let session_context = match (resume, self.restart_context(&input)) {
@@ -265,7 +266,12 @@ impl HookContext {
     /// or claimed is skipped: it never changes the work evidence.
     fn restart_notice(&self, input: &HookInput, now: i64) -> Option<HookOutput> {
         let event = input.event.hook_event_name.as_str();
-        if !matches!(event, "PostToolUse" | "UserPromptSubmit") {
+        // Grok gives the model the context of a tool result, and drops the context of a prompt.
+        let carries_context = match self.kind {
+            PanelKind::Grok => event == "PostToolUse",
+            _ => matches!(event, "PostToolUse" | "UserPromptSubmit"),
+        };
+        if !carries_context {
             return None;
         }
         let now = u64::try_from(now).ok()?;
@@ -295,12 +301,20 @@ impl HookContext {
 
     fn apply(&self, bytes: &[u8], now: i64) -> io::Result<Applied> {
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid lifecycle input");
-        if self.kind == PanelKind::Agy {
+        if matches!(self.kind, PanelKind::Agy | PanelKind::Grok) {
             let record = self.store.read_report(&self.panel)?;
             let ledger = record
                 .as_ref()
                 .filter(|record| record.owner_token == self.owner)
                 .map(|record| &record.ledger);
+            if self.kind == PanelKind::Grok {
+                let Some(input) = grok::translate(bytes, ledger).ok_or_else(invalid)?.lifecycle else {
+                    return Ok(Applied::Ignored);
+                };
+                self.store
+                    .apply_hook(&self.panel, self.kind, &self.owner, &input, now)?;
+                return Ok(Applied::Lifecycle(input));
+            }
             let call = agy::translate(bytes, ledger, now).ok_or_else(invalid)?;
             if let Some(input) = &call.lifecycle {
                 self.store.apply_hook(&self.panel, self.kind, &self.owner, input, now)?;
@@ -310,7 +324,7 @@ impl HookContext {
         let mut input: HookInput = if self.kind == PanelKind::Codex {
             let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
             if !codex_input(&mut value) {
-                return Ok(Applied::Subagent);
+                return Ok(Applied::Ignored);
             }
             serde_json::from_value(value).map_err(|_| invalid())?
         } else {
@@ -908,6 +922,65 @@ mod tests {
         );
         assert_eq!(run("Stop", "c1", 1_400), None);
         assert_eq!(state().0, TurnState::Finished);
+    }
+
+    #[test]
+    fn grok_hooks_open_and_close_the_turn_and_take_the_notice_once() {
+        use horizon_core::agent_work::TurnState;
+        use horizon_core::restart_drain::{NoticeStore, RestartNotice};
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = tempfile::tempdir().expect("fixture");
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let context = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Grok,
+            restored_session: None,
+        };
+        context
+            .store
+            .register_owner("panel", PanelKind::Grok, "owner", None, temp.path())
+            .expect("register");
+        let run = |name: &str, fields: serde_json::Value, at: i64| {
+            let mut event = serde_json::json!({"hook_event_name": name, "sessionId": "s1", "cwd": temp.path()});
+            let (Some(event_fields), serde_json::Value::Object(extra)) = (event.as_object_mut(), fields) else {
+                panic!("the fields of an event are an object");
+            };
+            event_fields.extend(extra);
+            context
+                .process(serde_json::to_vec(&event).expect("event").as_slice(), at)
+                .expect("hook succeeds")
+        };
+        let state = || {
+            let record = context.store.read_report("panel").expect("read").expect("record");
+            (record.ledger.state, record.ledger.prompt_id)
+        };
+        let prompt = |id: &str| serde_json::json!({"promptId": id});
+        let tool = serde_json::json!({"toolName": "run_terminal_command", "toolUseId": "call-1"});
+
+        assert_eq!(run("SessionStart", serde_json::json!({"source": "new"}), 10), None);
+        let notice = RestartNotice::new(1_000, std::time::Duration::from_secs(120), None).expect("notice");
+        NoticeStore::new(temp.path()).write(&notice).expect("write notice");
+        assert_eq!(
+            run("UserPromptSubmit", prompt("p1"), 1_000),
+            None,
+            "Grok drops this context"
+        );
+        assert_eq!(run("PreToolUse", tool.clone(), 1_100), None);
+        assert_eq!(state(), (TurnState::Working, Some("p1".to_owned())));
+        let delivered = run("PostToolUse", tool.clone(), 1_200).expect("a tool result takes it");
+        assert_eq!(delivered.event, "PostToolUse");
+        assert!(delivered.context.starts_with("Horizon restarts in 2 min."));
+        assert_eq!(run("PostToolUse", tool, 1_300), None, "one time per session");
+
+        let subagent = serde_json::json!({"promptId": "p1", "subagentType": "explore"});
+        assert_eq!(run("Stop", subagent, 1_400), None);
+        assert_eq!(state().0, TurnState::Working, "the end of a subagent");
+        assert_eq!(run("Stop", prompt("p1"), 1_500), None);
+        assert_eq!(state(), (TurnState::Finished, Some("p1".to_owned())));
     }
 
     #[test]

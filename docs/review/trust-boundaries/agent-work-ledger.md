@@ -30,6 +30,12 @@ thread:
   command runs `<candidate> --agent-work-hook` with `HORIZON_WORK_KIND=agy`,
   which reads the camelCase input of Agy
   (`crates/horizon-ui/src/agent_work_hook/agy.rs`).
+- A **Grok** panel reports through the file `hooks/horizon.json` that Horizon
+  writes into the Grok home
+  (`crates/horizon-ui/src/plugin_install/grok_hooks.rs`). In a Horizon Grok
+  panel its command runs `<candidate> --agent-work-hook` with
+  `HORIZON_WORK_KIND=grok`, which reads the camelCase input of Grok
+  (`crates/horizon-ui/src/agent_work_hook/grok.rs`).
 - A **Codex** panel reports through the Horizon groups that Horizon writes
   into the Codex user hooks file `<codex home>/hooks.json` and trusts in
   `<codex home>/config.toml` (`crates/horizon-ui/src/plugin_install/codex_hooks.rs`,
@@ -40,7 +46,7 @@ thread:
   `crates/horizon-core/src/agent_work/title.rs` and feeds that state into an
   in-memory `TitleClaim`, which yields to the ledger.
 - Every other agent kind, a Pi panel with a custom command, and any `Claude`,
-  `Pi`, `Agy` or `Codex` launch before its first event or state title, falls back to the terminal screen indicator (`AgentStatus`).
+  `Pi`, `Agy`, `Grok` or `Codex` launch before its first event or state title, falls back to the terminal screen indicator (`AgentStatus`).
 
 `crates/horizon-core/src/attention.rs` turns these inputs into `Attention`
 (`Idle`, `Working`, `Background`, `Done`, `NeedsYou`) on `AttentionBoard`.
@@ -212,6 +218,15 @@ untrusted input.
   `SessionStart`, which starts a new conversation (`clear`). It reads only the
   conversation ID, the event name, `cwd`, `transcriptPath` and
   `terminationReason`, never `lastUserInput` or tool arguments.
+- **The Grok input names its turn only at a prompt and at a turn end.**
+  `grok::translate` gives a tool event the last turn of the ledger, and gives a
+  notification or the end of the session only an open turn. A turn end applies
+  only to its own `promptId`, except `idle_prompt`, which says that Grok is at
+  rest. It drops every event with `subagentType`. It reads only the session and
+  prompt IDs, the event name, `cwd`, the name and ID of a tool, the type of a
+  notification, the end reason and the count of `backgroundTasks`. It never
+  reads `prompt`, `toolInput`, `toolResult` or `lastAssistantMessage`, and it
+  does not pass on the path of the session log.
 - **Title claims are bounded and store no text.** `title_state` and
   `title_reports_state` apply only to `PanelKind::Codex`, reject titles longer
   than `MAX_STATE_TITLE_BYTES` (`512` bytes), match only a braille spinner frame
@@ -463,7 +478,7 @@ untrusted input.
   command. When a folder switches to another branch, Horizon hides a pull
   request that was recorded on the old branch.
 - **Observation is separate from work continuation.** Every Unix `Claude`,
-  `Codex` or `Agy` launch, and a Unix `Pi` launch with Horizon's own command, is observed
+  `Codex`, `Agy` or `Grok` launch, and a Unix `Pi` launch with Horizon's own command, is observed
   (`WorkLaunch::is_observed`), while automatic handoff preparation,
   shutdown cancellation, and seeded resume prompts run only when
   `WorkLaunch::continues_work` holds (Linux, `Claude`, default command, and
@@ -538,7 +553,8 @@ untrusted input.
   hook, never prompt text, tool arguments or model output, and it does nothing
   without the `HORIZON_WORK_*` environment of a Pi panel. An Agy conversation
   gets the same text one time at a `PreInvocation`, as the only system message
-  of `injectSteps`. The windowless loop reads only the
+  of `injectSteps`. A Grok session gets it at a `PostToolUse`, as
+  `additionalContext`. The windowless loop reads only the
   attention states in memory to count its working agent panels
   (`crates/horizon-ui/src/app/restart_drain.rs`).
 - **Horizon changes only its own groups and trust entries of Codex.**
@@ -573,6 +589,15 @@ untrusted input.
   holder keeps agent programs of that Horizon, and removes a file that then
   holds only an empty object. `HORIZON_AGENT_INTEGRATIONS=off` writes and
   removes nothing.
+- **Horizon changes only its own hooks file of Grok.** `grok_hooks::bind` and
+  the last `GrokHooksLease::release` write and remove `hooks/horizon.json` in
+  the Grok home. Both refuse a symlink, a file that is not a regular file and a
+  file without the hook command of Horizon, and `ConfigFile::replace` writes the
+  file atomically, or writes nothing when another program changed it after the
+  read. The command does nothing but read its input outside a Horizon Grok
+  panel, and Grok runs it with a 5 second timeout and fails open. The process
+  never exits `2`, which is the exit code that blocks a prompt, a tool call or a
+  turn end of Grok. `HORIZON_AGENT_INTEGRATIONS=off` writes and removes nothing.
 - **The wake after a planned restart types only a fixed prompt.** Before the
   restart, `horizon home run` writes the IDs of the agent panels that worked
   during the drain to `<horizon_root>/restart-drain/wake.json` with
@@ -646,7 +671,7 @@ untrusted input.
 - **The last look can be lost.** If Horizon stops abnormally before the worker
   writes the mark, a turn that the person saw shows as `Done` again.
 - **A notice is not authenticated.** A process of the same user can write a
-  notice, and its reason then reaches the Claude Code, Pi, Codex and Agy
+  notice, and its reason then reaches the Claude Code, Pi, Codex, Agy and Grok
   sessions of the home as text.
 - **The Pi extension trusts Pi.** Pi runs the extension in its own process, so
   Pi and every other extension that the person installed can change or drop its
@@ -665,6 +690,13 @@ untrusted input.
   does not keep the member when the last Horizon of another home exits. A
   model call of another conversation, such as a subagent, does not keep the
   turn of the panel open.
+- **Grok hooks follow Grok.** The person can turn off a hook in Grok, and an
+  organization can allow only its own hooks. Such a panel has no ledger events
+  and uses the terminal screen. Grok can hold more than one session in one
+  panel, and the ledger follows one of them. An approval of a permission sends
+  no event, so the ledger stays blocked until the tool ends. The title of the
+  terminal shows the answer before that, if the person keeps its field for a
+  request ([decision 14](../../architecture/permission-prompt-close.md)).
 - **The context readout is an estimate from the transcript.** A program that
   can write the transcript of a session can make the readout show a wrong size
   or a wrong cache state, and can show or hide the `compacts often` and

@@ -303,6 +303,18 @@ Limits:
 - A sign of work on the screen does not end a question. An elicitation does not
   follow the screen at all.
 
+14. **For Grok, the title of the terminal ends the wait.** Grok draws on the
+    alternate screen, so Horizon reads no menu there. Grok writes
+    `⚠ Action required` as the first field of its title while a request waits, and
+    a spinner as the first field while it works. The panel shows **Working** when
+    the title named the request and then starts with a spinner. If the title names
+    a request again in the same wait, the panel shows **Needs you** with a new
+    prompt number. Reason: one turn can have more than one call that waits.
+
+    A title that never named the request proves nothing, because a person can take
+    that field out of the title of Grok. Then the panel shows **Needs you** until
+    the next hook event, which is the end of the tool.
+
 ## Verification
 
 Run these commands:
@@ -314,6 +326,7 @@ cargo nextest run -p horizon-core -p horizon-ui sync_permission_closes sync_deci
 cargo nextest run -p horizon-core -p horizon-ui live_menu cleared_screen only_in_the_scrollback left_the_live
 cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_document answer_input a_wheel_that_sends
 cargo nextest run -p horizon-core -p horizon-ui covered_question covers_the_question waiting_dialog
+cargo nextest run -p horizon-core grok_title
 ```
 
 | Case | Expected result | Check |
@@ -390,6 +403,8 @@ cargo nextest run -p horizon-core -p horizon-ui covered_question covers_the_ques
 | An away device answers a menu or a question that is only in the scrollback, and then again when it is back | No key and no message. Then the correct key. | `sync_decision_never_answers_a_menu_that_is_only_in_the_scrollback`, `sync_named_digit_never_reaches_a_question_that_is_only_in_the_scrollback` |
 | A click or a number key on the card of the computer, in the same two states | No key. Then the correct key. | `a_menu_that_left_the_live_screen_gets_no_key_until_it_returns` |
 | A real terminal with a stand-in agent that repaints all the time | The published panel is **Working** without a prompt. When the same menu returns without a hook event, it has a new ID. | `sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_a_new_id` |
+| The person answers a request of Grok, and then another call of the same turn asks | **Working**, and then **Needs you** with a new number. | `the_title_of_grok_ends_the_wait_after_an_answer_and_opens_it_for_the_next_request` |
+| The title of Grok never named the request, or it is a title at rest | **Needs you** stays until the next hook event. | `a_title_that_never_named_the_request_does_not_answer_it` |
 
 On an isolated desktop, do
 [A16](../testing/procedures/agent-attention.md#616-a16-permission-prompt-that-the-person-answers)

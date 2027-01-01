@@ -14,6 +14,7 @@ mod agy_mcp;
 mod codex_hooks;
 mod codex_trust;
 mod config_file;
+mod grok_hooks;
 mod grok_mcp;
 mod hook_lease;
 mod json_member;
@@ -634,15 +635,13 @@ fn install_agent_plugins_for(
                 lease.bind_grok_extra_skills(&root, false);
             }
         }
+        lease.agent_hooks.bind_grok(&root, &lease.host_dir);
     }
     if let Some(root) = agy_mcp::config_dir(homes.agy_config, homes.user) {
         lease.bind_agy(&root, entry);
     }
-    if cfg!(unix)
-        && let Some(root) = provider_home(homes.codex, homes.user, ".codex")
-        && let Some(host_id) = lease.host_dir.file_name()
-    {
-        lease.agent_hooks.bind_codex(&root, host_id);
+    if let Some(root) = provider_home(homes.codex, homes.user, ".codex") {
+        lease.agent_hooks.bind_codex(&root, &lease.host_dir);
     }
     sync_leased_user_skills(&lease, horizon_home, &claude_plugin_dir, homes, entry);
 

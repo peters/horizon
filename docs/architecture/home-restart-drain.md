@@ -51,8 +51,8 @@ reads the notice of its home.
   be up to one minute shorter.
 - A notice that the hook cannot read or claim gives no output. It does not
   change the work ledger or the health markers of the panel.
-- Pi, Codex and Agy panels get the notice through the paths in sections
-  2.1, 2.2 and 2.3.
+- Pi, Codex, Agy and Grok panels get the notice through the paths in sections
+  2.1, 2.2, 2.3 and 2.4.
 
 #### 2.1 Pi panels
 
@@ -180,6 +180,52 @@ Agy gives no turn ID, so the ledger of the panel decides:
 - Agy runs hooks before each model call and fails open: a hook that fails or
   times out (10 seconds) does not stop Agy.
 
+#### 2.4 Grok panels
+
+Grok (the Grok Build CLI) has no flag that loads hooks for one launch. It reads
+each JSON file in the folder `hooks` of its home (`$GROK_HOME`, or `~/.grok`).
+Horizon writes its own file `hooks/horizon.json` while a Horizon of this user
+runs. Each Grok panel gets the same panel environment as a Claude Code panel
+(`HORIZON_WORK_*`, kind `grok`), and a work ledger of kind Grok. Grok draws on
+the alternate screen, so these events are the only source of its turn state.
+
+The file runs one command for each event of the table. Outside a Horizon Grok
+panel the command reads its input and gives no answer, which changes nothing in
+Grok. In a panel the hook reads the camelCase input of Grok:
+
+| Grok event | Ledger event |
+|---|---|
+| `SessionStart` | `SessionStart` (`startup`) |
+| `UserPromptSubmit` | `UserPromptSubmit` with the `promptId` of Grok |
+| `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | the same event, for the last turn of the ledger |
+| `Notification` with `permission_prompt` | `Notification`, which blocks the open turn until its tool ends |
+| `Notification` with `idle_prompt` | `Stop`, if the turn is still open |
+| `Stop` with a `promptId` | `Stop`, with the number of tasks that run on |
+| `Stop` without a `promptId` (the session ends) | `Interrupt`, if the turn is still open |
+| `StopCancelled` | `Interrupt` |
+| `StopFailure`, `SessionEnd` | the same event |
+
+- A late report of an old turn has another `promptId` than the open turn, so
+  the ledger drops it. Grok sends such a report when the person stops a turn and
+  sends a message at once.
+- The tool `ask_user_question` blocks the turn as a question.
+- An event with `subagentType` comes from a subagent and changes nothing. A new
+  session changes the ledger only while no turn is open, so a `grok` command
+  that the agent runs does not take the panel.
+- The hook gives the notice at a `PostToolUse`. Grok drops the context that a
+  hook gives for a prompt. Grok panels never continue their work after a
+  restart.
+- Grok starts its hooks only after the person trusts the folder. Before that, a
+  panel has no event, and Horizon uses the terminal screen.
+- Horizon refuses a symlink and a file with this name that does not have the
+  hook command of Horizon. It writes the file atomically.
+- Each Horizon of the user holds a lease in `.horizon-leases/grok-hooks/` of the
+  Grok home. The last Horizon that exits removes the file, unless a holder keeps
+  agent programs of that Horizon running.
+  `HORIZON_AGENT_INTEGRATIONS=off` writes and removes nothing.
+- Grok fails open: a hook that fails or times out (5 seconds) does not stop
+  Grok.
+
 ### 3. The drain state
 
 `RestartDrain` is the state that the control socket of a home and the home
@@ -263,8 +309,8 @@ An independent job can still run. The new process needs this information.
   other session IDs.
 - The [ADR for a manual panel restart](panel-restart-context.md) specifies
   when **Restart** uses this same hook. It does not use a drain or a wake list.
-- Pi and Agy panels are out of scope for this mechanism, and their paths do not
-  change.
+- Pi, Agy and Grok panels are out of scope for this mechanism, and their paths
+  do not change.
 
 ## Consequences
 
