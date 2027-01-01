@@ -21,6 +21,15 @@ workstation. The receiver examines the block again.
 
 ## What the crate guarantees
 
+- **Agy progress is display text (`CONV-172`, `CONV-176`).** A program
+  can imitate a count, a description or a task. Require a tool row
+  after a timed description or a count. Directly before the count,
+  require an open tool or its result. Require a live step count and a
+  task list above the input box for the `Now` line. Read the complete
+  line after the terminal joins its wrapped rows. Skip labels with
+  links. Escape controls and use the status byte limit. A label cannot
+  add a call, change the status, give permission or send input.
+
 - **Hook notices are display text (`CONV-44`).** For Codex, require
   the exact two rows, the bold red bullet alone and default style
   elsewhere. Reject links, soft wraps and examples in code fences.

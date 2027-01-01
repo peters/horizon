@@ -156,6 +156,12 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   next visible answer in place when that answer stays the same.
   A count with **Details unavailable**
   means the terminal supplied only a summary.
+- **Read Agy progress.** On an updated home, check the quiet lines
+  between tool groups. Agy can show a short description with its time
+  and a count of hidden actions with failures. Open each group to read
+  the calls that remain. The count has no details for individual calls.
+  During a plan, **Now** shows the active steps while the status keeps
+  the step count.
 - **Reading during a brief network break.** An updated home can keep
   older text in place if the same terminal stayed unchanged. Let the
   connection return without scrolling. After new output, a restart or

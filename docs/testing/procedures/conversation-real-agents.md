@@ -528,8 +528,9 @@ text in the history of the agent, and not only with the terminal.
 3. Ask for a file edit and a shell command that takes 20 seconds. Read the
    conversation while the agent thinks and while the command runs.
 
-   Result: The status shows the work. The thought, the task list, the tips and
-   the counts are not in the reply.
+   Result: The status shows the work. If a timed description is directly
+   above a tool, a quiet line shows the description and time. The reply
+   contains no status, task list, tip or count.
 
 4. Send a message while the agent works.
 
@@ -565,6 +566,28 @@ text in the history of the agent, and not only with the terminal.
    Result: The tool call shows the command without parentheses, with the result
    `failed`. A quiet line `Conversation compacted` stands where the agent
    compacted the conversation.
+
+10. Ask for a plan with five steps and enough file reads to fold the tool
+    list. Close the tool groups. Compare Conversation with Terminal view.
+
+    Result: The count between two tools includes the details that the
+    terminal shows, including any failure. Open each group. Each group
+    has only its visible calls. The count stays between the groups,
+    also when the first tool shows a result on one or more rows.
+
+11. Queue a message during a step. Change the panel width. Wait for the
+    next step and then for the reply. Scroll up and return to the end.
+
+    Result: The `Now` line shows only the tasks with a solid dot. It
+    changes with the tasks and goes away after the last step. The status
+    keeps the step count. The queued message occurs once. The count of
+    hidden actions stays in place while the terminal keeps the row.
+
+12. Run `cargo nextest run -p horizon-conversation --test agy_progress`
+    to repeat the example with 56 hidden actions and one failed command.
+
+    Result: The test finds four calls, one count and the current step.
+    Code examples keep their text. Each page size gives the same result.
 
 ## 7. Pass criteria
 

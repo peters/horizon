@@ -3,9 +3,10 @@
 use super::LineBullet;
 use crate::model::{AgentKind, PERSON_SHELL_TOOL_NAME};
 use crate::reader::agent_common::{AGENT_TOOL_VERBS, has_bold_text, is_heavy_rail, split_verb_arg};
-use crate::reader::common::{parse_tool_call, trim_spaces};
+use crate::reader::common::{ActiveBlock, parse_tool_call, pending_preview, trim_spaces};
 use crate::reader::input::{CellAttributes, TerminalLine};
 use crate::reader::permission::is_prompt_option_line_in_list;
+use crate::reader::timing::is_duration_token;
 
 /// Agy draws a running tool with a dot that blinks between `●` and `○`.
 const BLINK_FRAME: &str = "○ ";
@@ -39,6 +40,54 @@ pub(super) fn agy_bullet(lead: &str, rest: &str) -> Option<LineBullet> {
     // Only a tool row takes the blink frame: `○ Thought for …` and other
     // rows with that mark are not replies (CONV-143).
     (!lead.starts_with(BLINK_FRAME)).then(|| LineBullet::text(rest.to_owned()))
+}
+
+/// Keep the visible work label before a tool and the count between two tools.
+/// Neither row is a call, a result or a message from the agent (CONV-172).
+pub(super) fn activity_label(
+    rows: &[String],
+    idx: usize,
+    line: &TerminalLine,
+    active: Option<&ActiveBlock>,
+) -> Option<String> {
+    let row = &rows[idx];
+    if !row.starts_with(['…', '○']) || line.has_links() {
+        return None;
+    }
+    let next = rows.get(idx + 1)?;
+    if let Some(rest) = row.strip_prefix("○ Thought for ") {
+        if row.ends_with(EXPAND_HINT) {
+            return None;
+        }
+        let (duration, detail) = rest.strip_suffix(')')?.split_once(" (")?;
+        let detail = trim_spaces(detail);
+        return (is_duration_token(duration) && !detail.is_empty() && is_tool_row(next))
+            .then(|| pending_preview(&format!("{detail} · {duration}"), false));
+    }
+    // A result hook and its continuation rows still belong to the previous tool.
+    if !active.is_some_and(ActiveBlock::is_tool_or_result) || rows[idx.checked_sub(1)?].is_empty() {
+        return None;
+    }
+    let label = row.strip_prefix("… ")?.strip_suffix(" …")?;
+    let (count, rest) = label.split_once(" more ")?;
+    let number = parse_count(count)?;
+    if count.starts_with('0') {
+        return None;
+    }
+    let suffix = rest.strip_prefix(if number == 1 { "action" } else { "actions" })?;
+    if !suffix.is_empty() {
+        let detail = suffix.strip_prefix(" (")?.strip_suffix(')')?;
+        if trim_spaces(detail).is_empty() {
+            return None;
+        }
+    }
+    is_tool_row(next).then(|| pending_preview(label, false))
+}
+
+fn is_tool_row(row: &str) -> bool {
+    strip_agy_dot(row)
+        .and_then(|rest| agy_bullet(row, trim_spaces(rest)))
+        .is_some_and(|bullet| bullet.tool_name.is_some())
 }
 
 /// One command stands in parentheses, and a failed one has a word after it:
@@ -87,6 +136,13 @@ fn is_count_of(arg: &str, nouns: &[&str]) -> bool {
                 .map(|rest| rest.strip_prefix('s').unwrap_or(rest))
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
     })
+}
+
+pub(super) fn parse_count(text: &str) -> Option<u32> {
+    if !is_number(text) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 pub(super) fn is_number(text: &str) -> bool {

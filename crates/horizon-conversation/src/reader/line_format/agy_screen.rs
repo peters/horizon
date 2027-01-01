@@ -53,7 +53,6 @@ fn clear_status_rows(plain: &mut [String], lines: &[TerminalLine]) {
             continue;
         }
         if is_thought_preview(plain, lines, idx)
-            || is_action_count(&plain[idx])
             || is_artifact_count(&plain[idx])
             || is_compaction_count(&plain[idx])
             || is_reply_rule(plain, idx)
@@ -139,14 +138,6 @@ fn single_color(line: &TerminalLine) -> Option<TerminalColor> {
         .map(|run| run.fg);
     let first = colors.next()?;
     (first != TerminalColor::DefaultForeground && colors.all(|color| color == first)).then_some(first)
-}
-
-/// `… 3 more actions (2 reads, 1 command) …` between two tool rows.
-fn is_action_count(row: &str) -> bool {
-    row.strip_prefix("… ")
-        .and_then(|rest| rest.strip_suffix(" …"))
-        .and_then(|rest| rest.split_once(" more action"))
-        .is_some_and(|(count, _)| is_number(count))
 }
 
 /// `1 artifact · /artifact to review` at the right edge above the composer.

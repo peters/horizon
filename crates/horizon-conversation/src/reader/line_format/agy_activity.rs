@@ -2,6 +2,8 @@
 //! draws directly above its paired composer box.
 
 use super::LineFormatState;
+use super::agy_rows::parse_count;
+use super::codex_rows::push_boundary_divider;
 use crate::model::{AgentKind, DocumentLimits};
 use crate::reader::agent_common::{MAX_RAIL_INDENT, MAX_RESULT_HOOK_INDENT, has_live_agy_composer};
 use crate::reader::common::{ActiveBlock, is_border, pending_preview, strip_left, trim_spaces};
@@ -21,6 +23,7 @@ const MAX_TIP_CONT_ROWS: usize = 2;
 pub(super) struct AgyLiveTail {
     pub start: usize,
     status: Option<RawStatus>,
+    active_steps: Option<String>,
     queued_previews: Vec<String>,
 }
 
@@ -60,11 +63,13 @@ impl AgyLiveTail {
         queued_previews.reverse();
 
         let mut status = None;
+        let mut active_steps = None;
         if !ended_with_completed && cut > first {
             if let Some(below) = agy_tip_start(lines, first, cut).or_else(|| agy_task_list_start(lines, first, cut)) {
                 if below > first
                     && let Some(parsed) = parse_line_format_live_status(AgentKind::Agy, &lines[below - 1])
                 {
+                    active_steps = active_step_label(&parsed.text, &lines[below..cut], &terminal[below..cut]);
                     status = Some(parsed);
                     cut = below - 1;
                 }
@@ -81,6 +86,7 @@ impl AgyLiveTail {
         (start < consumed_end && (!queued_previews.is_empty() || status.is_some())).then_some(Self {
             start,
             status,
+            active_steps,
             queued_previews,
         })
     }
@@ -89,7 +95,14 @@ impl AgyLiveTail {
         if self.start != idx || state.builder.active.as_ref().is_some_and(ActiveBlock::is_in_fence) {
             return false;
         }
-        state.builder.flush();
+        // The spinner row stays at the same line while the active step changes.
+        // Leave the status itself intact: the Stop guard compares it.
+        if let Some(label) = self.active_steps.take() {
+            let line_no = state.window_base.saturating_add(idx as u64);
+            push_boundary_divider(&mut state.builder, label, line_no);
+        } else {
+            state.builder.flush();
+        }
         state.person_band_bg = None;
         state.tool_has_rail = false;
         if !self.queued_previews.is_empty() {
@@ -194,11 +207,6 @@ fn agy_tip_start(lines: &[String], first: usize, end: usize) -> Option<usize> {
 /// The task list that Agy 1.6 hangs below its live row. The row itself has the
 /// count of the finished tasks. Agy 1.6.2 draws `⎿` and Agy 1.6.7 draws `└`.
 fn agy_task_list_start(lines: &[String], first: usize, end: usize) -> Option<usize> {
-    let is_task = |text: &str| {
-        ["● ", "○ ", "✓ ", "✗ ", "✘ ", "– ", "- ", "⊘ "]
-            .iter()
-            .any(|mark| text.starts_with(mark))
-    };
     for idx in (first..end).rev() {
         let row = lines[idx].trim_start();
         if strip_agy_hook(&lines[idx]).is_some_and(is_task) {
@@ -209,6 +217,53 @@ fn agy_task_list_start(lines: &[String], first: usize, end: usize) -> Option<usi
         }
     }
     None
+}
+
+fn is_task(text: &str) -> bool {
+    ["● ", "○ ", "✓ ", "✗ ", "✘ ", "– ", "- ", "⊘ "]
+        .iter()
+        .any(|mark| text.starts_with(mark))
+}
+
+/// Only the solid dots in the task column name current work. Agy can run
+/// several steps at once. The list ends before the first queued message.
+fn active_step_label(status: &str, rows: &[String], terminal: &[TerminalLine]) -> Option<String> {
+    let (progress, _) = status.split_once(" · ")?;
+    let steps = progress
+        .strip_suffix(" steps")
+        .or_else(|| progress.strip_suffix(" step"))?;
+    let (done, total) = steps.split_once('/')?;
+    if parse_count(done)? >= parse_count(total)? {
+        return None;
+    }
+    let first = strip_agy_hook(rows.first()?).filter(|text| is_task(text))?;
+    let column = rows[0][..rows[0].len() - first.len()].chars().count();
+    let mut label = String::new();
+    for (idx, (row, line)) in rows.iter().zip(terminal).enumerate() {
+        let item = if idx == 0 {
+            first
+        } else {
+            let text = row.trim_start_matches(' ');
+            if row.len() - text.len() != column {
+                continue;
+            }
+            text
+        };
+        if let Some(name) = item.strip_prefix("● ").map(trim_spaces)
+            && !name.is_empty()
+            && !line.has_links()
+        {
+            if label.is_empty() {
+                label.push_str("Now");
+            }
+            label.push_str(" · ");
+            label.push_str(name);
+            if label.len() > DocumentLimits::MAX_STATUS_BYTES {
+                break;
+            }
+        }
+    }
+    (!label.is_empty()).then(|| pending_preview(&label, false))
 }
 
 fn strip_agy_hook(plain: &str) -> Option<&str> {
