@@ -1,5 +1,7 @@
 //! Bounded in-memory agent brief (`Goal`, `Now`, `Result`) extracted from
-//! Claude Code, Codex, and Pi `.jsonl` session transcripts off the UI thread.
+//! Claude Code, Codex, Pi, and Agy `.jsonl` session transcripts off the UI thread.
+
+mod agy;
 
 use std::borrow::Cow;
 use std::fs;
@@ -198,7 +200,10 @@ pub(super) fn scan_head_goal(file: &mut fs::File, state: &mut JsonlBriefState) {
 
 fn extract_goal_from_bytes(raw: &[u8]) -> Option<String> {
     let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
-    if !contains_needle(trimmed, b"\"user\"") && !contains_needle(trimmed, b"\"user_message\"") {
+    if !contains_needle(trimmed, b"\"user\"")
+        && !contains_needle(trimmed, b"\"user_message\"")
+        && !contains_needle(trimmed, b"\"USER_INPUT\"")
+    {
         return None;
     }
     let text = std::str::from_utf8(trimmed).ok()?.trim();
@@ -226,6 +231,9 @@ pub(super) fn line_may_contain_brief(bytes: &[u8]) -> bool {
         b"\"turn_aborted\"",
         b"\"user_message\"",
         b"\"agent_message\"",
+        b"\"USER_INPUT\"",
+        b"\"PLANNER_RESPONSE\"",
+        b"\"ERROR_MESSAGE\"",
     ]
     .iter()
     .any(|needle| contains_needle(bytes, needle))
@@ -246,6 +254,9 @@ pub(super) fn apply_jsonl_brief_value(state: &mut JsonlBriefState, val: &Value) 
         Some("message") => apply_pi_message(state, val),
         Some("response_item") => apply_codex_response_item(state, val),
         Some("event_msg") => apply_codex_event_msg(state, val),
+        Some("USER_INPUT") => agy::apply_user_input(state, val),
+        Some("PLANNER_RESPONSE") => agy::apply_planner_response(state, val),
+        Some("ERROR_MESSAGE") => agy::apply_error_message(state),
         _ => {}
     }
 }
@@ -288,6 +299,7 @@ fn extract_goal_from_value(val: &Value) -> Option<String> {
             let text = payload.get("message").and_then(Value::as_str)?;
             clean_real_user_goal(text)
         }
+        "USER_INPUT" => agy::extract_user_goal(val),
         _ => None,
     }
 }
@@ -639,14 +651,21 @@ fn format_tool_call(name: &str, input: Option<&Value>) -> String {
 
 fn extract_short_tool_target(input: &Value) -> Option<String> {
     if let Some(obj) = input.as_object() {
-        for key in ["file_path", "path", "target_file", "notebook_path"] {
+        for key in [
+            "file_path",
+            "path",
+            "target_file",
+            "notebook_path",
+            "Path",
+            "AbsolutePath",
+        ] {
             if let Some(raw) = obj.get(key).and_then(Value::as_str)
                 && let Some(base) = path_basename(raw)
             {
                 return Some(base);
             }
         }
-        for key in ["command", "cmd", "pattern", "query"] {
+        for key in ["command", "cmd", "pattern", "query", "CommandLine"] {
             if let Some(raw) = obj.get(key).and_then(Value::as_str) {
                 let first = sanitize_first_line(raw);
                 if !first.is_empty() {
@@ -963,12 +982,16 @@ mod tests {
                 r#"{{"type":"message","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}]}}}}"#
             )
         };
+        let agy = |text: &str| {
+            format!(r#"{{"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"{text}"}}"#)
+        };
         let person = [
             r#"{"type":"user","message":{"content":"Go on"}}"#,
             r#"{"type":"event_msg","payload":{"type":"user_message","message":"Go on"}}"#,
             r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"Go on"}]}}"#,
+            r#"{"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nGo on\n</USER_REQUEST>"}"#,
         ];
-        let agents: [&dyn Fn(&str) -> String; 3] = [&claude, &codex, &pi];
+        let agents: [&dyn Fn(&str) -> String; 4] = [&claude, &codex, &pi, &agy];
         for (agent, person) in agents.into_iter().zip(person) {
             let mut file = NamedTempFile::new().expect("temp file");
             writeln!(file, "{}\n{person}\n{}", agent(PLAN), agent(MARK)).expect("write");

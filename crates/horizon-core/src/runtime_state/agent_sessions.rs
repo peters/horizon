@@ -878,6 +878,23 @@ fn find_session_transcript_in_home(home: &Path, kind: PanelKind, session_id: &st
             }
             None
         }
+        PanelKind::Agy => {
+            if session_id.is_empty()
+                || !session_id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            {
+                return None;
+            }
+            let path = home
+                .join(".gemini/antigravity-cli/brain")
+                .join(session_id)
+                .join(".system_generated/logs/transcript_full.jsonl");
+            std::fs::symlink_metadata(&path)
+                .ok()
+                .filter(|meta| meta.file_type().is_file())
+                .map(|_| path)
+        }
         _ => None,
     }
 }

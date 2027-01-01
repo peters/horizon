@@ -383,9 +383,14 @@ untrusted input.
   the same `status`, so Horizon leaves out every teammate. Limit: when a
   teammate still works after the turn of the lead ends, the panel shows `Done`
   or `Idle` until the teammate answers and the lead starts a new turn. `SessionFactsCache` on `AttentionWorker` also
-  reads an in-memory `AgentBrief` (`goal`, `now`, `result`) from the `.jsonl`
-  transcript of a Claude Code, Codex, or Pi session and never writes that brief
-  to `WorkStore` or any new file on disk. The head read for `goal` stops at 64
+  reads an in-memory `AgentBrief` (`goal`, `now`, `result`) and `LaneLog` from
+  the `.jsonl` transcript of a Claude Code, Codex, Pi, or Agy session and never
+  writes them to `WorkStore` or any new file on disk. For Agy
+  (`transcript_full.jsonl`), only `USER_INPUT` records with `source`
+  `"USER_EXPLICIT"` count as messages of the person, using the text between
+  `<USER_REQUEST>` and `</USER_REQUEST>`, and only non-canceled, non-error
+  `MODEL` `PLANNER_RESPONSE` records contribute assistant text, lane lines, and
+  tool targets. The head read for `goal` stops at 64
   lines or 1 MiB total (skipping any single line above 512 KiB), and the
   incremental tail scan shares `MAX_JSONL_SCAN_BYTES`
   (`16_777_216` bytes) and `MAX_JSONL_LINE_BYTES` (`65_536` bytes). Each brief

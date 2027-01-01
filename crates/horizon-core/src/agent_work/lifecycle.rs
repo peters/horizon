@@ -117,7 +117,7 @@ impl SessionFactsCache {
         preferred_prompt_id: Option<&str>,
     ) -> ScannedSessionFacts {
         match kind {
-            PanelKind::Claude | PanelKind::Pi => {
+            PanelKind::Claude | PanelKind::Pi | PanelKind::Agy => {
                 let key = (kind, session_id.to_owned());
                 match self.session_paths.get(&key).cloned() {
                     Some(CachedTranscriptPath::Found(cached_path)) => {
