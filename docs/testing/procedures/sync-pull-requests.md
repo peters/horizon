@@ -89,7 +89,7 @@ picture host.
    is ready or in conflict only when GitHub says so, the
    order, the 14-day limit, the mark for an incomplete list, one `gh` call for
    many requests, the status and the wait after a failure, the join of
-   `panel_id` across visible Claude panels (`SYNC-236`), and the reach of each
+   `panel_id` across visible agent panels (`SYNC-236`), and the reach of each
    merged row (`SYNC-240`). They also prove
    which sentence of a description becomes the summary, that code, hidden
    comments and lists of names do not, and the length limit. The picture tests
@@ -113,16 +113,23 @@ picture host.
    checked parts and limits of the two queries, and `gh` execution
    (`SYNC-240`).
 
-3. Run the transcript `pr-link`, session wiring and observed-session tests:
+3. Run the tests of the transcript, the session and the panel link.
 
    ```bash
-   cargo nextest run --locked -p horizon-core -- pr_link sync_pull_requests_session session_facts_cache_uses_observed_session
+   cargo nextest run --locked -p horizon-core -- pr_link sync_pull_requests_session session_facts_cache_uses_observed_session sync_pull_requests_node_panel_join
    ```
 
-   Result: All six tests pass. They prove `pr-link` parsing, invalid and
-   mismatched record refusal, the 64-entry cap, partial last lines, shorter and
-   replaced files, new and observed sessions, closed panels and publisher
-   session attachment (`SYNC-236`).
+   All tests must pass. Check that the home keeps the Claude Code `pr-link`
+   record and the correct Agy result when two tools run in parallel.
+   The Agy log must give the goal and the link when the hook gives no path.
+   Check the Codex rollout, the Pi tool ID and the Grok session index.
+   A command in a here-document must give no link. A successful command
+   after the end marker must give a link.
+   A failed call, an address in prose, a preview and two possible addresses
+   must give no link. A partial result must give a link only when complete.
+   The tests also check the 64-entry limit and a new or replaced transcript.
+   Only open agent panels in the published catalog can give a panel ID
+   (`SYNC-236`).
 
 4. Run the UI publisher-wiring and undrawn-pass tests:
 

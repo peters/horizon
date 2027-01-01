@@ -3280,21 +3280,39 @@ search:
 - Only a **Full access** device can ask, because the rows can include private
   repositories.
 - `PullRequestRow` carries `panel_id` in field `13` (`SYNC-236`). It names the
-  open Claude panel on this home that linked the pull request first. The value
+  open agent panel on this home that linked the pull request first. The value
   is empty when no open panel matches, when the transcript is not read yet, on
   `GithubReferenceReply`, or from an older home.
-- On the home, the attention worker reads `pr-link` records during its single
-  incremental JSONL scan (`crates/horizon-core/src/agent_work/pr_links.rs`), off
-  the UI thread and without a second watcher. Each open Claude panel keeps at
+- The attention worker reads links during its one incremental JSONL scan.
+  This keeps file I/O off the UI thread. Each open agent panel keeps at
   most 64 `(repository, number, linked_at_ms)` entries in memory. A shorter or
   replaced transcript resets from its start, a new session starts an empty set,
   and a closed panel drops its set.
-- A missing `prRepository` is taken from a valid GitHub address. An invalid
+- Claude Code gives a `pr-link` record. A valid GitHub address can supply
+  a missing `prRepository`. An invalid
   `prRepository`, or one that differs from the address, makes the home ignore
   the record. When the address and `prNumber` differ, the home also ignores
   the record.
+- For a terminal call, a link in a message can refer to a review or an example.
+  Use only a successful `gh pr create` call with one GitHub pull request
+  address on a line of its own. The home checks the command and its result
+  in `crates/horizon-core/src/agent_work/pr_links/created.rs`. It does not
+  run the command. A simple `&&` sequence can include a push before the call.
+  Skip the text of a preceding here-document with a literal end marker.
+  A pipeline or a fallback command can hide a failure, so skip these forms.
+  Keep at most 16 pending call IDs or step numbers for each transcript.
+  - For Agy, match `run_command` to the `GENERIC` result at the planner step
+    plus the position of the tool in the list. The first position is 1.
+    Check `DONE`, exit code 0 and the command output header. Use `created_at`.
+  - For Codex, read `exec_command_end` with its command, exit code and output.
+    Also accept an `exec_command` call and its successful result with the same
+    call ID.
+  - For Pi, match the `bash` call ID to the `toolResult` with `isError` false.
+  - For Grok, match `run_terminal_command` to the `tool_result` with the same
+    ID and `exit: 0`. Use the same session index and unique folder as resume.
+    A known link time takes priority over an absent time.
 - On each `PullRequestListReply`, the publisher joins rows by repository
-  (without ASCII case) and number across the Claude panels that the catalog
+  (without ASCII case) and number across the agent panels that the catalog
   publishes to away devices. When two panels match, the oldest record wins.
   Protocol sanitization clears a bad `panel_id` and keeps the row.
 - `PullRequestRow` carries `reach` in field `14` and `test_build` in field `15`
@@ -5980,6 +5998,15 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   skipped, pending, failed and malformed descriptions, absent statuses,
   repository isolation, same-second commits, missing home or merge commits,
   non-merged rows, withheld errors and checked query parts.
+  `agy_pr_link_matches_the_right_parallel_step_across_polls` checks two
+  parallel calls and a result that arrives in two parts.
+  `agy_store_keeps_the_goal_and_pr_from_one_session_without_a_hook_path`
+  checks the goal and the link after the home finds the log.
+  `sync_pull_requests_node_panel_join_accepts_all_published_agents` checks
+  the same field for all five agents.
+  `agy_skips_prose_previews_and_commands_with_ambiguous_success` and
+  `a_new_transcript_cannot_complete_a_previous_call` keep the field empty
+  for a preview, a failed call, two possible addresses and a replaced log.
   `parse_pr_link_record_handles_valid_invalid_and_mismatched_records`,
   `linked_pull_requests_caps_at_64_and_keeps_oldest_timestamp_for_repeats`,
   `incremental_scan_handles_partial_last_line_shorter_file_and_sidechain`,

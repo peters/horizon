@@ -16,13 +16,14 @@ use super::context_use::{
     oversized_line_is_codex_compaction,
 };
 use super::model_in_use::{AgentModelInUse, apply_model_record, line_may_name_model};
+use crate::PanelKind;
 use crate::util::truncate_chars;
 
 use super::agent_notices::{AgentNotice, AgentNoticeLog};
 use super::agent_pictures::{AgentPictureLog, AgentSentPicture, line_may_send_files};
 use super::brief::{AgentBrief, JsonlBriefState, apply_jsonl_brief_value, line_may_contain_brief, scan_head_goal};
 use super::instructions::{InstructionUse, instruction_record, line_may_hold_instructions};
-use super::pr_links::{SessionLinkedPullRequests, parse_pr_link_record};
+use super::pr_links::{PrCreations, SessionLinkedPullRequests};
 use super::prompt_detail::{OVERSIZED_LINE_PREFIX_BYTES, PromptDetail};
 use super::sent_pictures::{SentPictureLog, line_may_hold_sent_message};
 
@@ -215,6 +216,8 @@ fn file_identity(_meta: &fs::Metadata) -> FileIdentity {}
 /// only newly appended bytes on each poll.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct JsonlGitScanState {
+    pub(super) kind: PanelKind,
+    creations: PrCreations,
     file_id: Option<FileIdentity>,
     caught_up_stamp: Option<(u64, Option<SystemTime>)>,
     pub(super) offset: u64,
@@ -230,6 +233,13 @@ pub(super) struct JsonlGitScanState {
 }
 
 impl JsonlGitScanState {
+    pub(super) fn for_agent(kind: PanelKind) -> Self {
+        Self {
+            kind,
+            ..Self::default()
+        }
+    }
+
     /// Initializes incremental scan state starting at `offset` in `path`.
     /// When `offset > 0`, calls recorded before `offset` are unknown, so
     /// pending prompt detail stays suppressed until a later tool-call line
@@ -370,7 +380,7 @@ fn scan_jsonl_with_budget(
     if state.file_id != Some(opened_id) || opened_len < state.offset {
         *state = JsonlGitScanState {
             file_id: Some(opened_id),
-            ..JsonlGitScanState::default()
+            ..JsonlGitScanState::for_agent(state.kind)
         };
     }
     let scanned_head = !state.brief.head_scanned;
@@ -468,6 +478,7 @@ fn scan_jsonl_from_offset(
 }
 
 fn inspect_oversized_jsonl_line(state: &mut JsonlGitScanState, head: &[u8], tail: &[u8]) {
+    state.creations = PrCreations::default();
     let mut prefix = [0u8; OVERSIZED_LINE_PREFIX_BYTES];
     let first_len = head.len().min(OVERSIZED_LINE_PREFIX_BYTES);
     prefix[..first_len].copy_from_slice(&head[..first_len]);
@@ -496,7 +507,8 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
     let want_sent = line_may_hold_sent_message(trimmed);
     let want_files = line_may_send_files(trimmed);
     let want_notice = state.agent_notices.wants(trimmed);
-    let want_facts = want_git || want_model || want_context || want_instructions;
+    let want_links = want_git || state.creations.pending();
+    let want_facts = want_links || want_model || want_context || want_instructions;
     if !want_facts && !want_brief && !want_sent && !want_files && !want_notice {
         return;
     }
@@ -512,9 +524,10 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
     if !is_sidechain_or_record {
         if want_git {
             apply_jsonl_git_value(&mut state.facts, &val);
-            if let Some(link) = parse_pr_link_record(&val) {
-                state.linked_pull_requests.record(link);
-            }
+        }
+        if want_links && let Some(link) = state.creations.observe(state.kind, &val) {
+            state.facts.pull_request = Some((link.number, state.facts.branch.clone()));
+            state.linked_pull_requests.record(link);
         }
         if want_model {
             apply_model_record(&mut state.facts.model_in_use, &val);

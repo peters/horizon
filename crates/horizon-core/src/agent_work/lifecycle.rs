@@ -90,8 +90,16 @@ pub struct SessionFactsCache {
 }
 
 impl SessionFactsCache {
-    fn read_cached_jsonl(&mut self, path: &Path, preferred_prompt_id: Option<&str>) -> Option<ScannedSessionFacts> {
+    fn read_cached_jsonl(
+        &mut self,
+        kind: PanelKind,
+        path: &Path,
+        preferred_prompt_id: Option<&str>,
+    ) -> Option<ScannedSessionFacts> {
         if let Some(state) = self.jsonl_facts.get_mut(path) {
+            if state.kind != kind {
+                *state = JsonlGitScanState::for_agent(kind);
+            }
             let result = scan_jsonl_session_facts_for(path, state, preferred_prompt_id);
             if result.is_none() {
                 self.jsonl_facts.remove(path);
@@ -103,7 +111,7 @@ impl SessionFactsCache {
         {
             self.jsonl_facts.remove(&evict);
         }
-        let mut state = JsonlGitScanState::default();
+        let mut state = JsonlGitScanState::for_agent(kind);
         let result = scan_jsonl_session_facts_for(path, &mut state, preferred_prompt_id)?;
         self.jsonl_facts.insert(path.to_path_buf(), state);
         Some(result)
@@ -117,11 +125,11 @@ impl SessionFactsCache {
         preferred_prompt_id: Option<&str>,
     ) -> ScannedSessionFacts {
         match kind {
-            PanelKind::Claude | PanelKind::Pi | PanelKind::Agy => {
+            PanelKind::Claude | PanelKind::Pi | PanelKind::Agy | PanelKind::Grok => {
                 let key = (kind, session_id.to_owned());
                 match self.session_paths.get(&key).cloned() {
                     Some(CachedTranscriptPath::Found(cached_path)) => {
-                        if let Some(result) = self.read_cached_jsonl(&cached_path, preferred_prompt_id) {
+                        if let Some(result) = self.read_cached_jsonl(kind, &cached_path, preferred_prompt_id) {
                             return result;
                         }
                         self.session_paths.remove(&key);
@@ -141,43 +149,39 @@ impl SessionFactsCache {
                         .insert(key, CachedTranscriptPath::Missing(Instant::now()));
                     return ScannedSessionFacts::default();
                 };
-                let result = self.read_cached_jsonl(&found, preferred_prompt_id).unwrap_or_default();
+                let result = self
+                    .read_cached_jsonl(kind, &found, preferred_prompt_id)
+                    .unwrap_or_default();
                 self.session_paths.insert(key, CachedTranscriptPath::Found(found));
                 result
             }
             PanelKind::Codex => {
-                let Some((mut facts, rollout_path)) = self.codex_entries.get(session_id).cloned() else {
+                let Some((facts, rollout_path)) = self.codex_entries.get(session_id).cloned() else {
                     return ScannedSessionFacts::default();
                 };
-                let mut brief = AgentBrief::default();
-                let mut prompt_detail = None;
-                let mut sent_pictures = None;
-                let mut lane = None;
-                if let Some(rollout) = rollout_path.as_deref()
-                    && let Some(rollout_scanned) = self.read_cached_jsonl(rollout, preferred_prompt_id)
-                {
-                    facts.model_in_use = rollout_scanned.facts.model_in_use;
-                    if facts.branch.is_none() {
-                        facts.branch = rollout_scanned.facts.branch;
-                    }
-                    if facts.pull_request.is_none() {
-                        let branch = facts.branch.clone();
-                        facts.pull_request = rollout_scanned.facts.pull_request.map(|(n, b)| (n, b.or(branch)));
-                    }
-                    brief = rollout_scanned.brief;
-                    prompt_detail = rollout_scanned.prompt_detail;
-                    sent_pictures = rollout_scanned.sent_pictures;
-                    lane = rollout_scanned.lane;
-                }
-                ScannedSessionFacts {
+                let mut result = ScannedSessionFacts {
                     facts,
-                    linked_pull_requests: SessionLinkedPullRequests::default(),
-                    brief,
-                    prompt_detail,
-                    sent_pictures,
-                    lane,
                     ..ScannedSessionFacts::default()
+                };
+                if let Some(path) = rollout_path.as_deref()
+                    && let Some(rollout) = self.read_cached_jsonl(kind, path, preferred_prompt_id)
+                {
+                    let facts = &mut result.facts;
+                    facts.model_in_use = rollout.facts.model_in_use;
+                    facts.branch = facts.branch.take().or(rollout.facts.branch);
+                    if facts.pull_request.is_none() {
+                        facts.pull_request = rollout
+                            .facts
+                            .pull_request
+                            .map(|(number, branch)| (number, branch.or_else(|| facts.branch.clone())));
+                    }
+                    result.linked_pull_requests = rollout.linked_pull_requests;
+                    result.brief = rollout.brief;
+                    result.prompt_detail = rollout.prompt_detail;
+                    result.sent_pictures = rollout.sent_pictures;
+                    result.lane = rollout.lane;
                 }
+                result
             }
             _ => ScannedSessionFacts::default(),
         }
@@ -296,7 +300,7 @@ impl SessionFactsCache {
             {
                 resolved.git_facts.insert(target.local_id.clone(), facts);
             }
-            if target.kind == PanelKind::Claude && !scanned.linked_pull_requests.is_empty() {
+            if !scanned.linked_pull_requests.is_empty() {
                 resolved
                     .linked_pull_requests
                     .insert(target.local_id.clone(), scanned.linked_pull_requests);
@@ -340,13 +344,14 @@ impl SessionFactsCache {
                 !r.transcript_path.as_os_str().is_empty()
                     && (sid.is_none() || r.ledger.session_id.is_empty() || Some(r.ledger.session_id.as_str()) == sid)
             })
-            .and_then(|r| self.read_cached_jsonl(&r.transcript_path, preferred_prompt_id));
+            .and_then(|r| self.read_cached_jsonl(kind, &r.transcript_path, preferred_prompt_id));
         let had_direct_transcript = direct.is_some();
         let mut scanned = direct.unwrap_or_default();
         let needs_store = kind == PanelKind::Codex || !had_direct_transcript;
         if needs_store
             && (scanned.facts.branch.is_none()
                 || scanned.facts.pull_request.is_none()
+                || scanned.linked_pull_requests.is_empty()
                 || scanned.facts.model_in_use.is_none()
                 || scanned.brief.is_empty()
                 || scanned.prompt_detail.is_none()
@@ -354,6 +359,16 @@ impl SessionFactsCache {
             && let (Some(home), Some(sid)) = (user_home, sid)
         {
             let from_store = self.read_store_facts(home, kind, sid, preferred_prompt_id);
+            if kind == PanelKind::Grok {
+                return ScannedSessionFacts {
+                    linked_pull_requests: from_store.linked_pull_requests,
+                    facts: RawSessionGitFacts {
+                        pull_request: from_store.facts.pull_request,
+                        ..RawSessionGitFacts::default()
+                    },
+                    ..ScannedSessionFacts::default()
+                };
+            }
             if scanned.facts.branch.is_none() {
                 scanned.facts.branch = from_store.facts.branch;
             }
@@ -1268,6 +1283,40 @@ mod tests {
             ".pi/agent/sessions/proj/2026_conv.jsonl",
             &format!("{{\"type\":\"session\",\"id\":\"{pi_sid}\",\"gitBranch\":\"refactor/dock\",\"prNumber\":88}}\n"),
         );
+    }
+
+    #[test]
+    fn session_facts_cache_preserves_pr_links_from_the_indexed_rollout() {
+        use std::io::Write as _;
+
+        let dir = tempfile::tempdir().expect("home");
+        let home = dir.path();
+        let store = WorkStore::new(&home.join(".horizon"));
+        let session = "00000000-0000-4000-8000-000000000202";
+        seed_store_fixtures(home, "other", session, "test");
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(home.join(".codex/rollout.jsonl"))
+            .expect("rollout");
+        let event = serde_json::json!({"type":"event_msg","payload":{
+            "type":"exec_command_end","command":["bash","-lc","gh pr create"],
+            "exit_code":0, "stdout":"https://github.com/example/board/pull/42"
+        }});
+        writeln!(file, "{event}").expect("event");
+        let target = WatchedPanelGitTarget {
+            local_id: "panel".into(),
+            kind: PanelKind::Codex,
+            cwd: None,
+            session_id: Some(session.into()),
+            work_owner_token: None,
+        };
+        let facts = SessionFactsCache::default().resolve_with_briefs(
+            &store,
+            Some(home),
+            &[target],
+            &WatchedAgentPoll::default(),
+        );
+        assert_eq!(facts.linked_pull_requests["panel"].entries()[0].number, 42);
     }
 
     #[test]
