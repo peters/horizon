@@ -51,27 +51,37 @@ fn a_live_thought_is_the_status() {
 
 #[test]
 fn the_task_list_below_the_live_row_is_not_text() {
-    let doc = read(
-        "● Running (ls drivhus)\n⣽ 0/3 steps · Running command...\n  ⎿  ● Bygg veggene\n     ○ Legg taket\n     ○ \
-         Plant tomater",
-        "esc to cancel",
-    );
-    assert_eq!(blocks(&doc), ["person", "Running ls drivhus []"]);
-    assert!(
-        status(&doc).is_some_and(|text| text.contains("Running command")),
-        "{:?}",
-        doc.status
-    );
+    for hook in ["  ⎿  ● Bygg veggene", "  └ ✓ Bygg veggene", "  └ ✗ Bygg veggene"] {
+        let doc = read(
+            &format!(
+                "● Running (ls drivhus)\n⣽ 0/3 steps · Running command...\n{hook}\n    ○ Legg taket\n    ○ \
+                 Plant tomater"
+            ),
+            "esc to cancel",
+        );
+        assert_eq!(blocks(&doc), ["person", "Running ls drivhus []"], "{hook}");
+        assert!(
+            status(&doc).is_some_and(|text| text.contains("Running command")),
+            "{hook}: {:?}",
+            doc.status
+        );
+    }
 }
 
 #[test]
 fn a_message_on_its_way_is_queued() {
-    let doc = read(
-        "⡿ Working...\n▸ Stopp litt: hvor mange bed ble det?\n  ⎿  Sending to agent...",
-        "  Press up to edit queued messages",
-    );
-    assert_eq!(doc.queued_previews, ["Stopp litt: hvor mange bed ble det?"]);
-    assert_eq!(blocks(&doc), ["person"]);
+    for sending in ["  ⎿  Sending to agent...", "  └ Sending to agent..."] {
+        let doc = read(
+            &format!("⡿ Working...\n▸ Stopp litt: hvor mange bed ble det?\n{sending}"),
+            "  Press up to edit queued messages",
+        );
+        assert_eq!(
+            doc.queued_previews,
+            ["Stopp litt: hvor mange bed ble det?"],
+            "{sending}"
+        );
+        assert_eq!(blocks(&doc), ["person"], "{sending}");
+    }
 }
 
 /// Agy 1.6.7 has an arrow in the footer, and a bright part of the live row that moves.

@@ -47,7 +47,8 @@ fn clear_status_rows(plain: &mut [String], lines: &[TerminalLine]) {
         if is_loose_interrupt(plain, idx) {
             plain[idx].clear();
         }
-        in_person = is_agy_person_start(&plain[idx]) || (in_person && !plain[idx].is_empty());
+        in_person = is_agy_person_start(&plain[idx])
+            || (in_person && !plain[idx].is_empty() && !plain[idx].starts_with(['●', '○', '⏺']));
         if in_person {
             continue;
         }
@@ -254,6 +255,7 @@ fn starts_other(plain: &[String], idx: usize) -> bool {
     is_agy_person_start(row)
         || row.starts_with(['●', '○', '⏺'])
         || row.trim_start().starts_with('⎿')
+        || row.trim_start().starts_with("└ ")
         || row.trim_start().starts_with(['▀', '▄'])
         || (is_table(row) && has_rule_below)
 }

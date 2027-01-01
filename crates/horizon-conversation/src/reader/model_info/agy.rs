@@ -46,10 +46,12 @@ pub(super) fn parse_agy_status_line(line: &str) -> Option<ModelInfo> {
         if matches!(lower.as_str(), "plan" | "auto" | "ask" | "fast")
             || lower.starts_with("ai credits")
             || lower.contains("shortcuts")
-            // The count of waiting agents and its key. A narrow terminal shows
-            // them without the model (`agy-1-6-2-command-60-columns.txt`).
+            // The count of waiting agents or running work and its key or
+            // command. A narrow terminal shows them without the model.
             || lower.starts_with('⚑')
             || lower.starts_with("alt+")
+            || lower.starts_with('/')
+            || is_agy_footer_count(&lower)
         {
             continue;
         }
@@ -60,4 +62,16 @@ pub(super) fn parse_agy_status_line(line: &str) -> Option<ModelInfo> {
         }
     }
     model.filter(|m| !m.is_empty()).map(|m| ModelInfo { model: m, effort })
+}
+
+fn is_agy_footer_count(lower: &str) -> bool {
+    let Some((count, noun)) = lower.split_once(' ') else {
+        return false;
+    };
+    !count.is_empty()
+        && count.bytes().all(|b| b.is_ascii_digit())
+        && matches!(
+            trim_spaces(noun),
+            "subagent" | "subagents" | "task" | "tasks" | "task(s)"
+        )
 }

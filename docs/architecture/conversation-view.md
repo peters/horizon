@@ -1401,25 +1401,29 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   not held. Stated limit: a prose line of fewer than three uncolored words with
   one inline span and no sentence stop, directly before a blank line and a
   code block, goes into that code block.
-- **A running Agy command is a tool, not prose (`CONV-143`).** Agy 1.6
-  shows a running command in two places. The tool row
+- **A running Agy command or subagent strip is not prose or an approval
+  (`CONV-143`).** Agy 1.6 shows a running command in two places. The tool row
   `● Running (<command>) (ctrl+o to expand)` has a dot that blinks between
-  `●` and `○`. While the command runs, a task strip
-  `● [HH:MM:SS] <command> running` and one more rule are between the
-  composer and the footer. The reader accepted only `●` and `⏺` as an Agy
-  dot, so the `○` frame became prose. The task strip stopped the composer
-  cut, because the row in the composer was not a prompt. Both rows went
-  into the reply, and the command showed as long inline code. Thus the
+  `●` and `○`. While a command or a subagent runs, Agy puts one or two strips
+  between the composer and the footer rule: task rows
+  `● [HH:MM:SS] <command> running`, subagent rows `● Agent(<role>) · …`, and
+  an overflow row `↓ <n> more` at the bottom of a strip. Without the subagent
+  strip, `paired_composer_span` missed the composer, so `esc to cancel` in the
+  footer triggered an unknown approval fallback to the terminal. Now the
   reader accepts `○` for an Agy row only when the row is a tool call
-  (`reader/line_format/agy_rows.rs`). Before the composer cut, it moves the
-  lower composer rule above the task strip when each row between the two
-  rules is a task row (`reader/agent_common/tail.rs`). A task row has at
-  most two leading spaces, an optional `●` or `○`, a clock with two digits
-  for each part in square brackets, and text. Stated limit: the reader
-  accepts at most four task rows, and a longer strip stays in the reply.
-  A row that counts tasks (`● Checking 1 task`, `● Killed 2 tasks`) and
-  `● Listing tasks` are also tool calls. The full form is the proof, because a
-  reply can start with the same words.
+  (`reader/line_format/agy_rows.rs`), and before the composer cut it moves the
+  lower composer rule above one or two strips of task and subagent rows
+  (`reader/agent_common/tail.rs`). A task row has at most two leading spaces,
+  an optional `●` or `○`, a clock with two digits for each part in square
+  brackets, and text. A subagent row has at most two leading spaces, an
+  optional status mark (`●`, `○`, `✓`, `✗`, `✘`), `Agent(<name>`, and `)` or a
+  right-edge ellipsis. A `↓ <n> more` row requires at least one task or
+  subagent row above it in the same strip. Stated limit: each strip accepts at
+  most four task rows and at most four subagent rows (including its `more`
+  row), and an unproved strip fails closed. A row that counts tasks
+  (`● Checking 1 task`, `● Killed 2 tasks`) and `● Listing tasks` are also tool
+  calls. The full form is the proof, because a reply can start with the same
+  words.
 - **Agy 1.6.1 working footer and live activity tail (`CONV-147`).** While
   Agy 1.6.1 runs a tool, its paired composer footer shows `esc to cancel`
   instead of `? for shortcuts`, and the rows directly above the composer can
@@ -1474,16 +1478,18 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
 
   A row `? ` with a bold mark is a question that Agy asked before. It is text
   of the agent, and the `> ` row below it is the answer of the person.
-- **Agy 1.6.2 queue footer (`CONV-147`).** With messages in its queue, Agy
-  1.6.2 shows `Press up to edit queued messages` in the footer and the key
-  hint `(alt+m to send immediately)` on the newest entry only. The reader did
-  not know this footer. It lost the working status, the queue and **Stop**,
-  and it read the footer text as the model name. Agy 1.6.7 has an arrow in the
-  same footer, `press ↑ to edit queued messages`, with the same result: the
-  live row and the queue became text of the agent. Now the four footers are one
-  list (`AGY_COMPOSER_FOOTERS`) for the composer check and the model name. An
-  entry without the key hint is a queued message only directly above an entry
-  that has it. A `▸ Worked for 12s` row and a live status row end the queue.
+- **Agy 1.6.2 queue footer and 1.6.7 task hook (`CONV-147`, `CONV-176`).**
+  With messages in its queue, Agy 1.6.2 shows `Press up to edit queued messages`
+  in the footer and the key hint `(alt+m to send immediately)` on the newest
+  entry only. Agy 1.6.7 uses `press ↑ to edit queued messages` in the footer
+  and draws `└` (with one or two spaces) as well as `⎿` on its live task list,
+  tip row and `Sending to agent...` row. Now the four footers are one list
+  (`AGY_COMPOSER_FOOTERS`) for the composer check and the model name, the
+  model status reader skips subagent and task counts (`4 subagents`,
+  `1 task(s)`) and `/agents` or `/tasks` commands when a narrow terminal omits
+  the model, and `agy_activity.rs` accepts both `└` and `⎿` hooks. An entry
+  without the key hint is a queued message only directly above an entry that
+  has it. A `▸ Worked for 12s` row and a live status row end the queue.
 - **The columns of an Agy reply (`CONV-171` to `CONV-175`, `CONV-178`,
   `CONV-179`).** The reader used the colors and the wrap rules of the other
   programs for Agy. Code without colors became paragraphs, nested items lost
@@ -6726,24 +6732,28 @@ result.
 
 For `CONV-143`, run
 `cargo nextest run -p horizon-conversation --test agy_running_task`. The
-test reads two Agy 1.6 screens, one while a command runs and one after it
-ends. The running command is one tool call, and the reply has no clock and
-no command text. The `○` frame, a task row without a dot, with `○` or
-without the state word give the same blocks. A clock with a missing or
-short part, or a task row with six leading spaces, stays in the reply. A
-`○` row without a tool is not a tool call. The incremental builder gives the
-same document as a full build.
+test reads Agy 1.6 screens while a command or a subagent group runs and after
+it ends. The running command is one tool call, a subagent strip with
+`↓ 1 more` and a `└` task list keeps Conversation open with `permission_prompt`
+empty and `doc.status` set, and the reply has no clock, command or subagent
+strip text. Combined task and subagent strips (in one strip or across two
+rules) also cut cleanly. A clock with a missing or short part, a lone
+`↓ 1 more` row, six leading spaces, or five subagent rows fails closed. A `○`
+row without a tool is not a tool call. The incremental builder gives the same
+document as a full build.
 
 For `CONV-147`, run
-`cargo nextest run -p horizon-conversation --test agy_live_tail`. The test
-checks that an Agy 1.6.1 working screen with a paired composer and
-`esc to cancel` stays in Conversation with no permission prompt, moves
-wrapped queued entries (including `-`/`/` path breaks and split shimmer
-text) into `queued_previews`, moves the braille status row into `doc.status`
-with or without a preceding blank line, strips `└ Tip:` only directly below
-a live status row, keeps unboxed `esc to cancel` prompts, numbered options
-inside rules, prompt-navigation footers, and standalone prose examples
-guarded or visible, and matches the incremental builder across transitions.
+`cargo nextest run -p horizon-conversation --test agy_live_tail --test agy_working_rows`.
+The tests check that an Agy 1.6 working screen with a paired composer and
+`esc to cancel` stays in Conversation with no permission prompt, skips footer
+subagent and task counts when extracting the model name, accepts both `⎿` and
+`└` hooks on the task list and `Sending to agent...`, moves wrapped queued
+entries (including `-`/`/` path breaks and split shimmer text) into
+`queued_previews`, moves the braille status row into `doc.status` with or
+without a preceding blank line, strips `└ Tip:` only directly below a live
+status row, keeps unboxed `esc to cancel` prompts, numbered options inside
+rules, prompt-navigation footers, and standalone prose examples guarded or
+visible, and matches the incremental builder across transitions.
 
 For `CONV-160`, run
 `cargo nextest run -p horizon-conversation --test agy_forms` and
