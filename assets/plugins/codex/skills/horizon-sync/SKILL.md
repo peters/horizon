@@ -1210,7 +1210,11 @@ automatically for panels; select the proxy for each command.
 - An Agy panel gets the notice through the `horizon` hook set that Horizon
   writes into the Agy user hooks file `~/.gemini/config/hooks.json` while it
   runs, as a system message before the next model call. The set also reports
-  when Agy works, so the drain waits for it. Horizon changes only its own
+  when Agy works, so the drain waits for it. With `rootConversationId`,
+  only the main conversation can change the panel status or take a message
+  or notice. If an old hook followed a child, the next model call of the
+  main conversation can repair the binding when the local index confirms
+  the parent chain. Horizon changes only its own
   `horizon` member of the file, the set does nothing outside a Horizon Agy
   panel, and the last Horizon that exits removes it. Do not edit or remove the
   `horizon` member by hand while Horizon runs.

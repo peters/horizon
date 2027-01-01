@@ -158,9 +158,19 @@ Agy gives no turn ID, so the ledger of the panel decides:
 | `PreInvocation` in an open turn | none |
 | `Stop` in an open turn | `Stop` (with `background_tasks = 1` when `fullyIdle` is `false`, so the panel enters `Background` instead of `Done` while subagents or background tasks run); `Interrupt` for `USER_CANCELED`; `StopFailure` for `ERROR` |
 
-- Calls from another conversation of the same process, for example a
-  subagent, do not change the turn of the panel. Only a `SessionStart` changes
-  the conversation of the ledger.
+- A subagent can send its own `SessionStart`. If the panel follows that
+  conversation, its `Stop` can show the main task as complete too early.
+  Compare `rootConversationId` with `conversationId` before each event.
+  Ignore a different or invalid root, even before the first panel event.
+  Such a call cannot take a message or the restart notice. Older hooks
+  without this field keep the session ID check and the `SessionStart` rule.
+- A new root can start a different conversation in the same panel.
+  A root `PreInvocation` can repair an old binding to its own subagent.
+  Require a complete chain to that root in the local conversation index.
+  Check at most 16 parents. If the index is missing or busy, keep the binding.
+  Check the old ID again under the work store lock.
+- A final normal `Stop` with `fullyIdle: true` from the same conversation
+  clears the background count even without a new model call.
 - The hook gives the notice at a `PreInvocation`, before the next model call,
   as `{"injectSteps":[{"systemMessage":{"systemMessage":"<notice>"}}]}`. Each
   conversation gets each notice one time. Agy panels never continue their work
@@ -225,6 +235,16 @@ Grok. In a panel the hook reads the camelCase input of Grok:
   `HORIZON_AGENT_INTEGRATIONS=off` writes and removes nothing.
 - Grok fails open: a hook that fails or times out (5 seconds) does not stop
   Grok.
+
+#### Panel ownership across agents
+
+Each program reports turns through its own adapter. Agy identifies the main
+conversation with `rootConversationId`. Grok marks child calls with
+`subagentType`. Codex filters child calls by `agent_id`. Claude Code uses
+`agent_id` to protect message delivery but can report a permission request
+from a child in the open turn. Pi reports the panel session ID and prompt
+ID from its extension. These rules keep the status of the panel and message
+delivery with the main task.
 
 ### 3. The drain state
 
@@ -322,6 +342,13 @@ An independent job can still run. The new process needs this information.
   Claude Code sessions of the home as text.
 
 ## Verification
+
+- `agy_subagent_start_never_takes_the_panel_or_its_messages` checks a child
+  before the first turn and during work. The root keeps the transcript,
+  receives the notice once and can finish from `Background` or change sessions.
+- `only_a_verified_root_call_can_recover_a_child_binding` and
+  `agy_recovers_only_a_proven_descendant_of_the_root` check the repair.
+  A different root, a later session change and a busy index prevent it.
 
 - Run `cargo nextest run -p horizon-core restart_drain` and
   `cargo nextest run -p horizon-ui agent_work_hook`.

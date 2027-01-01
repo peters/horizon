@@ -48,6 +48,11 @@ pub struct HookEvent {
     /// from untrusted hook stdin.
     #[serde(skip)]
     pub from_interactive_session: bool,
+    /// An earlier hook bound this panel to a child of the incoming session.
+    /// The hook verified this ID in the local catalog. Check it again under
+    /// the work store lock in case the panel has since switched sessions.
+    #[serde(skip)]
+    pub replaces_subagent: Option<String>,
     /// Whether this lifecycle event came from a sub-agent (`agent_id` present
     /// and non-null). The identifier itself is not stored.
     #[serde(default, rename = "agent_id", deserialize_with = "present_non_null")]
@@ -517,6 +522,9 @@ impl TurnLedger {
     pub(super) fn accepts_session(&self, event: &HookEvent) -> bool {
         if event.session_id.is_empty() {
             return false;
+        }
+        if let Some(child) = &event.replaces_subagent {
+            return event.hook_event_name == "UserPromptSubmit" && child == &self.session_id;
         }
         if self.session_id.is_empty() || self.session_id == event.session_id {
             return true;
