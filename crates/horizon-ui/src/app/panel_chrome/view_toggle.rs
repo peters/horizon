@@ -9,6 +9,7 @@ mod opening;
 mod waiting;
 
 pub(in crate::app) use opening::FirstDocument;
+pub(in crate::app) use waiting::UnsentCount;
 
 use std::sync::Arc;
 
@@ -362,7 +363,7 @@ pub(in crate::app) fn show_view_toggle(
     shortcut: Option<ShortcutBinding>,
     accent: Color32,
     reason_max_x: f32,
-    waiting_messages: usize,
+    unsent: UnsentCount,
     input_blocked: bool,
     interactive: bool,
 ) -> Option<PanelView> {
@@ -416,8 +417,8 @@ pub(in crate::app) fn show_view_toggle(
         term_response.on_hover_text(tooltip(PanelView::Terminal));
     }
     let covered = displayed_view(active_view, fallback) == PanelView::Terminal;
-    let count = if covered { waiting_messages } else { 0 };
-    let (tabs_right, waiting_clicked) = waiting::show(ui, panel_id, rects, reason_max_x, count, interactive);
+    let unsent = if covered { unsent } else { UnsentCount::default() };
+    let (tabs_right, waiting_clicked) = waiting::show(ui, panel_id, rects, reason_max_x, unsent, interactive);
     let clicked = if conv_clicked || waiting_clicked {
         Some(PanelView::Conversation)
     } else if term_clicked {

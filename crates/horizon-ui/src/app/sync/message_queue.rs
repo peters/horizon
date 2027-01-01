@@ -11,6 +11,7 @@ use horizon_core::sync::{
 use horizon_core::{Panel, PanelId, PanelMessageQueueHandle};
 
 use super::{HorizonApp, SyncController};
+use crate::app::panel_chrome::view_toggle::UnsentCount;
 
 const MESSAGE_LEFT: &str = "this message already went to the agent";
 
@@ -52,12 +53,19 @@ impl SyncController {
 }
 
 impl HorizonApp {
-    pub(in crate::app) fn waiting_message_count(&self, panel_id: PanelId) -> usize {
+    pub(in crate::app) fn unsent_count(&self, panel_id: PanelId) -> UnsentCount {
         if let Some(remote) = self.sync.remote_state(panel_id) {
-            return remote.message_queue.as_ref().map_or(0, |queue| queue.messages.len());
+            let messages = remote.message_queue.as_ref().map_or(&[][..], |queue| &queue.messages);
+            return UnsentCount {
+                messages: messages.len(),
+                all_kept: messages.iter().all(|message| message.kept),
+            };
         }
         let queue = self.board.panel(panel_id).and_then(Panel::message_queue);
-        queue.map_or(0, PanelMessageQueueHandle::len)
+        queue.map_or_else(UnsentCount::default, |queue| UnsentCount {
+            messages: queue.len(),
+            all_kept: !queue.has_waiting(),
+        })
     }
 
     pub(super) fn exec_message_queue(

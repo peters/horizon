@@ -5007,7 +5007,8 @@ board for the run before and the run after.
      Result: only the changed message waits.
   9. Send `Count only the locks` again. Click **Stop**.
      Result: the agent stops and reads nothing. The line says **2 not sent** and
-     **You stopped the agent**.
+     **You stopped the agent**. In **Terminal**, the text beside the tabs is
+     also **2 not sent**.
   10. Send `Go on`. While the agent works, send `And the bridge`.
       Result: the agent gets only `Go on`. The two messages from before keep their
       line, and the new message has its own line below them.

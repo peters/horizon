@@ -666,7 +666,7 @@ impl HorizonApp {
                         self.shortcuts.toggle_conversation_view,
                         panel_chrome_accent(snapshot.kind, snapshot.workspace_accent),
                         head_layout.row2_inline_max_x(),
-                        self.waiting_message_count(panel_id),
+                        self.unsent_count(panel_id),
                         input_blocked,
                         interactive,
                     )

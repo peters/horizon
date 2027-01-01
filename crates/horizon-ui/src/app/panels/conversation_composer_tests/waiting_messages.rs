@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use egui::{Event, FullOutput, Key, Modifiers, Rect};
 use horizon_conversation::{AssetRef, ComposerAction, ComposerAttachment, ComposerDraft, PROMPT_SUBMIT_ENTER_DELAY};
-use horizon_core::{PanelAgentState, PanelId, PanelKind, PanelView, STOP_POST_COOLDOWN};
+use horizon_core::{Panel, PanelAgentState, PanelId, PanelKind, PanelView, STOP_POST_COOLDOWN};
 
 use super::background_shell::{SyncedAway, synced_away_claude_panel};
 use super::refused_delivery::run_until;
@@ -165,7 +165,13 @@ fn the_terminal_names_the_waiting_messages_and_one_click_shows_them() {
     let (id, _writes) = panel_with_two_messages(&ctx, &mut app);
     app.board.panel_mut(id).expect("panel").set_view(PanelView::Terminal);
 
-    let output = click_text(&ctx, &mut app, "2 not sent yet", 0);
+    assert_eq!(texts(&settled(&ctx, &mut app), "2 not sent yet").len(), 1);
+    app.board
+        .panel(id)
+        .and_then(Panel::message_queue)
+        .expect("queue")
+        .keep_all();
+    let output = click_text(&ctx, &mut app, "2 not sent", 0);
     let panel = app.board.panel(id).expect("panel");
     assert_eq!(panel.effective_view(true), PanelView::Conversation);
     assert_eq!(texts(&output, "Send all now").len(), 1);
@@ -207,7 +213,7 @@ fn messages_at_home(pair: &SyncedAway) -> Vec<String> {
 }
 
 fn messages_on_away(pair: &SyncedAway) -> usize {
-    pair.away_app.waiting_message_count(pair.away_panel_id)
+    pair.away_app.unsent_count(pair.away_panel_id).messages
 }
 
 /// The home works, and two messages wait there.

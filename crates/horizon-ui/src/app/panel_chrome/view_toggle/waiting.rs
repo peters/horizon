@@ -8,23 +8,37 @@ use crate::theme;
 
 const FONT_SIZE: f32 = 12.5;
 
+/// The messages of a panel that did not go to its agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) struct UnsentCount {
+    pub(in crate::app) messages: usize,
+    /// A Stop kept each of them, so none goes out by itself.
+    pub(in crate::app) all_kept: bool,
+}
+
 /// Returns the right edge of the text, and whether the person clicked it.
 pub(super) fn show(
     ui: &Ui,
     panel_id: PanelId,
     rects: ViewToggleRects,
     max_x: f32,
-    count: usize,
+    unsent: UnsentCount,
     interactive: bool,
 ) -> (f32, bool) {
     let left = rects.right_edge() + FALLBACK_REASON_GAP * rects.boost;
+    let count = unsent.messages;
     if count == 0 {
         return (rects.right_edge(), false);
     }
     let font = FontId::proportional(FONT_SIZE * rects.boost);
     let painter = ui.painter();
-    let long = format!("{count} not sent yet");
-    let galley = [long.clone(), format!("{count} not sent"), count.to_string()]
+    let short = format!("{count} not sent");
+    let long = if unsent.all_kept {
+        short.clone()
+    } else {
+        format!("{short} yet")
+    };
+    let galley = [long.clone(), short, count.to_string()]
         .into_iter()
         .map(|text| painter.layout_no_wrap(text, font.clone(), theme::PALETTE_YELLOW()))
         .find(|galley| left + galley.size().x <= max_x);
