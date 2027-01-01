@@ -11,6 +11,7 @@ mod mirror;
 mod prompt_look;
 mod replay;
 mod resize;
+mod second_stop;
 mod selection;
 mod support;
 mod wake;

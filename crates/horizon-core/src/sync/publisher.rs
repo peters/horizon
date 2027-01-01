@@ -27,8 +27,8 @@ use horizon_sync_protocol::{
     clamp_machine_timestamp_ms, conversation_files_usable_on_connection, conversation_history_usable_on_connection,
     conversation_pictures_usable_on_connection, conversation_usable_on_connection, decode_and_sanitize_envelope,
     effective_client_input_ttl_ms, evaluate_node_input, sanitize_agent_context, sanitize_agent_model_wait,
-    sanitize_agent_why, sanitize_brief_field, sanitize_label, sanitize_path_display, sanitize_prompt_detail,
-    sanitize_prompt_tool, validate_machine_name, validate_machine_session, validate_sync_id,
+    sanitize_agent_why, sanitize_brief_field, sanitize_label, sanitize_message_queue, sanitize_path_display,
+    sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name, validate_machine_session, validate_sync_id,
 };
 use tungstenite::Message;
 
@@ -940,9 +940,9 @@ fn build_panel_summaries(
         item.brief_result = sanitize_brief_field(&item.brief_result);
         item.agent_why = sanitize_agent_why(item.agent_why.take());
         item.agent_model_wait = sanitize_agent_model_wait(item.agent_model_wait.take());
-        // Keep brief_goal, brief_now, and brief_result in the republish signature
-        // so brief updates trigger catalog publication; rapid brief-only updates
-        // are throttled in the home producer to at most once every 2 s per panel.
+        item.message_queue = sanitize_message_queue(item.message_queue.take());
+        // Keep brief_goal, brief_now and brief_result in the republish signature, so a brief update is published.
+        // The home producer throttles brief-only updates to at most one every 2 s per panel.
         let mut norm = item.clone();
         (
             norm.tail_line_no,

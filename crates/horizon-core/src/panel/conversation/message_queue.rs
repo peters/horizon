@@ -1,10 +1,10 @@
 //! Shared per-panel message queue on the home workstation (`SYNC-247`).
 //!
 //! Holds ordinary submitted messages across all seven agent kinds while a panel
-//! is actively working (or behind earlier queued messages), exposes single-line
-//! previews in `ConversationDocument.queued_previews`, and drains one message
-//! at a time in FIFO order once the panel returns to `WaitingForInput` with an
-//! empty input field.
+//! is actively working (or behind earlier queued messages) and exposes single-line
+//! previews in `ConversationDocument.queued_previews`. Once the panel returns to
+//! `WaitingForInput` with an empty input field, the waiting messages go out
+//! together as one text. A Stop keeps them: then they wait for the person.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,14 +12,24 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use horizon_conversation::{
-    AssetRef, ComposerDraft, ConversationDocument, DocumentLimits, PROMPT_SUBMIT_ENTER_DELAY, format_queued_preview,
-    is_slash_command, plan_submit_bytes,
+    AssetRef, ComposerDraft, ComposerLimits, ConversationDocument, DocumentLimits, PROMPT_SUBMIT_ENTER_DELAY,
+    format_queued_preview, is_slash_command, plan_submit_bytes,
 };
 
-use super::PanelAgentState;
+use super::{PanelAgentState, strip_bracketed_paste};
 use crate::panel::PanelId;
 
 const QUEUE_NEXT_TURN_GRACE: Duration = Duration::from_millis(250);
+
+/// How long the home types no queued message after a device stopped the agent. An away device can clear a prompt that
+/// the agent put back into its field, and it does that up to half a second after its Stop.
+const AWAY_STOP_QUIET_TIME: Duration = Duration::from_secs(1);
+
+/// How long "Send now" reads a text in the field of the agent as the prompt that its own Stop put back there.
+const SEND_NOW_LIFE: Duration = Duration::from_secs(10);
+
+/// Between two messages that go out together.
+const MESSAGE_SEPARATOR: &str = "\n\n";
 
 /// Maximum messages held per panel in the home message queue.
 pub const MAX_QUEUED_PANEL_MESSAGES: usize = 16;
@@ -55,12 +65,38 @@ pub struct QueuedPanelMessage {
     pub attachments: Vec<AssetRef>,
     pub preview: String,
     pub local_draft: Option<ComposerDraft>,
+    /// The agent was stopped while this message waited. It goes out only when the person sends it.
+    pub kept: bool,
+}
+
+impl QueuedPanelMessage {
+    /// The message as the agent gets it, with its files in front of its text.
+    fn paste_text(&self) -> String {
+        if self.attachments.is_empty() {
+            return self.text.clone();
+        }
+        plan_submit_bytes(&self.text, &self.attachments).map_or_else(
+            |_| self.text.clone(),
+            |plan| String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned(),
+        )
+    }
+}
+
+/// The waiting messages that go out together as one text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueuedBatch {
+    pub ids: Vec<u64>,
+    pub text: String,
+    /// The draft of the message, when it is only one.
+    pub local_draft: Option<ComposerDraft>,
 }
 
 #[derive(Default)]
 struct QueueInner {
-    next_id: u64,
+    last_id: u64,
     items: VecDeque<QueuedPanelMessage>,
+    /// When a device last wrote a key that stops the agent.
+    away_stop_at: Option<Instant>,
 }
 
 /// Cloneable, thread-safe handle to a panel's shared home message queue.
@@ -97,7 +133,29 @@ impl PanelMessageQueueHandle {
         }
     }
 
-    /// Monotonic counter incremented on every enqueue, dequeue, removal, or clear.
+    fn lock(&self) -> std::sync::MutexGuard<'_, QueueInner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Change the messages with `change`, and tell the readers when it returns a result.
+    fn change<T>(&self, change: impl FnOnce(&mut QueueInner) -> Option<T>) -> Option<T> {
+        let changed = {
+            let mut inner = self.lock();
+            let changed = change(&mut inner);
+            if changed.is_some() {
+                self.revision.fetch_add(1, Ordering::AcqRel);
+            }
+            changed
+        };
+        if changed.is_some()
+            && let Some(wake) = &self.wake
+        {
+            wake();
+        }
+        changed
+    }
+
+    /// Monotonic counter incremented on every change of the messages.
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
@@ -106,49 +164,37 @@ impl PanelMessageQueueHandle {
     /// Whether no messages are currently queued for this panel.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .items
-            .is_empty()
+        self.lock().items.is_empty()
+    }
+
+    /// Whether a message waits for the agent. A message that a Stop kept waits for the person instead.
+    #[must_use]
+    pub fn has_waiting(&self) -> bool {
+        self.lock().items.iter().any(|item| !item.kept)
     }
 
     /// Number of messages currently queued for this panel.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner).items.len()
+        self.lock().items.len()
     }
 
     /// Snapshot of all queued entries in FIFO order.
     #[must_use]
     pub fn entries(&self) -> Vec<QueuedPanelMessage> {
-        self.inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .items
-            .iter()
-            .cloned()
-            .collect()
+        self.lock().items.iter().cloned().collect()
     }
 
     /// Single-line display previews of all queued entries in FIFO order.
     #[must_use]
     pub fn previews(&self) -> Vec<String> {
-        self.inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .items
-            .iter()
-            .map(|item| item.preview.clone())
-            .collect()
+        self.lock().items.iter().map(|item| item.preview.clone()).collect()
     }
 
     /// Atomic snapshot of `(id, preview)` pairs in FIFO order.
     #[must_use]
     pub fn id_preview_pairs(&self) -> Vec<(u64, String)> {
-        self.inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock()
             .items
             .iter()
             .map(|item| (item.id, item.preview.clone()))
@@ -174,109 +220,107 @@ impl PanelMessageQueueHandle {
             return Err(QueueEnqueueError::InvalidMessage);
         }
         let preview = build_item_preview(&text, &attachments).ok_or(QueueEnqueueError::InvalidMessage)?;
-        let id = {
-            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            if guard.items.len() >= MAX_QUEUED_PANEL_MESSAGES {
-                return Err(QueueEnqueueError::QueueFull);
+        self.change(|inner| {
+            if inner.items.len() >= MAX_QUEUED_PANEL_MESSAGES {
+                return None;
             }
-            guard.next_id = guard.next_id.saturating_add(1);
-            let id = guard.next_id;
-            guard.items.push_back(QueuedPanelMessage {
-                id,
+            // A late request of a device must not name a message of this home from before its restart.
+            inner.last_id = inner.last_id.saturating_add(1).max(unix_micros());
+            inner.items.push_back(QueuedPanelMessage {
+                id: inner.last_id,
                 text,
                 attachments,
                 preview,
                 local_draft,
+                kept: false,
             });
-            self.revision.fetch_add(1, Ordering::AcqRel);
-            id
-        };
-        self.notify();
-        Ok(id)
+            Some(inner.last_id)
+        })
+        .ok_or(QueueEnqueueError::QueueFull)
     }
 
-    /// Inspect the oldest queued message without removing it.
+    /// The messages that go out next as one text, oldest first. A text that gets too long for one message leaves the
+    /// rest for the next turn.
     #[must_use]
-    pub fn peek_front(&self) -> Option<QueuedPanelMessage> {
-        self.inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .items
-            .front()
-            .cloned()
+    pub fn waiting_batch(&self) -> Option<QueuedBatch> {
+        let inner = self.lock();
+        let mut waiting = inner.items.iter().filter(|item| !item.kept);
+        let first = waiting.next()?;
+        let mut batch = QueuedBatch {
+            ids: vec![first.id],
+            text: first.paste_text(),
+            local_draft: first.local_draft.clone(),
+        };
+        for item in waiting {
+            let text = item.paste_text();
+            if batch.text.len() + MESSAGE_SEPARATOR.len() + text.len() > ComposerLimits::MAX_DRAFT_BYTES {
+                break;
+            }
+            batch.text.push_str(MESSAGE_SEPARATOR);
+            batch.text.push_str(&text);
+            batch.ids.push(item.id);
+            batch.local_draft = None;
+        }
+        Some(batch)
     }
 
-    /// Remove and return the oldest queued message only if its `id` matches `expected_id`.
-    pub fn pop_front_if(&self, expected_id: u64) -> Option<QueuedPanelMessage> {
-        let popped = {
-            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            if guard.items.front().map(|item| item.id) != Some(expected_id) {
-                return None;
-            }
-            let item = guard.items.pop_front();
-            if item.is_some() {
-                self.revision.fetch_add(1, Ordering::AcqRel);
-            }
-            item
-        };
-        if popped.is_some() {
-            self.notify();
-        }
-        popped
-    }
-
-    /// Remove and return the queued message at zero-based `index`, if still present.
-    pub fn remove_at(&self, index: usize) -> Option<QueuedPanelMessage> {
-        let removed = {
-            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            let item = guard.items.remove(index);
-            if item.is_some() {
-                self.revision.fetch_add(1, Ordering::AcqRel);
-            }
-            item
-        };
-        if removed.is_some() {
-            self.notify();
-        }
-        removed
+    /// Remove the messages of `ids`. Returns whether all of them were still there; if not, nothing changes.
+    #[must_use]
+    pub fn take_batch(&self, ids: &[u64]) -> bool {
+        self.change(|inner| {
+            let found = inner.items.iter().filter(|item| ids.contains(&item.id)).count();
+            (found == ids.len()).then(|| inner.items.retain(|item| !ids.contains(&item.id)))
+        })
+        .is_some()
     }
 
     /// Remove and return the queued message whose unique `id` matches `expected_id`.
+    #[must_use]
     pub fn remove_by_id(&self, expected_id: u64) -> Option<QueuedPanelMessage> {
-        let removed = {
-            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            let pos = guard.items.iter().position(|item| item.id == expected_id)?;
-            let item = guard.items.remove(pos);
-            if item.is_some() {
-                self.revision.fetch_add(1, Ordering::AcqRel);
-            }
-            item
-        };
-        if removed.is_some() {
-            self.notify();
-        }
-        removed
+        self.change(|inner| {
+            let position = inner.items.iter().position(|item| item.id == expected_id)?;
+            inner.items.remove(position)
+        })
     }
 
-    /// Drain and return all queued messages (for example when Stop interrupts a turn).
-    pub fn take_all(&self) -> Vec<QueuedPanelMessage> {
-        let drained: Vec<QueuedPanelMessage> = {
-            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            if guard.items.is_empty() {
-                return Vec::new();
-            }
-            self.revision.fetch_add(1, Ordering::AcqRel);
-            guard.items.drain(..).collect()
-        };
-        self.notify();
-        drained
+    /// Keep each message until the person sends it, because the agent was stopped.
+    pub fn keep_all(&self) {
+        self.set_kept(true);
     }
 
-    fn notify(&self) {
-        if let Some(wake) = &self.wake {
-            wake();
-        }
+    /// Let each message go out as soon as the agent waits for input.
+    pub fn release_all(&self) {
+        self.set_kept(false);
     }
+
+    fn set_kept(&self, kept: bool) {
+        let _ = self.change(|inner| {
+            let mut changed = None;
+            for item in inner.items.iter_mut().filter(|item| item.kept != kept) {
+                item.kept = kept;
+                changed = Some(());
+            }
+            changed
+        });
+    }
+
+    /// Keep each message, and record that a device wrote the key that stopped the agent.
+    pub fn keep_all_after_away_stop(&self, now: Instant) {
+        self.lock().away_stop_at = Some(now);
+        self.keep_all();
+    }
+
+    /// How long the home still types nothing because a device stopped the agent a moment ago.
+    #[must_use]
+    pub fn away_stop_quiet_time(&self, now: Instant) -> Option<Duration> {
+        let since = now.saturating_duration_since(self.lock().away_stop_at?);
+        AWAY_STOP_QUIET_TIME.checked_sub(since).filter(|left| !left.is_zero())
+    }
+}
+
+fn unix_micros() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |since| u64::try_from(since.as_micros()).unwrap_or(0))
 }
 
 fn build_item_preview(text: &str, attachments: &[AssetRef]) -> Option<String> {
@@ -353,11 +397,19 @@ pub enum QueueGateVerdict {
     Hold { repaint_after: Option<Duration> },
 }
 
+/// "Send now" stopped the agent, and the messages go out as soon as it waits for input.
+struct SendNow {
+    at: Instant,
+    /// The inputs of the terminal directly after the key that stopped the agent.
+    input_count: u64,
+}
+
 /// Per-panel drain pacing state ensuring back-to-back queued messages never
 /// fire into the same un-started turn before the agent processes the previous message.
 #[derive(Default)]
 pub struct HomeQueueDrainer {
     gates: HashMap<PanelId, QueueDrainGate>,
+    send_now: HashMap<PanelId, SendNow>,
 }
 
 impl HomeQueueDrainer {
@@ -373,6 +425,20 @@ impl HomeQueueDrainer {
         self.gates.is_empty()
     }
 
+    /// Record that "Send now" stopped the agent of `panel_id`. Its field was empty before that.
+    pub fn note_send_now(&mut self, panel_id: PanelId, input_count: u64, now: Instant) {
+        self.send_now.insert(panel_id, SendNow { at: now, input_count });
+    }
+
+    /// Whether a text in the field of the agent is the stopped prompt that the agent put back itself: "Send now"
+    /// stopped it a moment ago and nobody typed since. The queued messages then go behind this text.
+    #[must_use]
+    pub fn field_holds_stopped_prompt(&self, panel_id: PanelId, input_count: u64, now: Instant) -> bool {
+        self.send_now.get(&panel_id).is_some_and(|stopped| {
+            stopped.input_count == input_count && now.saturating_duration_since(stopped.at) < SEND_NOW_LIFE
+        })
+    }
+
     /// Tracked panel IDs with active post-drain gates.
     #[must_use]
     pub fn gated_panels(&self) -> Vec<PanelId> {
@@ -381,18 +447,19 @@ impl HomeQueueDrainer {
 
     /// Drop gates for panels that no longer exist on the board.
     pub fn retain_panels(&mut self, mut is_live: impl FnMut(PanelId) -> bool) {
-        if !self.gates.is_empty() {
-            self.gates.retain(|&panel_id, _| is_live(panel_id));
-        }
+        self.gates.retain(|&panel_id, _| is_live(panel_id));
+        self.send_now.retain(|&panel_id, _| is_live(panel_id));
     }
 
     /// Clear any active gate for `panel_id` (for example on Stop interrupt).
     pub fn remove(&mut self, panel_id: PanelId) {
         self.gates.remove(&panel_id);
+        self.send_now.remove(&panel_id);
     }
 
-    /// Record that one queued message was just written to `panel_id`.
+    /// Record that queued messages were just written to `panel_id`.
     pub fn record_sent(&mut self, panel_id: PanelId, generation_at_send: u64, now: Instant) {
+        self.send_now.remove(&panel_id);
         self.gates.insert(
             panel_id,
             QueueDrainGate {
@@ -452,7 +519,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     #[test]
-    fn fifo_enqueue_peek_pop_and_wake_preserve_order_and_capacity() {
+    fn messages_keep_their_order_and_their_limit_and_each_change_wakes_the_home() {
         let wakes = Arc::new(AtomicUsize::new(0));
         let wakes_cb = Arc::clone(&wakes);
         let queue = PanelMessageQueueHandle::with_wake(Arc::new(move || {
@@ -481,15 +548,11 @@ mod tests {
         );
         assert_eq!(wakes.load(Ordering::Relaxed), 2);
 
-        assert_eq!(queue.pop_front_if(id2), None);
-        let first = queue.pop_front_if(id1).expect("pop first");
-        assert_eq!(first.text, "First queued message");
-        assert_eq!(queue.peek_front().map(|m| m.id), Some(id2));
-        let removed_second = queue.remove_by_id(id2).expect("remove by id after front pop");
-        assert_eq!(removed_second.text, "Second\nline message");
+        let removed = queue.remove_by_id(id2).expect("the second message");
+        assert_eq!(removed.text, "Second\nline message");
         assert_eq!(queue.remove_by_id(id2), None);
-
-        let _ = queue.take_all();
+        assert!(!queue.take_batch(&[id1, id2]), "one of them is gone");
+        assert!(queue.take_batch(&[id1]));
         assert!(queue.is_empty());
 
         for idx in 0..MAX_QUEUED_PANEL_MESSAGES {
@@ -499,5 +562,74 @@ mod tests {
             queue.enqueue("overflow".into(), Vec::new(), None),
             Err(QueueEnqueueError::QueueFull)
         );
+    }
+    fn queue_of(texts: &[&str]) -> (PanelMessageQueueHandle, Vec<u64>) {
+        let queue = PanelMessageQueueHandle::new();
+        let ids = texts
+            .iter()
+            .map(|text| queue.enqueue((*text).to_owned(), Vec::new(), None).expect("enqueue"))
+            .collect();
+        (queue, ids)
+    }
+
+    #[test]
+    fn waiting_messages_go_out_as_one_text_with_an_empty_line_between_them() {
+        let (queue, ids) = queue_of(&["Count the gates.", "Use blue\nfor the locks."]);
+        let batch = queue.waiting_batch().expect("two messages wait");
+        assert_eq!(batch.ids, ids);
+        assert_eq!(batch.text, "Count the gates.\n\nUse blue\nfor the locks.");
+
+        let picture = AssetRef::new("/srv/gate.png");
+        queue
+            .enqueue("Like this.".into(), vec![picture], None)
+            .expect("with a file");
+        let text = queue.waiting_batch().expect("three messages wait").text;
+        assert!(text.ends_with("for the locks.\n\n/srv/gate.png Like this."), "{text}");
+    }
+
+    #[test]
+    fn a_text_over_the_limit_of_one_message_leaves_the_rest_for_the_next_turn() {
+        let long = "a".repeat(ComposerLimits::MAX_DRAFT_BYTES - 10);
+        let (queue, ids) = queue_of(&[&long, "This one waits."]);
+        let batch = queue.waiting_batch().expect("the first");
+        assert_eq!((batch.ids.as_slice(), batch.text.len()), (&ids[..1], long.len()));
+        assert!(queue.take_batch(&batch.ids));
+        assert_eq!(queue.waiting_batch().expect("the rest").text, "This one waits.");
+    }
+
+    #[test]
+    fn a_stop_keeps_the_messages_and_a_later_one_goes_out_alone() {
+        let (queue, ids) = queue_of(&["Count the gates.", "Use blue."]);
+        let now = Instant::now();
+        queue.keep_all_after_away_stop(now);
+        assert!(!queue.has_waiting());
+        assert_eq!(queue.waiting_batch(), None);
+        assert_eq!(queue.entries().iter().map(|item| item.id).collect::<Vec<_>>(), ids);
+        assert!(queue.away_stop_quiet_time(now + Duration::from_millis(900)).is_some());
+        assert_eq!(queue.away_stop_quiet_time(now + AWAY_STOP_QUIET_TIME), None);
+
+        let later = queue
+            .enqueue("Only the red ones.".into(), Vec::new(), None)
+            .expect("a new message");
+        assert_eq!(queue.waiting_batch().expect("the new message").ids, [later]);
+
+        queue.release_all();
+        assert_eq!(
+            queue.waiting_batch().expect("all messages").ids,
+            [ids[0], ids[1], later]
+        );
+    }
+
+    #[test]
+    fn only_a_prompt_that_the_stop_of_send_now_put_back_may_stand_in_the_field() {
+        let (panel, now) = (PanelId(7), Instant::now());
+        let mut drains = HomeQueueDrainer::new();
+        assert!(!drains.field_holds_stopped_prompt(panel, 4, now));
+        drains.note_send_now(panel, 4, now);
+        assert!(drains.field_holds_stopped_prompt(panel, 4, now));
+        assert!(!drains.field_holds_stopped_prompt(panel, 5, now), "somebody typed");
+        assert!(!drains.field_holds_stopped_prompt(panel, 4, now + SEND_NOW_LIFE));
+        drains.record_sent(panel, 1, now);
+        assert!(!drains.field_holds_stopped_prompt(panel, 4, now));
     }
 }

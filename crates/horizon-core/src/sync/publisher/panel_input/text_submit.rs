@@ -176,15 +176,9 @@ fn try_enqueue_working_message(
     let panel = panel?;
     let terminal = panel.terminal.as_ref()?;
     let (kind, screen) = message_guard::live_agent(panel, terminal)?;
-    let attention_working = panel.summary.attention == horizon_sync_protocol::Attention::Working as i32
-        && screen.state == PanelAgentState::WaitingForInput;
-    let effective_state = if attention_working {
-        PanelAgentState::Working
-    } else {
-        screen.state
-    };
+    let effective_state = message_guard::state_for_message(panel, &screen);
     let should_queue = effective_state == PanelAgentState::Working
-        || (!terminal.message_queue().is_empty() && effective_state == PanelAgentState::WaitingForInput);
+        || (terminal.message_queue().has_waiting() && effective_state == PanelAgentState::WaitingForInput);
     if !should_queue {
         return None;
     }

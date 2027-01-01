@@ -1021,11 +1021,28 @@ home`) only when `features.conversation_view` is enabled.
   earlier items), no non-input prompt or detailed transcript view is open, and
   the terminal input line is empty, `text_submit.rs` places the untrusted
   message in `PanelMessageQueueHandle` (`MAX_QUEUED_PANEL_MESSAGES = 16`,
-  `SYNC-247`), writes zero PTY bytes, refuses slash commands, clears the queue
-  on a non-direct composer interrupt, and merges sanitized single-line
-  previews (`format_queued_preview`) into `doc.queued_previews`. The home drains
-  one entry only after a settled `WaitingForInput` screen with no open prompt,
-  card, model switch, context clear, or non-empty input line.
+  `SYNC-247`), writes zero PTY bytes, refuses slash commands, and merges
+  sanitized single-line
+  previews (`format_queued_preview`) into `doc.queued_previews`. The home sends
+  the waiting entries as one sanitized paste, and only after a settled
+  `WaitingForInput` screen with no open prompt,
+  card, model switch, context clear, or non-empty input line. One exception is a
+  prompt that the agent put back into its field after the Stop key of **Send now**:
+  no other input came after that key, and it is less than 10 seconds old.
+- **Stop and the waiting messages (`CONV-355`).** `panel_input/stop_key.rs` reads
+  the live screen before an interrupt key goes out. It keeps the entries only when
+  the key stops a working agent, or when the key is a Stop of the composer and the
+  turn ended a moment ago. The same key to a card or a menu keeps nothing. The
+  second Escape for OpenCode and Kilo Code goes out with
+  `write_input_if_untouched`, so an input of a person between the two keys
+  cancels it. It cannot answer a prompt that the person opened after the Stop.
+- **The waiting messages on other devices (`SYNC-250`).** The home publishes the
+  full text of each entry to each paired device, also to a device that can only
+  view. Such a device already sees the same text in the conversation and in the
+  terminal after the message goes out. `exec_message_queue` takes an action only
+  for an own panel of the home and for a message that still stands in its queue.
+  A late or repeated action changes nothing. The text of an action never goes to
+  the terminal, because an action holds only IDs.
 - **Plain-text agent questions and replies (`SYNC-238`, `SYNC-239`).** The home
   publishes `AgentWhy.question` only while the program runs, the turn of the
   agent ended, and no prompt is active in the catalog

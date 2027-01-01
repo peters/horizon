@@ -4382,13 +4382,11 @@ The conversation view has a text field below the conversation.
   while the agent works. When the turn ends and the settled live screen
   reaches `WaitingForInput` with no open card, menu, model switch, context
   clear, Stop-restore clear, or non-empty terminal input line, the home
-  drains one message at a time through the checked paste-and-Enter sequence
-  and waits for the next turn before it drains the next entry. On a local
+  sends all waiting messages as one text through the checked paste-and-Enter
+  sequence. On a local
   panel, expanding the pending bar shows a `×` control for each home-queued
   row that removes the row and puts its local draft back into an empty
-  field. **Stop** (`Interrupt`) clears the home queue so queued items do not
-  fire after an interrupted turn, and restores the first local draft into an
-  empty field. When a person types directly into a terminal queue, the Pi
+  field. When a person types directly into a terminal queue, the Pi
   reader (`reader/boxed/pi_queue.rs`) also moves dim `Steering:` and
   `Follow-up:` rows above `↳ … to edit all queued messages` and a live Pi
   composer into `doc.queued_previews` so they do not appear in the reply.
@@ -4396,6 +4394,28 @@ The conversation view has a text field below the conversation.
   buffer raw input on an older home without `home-message-queue-v1`
   (`Claude Code`, `Codex`, and `Agy`, checked in
   [CRA-09](../testing/procedures/conversation-real-agents.md)).
+  **Together, Send now and Stop (`CONV-355`).** The agents have different
+  queues of their own. After a Stop, Claude Code, Codex and Grok start on the
+  messages in their queue at once, and Agy and Pi put them back into the
+  field. The home therefore keeps each message itself until the agent can
+  read it, and the rule is the same for all seven kinds. The cost is that an
+  agent does not read a message in the middle of its work. **Send now** is the
+  way around that: it stops the agent, and then the agent gets all waiting
+  messages. A command that runs in that moment stops too, but Codex lets it
+  run on in the background. The messages go out together because the person
+  often corrects an earlier message with a later one. After a **Stop** the
+  messages stay, because the person wanted the agent to stand still. They go
+  out only with **Send now**, and a new message does not take them with it.
+  OpenCode and Kilo Code answer the first Escape with a question for a second
+  one, and two Escapes in one write count as one. The home sends the second
+  Escape after 120 ms. An Escape that a person types in the Terminal view
+  also keeps the messages, but the home adds no key to it. The queue is in
+  memory only, so a restart of the home removes it.
+  Limit: the home keeps a message only when it knows that the agent works. It
+  reads that in the conversation of the panel. Grok, Pi, OpenCode and Kilo Code
+  start on the full screen, and Horizon cannot read the state of Grok, OpenCode
+  and Kilo Code without it either. A message to such a panel goes directly to
+  the agent, which puts it in its own queue.
   A slash command is different: during a turn, `/status` opens a menu
   at once, and Codex discards `/compact`. Refuse a draft that starts
   with a slash command, keep it and show

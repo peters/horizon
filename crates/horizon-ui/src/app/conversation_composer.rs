@@ -500,7 +500,7 @@ impl HorizonApp {
             }
         }
         if is_interrupt {
-            self.clear_local_home_queue_on_interrupt(ctx, panel_id);
+            self.keep_local_home_queue_after_stop(panel_id, kind, agent_state, interrupt_path);
             self.delayed_composer_writes.cancel_panel(panel_id);
             self.forget_older_input(panel_id);
             self.cancel_model_switch_for_panel(panel_id, now);

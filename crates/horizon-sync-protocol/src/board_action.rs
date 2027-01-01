@@ -3,6 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::agent_model::validate_set_agent_model;
 use crate::desktop_targets::validate_open_desktop;
+use crate::message_queue::validate_message_queue_action;
 use crate::sanitize::{check_owner, clamp_coords, ensure, validate_opt_id};
 use crate::{
     ArrangeWorkspaceAction, Attention, BoardAction, BoardActionKind, BrowserEngine, ClosePanelAction,
@@ -159,6 +160,7 @@ pub(crate) fn sanitize_board_action(mut action: BoardAction) -> VResult<BoardAct
         }
         Some(BoardActionKind::RestartPanel(a)) => BoardActionKind::RestartPanel(validate_restart_panel(a)?),
         Some(BoardActionKind::OpenDesktop(a)) => BoardActionKind::OpenDesktop(validate_open_desktop(a)?),
+        Some(BoardActionKind::MessageQueue(a)) => BoardActionKind::MessageQueue(validate_message_queue_action(a)?),
         None => return Err(VErr::InvalidPayload("board_action")),
     });
     Ok(action)

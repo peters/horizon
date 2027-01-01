@@ -385,24 +385,16 @@ impl Panel {
         Ok(id)
     }
 
-    /// Pop the oldest queued message if its `id` matches `expected_id`, refreshing `queued_previews`.
-    pub fn pop_queued_message_if(&mut self, expected_id: u64) -> Option<QueuedPanelMessage> {
-        let queue = self.message_queue()?.clone();
-        let popped = queue.pop_front_if(expected_id);
-        if popped.is_some() {
+    /// Take the messages of `ids` out of the queue when all of them are still there, refreshing `queued_previews`.
+    pub fn take_queued_batch(&mut self, ids: &[u64]) -> bool {
+        let Some(queue) = self.message_queue().cloned() else {
+            return false;
+        };
+        let taken = queue.take_batch(ids);
+        if taken {
             let _ = self.conversation.sync_home_queue(&queue);
         }
-        popped
-    }
-
-    /// Remove the queued message at zero-based `index`, refreshing `queued_previews`.
-    pub fn remove_queued_message_at(&mut self, index: usize) -> Option<QueuedPanelMessage> {
-        let queue = self.message_queue()?.clone();
-        let removed = queue.remove_at(index);
-        if removed.is_some() {
-            let _ = self.conversation.sync_home_queue(&queue);
-        }
-        removed
+        taken
     }
 
     /// Remove the queued message matching `expected_id`, refreshing `queued_previews`.
@@ -413,18 +405,6 @@ impl Panel {
             let _ = self.conversation.sync_home_queue(&queue);
         }
         removed
-    }
-
-    /// Drain and return all queued messages (for example on Stop), refreshing `queued_previews`.
-    pub fn take_queued_messages(&mut self) -> Vec<QueuedPanelMessage> {
-        let Some(queue) = self.message_queue().cloned() else {
-            return Vec::new();
-        };
-        let drained = queue.take_all();
-        if !drained.is_empty() {
-            let _ = self.conversation.sync_home_queue(&queue);
-        }
-        drained
     }
 }
 
@@ -463,7 +443,7 @@ pub use live_line::{LiveInputLine, LiveLineVerdict};
 pub use live_menu::state_on_live_screen;
 pub use message_queue::{
     HomeQueueDrainer, MAX_QUEUED_PANEL_MESSAGES, PanelMessageQueueHandle, QueueEnqueueError, QueueGateVerdict,
-    QueuedPanelMessage, document_with_home_queue, merge_queued_previews,
+    QueuedBatch, QueuedPanelMessage, document_with_home_queue, merge_queued_previews,
 };
 pub use model_picker::{
     EffortChoice, MAX_CATALOG_LABEL_CHARS, MAX_MODEL_LABEL_MATCH_CHARS, MODEL_CATALOG_UNAVAILABLE_REASON,

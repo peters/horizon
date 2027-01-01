@@ -32,6 +32,7 @@ use crate::direct_desktop::{sanitize_direct_reply, sanitize_direct_request};
 use crate::folder_list::{sanitize_folder_list_reply, sanitize_folder_list_request};
 use crate::github_references::{sanitize_github_reference_reply, sanitize_github_reference_request};
 use crate::home_health::{sanitize_home_health, sanitize_pong_node_health};
+use crate::message_queue::sanitize_message_queue;
 use crate::network_share::{
     sanitize_network_share_offer, sanitize_network_stream_close, sanitize_network_stream_data,
     sanitize_network_stream_open, sanitize_network_stream_result, sanitize_network_stream_window,
@@ -607,6 +608,7 @@ fn sanitize_panel_summary(
     p.brief_result = sanitize_brief_field(&p.brief_result);
     p.agent_why = sanitize_agent_why(p.agent_why.take());
     p.agent_model_wait = sanitize_agent_model_wait(p.agent_model_wait.take());
+    p.message_queue = sanitize_message_queue(p.message_queue.take());
     if p.active_prompt_id.is_empty() {
         p.prompt_detail.clear();
         p.prompt_tool.clear();

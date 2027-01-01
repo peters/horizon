@@ -1,5 +1,5 @@
-//! Local panel enqueueing, interrupt clearing, and FIFO draining of the shared
-//! home message queue (`SYNC-247`).
+//! Local panel enqueueing, Stop, "Send now" and draining of the shared home
+//! message queue (`SYNC-247`, `CONV-355`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,16 +7,24 @@ use std::time::{Duration, Instant};
 
 use alacritty_terminal::term::TermMode;
 use egui::Context;
-use horizon_conversation::{AgentInputField, AgentKind, ComposerAction, ComposerDraft};
+use horizon_conversation::{
+    AgentInputField, AgentKind, ComposerAction, ComposerDraft, ComposerError, TerminalWritePlan,
+};
 use horizon_core::sync::SyncSubscriber;
 use horizon_core::{
-    AgentStatus, CONVERSATION_MIN_BUILD_INTERVAL, Panel, PanelAgentState, PanelId, PanelMessageQueueHandle,
-    QueueGateVerdict, QueuedPanelMessage, StopPromptRecovery, Terminal, active_permission, active_question,
-    active_status_text, check_input_field_for_composer_send, follow_up_steps, plan_message_submit,
-    strip_bracketed_paste,
+    AgentStatus, CONVERSATION_MIN_BUILD_INTERVAL, InterruptPath, Panel, PanelAgentState, PanelId,
+    PanelMessageQueueHandle, QueueGateVerdict, QueuedBatch, STOP_POST_COOLDOWN, StopPromptRecovery, Terminal,
+    active_permission, active_question, active_status_text, check_input_field_for_composer_send, follow_up_steps,
+    plan_message_submit, strip_bracketed_paste,
 };
 
 use super::HorizonApp;
+
+const NOTHING_WAITS: &str = "no message waits any more";
+const NOT_RUNNING: &str = "the agent does not run now";
+const ANSWER_FIRST: &str = "the agent waits for an answer; answer it first";
+const CLOSE_MENU_FIRST: &str = "a menu is open in the agent; close it first";
+const FIELD_HAS_TEXT: &str = "the message field of the agent has text; send or delete that text first";
 
 impl HorizonApp {
     /// Whether `panel_id`'s home supports holding ordinary messages sent while an agent works.
@@ -55,7 +63,7 @@ impl HorizonApp {
                 .board
                 .panel(panel_id)
                 .and_then(Panel::message_queue)
-                .is_some_and(|queue| !queue.is_empty())
+                .is_some_and(PanelMessageQueueHandle::has_waiting)
     }
 
     pub(super) fn enqueue_local_home_message(
@@ -87,19 +95,76 @@ impl HorizonApp {
         }
     }
 
-    pub(super) fn clear_local_home_queue_on_interrupt(&mut self, ctx: &Context, panel_id: PanelId) {
+    /// A Stop on this computer went to the agent: its messages stay and wait for the person. The home does this for
+    /// a mirrored panel.
+    pub(super) fn keep_local_home_queue_after_stop(
+        &mut self,
+        panel_id: PanelId,
+        kind: AgentKind,
+        agent_state: PanelAgentState,
+        path: Option<InterruptPath>,
+    ) {
+        // The same key to an open card or menu is another command.
+        if path == Some(InterruptPath::CardOrOverlay) {
+            return;
+        }
         self.home_queue_drains.remove(panel_id);
         if self.sync.is_mirror_panel(panel_id) {
             return;
         }
-        let cleared = self
-            .board
-            .panel_mut(panel_id)
-            .map(Panel::take_queued_messages)
-            .unwrap_or_default();
-        if let Some(first_draft) = cleared.into_iter().find_map(|item| item.local_draft) {
-            self.keep_unwritten_draft(ctx, panel_id, Some(first_draft));
+        let Some(terminal) = self.board.panel(panel_id).and_then(Panel::terminal) else {
+            return;
+        };
+        terminal.message_queue().keep_all();
+        if agent_state == PanelAgentState::Working {
+            terminal.finish_stop(kind);
         }
+    }
+
+    /// Send each message of `panel_id` now: the agent stops what it does, and then it gets all of them as one text.
+    ///
+    /// # Errors
+    ///
+    /// Returns what the person reads when the messages stay where they are.
+    pub(in crate::app) fn send_home_queue_now(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        now: Instant,
+    ) -> Result<(), &'static str> {
+        let panel = self.board.panel(panel_id).ok_or(NOTHING_WAITS)?;
+        let queue = panel.message_queue().cloned().filter(|queue| !queue.is_empty());
+        let queue = queue.ok_or(NOTHING_WAITS)?;
+        let field = panel.conversation().input_field().clone();
+        let state = self.live_panel_agent_state(panel_id, now).ok_or(NOT_RUNNING)?;
+        match state {
+            PanelAgentState::Working | PanelAgentState::WaitingForInput => {}
+            PanelAgentState::QuestionOpen(_) | PanelAgentState::PermissionOpen(_) => return Err(ANSWER_FIRST),
+            PanelAgentState::OverlayOpen | PanelAgentState::AlternateScreen => return Err(CLOSE_MENU_FIRST),
+            PanelAgentState::Starting | PanelAgentState::Exited => return Err(NOT_RUNNING),
+        }
+        if check_input_field_for_composer_send(state, &field, false).is_err() {
+            return Err(FIELD_HAS_TEXT);
+        }
+        // A second key a moment after a Stop opens a menu in some agents.
+        let stops_already = queue.away_stop_quiet_time(now).is_some();
+        if state == PanelAgentState::Working && !stops_already {
+            self.execute_pty_composer_action(ctx, panel_id, &ComposerAction::Interrupt, state, now);
+            // The agent can put the stopped prompt back into its field. It stays there, and the messages follow it.
+            if let Some(recovery) = self.stop_prompt_recoveries.get_mut(&panel_id) {
+                recovery.cancel();
+            }
+            let typed = self
+                .board
+                .panel(panel_id)
+                .and_then(Panel::terminal)
+                .map(Terminal::input_count);
+            self.home_queue_drains
+                .note_send_now(panel_id, typed.unwrap_or_default(), now);
+        }
+        queue.release_all();
+        ctx.request_repaint();
+        Ok(())
     }
 
     #[must_use]
@@ -107,17 +172,19 @@ impl HorizonApp {
         self.board
             .panels
             .iter()
-            .any(|panel| panel.message_queue().is_some_and(|queue| !queue.is_empty()))
+            .any(|panel| panel.message_queue().is_some_and(PanelMessageQueueHandle::has_waiting))
     }
 
-    /// Drain one FIFO message per eligible idle local panel from [`PanelMessageQueueHandle`].
+    /// Send the waiting messages of each local panel whose agent waits for input, together as one text.
     pub(in crate::app) fn poll_home_message_queues_at(&mut self, ctx: &Context, now: Instant) {
         let board = &self.board;
         self.home_queue_drains
             .retain_panels(|panel_id| board.panel(panel_id).is_some());
         let mut queued_panels = Vec::new();
         for panel in &self.board.panels {
-            if !self.sync.is_mirror_panel(panel.id) && panel.message_queue().is_some_and(|queue| !queue.is_empty()) {
+            if !self.sync.is_mirror_panel(panel.id)
+                && panel.message_queue().is_some_and(PanelMessageQueueHandle::has_waiting)
+            {
                 queued_panels.push(panel.id);
             }
         }
@@ -164,11 +231,12 @@ impl HorizonApp {
         }
     }
 
-    fn ready_home_queue_front(
+    /// The bytes of the waiting messages for an agent that takes them now.
+    fn ready_home_queue_batch(
         &self,
         panel_id: PanelId,
         now: Instant,
-    ) -> Option<(AgentKind, bool, AgentInputField, QueuedPanelMessage)> {
+    ) -> Option<(AgentKind, QueuedBatch, Result<TerminalWritePlan, ComposerError>)> {
         let panel = self.board.panel(panel_id)?;
         let kind = panel.kind.conversation_agent_kind()?;
         if panel.stop_guard().is_enter_submit_blocked(now) || panel.detect_agent_status() == AgentStatus::Working {
@@ -181,13 +249,39 @@ impl HorizonApp {
         {
             return None;
         }
-        let input_field = panel.conversation().input_field().clone();
-        check_input_field_for_composer_send(PanelAgentState::WaitingForInput, &input_field, false).ok()?;
-        let bracketed_paste = panel
-            .terminal()
-            .is_some_and(|terminal| terminal.mode().contains(TermMode::BRACKETED_PASTE));
-        let front = panel.message_queue().and_then(PanelMessageQueueHandle::peek_front)?;
-        Some((kind, bracketed_paste, input_field, front))
+        let terminal = panel.terminal()?;
+        let batch = terminal.message_queue().waiting_batch()?;
+        let field = panel.conversation().input_field();
+        let text = if field.is_non_empty() {
+            let typed = terminal.input_count();
+            if !self.home_queue_drains.field_holds_stopped_prompt(panel_id, typed, now) {
+                return None;
+            }
+            format!("\n\n{}", batch.text)
+        } else {
+            batch.text.clone()
+        };
+        let plan = plan_message_submit(
+            &text,
+            &[],
+            Some(kind),
+            PanelAgentState::WaitingForInput,
+            terminal.mode().contains(TermMode::BRACKETED_PASTE),
+            &AgentInputField::Empty,
+            false,
+        );
+        Some((kind, batch, plan))
+    }
+
+    /// How long a Stop a moment ago still keeps the messages out. A key too soon after it can cancel the Stop.
+    fn stop_quiet_time(&self, panel_id: PanelId, now: Instant) -> Option<Duration> {
+        let panel = self.board.panel(panel_id)?;
+        let local = panel.stop_guard().last_stop_at().and_then(|at| {
+            STOP_POST_COOLDOWN
+                .checked_sub(now.saturating_duration_since(at))
+                .filter(|left| !left.is_zero())
+        });
+        local.max(panel.message_queue()?.away_stop_quiet_time(now))
     }
 
     fn poll_single_panel_home_queue(&mut self, ctx: &Context, panel_id: PanelId, now: Instant) {
@@ -224,68 +318,50 @@ impl HorizonApp {
             return;
         }
 
-        let Some((kind, bracketed_paste, input_field, front)) = self.ready_home_queue_front(panel_id, now) else {
+        if let Some(left) = self.stop_quiet_time(panel_id, now) {
+            ctx.request_repaint_after(left);
+            return;
+        }
+
+        let Some((kind, batch, plan)) = self.ready_home_queue_batch(panel_id, now) else {
             return;
         };
-
-        match plan_message_submit(
-            &front.text,
-            &front.attachments,
-            Some(kind),
-            PanelAgentState::WaitingForInput,
-            bracketed_paste,
-            &input_field,
-            false,
-        ) {
-            Err(err) => {
-                let popped = self
-                    .board
-                    .panel_mut(panel_id)
-                    .and_then(|panel| panel.pop_queued_message_if(front.id));
-                if let Some(item) = popped {
-                    let action = ComposerAction::Submit {
-                        text: item.text,
-                        attachments: item.attachments,
-                    };
-                    self.handle_refused_composer_action(
-                        panel_id,
-                        &action,
-                        PanelAgentState::WaitingForInput,
-                        item.local_draft,
-                        err,
-                    );
+        let Some(panel) = self.board.panel_mut(panel_id) else {
+            return;
+        };
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(error) => {
+                tracing::warn!(%error, "queued messages did not go out; they wait for the person");
+                if let Some(queue) = panel.message_queue() {
+                    queue.keep_all();
                 }
-                ctx.request_repaint();
+                return;
             }
-            Ok(plan) => {
-                let Some(panel) = self.board.panel_mut(panel_id) else {
-                    return;
-                };
-                let Some(item) = panel.pop_queued_message_if(front.id) else {
-                    return;
-                };
-                let generation_at_send = panel.terminal().map_or(0, Terminal::content_generation);
-                panel.write_input(&plan.initial);
-                let sent_text = String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned();
-                self.stop_prompt_recoveries
-                    .entry(panel_id)
-                    .or_default()
-                    .note_composer_submit(sent_text, item.local_draft.clone());
-                if let Some(follow_up) = plan.follow_up {
-                    let action = ComposerAction::Submit {
-                        text: item.text,
-                        attachments: item.attachments,
-                    };
-                    let steps = follow_up_steps(&action, kind, PanelAgentState::WaitingForInput, follow_up);
-                    self.delayed_composer_writes
-                        .schedule_steps(panel_id, now, steps, item.local_draft);
-                    if let Some(delay) = self.delayed_composer_writes.next_due_delay(now) {
-                        ctx.request_repaint_after(delay);
-                    }
-                }
-                self.home_queue_drains.record_sent(panel_id, generation_at_send, now);
-                ctx.request_repaint();
+        };
+        if !panel.take_queued_batch(&batch.ids) {
+            return;
+        }
+        let generation_at_send = panel.terminal().map_or(0, Terminal::content_generation);
+        panel.write_input(&plan.initial);
+        let sent_text = String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned();
+        self.stop_prompt_recoveries
+            .entry(panel_id)
+            .or_default()
+            .note_composer_submit(sent_text, batch.local_draft.clone());
+        if let Some(follow_up) = plan.follow_up {
+            let action = ComposerAction::Submit {
+                text: batch.text,
+                attachments: Vec::new(),
+            };
+            let steps = follow_up_steps(&action, kind, PanelAgentState::WaitingForInput, follow_up);
+            self.delayed_composer_writes
+                .schedule_steps(panel_id, now, steps, batch.local_draft);
+            if let Some(delay) = self.delayed_composer_writes.next_due_delay(now) {
+                ctx.request_repaint_after(delay);
             }
         }
+        self.home_queue_drains.record_sent(panel_id, generation_at_send, now);
+        ctx.request_repaint();
     }
 }

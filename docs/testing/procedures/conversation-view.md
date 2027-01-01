@@ -2529,10 +2529,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   composer. Expand **1 queued** on a local panel and verify the `×` control
   removes the entry and puts the draft back when the field is empty. Queue two
   messages while the agent works, let the turn finish, and verify the receiver
-  gets the first paste and delayed Enter once, and the second message after the
-  next turn finishes. Queue a message while the agent works and click **Stop**:
-  the receiver gets only the interrupt key, the queue clears, and the local
-  draft returns to the empty field. Type `/compact` while the agent works and
+  gets one paste with both messages and an empty line between them, and one
+  delayed Enter. Queue two messages while the agent works and click **Stop**.
+  The receiver gets only the interrupt key (two Escapes for OpenCode and Kilo
+  Code), the two messages stay, and nothing goes out when the agent waits for
+  input. Send a third message. The receiver gets only the third message, and
+  the two messages stay. Type `/compact` while the agent works and
   press Enter. The field keeps the text, the receiver gets nothing, and the
   line shows **Commands wait until the agent is ready. Draft kept.** Run
   `cargo nextest run -p horizon-ui -- working_send`.

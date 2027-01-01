@@ -277,8 +277,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 92;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 163;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 93;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 165;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -768,6 +768,13 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         "terminal PTY event-loop teardown and async join helpers",
     ),
     (
+        "crates/horizon-core/src/terminal/second_stop.rs",
+        "impl SyncTerminalHandle / fn finish_stop",
+        2,
+        SpawnClass::NotWindow,
+        "writes the second key of a Stop a moment after the first one; delivers nothing to the window",
+    ),
+    (
         "crates/horizon-core/src/terminal/support.rs",
         "fn spawn_reaped",
         2,
@@ -930,8 +937,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 221;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 365;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 222;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 366;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1506,6 +1513,12 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "impl HorizonApp / fn poll_stop_recoveries_at",
         1,
         "UI stop-recovery repaint scheduling",
+    ),
+    (
+        "crates/horizon-ui/src/app/conversation_composer/home_queue.rs",
+        "impl HorizonApp / fn stop_quiet_time",
+        1,
+        "remaining time in which a Stop keeps the waiting messages out; it starts no work",
     ),
     (
         "crates/horizon-ui/src/app/conversation_composer/one_input.rs",

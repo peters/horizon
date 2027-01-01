@@ -408,6 +408,26 @@ message PanelSummary {
   // The newest model change that the home keeps, or kept, for this agent until it is done. Absent when there is none,
   // and from an older home. Display only.
   AgentModelWait agent_model_wait = 40;
+  // The messages that the home keeps for this agent and did not send yet. Absent when there is none, and from an older
+  // home. A device sends a `MessageQueueAction` only for a message that it reads here, because an older home ends the
+  // connection at an action that it does not know.
+  PanelMessageQueue message_queue = 41;
+}
+
+// A message that stands on the home and did not go to the agent yet.
+message QueuedPanelMessage {
+  uint64 message_id = 1; // different for each message of the home, also after its restart
+  string text = 2;
+  // `text` is only the start of the message. A device can delete or send such a message, and it cannot edit it.
+  bool text_cut = 3;
+  uint32 file_count = 4; // files of the home that go with the message and do not stand in `text`
+  // The agent was stopped while this message waited. It goes out only when the person sends it.
+  bool kept = 5;
+}
+
+// The messages of one agent, oldest first. The home holds them in memory only.
+message PanelMessageQueue {
+  repeated QueuedPanelMessage messages = 1;
 }
 
 // Where a model change stands that waits, or waited, for the agent.
@@ -1014,6 +1034,21 @@ message RestartPanelAction {
   string panel_id = 1;
 }
 
+enum MessageQueueOperation {
+  MESSAGE_QUEUE_OPERATION_UNSPECIFIED = 0;
+  MESSAGE_QUEUE_OPERATION_DELETE = 1; // `message_id` goes out of the queue
+  // The agent stops what it does, and then it gets each message of its queue as one text. `message_id` is the newest
+  // message that the person saw. The home does nothing when that message already went out.
+  MESSAGE_QUEUE_OPERATION_SEND_NOW = 2;
+}
+
+// Change the messages that the home keeps for an agent, see `PanelSummary.message_queue`.
+message MessageQueueAction {
+  string panel_id = 1;
+  MessageQueueOperation operation = 2;
+  uint64 message_id = 3;
+}
+
 // Board-level mutation or fit-lease action forwarded to a home node (requires `DEVICE_ROLE_FULL`).
 message BoardAction {
   oneof action {
@@ -1032,6 +1067,7 @@ message BoardAction {
     SetBrowserEngineAction set_browser_engine = 13;
     RestartPanelAction restart_panel = 14;
     OpenDesktopAction open_desktop = 15;
+    MessageQueueAction message_queue = 16;
   }
 }
 

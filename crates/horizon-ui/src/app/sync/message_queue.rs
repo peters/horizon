@@ -1,0 +1,70 @@
+//! The messages that wait on this home, as its devices read and change them (`SYNC-250`).
+
+use std::time::Instant;
+
+use egui::Context;
+use horizon_core::sync::{
+    SyncInputOutcome, SyncMessageQueueAction, SyncMessageQueueOperation, SyncPanelMessageQueue, SyncQueuedPanelMessage,
+    limit_queued_text,
+};
+use horizon_core::{Panel, PanelMessageQueueHandle};
+
+use super::HorizonApp;
+
+const MESSAGE_LEFT: &str = "this message already went to the agent";
+
+/// The messages of `panel` for the summary of this home. `budget` is the text that the summary still takes.
+pub(super) fn published_message_queue(panel: &Panel, budget: &mut usize) -> Option<SyncPanelMessageQueue> {
+    let queue = panel.message_queue().filter(|queue| !queue.is_empty())?;
+    let messages = queue.entries().into_iter().map(|item| SyncQueuedPanelMessage {
+        message_id: item.id,
+        text: item.text,
+        text_cut: false,
+        file_count: u32::try_from(item.attachments.len()).unwrap_or(u32::MAX),
+        kept: item.kept,
+    });
+    let mut published = SyncPanelMessageQueue {
+        messages: messages.collect(),
+    };
+    limit_queued_text(&mut published, budget);
+    Some(published)
+}
+
+pub(super) fn message_queue_revision(panel: &Panel) -> u64 {
+    panel.message_queue().map_or(0, PanelMessageQueueHandle::revision)
+}
+
+impl HorizonApp {
+    pub(super) fn exec_message_queue(
+        &mut self,
+        ctx: &Context,
+        a: &SyncMessageQueueAction,
+        now: Instant,
+    ) -> (SyncInputOutcome, String) {
+        let Some(panel_id) = self.resolve_local_home_panel(&a.panel_id) else {
+            return (SyncInputOutcome::TargetMissing, "panel not found".into());
+        };
+        let Some(panel) = self.board.panel_mut(panel_id) else {
+            return (SyncInputOutcome::TargetMissing, "panel not found".into());
+        };
+        let has_message = panel
+            .message_queue()
+            .is_some_and(|queue| queue.entries().iter().any(|item| item.id == a.message_id));
+        if !has_message {
+            return (SyncInputOutcome::PromptStale, MESSAGE_LEFT.into());
+        }
+        match SyncMessageQueueOperation::try_from(a.operation) {
+            Ok(SyncMessageQueueOperation::Delete) => {
+                let _ = panel.remove_queued_message_by_id(a.message_id);
+                (SyncInputOutcome::Delivered, String::new())
+            }
+            Ok(SyncMessageQueueOperation::SendNow) => match self.send_home_queue_now(ctx, panel_id, now) {
+                Ok(()) => (SyncInputOutcome::Delivered, String::new()),
+                Err(reason) => (SyncInputOutcome::Refused, reason.into()),
+            },
+            Ok(SyncMessageQueueOperation::Unspecified) | Err(_) => {
+                (SyncInputOutcome::Refused, "unknown change of the message queue".into())
+            }
+        }
+    }
+}

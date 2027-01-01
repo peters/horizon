@@ -11,14 +11,15 @@ use horizon_core::browser::manifest::live_host;
 use horizon_core::conversation_assets::PanelConversationAssetSource;
 use horizon_core::sync::SyncPanelSummary;
 use horizon_core::sync::{
-    SyncAgentUpdateWait, SyncDesktopTarget, SyncDevicePanelMeta, SyncMachineSummary, SyncNodeCatalog,
-    SyncPanelRegistration, SyncWorkspaceSummary, validate_sync_id,
+    MAX_NODE_QUEUED_TEXT_BYTES, SyncAgentUpdateWait, SyncDesktopTarget, SyncDevicePanelMeta, SyncMachineSummary,
+    SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary, validate_sync_id,
 };
 use horizon_core::{
     Board, Config, DevicePanelState, Panel, PanelId, PanelKind, TitlePermission, WORKSPACE_COLORS, Workspace,
     WorkspaceId, browser_actor, published_panel_activity_ms, workspace_panel_activity_millis,
 };
 
+use super::message_queue::{message_queue_revision, published_message_queue};
 use crate::app::HorizonApp;
 use crate::app::agent_updates::UpdateWait;
 use crate::device_widget::DeviceUiState;
@@ -473,6 +474,7 @@ impl HorizonApp {
                     .fingerprint(&p.local_id, show_question)
                     .hash(&mut h);
                 self.sync.model_waits.hash_published(p.id, &mut h);
+                message_queue_revision(p).hash(&mut h);
                 self.catalog_prompt_detail(p, &info, now).hash(&mut h);
                 panel_slots.push((p.id, p_sort, owner.map(|(oid, _)| oid)));
             }
@@ -633,6 +635,7 @@ impl HorizonApp {
         let mut next_published_prompt_details: HashMap<String, (PromptDetail, Instant)> = HashMap::new();
         let total_panels: usize = planned.iter().map(|w| w.panels.len()).sum();
         let mut panels = Vec::with_capacity(total_panels);
+        let mut queued_text_budget = MAX_NODE_QUEUED_TEXT_BYTES;
 
         for plan in planned {
             let ws_id = ws_local_ids.get(&plan.id).map_or("default", String::as_str);
@@ -690,6 +693,7 @@ impl HorizonApp {
                 set_summary_context(&mut reg.summary, context);
                 reg.summary.agent_why = agent_why;
                 reg.summary.agent_model_wait = self.sync.model_waits.published(pid);
+                reg.summary.message_queue = published_message_queue(p, &mut queued_text_budget);
                 panels.push(reg);
             }
         }
