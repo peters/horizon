@@ -345,8 +345,9 @@ impl ComposerWidgetState {
             self.clear_submit_error();
             return;
         }
+        let below_terminal = self.refusal_below_terminal(panel_state);
         self.submit_error = Some(ComposerInlineRefusal {
-            message: message.into(),
+            message: below_terminal.map_or_else(|| message.into(), str::to_owned),
             kind: ComposerLastSendResult::RefusedSend,
             recorded_in_state: Some(panel_state),
             prompt_seen: false,

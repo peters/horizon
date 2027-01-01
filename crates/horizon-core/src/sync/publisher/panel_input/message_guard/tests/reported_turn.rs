@@ -23,15 +23,15 @@ impl Home {
 }
 
 /// The home types nothing, and the device sends the text and the Enter as two inputs.
-fn sends_two_inputs() -> Option<Ended> {
-    Some(ended(InputOutcome::SubmitUnsupported, NO_FIELD))
+fn sends_two_inputs() -> Ended {
+    ended(InputOutcome::SubmitUnsupported, NO_FIELD)
 }
 
 #[test]
 fn sync_message_to_a_full_screen_agent_waits_on_the_home_while_its_reported_turn_is_open() {
     for kind in [PanelKind::Grok, PanelKind::Pi] {
         let mut home = Home::on_full_screen(kind);
-        assert_eq!(home.submit(&message("No report")), sends_two_inputs(), "{kind:?}");
+        assert_eq!(home.submit(&message("No report")), Some(sends_two_inputs()), "{kind:?}");
 
         home.reports(ReportedTurn::Works);
         assert_eq!(home.submit(&message("First")), Some(delivered()), "{kind:?}");
@@ -54,7 +54,11 @@ fn sync_message_to_a_full_screen_agent_waits_on_the_home_while_its_reported_turn
             direct_terminal_input: true,
             ..message("An answer in words")
         };
-        assert_eq!(home.submit(&typed), sends_two_inputs(), "{kind:?}: the person answers");
+        assert_eq!(
+            home.submit(&typed),
+            Some(sends_two_inputs()),
+            "{kind:?}: the person answers"
+        );
 
         home.reports(ReportedTurn::Rests);
         assert_eq!(home.submit(&message("Third")), Some(delivered()), "{kind:?}: behind it");
@@ -69,7 +73,7 @@ fn sync_two_inputs_still_reach_a_full_screen_agent_at_rest_and_start_its_turn() 
         let mut home = Home::on_full_screen(kind);
         home.reports(ReportedTurn::Rests);
         std::thread::sleep(Duration::from_millis(2));
-        assert_eq!(home.submit(&message("Go")), sends_two_inputs(), "{kind:?}");
+        assert_eq!(home.submit(&message("Go")), Some(sends_two_inputs()), "{kind:?}");
         assert_eq!(home.send(&paste("Go")), Ok(()), "{kind:?}");
         assert_eq!(home.terminal.reported_turn(), Some(ReportedTurn::Rests), "{kind:?}");
         assert!(home.terminal.agent_field_has_text(), "{kind:?}");

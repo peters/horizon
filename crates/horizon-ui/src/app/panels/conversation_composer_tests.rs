@@ -24,6 +24,7 @@ mod delivery;
 mod fallback_draft;
 mod focus_height;
 mod focus_keeps_height;
+mod full_screen_field;
 mod idle_and_layout;
 mod keys_after_fallback;
 mod long_press;

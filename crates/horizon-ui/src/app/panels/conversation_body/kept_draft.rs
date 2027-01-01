@@ -6,8 +6,14 @@
 //!
 //! A focused composer also stays when the terminal can show a prompt of the
 //! agent. A letter of the next message must not choose an option there.
+//!
+//! An agent that draws its own full screen and reports its turn has no other
+//! Conversation view. Its composer always stands below the terminal, with the
+//! messages that wait for the agent (`CONV-357`).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::time::Instant;
 
 use egui::{Align2, FontId, Rect, Ui, pos2};
 use horizon_conversation::{ComposerAction, ComposerAttachment};
@@ -16,7 +22,7 @@ use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::SyncAgentModelCatalog;
 use horizon_core::{
     AgentProcessLife, ConversationFallback, ModelChangeState, Panel, PanelAgentState, PanelId, RepaintHook,
-    derive_agent_state_with_status,
+    ReportedTurn, agent_definition, derive_agent_state_with_status,
 };
 
 use super::composer::{
@@ -26,16 +32,19 @@ use super::composer::{
 use super::images::{PanelComposerAttachmentImageCache, resolve_composer_attachment_thumbs};
 use super::input::{click_claims_field, order_field_keys, primary_press_inside};
 use super::live_state::{inactive_mirror_state, panel_process_life_and_alt_screen};
+use super::{repaint_when_due, waiting};
 use crate::conversation_composer::enter_order::OpenCard;
 use crate::conversation_composer::{self, ComposerFrameLayout, ComposerLayoutInput, ComposerWidgetState, FieldText};
 use crate::conversation_view::style::{ViewColumns, ViewPlacement};
-use crate::terminal_widget::stop_guard_now;
+use crate::terminal_widget::{stop_guard_now, terminal_can_take_keys};
 use crate::theme;
 
 /// The line above the docked composer.
 const KEPT_DRAFT_NOTICE: &str = "Conversation view is not available for this output. Your draft is kept.";
 /// The line above the docked composer while the agent waits for an approval.
 const OPEN_APPROVAL_NOTICE: &str = "The agent waits for an approval in the terminal. Your draft is kept.";
+/// What the empty field says while a full-screen agent asks in the terminal above it.
+const DRAFT_WHILE_ASKED: &str = "Draft next message";
 const NOTICE_FONT_SIZE: f32 = 11.5;
 const NOTICE_HEIGHT: f32 = 20.0;
 
@@ -68,6 +77,9 @@ pub(in crate::app::panels) struct FallbackComposerInput<'a> {
     pub(in crate::app::panels) interactive: bool,
     pub(in crate::app::panels) pointer_interactive: bool,
     pub(in crate::app::panels) remote_fallback: Option<ConversationFallback>,
+    pub(in crate::app::panels) turn_above_field: Option<ReportedTurn>,
+    /// The agent runs on this computer.
+    pub(in crate::app::panels) local: bool,
     pub(in crate::app::panels) working_queue_supported: bool,
     pub(in crate::app::panels) file_drop_hovered: bool,
     pub(in crate::app::panels) model_catalog: Option<&'a SyncAgentModelCatalog>,
@@ -108,6 +120,13 @@ pub(in crate::app::panels) fn show_fallback_composer(
     } else {
         composer.keep_waiting_text();
     }
+    if let Some(turn) = input.turn_above_field {
+        if composer_active {
+            let asks = turn == ReportedTurn::Asks;
+            composer.settle_keys_below_terminal(ui.ctx(), asks, terminal_can_take_keys(ui, panel.id));
+        }
+        return show_docked_composer(ui, panel, composer, input, composer_active);
+    }
     let keeps_keys = terminal_can_show_a_prompt(input.remote_fallback) || frame_has_typed_text(ui);
     if !composer.stays_docked_in_fallback(holds_focus, keeps_keys) {
         composer.set_docked_in_fallback(false);
@@ -130,7 +149,11 @@ pub(super) const fn terminal_can_show_a_prompt(remote: Option<ConversationFallba
 }
 
 /// The home can report an exit or a wait before the terminal grid changes.
-fn fallback_agent_state(panel: &Panel, remote: Option<ConversationFallback>) -> PanelAgentState {
+fn fallback_agent_state(
+    panel: &Panel,
+    remote: Option<ConversationFallback>,
+    turn: Option<ReportedTurn>,
+) -> PanelAgentState {
     if let Some(state) = inactive_mirror_state(remote) {
         return state;
     }
@@ -138,7 +161,7 @@ fn fallback_agent_state(panel: &Panel, remote: Option<ConversationFallback>) -> 
         Some(reason) => (AgentProcessLife::Alive, reason == ConversationFallback::AlternateScreen),
         None => panel_process_life_and_alt_screen(panel, false, true),
     };
-    derive_agent_state_with_status(None, process_life, alternate_screen, panel.agent_status())
+    derive_agent_state_with_status(None, process_life, alternate_screen, panel.agent_status()).with_reported_turn(turn)
 }
 
 fn paint_notice(ui: &Ui, body_rect: Rect, left: f32, notice_top: f32, text: &str) {
@@ -152,6 +175,63 @@ fn paint_notice(ui: &Ui, body_rect: Rect, left: f32, notice_top: f32, text: &str
 }
 
 impl FallbackComposerInput<'_> {
+    fn agent_asks(&self) -> bool {
+        self.turn_above_field == Some(ReportedTurn::Asks)
+    }
+
+    /// Show the messages that wait for the full-screen agent at the bottom of its terminal. Returns the rest of it.
+    fn show_waiting(
+        &self,
+        ui: &mut Ui,
+        panel: &Panel,
+        composer: &mut ComposerWidgetState,
+        plan: &DockPlan,
+        agent: &str,
+        now: Instant,
+    ) -> Rect {
+        let can_change = !self.model_read_only && !composer.home_offline();
+        repaint_when_due(ui, panel.stop_guard().next_wake(now), now);
+        waiting::show(
+            ui,
+            ui.scope_id().with(("waiting_messages", panel.id.0)),
+            plan.terminal_rect,
+            &plan.columns,
+            &mut composer.waiting,
+            &waiting::WaitingInput {
+                agent,
+                local: self.local,
+                can_change,
+                asks: self.agent_asks(),
+                interactive: self.pointer_interactive,
+                now,
+            },
+        )
+    }
+
+    /// A click into the terminal moves the keyboard there. The draft stays, and the composer of a full-screen agent too.
+    fn composer_stays_after_terminal_click(&self, ui: &Ui, composer: &mut ComposerWidgetState) -> bool {
+        let stays = self.turn_above_field.is_some();
+        if stays {
+            composer.give_keys_to_terminal(ui.ctx(), self.agent_asks());
+        } else {
+            composer.hide_in_fallback(ui.ctx());
+        }
+        stays
+    }
+
+    /// The line above the docked composer. An agent with the field below its terminal needs one only for a question.
+    fn docked_notice(&self, agent: &str) -> Option<Cow<'static, str>> {
+        if self.turn_above_field.is_some() {
+            let line = || format!("{agent} waits for your answer in the terminal.").into();
+            return self.agent_asks().then(line);
+        }
+        Some(if self.remote_fallback == Some(ConversationFallback::ApprovalOpen) {
+            OPEN_APPROVAL_NOTICE.into()
+        } else {
+            KEPT_DRAFT_NOTICE.into()
+        })
+    }
+
     fn terminal_rect(&self, mut available: Rect) -> Rect {
         if self.remote_fallback == Some(ConversationFallback::AgentExited) && available.height() >= NOTICE_HEIGHT {
             available.max.y -= NOTICE_HEIGHT;
@@ -180,11 +260,13 @@ struct ComposerDockState<'a> {
     active: bool,
     enabled: bool,
     file_drop_hovered: bool,
+    notice_height: f32,
 }
 
 /// Where the terminal, the notice line and the docked composer go.
 struct DockPlan {
     body_rect: Rect,
+    columns: ViewColumns,
     field_text: FieldText,
     composer_inner_x_min: f32,
     composer_inner_x_max: f32,
@@ -224,9 +306,10 @@ fn plan_dock(ui: &Ui, panel: &Panel, composer: &mut ComposerWidgetState, state: 
         body_rect.height(),
     );
     let split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
-    let notice_top = (split_y - NOTICE_HEIGHT).max(body_rect.min.y);
+    let notice_top = (split_y - state.notice_height).max(body_rect.min.y);
     DockPlan {
         body_rect,
+        columns,
         field_text,
         composer_inner_x_min,
         composer_inner_x_max,
@@ -245,10 +328,14 @@ fn show_docked_composer(
     input: &mut FallbackComposerInput<'_>,
     composer_active: bool,
 ) -> FallbackComposer {
-    let agent_state = fallback_agent_state(panel, input.remote_fallback);
+    let now = stop_guard_now(ui.ctx());
+    let raw_state = fallback_agent_state(panel, input.remote_fallback, input.turn_above_field);
+    let agent_state = (panel.stop_guard()).effective_agent_state(raw_state, panel.agent_status(), None, now);
+    let agent = agent_definition(panel.kind).map_or("The agent", |agent| agent.display_name);
+    let notice = input.docked_notice(agent);
     let composer_enabled = agent_state.is_live();
     let id_salt = format!("panel_{}", panel.id.0);
-    let plan = plan_dock(
+    let mut plan = plan_dock(
         ui,
         panel,
         composer,
@@ -257,12 +344,16 @@ fn show_docked_composer(
             active: composer_active,
             enabled: composer_enabled,
             file_drop_hovered: input.file_drop_hovered,
+            notice_height: if notice.is_some() { NOTICE_HEIGHT } else { 0.0 },
         },
     );
+    if input.turn_above_field.is_some() {
+        plan.terminal_rect = input.show_waiting(ui, panel, composer, &plan, agent, now);
+    }
 
-    if input.pointer_interactive && primary_press_inside(ui, input.terminal_rect(plan.terminal_rect)) {
-        // A click into the terminal moves the keyboard there. The draft stays.
-        composer.hide_in_fallback(ui.ctx());
+    let clicked_terminal =
+        input.pointer_interactive && primary_press_inside(ui, input.terminal_rect(plan.terminal_rect));
+    if clicked_terminal && !input.composer_stays_after_terminal_click(ui, composer) {
         return FallbackComposer::Plain;
     }
     let click_claims = click_claims_field(ui, plan.composer_outer_rect, composer.has_focus(ui.ctx()));
@@ -271,7 +362,7 @@ fn show_docked_composer(
         composer.request_focus();
     }
 
-    let terminal_rect = paint_docked_notices(ui, input, &plan);
+    let terminal_rect = paint_docked_notices(ui, input, &plan, notice.as_deref());
     let attachment_thumbs = resolve_composer_attachment_thumbs(
         ui,
         panel.id,
@@ -294,7 +385,7 @@ fn show_docked_composer(
             composer_active,
             composer_enabled,
             working_queue_supported: input.working_queue_supported,
-            sending_hint: None,
+            sending_hint: input.agent_asks().then_some(DRAFT_WHILE_ASKED),
             remote_prompt_suggestion: None,
             remote_fallback: input.remote_fallback,
             model_catalog: input.model_catalog,
@@ -304,7 +395,7 @@ fn show_docked_composer(
             question: None,
             permission_prompt: None,
             file_drop_hovered: input.file_drop_hovered,
-            now: stop_guard_now(ui.ctx()),
+            now,
             clip_rect: plan.body_rect,
             composer_outer_rect: plan.composer_outer_rect,
             composer_inner_x_min: plan.composer_inner_x_min,
@@ -324,7 +415,9 @@ fn show_docked_composer(
     // The composer leaves when the person sends. A refused Send keeps the
     // draft, and the draft keeps the composer. The home refuses a message for
     // an open prompt later, so the composer keeps the keyboard until then.
-    composer.set_docked_in_fallback(!sent || terminal_can_show_a_prompt(input.remote_fallback));
+    composer.set_docked_in_fallback(
+        !sent || input.turn_above_field.is_some() || terminal_can_show_a_prompt(input.remote_fallback),
+    );
     let composer_holds_keys = composer_active
         && (output.has_focus
             || output.focus_released
@@ -341,20 +434,10 @@ fn show_docked_composer(
     })
 }
 
-fn paint_docked_notices(ui: &Ui, input: &FallbackComposerInput<'_>, plan: &DockPlan) -> Rect {
+fn paint_docked_notices(ui: &Ui, input: &FallbackComposerInput<'_>, plan: &DockPlan, notice: Option<&str>) -> Rect {
     let terminal_rect = input.show_ended_notice(ui, plan.terminal_rect, plan.composer_inner_x_min);
-    if plan.composer_outer_rect.min.y - plan.notice_top >= NOTICE_HEIGHT {
-        paint_notice(
-            ui,
-            plan.body_rect,
-            plan.composer_inner_x_min,
-            plan.notice_top,
-            if input.remote_fallback == Some(ConversationFallback::ApprovalOpen) {
-                OPEN_APPROVAL_NOTICE
-            } else {
-                KEPT_DRAFT_NOTICE
-            },
-        );
+    if let Some(text) = notice.filter(|_| plan.composer_outer_rect.min.y - plan.notice_top >= NOTICE_HEIGHT) {
+        paint_notice(ui, plan.body_rect, plan.composer_inner_x_min, plan.notice_top, text);
     }
     terminal_rect
 }

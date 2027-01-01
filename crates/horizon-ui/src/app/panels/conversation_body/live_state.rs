@@ -11,10 +11,11 @@ use alacritty_terminal::term::TermMode;
 use horizon_conversation::{Block, BlockBody, ConversationDocument};
 use horizon_core::sync::{RemoteConversationStatus, SyncSubscriber};
 use horizon_core::{
-    AgentProcessLife, ConversationFallback, Panel, PanelAgentState, PanelId, ReportedTurn, Terminal,
+    AgentProcessLife, ConversationFallback, Panel, PanelAgentState, PanelId, PanelView, ReportedTurn, Terminal,
     active_status_text, derive_agent_state_with_status, state_on_live_screen,
 };
 
+use super::super::super::HorizonApp;
 use super::super::super::panel_chrome::view_toggle::remote_fallback;
 use super::super::super::sync::SyncController;
 use crate::conversation_composer::ComposerWidgetState;
@@ -142,6 +143,44 @@ pub(super) fn inactive_mirror_state(remote: Option<ConversationFallback>) -> Opt
     }
 }
 
+/// The turn that the full-screen agent in the terminal of `panel` reports on this computer.
+pub(in crate::app) fn own_reported_turn(panel: &Panel) -> Option<ReportedTurn> {
+    panel.terminal().and_then(Terminal::reported_turn)
+}
+
+/// The same for a panel of this computer, or of the home that it mirrors.
+fn reported_turn(panel: &Panel, sync: &SyncController) -> Option<ReportedTurn> {
+    if sync.is_mirror_panel(panel.id) {
+        return sync.remote_state(panel.id)?.agent_turn;
+    }
+    own_reported_turn(panel)
+}
+
+/// The turn of an agent whose Conversation view is its terminal with the message field of Horizon below it (`CONV-357`).
+/// A device that cannot type in the terminal keeps the terminal alone.
+pub(in crate::app) fn turn_above_field(panel: &Panel, sync: &SyncController) -> Option<ReportedTurn> {
+    (!sync.is_mirror_input_blocked(panel.id))
+        .then(|| reported_turn(panel, sync))
+        .flatten()
+}
+
+impl HorizonApp {
+    /// Whether the tabs of a panel in `view` name `reason` and the terminal. The terminal with the message field below
+    /// it is the Conversation view of its agent, and no fallback.
+    pub(in crate::app::panels) fn conversation_falls_back(
+        &self,
+        panel_id: PanelId,
+        view: PanelView,
+        reason: ConversationFallback,
+    ) -> bool {
+        let has_field = || {
+            let panel = self.board.panel(panel_id);
+            panel.is_some_and(|panel| turn_above_field(panel, &self.sync).is_some())
+        };
+        view != PanelView::Conversation || reason != ConversationFallback::AlternateScreen || !has_field()
+    }
+}
+
 /// Derive the live effective [`PanelAgentState`] for `panel_id` at `now`,
 /// using the synced remote document for away panels and the local source for
 /// local panels. An agent that draws its own full screen says itself what it does.
@@ -151,7 +190,7 @@ pub(in crate::app) fn live_panel_agent_state_from_board(
     panel_id: PanelId,
     now: Instant,
 ) -> Option<PanelAgentState> {
-    let turn = board.panel(panel_id)?.terminal().and_then(Terminal::reported_turn);
+    let turn = reported_turn(board.panel(panel_id)?, sync);
     agent_state_from_board(board, sync, panel_id, turn, now)
 }
 
@@ -186,7 +225,8 @@ fn agent_state_from_board(
     let raw_state = derive_agent_state_with_status(
         current_doc.as_deref(),
         process_life,
-        alternate_screen,
+        // A home reports a turn only for a full screen. The rows of a mirror do not say that themselves.
+        alternate_screen || turn.is_some(),
         panel.agent_status(),
     )
     .with_reported_turn(turn);

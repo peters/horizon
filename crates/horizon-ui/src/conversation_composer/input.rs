@@ -620,6 +620,9 @@ pub(super) fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
     if props.alternate_screen {
         return PanelAgentState::AlternateScreen;
     }
+    if props.asks_in_terminal {
+        return PanelAgentState::OverlayOpen;
+    }
     if let Some(prompt) = props.permission_prompt {
         if prompt.kind == PermissionPromptKind::AgentOverlay {
             return PanelAgentState::OverlayOpen;

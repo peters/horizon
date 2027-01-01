@@ -92,11 +92,10 @@ impl HorizonApp {
                 .panel(panel_id)
                 .is_some_and(|panel| panel.effective_view(true) == PanelView::Conversation)
         {
-            self.panel_render_caches
-                .conversation_composers
-                .entry(panel_id)
-                .or_default()
-                .request_focus();
+            let composer = self.panel_render_caches.attachment_editor(panel_id);
+            if !composer.terminal_above_has_keys() {
+                composer.request_focus();
+            }
         }
     }
 

@@ -4,7 +4,8 @@
 use std::time::{Duration, Instant};
 
 use horizon_conversation::{ComposerAction, PROMPT_SUBMIT_ENTER_DELAY};
-use horizon_core::{PanelAgentState, PanelId, PanelKind, ReportedTurn, TurnReport, current_unix_millis};
+use horizon_core::agent_work::{HookEvent, TurnLedger};
+use horizon_core::{PanelAgentState, PanelId, PanelKind, ReportedTurn, current_unix_millis};
 
 use crate::terminal_widget::set_test_stop_guard_now;
 
@@ -15,17 +16,19 @@ const BOTH: &[u8] = b"\x1b[200~Use blue\n\nOnly the locks\x1b[201~";
 const NOTHING: [Vec<u8>; 0] = [];
 const KINDS: [(PanelKind, &[u8]); 2] = [(PanelKind::Grok, b"\x03"), (PanelKind::Pi, b"\x1b")];
 
-struct FullScreen {
+pub(super) struct FullScreen {
     _temp: tempfile::TempDir,
-    ctx: egui::Context,
-    app: HorizonApp,
+    pub(super) ctx: egui::Context,
+    pub(super) app: HorizonApp,
     now: Instant,
-    id: PanelId,
-    writes: CapturedWrites,
+    pub(super) id: PanelId,
+    pub(super) writes: CapturedWrites,
+    ledger: TurnLedger,
+    turns: u32,
 }
 
 impl FullScreen {
-    fn new(kind: PanelKind) -> Self {
+    pub(super) fn new(kind: PanelKind) -> Self {
         let (temp, ctx, mut app) = app_with_flag(true);
         let now = Instant::now();
         set_test_stop_guard_now(&ctx, Some(now));
@@ -37,6 +40,8 @@ impl FullScreen {
             now,
             id,
             writes,
+            ledger: TurnLedger::default(),
+            turns: 0,
         }
     }
 
@@ -49,18 +54,37 @@ impl FullScreen {
     }
 
     /// The hooks of the agent report `turn` now.
-    fn reports(&self, turn: ReportedTurn) {
-        self.terminal().note_turn_report(Some(TurnReport {
-            turn,
-            updated_at_millis: current_unix_millis(),
-        }));
+    pub(super) fn reports(&mut self, turn: ReportedTurn) {
+        self.turns += 1;
+        let prompt_id = Some(format!("turn-{}", self.turns));
+        let after = match turn {
+            ReportedTurn::Works => None,
+            ReportedTurn::Asks => Some("PermissionRequest"),
+            ReportedTurn::Rests => Some("Stop"),
+        };
+        let now = current_unix_millis();
+        for name in ["UserPromptSubmit"].into_iter().chain(after) {
+            let event = HookEvent {
+                session_id: "session".into(),
+                prompt_id: prompt_id.clone(),
+                hook_event_name: name.into(),
+                ..HookEvent::default()
+            };
+            self.ledger.apply(&event, now);
+        }
+        let panel = self.app.board.panel(self.id).expect("panel");
+        let states = self.app.attention.board_mut_for_test();
+        states.observe_ledger(&panel.local_id, &self.ledger, now);
+        let report = states.turn_report(&panel.local_id);
+        assert_eq!(report.map(|report| report.turn), Some(turn));
+        self.terminal().note_turn_report(report);
     }
 
     fn state(&self) -> Option<PanelAgentState> {
         self.app.live_panel_agent_state(self.id, self.now)
     }
 
-    fn submit(&mut self, text: &str) {
+    pub(super) fn submit(&mut self, text: &str) {
         let action = ComposerAction::Submit {
             text: text.to_owned(),
             attachments: Vec::new(),
@@ -70,7 +94,7 @@ impl FullScreen {
             .execute_composer_actions(&self.ctx, self.id, vec![action], state);
     }
 
-    fn two_wait_while_it_works(&mut self) {
+    pub(super) fn two_wait_while_it_works(&mut self) {
         self.reports(ReportedTurn::Works);
         assert_eq!(self.state(), Some(PanelAgentState::Working));
         self.submit("Use blue");
@@ -92,7 +116,7 @@ impl FullScreen {
     }
 
     /// For each message on the home, whether it waits for the person after a Stop.
-    fn waiting(&self) -> Vec<bool> {
+    pub(super) fn waiting(&self) -> Vec<bool> {
         let entries = self.terminal().message_queue().entries();
         entries.into_iter().map(|message| message.kept).collect()
     }

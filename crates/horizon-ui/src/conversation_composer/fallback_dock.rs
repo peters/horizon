@@ -5,6 +5,8 @@
 //! it holds keyboard focus after the person typed into it or while the
 //! terminal can show a prompt.
 
+use horizon_core::PanelAgentState;
+
 use super::ComposerWidgetState;
 
 /// How the composer takes part in the current fallback of its panel.
@@ -19,6 +21,18 @@ pub(super) struct FallbackDock {
     /// A fallback frame was painted, and the terminal can still have the
     /// keyboard from it.
     terminal_took_keys: bool,
+    keys: KeysBelowTerminal,
+}
+
+/// Where the keys go while the field stands below the terminal of a full-screen agent (`CONV-357`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum KeysBelowTerminal {
+    #[default]
+    Field,
+    /// The person clicked into the terminal.
+    Terminal,
+    /// The same while the agent asked there. The field takes the keys again after the answer.
+    TerminalForAnswer,
 }
 
 impl FallbackDock {
@@ -27,11 +41,55 @@ impl FallbackDock {
             docked: false,
             hidden: false,
             terminal_took_keys: false,
+            keys: KeysBelowTerminal::Field,
         }
     }
 }
 
 impl ComposerWidgetState {
+    /// The person clicked into the terminal above the field. The field stays, and the terminal gets the keys.
+    pub(crate) fn give_keys_to_terminal(&mut self, ctx: &egui::Context, agent_asks: bool) {
+        self.fallback_dock.keys = if agent_asks {
+            KeysBelowTerminal::TerminalForAnswer
+        } else {
+            KeysBelowTerminal::Terminal
+        };
+        self.release_focus(ctx);
+    }
+
+    /// Why a message stays in the field while the agent asks in the terminal above it.
+    pub(super) fn refusal_below_terminal(&self, state: PanelAgentState) -> Option<&'static str> {
+        (self.fallback_dock.docked && state == PanelAgentState::OverlayOpen)
+            .then_some("Not sent. Answer in the terminal first.")
+    }
+
+    /// Whether the person moved the keys from the field to the terminal above it.
+    pub(crate) fn terminal_above_has_keys(&self) -> bool {
+        self.fallback_dock.keys != KeysBelowTerminal::Field
+    }
+
+    /// Settle where the keys of this frame go. They belong to the field until the person moves them to the terminal, and
+    /// again after an answer there. `terminal_takes_keys`: no other widget has the keyboard.
+    pub(crate) fn settle_keys_below_terminal(
+        &mut self,
+        ctx: &egui::Context,
+        agent_asks: bool,
+        terminal_takes_keys: bool,
+    ) {
+        if self.wants_terminal_keys() {
+            self.give_keys_to_terminal(ctx, agent_asks);
+            return;
+        }
+        let chosen = self.wants_focus() || self.has_focus(ctx);
+        let answered = self.fallback_dock.keys == KeysBelowTerminal::TerminalForAnswer && !agent_asks;
+        if chosen || answered {
+            self.fallback_dock.keys = KeysBelowTerminal::Field;
+        }
+        if !chosen && !self.terminal_above_has_keys() && terminal_takes_keys {
+            self.request_focus();
+        }
+    }
+
     /// Whether the composer stays docked under the terminal during a fallback.
     ///
     /// `holds_focus` is true when the composer field holds keyboard focus in
@@ -57,6 +115,7 @@ impl ComposerWidgetState {
             docked: false,
             hidden: true,
             terminal_took_keys: true,
+            keys: KeysBelowTerminal::Field,
         };
         self.release_focus(ctx);
     }

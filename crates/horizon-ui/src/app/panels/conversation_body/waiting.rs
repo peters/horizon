@@ -32,6 +32,8 @@ pub(super) struct WaitingInput<'a> {
     pub(super) local: bool,
     /// `false` while this device cannot change the queue of the home.
     pub(super) can_change: bool,
+    /// The agent waits for an answer. No message goes out before it, so there is no button to send them.
+    pub(super) asks: bool,
     pub(super) interactive: bool,
     pub(super) now: Instant,
 }
@@ -83,6 +85,7 @@ pub(super) fn show(
     let group_line = |count, kept, notice| GroupLine {
         count,
         kept,
+        asks: input.asks,
         agent: input.agent,
         notice,
     };
@@ -118,11 +121,15 @@ pub(super) fn show(
     let newest = queue.messages.last();
     let kept = newest.is_some_and(|message| message.kept);
     let count = queue.messages.iter().filter(|message| message.kept == kept).count();
-    let response = send_button(ui, id, footer_rect, queue.messages.len(), enabled, zoom);
-    if let Some(message) = newest.filter(|_| response.clicked()) {
-        clicked = Some(WaitingAction::SendNow(message.message_id));
-    }
-    let text_right = response.rect.left() - 12.0 * zoom;
+    let text_right = if input.asks {
+        footer_rect.right()
+    } else {
+        let response = send_button(ui, id, footer_rect, queue.messages.len(), enabled, zoom);
+        if let Some(message) = newest.filter(|_| response.clicked()) {
+            clicked = Some(WaitingAction::SendNow(message.message_id));
+        }
+        response.rect.left() - 12.0 * zoom
+    };
     let notice = waiting.notice(input.now);
     if let Some((_, left)) = notice {
         ui.ctx().request_repaint_after(left);
@@ -282,6 +289,7 @@ fn show_bubble(
 struct GroupLine<'a> {
     count: usize,
     kept: bool,
+    asks: bool,
     agent: &'a str,
     /// Why the last action did nothing.
     notice: Option<&'a str>,
@@ -298,6 +306,7 @@ impl GroupLine<'_> {
         let (detail, color) = match self.notice {
             Some(notice) => (notice.to_owned(), theme::PALETTE_YELLOW()),
             None if self.kept => ("You stopped the agent".to_owned(), theme::FG_SOFT()),
+            None if self.asks => ("When you have answered".to_owned(), theme::FG_SOFT()),
             None => (format!("When {} is done", self.agent), theme::FG_SOFT()),
         };
         let icon = ICON_SIZE * zoom;

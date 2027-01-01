@@ -15,13 +15,14 @@ use horizon_core::sync::{
     SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary, validate_sync_id,
 };
 use horizon_core::{
-    Board, Config, DevicePanelState, Panel, PanelId, PanelKind, TitlePermission, WORKSPACE_COLORS, Workspace,
-    WorkspaceId, browser_actor, published_panel_activity_ms, workspace_panel_activity_millis,
+    Board, Config, DevicePanelState, Panel, PanelId, PanelKind, ReportedTurn, TitlePermission, WORKSPACE_COLORS,
+    Workspace, WorkspaceId, browser_actor, published_panel_activity_ms, workspace_panel_activity_millis,
 };
 
 use super::message_queue::{message_queue_revision, published_message_queue};
 use crate::app::HorizonApp;
 use crate::app::agent_updates::UpdateWait;
+use crate::app::panels::conversation_body::own_reported_turn;
 use crate::device_widget::DeviceUiState;
 
 fn f32_hash_bits(val: f32) -> u32 {
@@ -475,6 +476,7 @@ impl HorizonApp {
                     .hash(&mut h);
                 self.sync.model_waits.hash_published(p.id, &mut h);
                 message_queue_revision(p).hash(&mut h);
+                own_reported_turn(p).hash(&mut h);
                 self.catalog_prompt_detail(p, &info, now).hash(&mut h);
                 panel_slots.push((p.id, p_sort, owner.map(|(oid, _)| oid)));
             }
@@ -694,6 +696,7 @@ impl HorizonApp {
                 reg.summary.agent_why = agent_why;
                 reg.summary.agent_model_wait = self.sync.model_waits.published(pid);
                 reg.summary.message_queue = published_message_queue(p, &mut queued_text_budget);
+                reg.summary.agent_turn = ReportedTurn::to_sync(own_reported_turn(p)) as i32;
                 panels.push(reg);
             }
         }

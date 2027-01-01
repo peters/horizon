@@ -3713,6 +3713,11 @@ Enter:
   Ctrl+C after 1.5 seconds, only when the turn is still open and no other input
   came after the first. Two Ctrl+C without an open turn end Grok, so without a
   report the home sends one.
+  The home publishes the same turn to each device (`PanelSummary.agent_turn`,
+  `SYNC-253`). An away computer shows its message field below the terminal only
+  when the home reports a turn, because only such a home keeps a message back
+  while the agent works or asks. The other values of the summary do not say
+  this: an agent without a report also shows no state.
 - **A device reads and changes the waiting messages (`SYNC-250`).** A preview
   is one short line of the conversation document, so a device could not edit a
   message, and it could not say which message to remove. `PanelSummary.message_queue`

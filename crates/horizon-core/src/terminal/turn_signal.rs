@@ -12,6 +12,7 @@ use alacritty_terminal::term::TermMode;
 use super::answer_input::after_report;
 use super::wake::OutputWakeState;
 use crate::panel::current_unix_millis;
+use crate::sync::SyncAgentTurn;
 
 /// How long an Enter counts as the start of a turn without a report. It covers the start of the hook program and one
 /// interval between two reads of its ledger. An Enter that starts no turn, for example after a command, ends here.
@@ -29,7 +30,7 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 const FIRST_KEY_WITHOUT_CHARACTER: u32 = 57_344;
 
 /// What an agent does, from its own reports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ReportedTurn {
     /// A turn is open.
     Works,
@@ -37,6 +38,29 @@ pub enum ReportedTurn {
     Asks,
     /// No turn is open, and a message starts one.
     Rests,
+}
+
+impl ReportedTurn {
+    /// The turn in the summary of a panel. `None`: the home reports no turn.
+    #[must_use]
+    pub fn from_sync(turn: i32) -> Option<Self> {
+        match SyncAgentTurn::try_from(turn).ok()? {
+            SyncAgentTurn::Unspecified => None,
+            SyncAgentTurn::Works => Some(Self::Works),
+            SyncAgentTurn::Asks => Some(Self::Asks),
+            SyncAgentTurn::Rests => Some(Self::Rests),
+        }
+    }
+
+    #[must_use]
+    pub const fn to_sync(turn: Option<Self>) -> SyncAgentTurn {
+        match turn {
+            None => SyncAgentTurn::Unspecified,
+            Some(Self::Works) => SyncAgentTurn::Works,
+            Some(Self::Asks) => SyncAgentTurn::Asks,
+            Some(Self::Rests) => SyncAgentTurn::Rests,
+        }
+    }
 }
 
 /// The last report of an agent.
@@ -279,16 +303,16 @@ impl super::SyncTerminalHandle {
 mod tests {
     use super::*;
 
-    fn report(turn: ReportedTurn, updated_at_millis: i64) -> Option<TurnReport> {
-        Some(TurnReport {
+    fn report(turn: ReportedTurn, updated_at_millis: i64) -> TurnReport {
+        TurnReport {
             turn,
             updated_at_millis,
-        })
+        }
     }
 
     fn resting() -> TurnSignal {
         let mut signal = TurnSignal::default();
-        signal.note_report(report(ReportedTurn::Rests, 1_000));
+        signal.note_report(Some(report(ReportedTurn::Rests, 1_000)));
         signal
     }
 
@@ -309,15 +333,15 @@ mod tests {
 
         // A read of the ledger from before the Enter changes nothing, and a later report decides.
         type_at(&mut signal, 6_000, &[b"go", b"\r"]);
-        signal.note_report(report(ReportedTurn::Rests, 5_900));
+        signal.note_report(Some(report(ReportedTurn::Rests, 5_900)));
         assert_eq!(signal.turn(6_100), Some(ReportedTurn::Works));
-        signal.note_report(report(ReportedTurn::Rests, 6_050));
+        signal.note_report(Some(report(ReportedTurn::Rests, 6_050)));
         assert_eq!(
             signal.turn(6_100),
             Some(ReportedTurn::Rests),
             "the turn is over already"
         );
-        signal.note_report(report(ReportedTurn::Works, 6_060));
+        signal.note_report(Some(report(ReportedTurn::Works, 6_060)));
         assert_eq!(signal.turn(600_000), Some(ReportedTurn::Works));
         assert_eq!(signal.report_wait(6_100), None);
     }
@@ -327,7 +351,7 @@ mod tests {
         let mut signal = TurnSignal::default();
         type_at(&mut signal, 10, &[b"y", b"\r", b"draft"]);
         assert_eq!(signal.turn(11), None);
-        signal.note_report(report(ReportedTurn::Rests, 20));
+        signal.note_report(Some(report(ReportedTurn::Rests, 20)));
         assert_eq!(signal.turn(21), Some(ReportedTurn::Rests));
         assert_eq!(signal.field.characters, 0);
         signal.note_report(None);
@@ -337,15 +361,15 @@ mod tests {
     #[test]
     fn the_keys_of_an_answer_are_no_text_and_no_new_turn() {
         let mut signal = resting();
-        signal.note_report(report(ReportedTurn::Works, 2_000));
+        signal.note_report(Some(report(ReportedTurn::Works, 2_000)));
         type_at(&mut signal, 2_100, &[b"my draft"]);
-        signal.note_report(report(ReportedTurn::Asks, 3_000));
+        signal.note_report(Some(report(ReportedTurn::Asks, 3_000)));
         type_at(&mut signal, 3_100, &[b"y", b"\x1b[B", b"\r"]);
         assert_eq!(signal.turn(3_101), Some(ReportedTurn::Asks));
         assert_eq!(signal.field.characters, 8, "the draft still stands in the field");
         type_at(&mut signal, 3_200, &[b"\x03"]);
         assert_eq!(signal.field.characters, 0);
-        signal.note_report(report(ReportedTurn::Rests, 3_300));
+        signal.note_report(Some(report(ReportedTurn::Rests, 3_300)));
         assert_eq!(signal.turn(3_301), Some(ReportedTurn::Rests));
     }
 

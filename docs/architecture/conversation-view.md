@@ -4437,6 +4437,23 @@ The conversation view has a text field below the conversation.
   see the conversation and the field at the same time. Terminal has no room
   for the messages without a change of the size of the terminal, so it shows
   only their count beside the view tabs.
+  **The field stands below the terminal of a full-screen agent (`CONV-357`).**
+  Horizon reads no conversation from the screen of Grok and Pi. Without a field
+  of Horizon, each message went into the field of the agent, and the person
+  could not see, edit or stop the messages that waited. The terminal is
+  therefore the conversation of such an agent, and the field and the waiting
+  messages stand below it. The rule needs the turn that the agent reports
+  (`SYNC-252`): without it, the home cannot keep a message back, and an Enter
+  from the field could answer a question of the agent. The state comes from
+  that report on this computer and from `SYNC-253` on an away device
+  (`turn_above_field` in `conversation_body/live_state.rs`).
+  The person answers a question of the agent with the keys of its terminal.
+  The field does not give up the keyboard by itself when a question comes,
+  because the next letter of a message could then choose an option. Only a
+  click into the terminal, or `Ctrl+Escape` in the field, moves the keys
+  there (`settle_keys_below_terminal`). Limit: the
+  terminal gets fewer rows while messages wait or the field grows, so the agent
+  draws its screen again.
   A slash command is different: during a turn, `/status` opens a menu
   at once, and Codex discards `/compact`. Refuse a draft that starts
   with a slash command, keep it and show

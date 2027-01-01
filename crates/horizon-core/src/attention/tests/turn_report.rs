@@ -4,11 +4,11 @@ use super::super::AttentionBoard;
 use crate::agent_work::{HookEvent, TurnLedger};
 use crate::terminal::{ReportedTurn, TurnReport};
 
-fn report(turn: ReportedTurn, updated_at_millis: i64) -> Option<TurnReport> {
-    Some(TurnReport {
+fn report(turn: ReportedTurn, updated_at_millis: i64) -> TurnReport {
+    TurnReport {
         turn,
         updated_at_millis,
-    })
+    }
 }
 
 #[test]
@@ -31,20 +31,20 @@ fn the_report_follows_the_hooks_and_the_title_and_is_absent_before_the_first_hoo
         board.observe_ledger("p", &ledger, at);
     };
     hear(&mut board, 100, "SessionStart", None);
-    assert_eq!(board.turn_report("p"), report(ReportedTurn::Rests, 100));
+    assert_eq!(board.turn_report("p"), Some(report(ReportedTurn::Rests, 100)));
     hear(&mut board, 200, "UserPromptSubmit", None);
-    assert_eq!(board.turn_report("p"), report(ReportedTurn::Works, 200));
+    assert_eq!(board.turn_report("p"), Some(report(ReportedTurn::Works, 200)));
     hear(&mut board, 250, "PreToolUse", None);
     hear(&mut board, 300, "Notification", Some("permission_prompt"));
-    assert_eq!(board.turn_report("p"), report(ReportedTurn::Asks, 300));
+    assert_eq!(board.turn_report("p"), Some(report(ReportedTurn::Asks, 300)));
 
     board.observe_grok_title("p", "\u{26A0} Action required - grok", 400);
     board.observe_grok_title("p", "\u{2838} - wait - grok", 500);
     assert_eq!(
         board.turn_report("p"),
-        report(ReportedTurn::Works, 300),
+        Some(report(ReportedTurn::Works, 300)),
         "the person answered"
     );
     hear(&mut board, 600, "Stop", None);
-    assert_eq!(board.turn_report("p"), report(ReportedTurn::Rests, 600));
+    assert_eq!(board.turn_report("p"), Some(report(ReportedTurn::Rests, 600)));
 }

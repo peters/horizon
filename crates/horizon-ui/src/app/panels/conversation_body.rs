@@ -68,7 +68,7 @@ pub(super) use kept_draft::{DockedComposerFrame, FallbackComposer, FallbackCompo
 use live_state::panel_process_life_and_alt_screen;
 pub(in crate::app) use live_state::{
     ConversationInput, current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
-    queued_questions_are_current, screen_agent_state_from_board,
+    own_reported_turn, queued_questions_are_current, screen_agent_state_from_board, turn_above_field,
 };
 
 impl HorizonApp {
@@ -133,6 +133,12 @@ pub(super) fn remote_find_skips_history(
         return tail.tail_omits_older;
     }
     latest.is_some_and(|snap| snap.has_more_above || snap.history_hole_line().is_some())
+}
+
+fn repaint_when_due(ui: &Ui, due: Option<Instant>, now: Instant) {
+    if let Some(due) = due {
+        ui.ctx().request_repaint_after(due.saturating_duration_since(now));
+    }
 }
 
 #[expect(
@@ -314,9 +320,8 @@ pub(super) fn show_conversation_body(
         composer
             .deliveries
             .notice(panel.terminal().map(Terminal::instance_id), remote_sync, sending, now);
-    if let Some(due) = panel.stop_guard().next_wake(now).into_iter().chain(next_change).min() {
-        ui.ctx().request_repaint_after(due.saturating_duration_since(now));
-    }
+    let wake = panel.stop_guard().next_wake(now).into_iter().chain(next_change).min();
+    repaint_when_due(ui, wake, now);
     let question = (!switch_gate.block_composer_writes)
         .then(|| active_question(Some(&doc)).cloned())
         .flatten();
@@ -589,6 +594,10 @@ pub(super) fn show_conversation_body(
             agent: agent_definition(panel.kind).map_or("the agent", |agent| agent.display_name),
             local: !is_remote,
             can_change: !model_read_only,
+            asks: matches!(
+                agent_state,
+                PanelAgentState::QuestionOpen(_) | PanelAgentState::PermissionOpen(_)
+            ),
             interactive: conv_options.pointer_interactive,
             now,
         },

@@ -413,6 +413,9 @@ at most 16 entries and 16 KiB of text for each panel. An entry over the limit ke
 start and gets `text_cut`. A home publishes at most 128 KiB of such text, so its panels
 stay below the frame limit. The text is untrusted display text. A device can put it into
 its own message field, where the person reads it before it goes out.
+`PanelSummary.agent_turn` (field `42`, `SYNC-253`) is a display hint. An unknown value
+becomes `0`. A wrong value changes only the view of the device: the home checks each
+message against its own record of the turn.
 `MessageQueueAction` (`BoardAction` field `16`) must have a valid panel ID, a known
 operation and a message ID that is not zero.
 

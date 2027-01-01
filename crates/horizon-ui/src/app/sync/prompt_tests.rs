@@ -1,13 +1,14 @@
 use egui::{Pos2, Rect, Vec2};
 use horizon_core::agent_work::{BlockedCause, TurnLedger, TurnState};
 use horizon_core::sync::{
-    SyncAttention, SyncBoardSummary, SyncDeviceRole, SyncNodeSummary, SyncPanelKind, SyncPanelSummary,
+    SyncAgentTurn, SyncAttention, SyncBoardSummary, SyncDeviceRole, SyncNodeSummary, SyncPanelKind, SyncPanelSummary,
     SyncPromptAction, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
 };
-use horizon_core::{Attention, Panel, PanelContent, PanelId, PanelKind, Terminal};
+use horizon_core::{Attention, Panel, PanelContent, PanelId, PanelKind, ReportedTurn, Terminal};
 
 use super::VIEW_AND_APPROVE_NOTICE;
 use crate::app::HorizonApp;
+use crate::app::panels::conversation_body::turn_above_field;
 use crate::app::test_support::test_app;
 use crate::primary_selection::PrimarySelectionPaste;
 use crate::test_egui::DiscardTextures;
@@ -544,6 +545,36 @@ fn an_agent_that_asks_on_its_own_full_screen_gets_no_prompt_bar() {
     let mirror = terminal.sync_mirror_for_test().expect("handle of the mirror");
     assert!(mirror.apply_mirror_state(&state));
     assert!(app.panel_prompt_state(id).is_none(), "its own screen");
+}
+
+#[test]
+fn a_mirror_has_the_turn_of_a_full_screen_agent_only_from_a_home_that_reports_it() {
+    for (role, reported, expected) in [
+        (SyncDeviceRole::Full, SyncAgentTurn::Asks, Some(ReportedTurn::Asks)),
+        (SyncDeviceRole::Full, SyncAgentTurn::Unspecified, None),
+        // This device cannot type in the terminal, so it has no field below it.
+        (SyncDeviceRole::ViewAndApprove, SyncAgentTurn::Asks, None),
+    ] {
+        let (tmp, mut app) = test_app();
+        app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, "sub-turn", role));
+        let wake = app.output_wake.clone();
+        let mut panel = remote_panel(
+            "studio",
+            "ws-1",
+            "p-grok",
+            "Grok",
+            SyncPanelKind::Grok,
+            SyncAttention::Idle,
+            1,
+        );
+        panel.agent_turn = reported as i32;
+        let summary = summary_with_panels(vec![panel], 1);
+        app.sync
+            .reconcile(&app.template_config, &summary, &mut app.board, &wake);
+        let id = app.sync.panels[&("studio".into(), "p-grok".into())].0;
+        let panel = app.board.panel(id).expect("mirror");
+        assert_eq!(turn_above_field(panel, &app.sync), expected, "{role:?} {reported:?}");
+    }
 }
 
 fn run_panel_frame(ctx: &egui::Context, app: &mut HorizonApp, events: Vec<egui::Event>) {

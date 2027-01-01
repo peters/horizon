@@ -57,6 +57,8 @@ pub struct ComposerProps<'a> {
     pub clear_facts: ClearFacts,
     /// Active question card shown above the composer when [`Self::agent_state`] is [`AgentState::Asking`].
     pub question: Option<&'a Question>,
+    /// Whether the agent asks in its terminal and no card shows the question.
+    pub asks_in_terminal: bool,
     /// Active permission or approval prompt shown above the composer when present.
     pub permission_prompt: Option<&'a PermissionPrompt>,
     /// Optional clipboard image supplied by the host for this frame (no clipboard I/O in widget).
@@ -116,6 +118,7 @@ impl<'a> ComposerProps<'a> {
             model_read_only: false,
             clear_facts: ClearFacts::NONE,
             question: None,
+            asks_in_terminal: false,
             permission_prompt: None,
             pasted_image: None,
             file_drop_hovered: false,

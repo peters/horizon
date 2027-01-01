@@ -1744,7 +1744,7 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
     (
         "crates/horizon-ui/src/app/panels/conversation_body.rs",
-        "fn show_conversation_body",
+        "fn repaint_when_due",
         1,
         "UI conversation write-machine repaint scheduling",
     ),

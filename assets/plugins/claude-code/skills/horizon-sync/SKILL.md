@@ -337,7 +337,8 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   agent waits for input. **Stop** keeps the waiting messages, and they do not go
   out by themselves after it. Slash commands wait until the agent is idle.
   For Grok and Pi on the full screen, the hooks of the agent tell the home when
-  the agent works. While such an agent asks, answer it in **Terminal** first.
+  the agent works, and **Conversation** shows the message field below the
+  terminal. While such an agent asks, answer it in the terminal first.
   Without a report, for example with a custom start command, the message goes
   directly to the agent.
   Against an
