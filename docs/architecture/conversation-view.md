@@ -4383,10 +4383,7 @@ The conversation view has a text field below the conversation.
   reaches `WaitingForInput` with no open card, menu, model switch, context
   clear, Stop-restore clear, or non-empty terminal input line, the home
   sends all waiting messages as one text through the checked paste-and-Enter
-  sequence. On a local
-  panel, expanding the pending bar shows a `×` control for each home-queued
-  row that removes the row and puts its local draft back into an empty
-  field. When a person types directly into a terminal queue, the Pi
+  sequence. When a person types directly into a terminal queue, the Pi
   reader (`reader/boxed/pi_queue.rs`) also moves dim `Steering:` and
   `Follow-up:` rows above `↳ … to edit all queued messages` and a live Pi
   composer into `doc.queued_previews` so they do not appear in the reply.
@@ -4416,6 +4413,22 @@ The conversation view has a text field below the conversation.
   start on the full screen, and Horizon cannot read the state of Grok, OpenCode
   and Kilo Code without it either. A message to such a panel goes directly to
   the agent, which puts it in its own queue.
+  **Messages that wait look unsent (`CONV-356`).** A closed line with
+  **2 queued** told nobody that the agent did not have the messages, and it
+  hid the way to change them. Conversation therefore shows each waiting
+  message in full, above the field, with a dashed line and its own **Edit**
+  and **Delete**. One line below the last of them says what they wait for,
+  and one button sends all of them. The same code draws the messages of this
+  computer and the messages of a home, from the same data
+  (`conversation_body/waiting.rs`, `app/sync/message_queue.rs`). A mirrored
+  panel asks its home for each change. **Edit** there is a delete first, and
+  the text comes into the field only after the answer. Without this order,
+  the home can send the old text while the person writes the new one. The
+  text waits in memory for the answer, so it is lost when the window closes
+  in that moment. The list has a limit of its height, because the person must
+  see the conversation and the field at the same time. Terminal has no room
+  for the messages without a change of the size of the terminal, so it shows
+  only their count beside the view tabs.
   A slash command is different: during a turn, `/status` opens a menu
   at once, and Codex discards `/compact`. Refuse a draft that starts
   with a slash command, keep it and show

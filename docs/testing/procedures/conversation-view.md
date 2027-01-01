@@ -2525,9 +2525,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   `home-message-queue-v1`, check all seven agent kinds (`Claude Code`, `Codex`,
   `OpenCode`, `Agy`, `Kilo Code`, `Pi`, and `Grok`). Look for **Agent is
   working · Enter sends**. Press Enter. The field becomes empty, the receiver
-  gets zero bytes while the agent works, and **1 queued** appears above the
-  composer. Expand **1 queued** on a local panel and verify the `×` control
-  removes the entry and puts the draft back when the field is empty. Queue two
+  gets zero bytes while the agent works, and the message appears above the
+  composer as a bubble with a dashed line (`CV-356`). Queue two
   messages while the agent works, let the turn finish, and verify the receiver
   gets one paste with both messages and an empty line between them, and one
   delayed Enter. Queue two messages while the agent works and click **Stop**.
@@ -4984,6 +4983,46 @@ board for the run before and the run after.
      `✗ You did not approve codex to run echo first`.
      Result: the result is the same.
 
+- **CV-356** Check the messages that wait for an agent (`CONV-355`, `CONV-356`).
+  1. Run `cargo nextest run --locked -p horizon-ui -- waiting_messages working_send`.
+     Result: all tests pass.
+  2. On an isolated desktop, open a panel with a stand-in agent that works until it
+     gets its Stop key. It writes each message that it reads on its screen.
+  3. In **Conversation**, send `Use blue for the gates`. Then send
+     `Count only the locks`.
+     Result: the agent reads nothing. Above the field are two bubbles with a dashed
+     line, each with **Edit** and **Delete**. Below them are **2 not sent yet**,
+     **When Claude is done** and the button **Send all now**.
+  4. Click the tab **Terminal**.
+     Result: **2 not sent yet** is beside the tabs. The terminal keeps its size.
+  5. Click **2 not sent yet**.
+     Result: Conversation opens and shows the two bubbles.
+  6. Type `Wait` in the field. Click **Edit** on the first bubble.
+     Result: the field keeps `Wait`. The line below the bubbles says **The message
+     field is in use. Send or delete what is there first.** for 5 seconds.
+  7. Clear the field. Click **Edit** on the first bubble.
+     Result: the text is in the field, and its bubble is gone. The line says
+     **Not sent yet**, and the button says **Send now**.
+  8. Change the text and send it. Click **Delete** on the first bubble.
+     Result: only the changed message waits.
+  9. Send `Count only the locks` again. Click **Stop**.
+     Result: the agent stops and reads nothing. The line says **2 not sent** and
+     **You stopped the agent**.
+  10. Send `Go on`. While the agent works, send `And the bridge`.
+      Result: the agent gets only `Go on`. The two messages from before keep their
+      line, and the new message has its own line below them.
+  11. Click **Send all now**.
+      Result: the agent stops. Then it gets one text with the three messages in their
+      order and an empty line between them. The bubbles are gone.
+  12. Send eight messages of five lines. Make the panel small, then large.
+      Result: the list shows the newest message and scrolls to the first one. The
+      field and a part of the conversation stay visible.
+  13. Do steps 3 to 11 again with the light theme, with OpenCode, and on an away
+      desktop with the role **Full access**.
+      Result: the results are the same. A bubble on the away desktop goes away after
+      the answer of the home.
+  14. Set the role of the away desktop to **View and approve**. Look at the bubbles.
+      Result: the texts show. **Edit**, **Delete** and **Send all now** are off.
 - **CV-343** Check the empty page of a new agent (`CONV-343`).
   1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -E 'binary(start_screen) + test(start_page)'`.
      Result: all tests pass.
