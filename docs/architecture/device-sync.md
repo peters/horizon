@@ -3738,8 +3738,11 @@ Enter:
   The hook of a new prompt also uses the socket: it says that the agent asks for
   messages later. The line below the messages is then correct in the first step.
   Limits: a Stop in the same second in which Pi gets its messages puts them in
-  the field of Pi, because Pi gives back what it did not read. An agent that only thinks or writes has no step, so its messages wait
-  for the end of the turn. A Grok that started before this function keeps the
+  the field of Pi, because Pi gives back what it did not read. An agent that only
+  thinks or writes has no step, so its messages wait for the end of the turn.
+  The hook waits 400 ms after the Enter, so that the agent can read it. An agent
+  on a busy computer can need more time. It then reads the messages at the step
+  after this one. A Grok that started before this function keeps the
   rule of `SYNC-252`. An agent without the hooks of Horizon does the same. A home
   with a path that is too long for a socket has no pickup.
 - **A device reads and changes the waiting messages (`SYNC-250`).** A preview

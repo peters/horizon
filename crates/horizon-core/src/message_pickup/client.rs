@@ -9,8 +9,9 @@ use crate::agent_work::GROK_FOLLOW_UP_ENV;
 use crate::panel::PanelKind;
 use crate::panel_holder::connect_with_read_timeout;
 
-/// The agent gets this time to read the typed Enter before its hook ends.
-const ENTER_SETTLE: Duration = Duration::from_millis(150);
+/// The agent gets this time to read the typed Enter before its hook ends. On a busy computer, Claude Code 2.1.358 needed
+/// 240 ms. When the agent needs more time, it reads the messages at the step after this one.
+const ENTER_SETTLE: Duration = Duration::from_millis(400);
 
 /// Whether this process of an agent of `kind` reads a message in the middle of a turn. A Grok that Horizon started
 /// before it had this function keeps a typed message until its turn ends.
