@@ -35,7 +35,10 @@ KiloCode. Refer to [the ADR](../../architecture/agent-kinds.md) for the rule.
 
 ## 5. Setup
 
-1. Write this text to `config.yaml` in the isolated `HORIZON_HOME`. Write the full
+1. Make the isolated `HORIZON_HOME` private with `chmod 700`. Horizon does not start
+   with a folder that is open to other users.
+
+2. Write this text to `config.yaml` in the isolated `HORIZON_HOME`. Write the full
    path of the folder in the place of `$T/work`.
 
    ```yaml
@@ -93,12 +96,12 @@ KiloCode. Refer to [the ADR](../../architecture/agent-kinds.md) for the rule.
 
    Result: The folder has no file `started`.
 
-4. Open the new-panel menu.
+4. Open the command palette (`Ctrl+Shift+K`) and type `>`.
 
-   Result: The menu has **Shell** and **Pi**. It does not have OpenCode or
-   KiloCode.
+   Result: The list **Presets** has **Shell** and **Pi**. It does not have OpenCode
+   or KiloCode.
 
-5. Open **Settings** and look at the types of a preset.
+5. Open **Settings**, then **Presets**. Open the list **Kind** of a preset.
 
    Result: The list has the agents Codex, Claude Code, Agy, Pi and Grok only.
 
