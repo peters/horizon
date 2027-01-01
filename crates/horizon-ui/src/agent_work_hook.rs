@@ -996,9 +996,14 @@ mod tests {
         std::fs::write(&transcript, "{}\n").expect("transcript");
         for kind in [PanelKind::Claude, PanelKind::Codex, PanelKind::Pi] {
             let context = context(kind);
+            let turn = if kind == PanelKind::Codex {
+                "turn_id"
+            } else {
+                "prompt_id"
+            };
             let event = |name: &str| {
                 serde_json::json!({
-                    "session_id": "s1", "prompt_id": "p1", "turn_id": "p1", "hook_event_name": name, "tool_name": "Bash",
+                    "session_id": "s1", turn: "p1", "hook_event_name": name, "tool_name": "Bash",
                     "tool_use_id": "u1", "cwd": temp.path(), "transcript_path": transcript,
                 })
             };
