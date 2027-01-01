@@ -34,6 +34,9 @@ pub const MAX_STATE_TITLE_BYTES: usize = 512;
 pub const TITLE_SETTLE_MILLIS: i64 = 400;
 
 const CODEX_APPROVAL: [&str; 2] = ["[ . ] Action Required", "[ ! ] Action Required"];
+/// The first field of a Grok title while Grok waits for the person, and what separates the fields.
+const GROK_APPROVAL: &str = "\u{26A0} Action required";
+const GROK_FIELD_SEPARATOR: &str = " - ";
 const CLAUDE_IDLE_SIGN: char = '\u{2733}';
 const TITLE_FIELD_SEPARATOR: &str = " | ";
 
@@ -45,6 +48,23 @@ fn codex_title_state(title: &str) -> TitleState {
         return TitleState::NeedsYou;
     }
     TitleState::Plain
+}
+
+/// What the first field of a Grok title says. A person can choose the fields, and then the title can say nothing.
+///
+/// The hook events of Grok decide the turn. The title only says when the person answered a request, so
+/// [`title_state`] does not use this rule.
+pub(crate) fn grok_title_state(title: &str) -> TitleState {
+    if title.len() > MAX_STATE_TITLE_BYTES {
+        return TitleState::Plain;
+    }
+    if starts_with_spinner(title, is_braille_spinner_frame) {
+        return TitleState::Working;
+    }
+    match title.strip_prefix(GROK_APPROVAL) {
+        Some(rest) if rest.is_empty() || rest.starts_with(GROK_FIELD_SEPARATOR) => TitleState::NeedsYou,
+        _ => TitleState::Plain,
+    }
 }
 
 fn claude_title_working_spinner(title: &str) -> bool {

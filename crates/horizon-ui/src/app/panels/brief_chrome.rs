@@ -321,6 +321,13 @@ impl HorizonApp {
     /// Resolves the active prompt state for a local agent panel or away mirror
     /// panel, if it is currently waiting for user action.
     pub(in crate::app) fn panel_prompt_state(&self, panel_id: PanelId) -> Option<PanelPromptState> {
+        if self
+            .board
+            .panel(panel_id)
+            .is_some_and(local_permission::asks_on_own_screen)
+        {
+            return None;
+        }
         if let Some(remote) = self.sync.remote_state(panel_id) {
             if remote.exited || remote.active_prompt_id.is_empty() {
                 return None;

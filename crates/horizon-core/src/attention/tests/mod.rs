@@ -368,6 +368,7 @@ mod cleared_screen;
 pub(crate) mod covered_prompt;
 mod covered_question;
 mod early_stop;
+mod grok_title;
 mod parallel_calls;
 mod real_recordings;
 mod reconcile;

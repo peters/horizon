@@ -159,7 +159,7 @@ impl WorkStore {
     ) -> io::Result<()> {
         if !matches!(
             kind,
-            PanelKind::Claude | PanelKind::Codex | PanelKind::Pi | PanelKind::Agy
+            PanelKind::Claude | PanelKind::Codex | PanelKind::Pi | PanelKind::Agy | PanelKind::Grok
         ) || !cwd.is_absolute()
         {
             return Err(invalid("invalid launch identity"));

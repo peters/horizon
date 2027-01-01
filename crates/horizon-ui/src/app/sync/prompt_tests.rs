@@ -510,6 +510,42 @@ fn prompt_bar_shows_approve_reject_only_for_permission_prompts_and_keeps_reply_f
     assert!(generic_texts.iter().any(|t| t == "Send"));
 }
 
+#[test]
+fn an_agent_that_asks_on_its_own_full_screen_gets_no_prompt_bar() {
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, "sub-own-screen", SyncDeviceRole::Full));
+    let wake = app.output_wake.clone();
+    let mut p = remote_panel(
+        "studio",
+        "ws-1",
+        "p-grok",
+        "Grok",
+        SyncPanelKind::Grok,
+        SyncAttention::NeedsYou,
+        1_700_000_001,
+    );
+    p.active_prompt_id = "prompt:p-grok:1".into();
+    p.active_prompt_label = horizon_core::SYNC_PROMPT_LABEL_PERMISSION.into();
+    let summary = summary_with_panels(vec![p], 1);
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &summary, &mut app.board, &wake)
+    );
+    let id = app.sync.panels[&("studio".into(), "p-grok".into())].0;
+    assert!(app.panel_prompt_state(id).is_some(), "a question in the usual rows");
+
+    let terminal = app.board.panel(id).and_then(Panel::terminal).expect("mirror");
+    let mut state = horizon_core::sync::SyncPanelMirrorState::new("studio", "p-grok");
+    let mut snap = horizon_core::sync::SyncScreenSnapshot::default();
+    (snap.node_id, snap.panel_id, snap.epoch, snap.screen_rev) = ("studio".into(), "p-grok".into(), 1, 1);
+    (snap.rows, snap.cols, snap.lines) = (24, 80, vec!["3 Yes, proceed".to_owned()]);
+    snap.input_modes = 1 << 8; // INPUT_MODE_ALT_SCREEN
+    let _ = state.apply_screen_snapshot(&snap);
+    let mirror = terminal.sync_mirror_for_test().expect("handle of the mirror");
+    assert!(mirror.apply_mirror_state(&state));
+    assert!(app.panel_prompt_state(id).is_none(), "its own screen");
+}
+
 fn run_panel_frame(ctx: &egui::Context, app: &mut HorizonApp, events: Vec<egui::Event>) {
     let raw = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))),

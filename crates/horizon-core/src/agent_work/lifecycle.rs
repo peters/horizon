@@ -666,14 +666,13 @@ impl WorkLaunch<'_> {
 
     /// Whether this launch reports its attention state through a work ledger.
     /// A Pi panel reports it through the Horizon extension, which Horizon can
-    /// add only to its own `pi` command. Codex and Agy read the Horizon hooks
-    /// from their user hooks files, so every Codex or Agy command that keeps
-    /// the panel environment
-    /// reports.
+    /// add only to its own `pi` command. Codex, Agy and Grok read the Horizon
+    /// hooks from their user hooks files, so each of their commands that keeps
+    /// the panel environment reports.
     pub(crate) fn is_observed(&self) -> bool {
         cfg!(unix)
             && match self.kind {
-                PanelKind::Claude | PanelKind::Codex | PanelKind::Agy => true,
+                PanelKind::Claude | PanelKind::Codex | PanelKind::Agy | PanelKind::Grok => true,
                 PanelKind::Pi => self.default_command,
                 _ => false,
             }
@@ -760,6 +759,9 @@ enum WorkIntegration {
     /// Agy runs the `horizon` hooks of its user hooks file, which Horizon
     /// writes while it runs. The launch only adds the panel environment.
     AgyUserHooks,
+    /// Grok runs the hooks of its user hooks folder, where Horizon writes one
+    /// file while it runs. The launch only adds the panel environment.
+    GrokUserHooks,
 }
 
 impl WorkIntegration {
@@ -769,6 +771,7 @@ impl WorkIntegration {
             PanelKind::Pi => Some(Self::PiExtension),
             PanelKind::Codex => Some(Self::CodexUserHooks),
             PanelKind::Agy => Some(Self::AgyUserHooks),
+            PanelKind::Grok => Some(Self::GrokUserHooks),
             _ => None,
         }
     }
@@ -776,9 +779,9 @@ impl WorkIntegration {
     const fn required_file(self) -> &'static str {
         match self {
             // The work plugin of this host exists only when the agent
-            // integrations are on, which is also when Horizon writes the Codex
-            // and Agy hooks.
-            Self::ClaudePlugin | Self::CodexUserHooks | Self::AgyUserHooks => "hooks/hooks.json",
+            // integrations are on, which is also when Horizon writes the Codex,
+            // Agy and Grok hooks.
+            Self::ClaudePlugin | Self::CodexUserHooks | Self::AgyUserHooks | Self::GrokUserHooks => "hooks/hooks.json",
             Self::PiExtension => PI_EXTENSION_FILE,
         }
     }
@@ -789,6 +792,7 @@ impl WorkIntegration {
             Self::PiExtension => "pi",
             Self::CodexUserHooks => "codex",
             Self::AgyUserHooks => "agy",
+            Self::GrokUserHooks => "grok",
         }
     }
 
@@ -807,7 +811,7 @@ impl WorkIntegration {
                 let flag = format!(" -e {}", quote_argument(&extension.to_string_lossy()));
                 command.insert_str(program_word_end(command), &flag);
             }
-            Self::CodexUserHooks | Self::AgyUserHooks => {}
+            Self::CodexUserHooks | Self::AgyUserHooks | Self::GrokUserHooks => {}
         }
     }
 }
@@ -1126,7 +1130,7 @@ mod tests {
             .expect("claude")
             .add_to(&mut claude, "/p");
         assert_eq!(claude, "claude --plugin-dir '/p'");
-        assert_eq!(WorkIntegration::of(PanelKind::Grok), None);
+        assert_eq!(WorkIntegration::of(PanelKind::OpenCode), None);
     }
 
     #[test]
@@ -1173,6 +1177,29 @@ mod tests {
         let mut command = "agy --resume conv-1".to_owned();
         integration.add_to(&mut command, "/p");
         assert_eq!(command, "agy --resume conv-1");
+    }
+
+    #[test]
+    fn grok_launch_reports_through_its_user_hooks_without_changing_the_command() {
+        let policy = ResumePolicy::default();
+        for default_command in [true, false] {
+            let launch = WorkLaunch {
+                panel: "panel",
+                kind: PanelKind::Grok,
+                policy: &policy,
+                cwd: None,
+                session_id: None,
+                default_command,
+            };
+            assert_eq!(launch.is_observed(), cfg!(unix));
+            assert!(!launch.continues_work());
+        }
+        let integration = WorkIntegration::of(PanelKind::Grok).expect("grok");
+        assert_eq!(integration.kind_value(), "grok");
+        assert_eq!(integration.required_file(), "hooks/hooks.json");
+        let mut command = "grok --resume session-1".to_owned();
+        integration.add_to(&mut command, "/p");
+        assert_eq!(command, "grok --resume session-1");
     }
 
     #[test]

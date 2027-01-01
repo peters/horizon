@@ -28,7 +28,7 @@ use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKin
 use crate::theme;
 
 pub(in crate::app) use self::brief_source::MirroredBrief;
-use self::screen::{observe_claude_title, read_panel_screen, reconcile_panel_screen, screen_read_hook};
+use self::screen::{observe_agent_title, read_panel_screen, reconcile_panel_screen, screen_read_hook};
 use self::worker::AttentionWorker;
 use super::HorizonApp;
 use super::panel_chrome::{ContextReadout, context_readouts};
@@ -664,7 +664,7 @@ impl HorizonApp {
             if !panel.kind.is_agent() || self.sync.is_mirror_panel(panel.id) || panel.child_exited() {
                 continue;
             }
-            let title_changed = observe_claude_title(&mut self.attention.states, panel, now_millis);
+            let title_changed = observe_agent_title(&mut self.attention.states, panel, now_millis);
             if title_changed {
                 changed = true;
                 moved.push(panel.local_id.clone());

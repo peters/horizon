@@ -29,6 +29,11 @@ Prove these results:
    before its next model call, and the drain counts the Agy panel as working
    until its turn ends. Horizon adds its `horizon` hook set to the Agy user
    hooks file and removes it again, and every other byte of the file stays.
+7. A real Grok agent in a panel of a Horizon home gets the notice one time, with
+   a tool result, and the drain counts the Grok panel as working until its turn
+   ends. The panel shows that Grok waits for a permission, and that it works
+   again after the answer. Horizon writes its own hooks file and removes it
+   again.
 
 ## 2. Applicability
 
@@ -47,6 +52,9 @@ Prove these results:
 - NOTICE-05 needs Agy 1.5.25 or later, signed in on the test computer. It uses
   the real Agy user hooks file `~/.gemini/config/hooks.json` of the test
   computer.
+- NOTICE-06 needs Grok 1.0.122 or later. It uses a private Grok home and the
+  scripted model endpoint of step 6.3.1, so it needs no Grok sign-in, costs no
+  money and changes no Grok file of the person.
 
 ## 3. Safety
 
@@ -498,17 +506,109 @@ Prove these results:
 
    Result: The command prints `same` or `removed`.
 
+### 6.6 NOTICE-06 — A real Grok agent gets the notice, and the drain waits for it
+
+1. Make the private folders and a Grok home with the scripted model:
+
+   ```bash
+   export HZ=/var/tmp/hz-notice-grok
+   install -d -m 700 "$HZ" "$HZ/home" "$HZ/grok" /var/tmp/hz-notice-grok-work
+   export HORIZON_HOME="$HZ/home" HORIZON_HOME_SERVICE_DIR="$HZ/units" GROK_HOME="$HZ/grok"
+   cat > "$HZ/grok/config.toml" <<'EOF'
+   [cli]
+   auto_update = false
+   [features]
+   telemetry = false
+   [models]
+   default = "scripted"
+   [model.scripted]
+   model = "scripted"
+   base_url = "http://127.0.0.1:18931/v1"
+   api_key = "mock"
+   name = "Scripted"
+   context_window = 128000
+   EOF
+   ```
+
+2. Make the configuration of one Grok panel that asks before each command. Grok
+   starts hooks only in a trusted folder, and `--trust` trusts the test folder:
+
+   ```bash
+   cat > "$HZ/horizon.yaml" <<EOF
+   {"version": 11,
+    "workspaces": [{"name": "Notice", "cwd": "/var/tmp/hz-notice-grok-work",
+      "terminals": [{"name": "Grok", "kind": "grok",
+        "args": ["--trust", "--permission-mode", "default",
+          "Run sleep commands until told otherwise."]}]}]}
+   EOF
+   ```
+
+3. Write the scripted model of step 6.3.1 to `$HZ/pi-mock-model.py`. Replace
+   the tool name `bash` with `run_terminal_command`. Replace the command
+   `sleep 12; date` with `./wait.sh`, and add the argument
+   `"description": "wait"` to its call. Grok runs `sleep` and `date` without a
+   permission, but it asks before it runs a script. Write the script and start
+   the model:
+
+   ```bash
+   printf '#!/bin/bash\nsleep 12; date\n' > /var/tmp/hz-notice-grok-work/wait.sh
+   chmod +x /var/tmp/hz-notice-grok-work/wait.sh
+   python3 "$HZ/pi-mock-model.py" 18931 "$HZ/model.log" &
+   ```
+
+4. Start the home without a service:
+
+   ```bash
+   <candidate> --config "$HZ/horizon.yaml" home --no-service --port 0
+   ```
+
+   Result: `$HZ/grok/hooks/horizon.json` exists. Grok asks for a permission.
+   The ledger of the panel in `$HORIZON_HOME/agent-work` has the state
+   `blocked`.
+
+5. Connect a second device to the home, and open the Grok panel. If the second
+   device is a Horizon window on the same computer, start the home and the
+   window with different values of `HORIZON_SYNC_NODE_ID`. Select
+   **Yes, proceed**.
+
+   Result: The panel shows **Needs you** before the answer, and it has no
+   **Reply** row. Not more than 1
+   second after the answer it shows **Working**, while `./wait.sh` runs.
+
+6. Answer the next request in the same way. While the command runs, request a
+   planned restart and read the status:
+
+   ```bash
+   <candidate> home restart --drain 3m --reason "grok test"
+   <candidate> home restart --status
+   ```
+
+   Result: The status shows `Agent panels that work now: 1.` The home restarts
+   after the Grok turn ended, and not before.
+
+7. Read the requests of the scripted model and the log of the home as in steps
+   6.3.4 and 6.3.5.
+
+   Result: The first request after the next tool result has `1` notice. The log
+   line shows `cause=Drained working=0`.
+
+8. Stop the home with `<candidate> home stop`, and stop the scripted model.
+   Wait until no process of the home runs.
+
+   Result: `$HZ/grok/hooks/horizon.json` does not exist.
+
 ## 7. Pass criteria
 
-- NOTICE-01, NOTICE-02, NOTICE-03, NOTICE-04 and NOTICE-05 give the results above.
+- NOTICE-01, NOTICE-02, NOTICE-03, NOTICE-04, NOTICE-05 and NOTICE-06 give the
+  results above.
 - The automated tests pass:
 
   ```bash
   cargo nextest run -p horizon-core restart_drain
   cargo nextest run -p horizon-ui agent_work_hook
   cargo nextest run -p horizon-ui a_pi_ledger dedicated_plugin pi_extension
-  cargo nextest run -p horizon-core pi_launch codex_launch agy_launch
-  cargo nextest run -p horizon-ui codex agy json_member
+  cargo nextest run -p horizon-core pi_launch codex_launch agy_launch grok_launch grok_title
+  cargo nextest run -p horizon-ui codex agy grok json_member
   ```
 
 ## 8. Cleanup
@@ -522,7 +622,8 @@ Prove these results:
    ```bash
    rm -rf /var/tmp/hz-notice /var/tmp/hz-notice-pi /var/tmp/hz-notice-pi-work \
      /var/tmp/hz-notice-codex /var/tmp/hz-notice-codex-work \
-     /var/tmp/hz-notice-agy /var/tmp/hz-notice-agy-work
+     /var/tmp/hz-notice-agy /var/tmp/hz-notice-agy-work \
+     /var/tmp/hz-notice-grok /var/tmp/hz-notice-grok-work
    ```
 
 ## 9. Record of results

@@ -12,7 +12,7 @@ use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{agy_hooks, codex_hooks, open_lock_file, user_skills};
+use super::{agy_hooks, codex_hooks, grok_hooks, open_lock_file, user_skills};
 
 const LEASES_DIR: &str = ".horizon-leases";
 
@@ -21,10 +21,17 @@ const LEASES_DIR: &str = ".horizon-leases";
 pub(super) struct AgentHooks {
     codex: Option<codex_hooks::CodexHooksLease>,
     agy: Option<agy_hooks::AgyHooksLease>,
+    grok: Option<grok_hooks::GrokHooksLease>,
+}
+
+/// The name of this Horizon among the leases, from its folder. The hooks are commands of a Unix shell.
+fn hook_host(host_dir: &Path) -> Option<&OsStr> {
+    host_dir.file_name().filter(|_| cfg!(unix))
 }
 
 impl AgentHooks {
-    pub(super) fn bind_codex(&mut self, codex_home: &Path, host_id: &OsStr) {
+    pub(super) fn bind_codex(&mut self, codex_home: &Path, host_dir: &Path) {
+        let Some(host_id) = hook_host(host_dir) else { return };
         match codex_hooks::bind(codex_home, host_id) {
             Ok(hooks) => self.codex = Some(hooks),
             Err(error) => tracing::warn!(%error, "Codex work hooks unavailable; preserving existing hooks"),
@@ -38,12 +45,23 @@ impl AgentHooks {
         }
     }
 
+    pub(super) fn bind_grok(&mut self, grok_home: &Path, host_dir: &Path) {
+        let Some(host_id) = hook_host(host_dir) else { return };
+        match grok_hooks::bind(grok_home, host_id) {
+            Ok(hooks) => self.grok = Some(hooks),
+            Err(error) => tracing::warn!(%error, "Grok work hooks unavailable; preserving existing hooks"),
+        }
+    }
+
     /// Gives up every lease; see [`HookLease::release`].
     pub(super) fn release(&mut self, kept_by_a_holder: bool) {
         if let Some(hooks) = self.codex.take() {
             hooks.release(kept_by_a_holder);
         }
         if let Some(hooks) = self.agy.take() {
+            hooks.release(kept_by_a_holder);
+        }
+        if let Some(hooks) = self.grok.take() {
             hooks.release(kept_by_a_holder);
         }
     }

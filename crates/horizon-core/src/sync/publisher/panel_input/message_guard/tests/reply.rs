@@ -5,7 +5,7 @@ use super::enter_list::from_device;
 use super::permission::CLAUDE_TRANSCRIPT_VIEW;
 use super::submit::{CODEX_COMMAND, LONG_AFTER, SETTLE_TIME, delivered, ended, field, recorded};
 use super::*;
-use crate::panel::conversation::permission_decision::PROMPT_OUT_OF_VIEW;
+use crate::panel::conversation::permission_decision::{PROMPT_ON_OWN_SCREEN, PROMPT_OUT_OF_VIEW};
 
 const REPLY_LEFT_AFTER_A_KEY: &str =
     "somebody typed in this terminal before the Enter; the reply can still stand in the input field";
@@ -142,6 +142,20 @@ fn sync_reply_does_not_go_to_a_view_that_covers_the_question() {
     for text in ["1", "use Fig"] {
         let mut home = Home::asks(PanelKind::Claude, CLAUDE_TRANSCRIPT_VIEW);
         let refused = ended(InputOutcome::Refused, PROMPT_OUT_OF_VIEW);
+        assert_eq!(home.submit(&reply(text)), Some(refused), "{text}");
+        assert!(home.pass(LONG_AFTER).is_empty(), "{text}");
+        assert_eq!(home.writes(), b"", "{text}");
+    }
+}
+
+/// Grok marks "Yes, proceed" in its menu, so the Enter after a "no" would run the command.
+#[test]
+fn sync_reply_does_not_go_to_an_agent_that_asks_on_its_own_full_screen() {
+    for text in ["1", "no"] {
+        let mut home = Home::asks(PanelKind::Grok, "");
+        home.terminal
+            .feed_test_bytes(b"\x1b[?1049h\x1b[H3 (\xe2\x97\x8f) Yes, proceed\r\n4 ( ) No, reject");
+        let refused = ended(InputOutcome::Refused, PROMPT_ON_OWN_SCREEN);
         assert_eq!(home.submit(&reply(text)), Some(refused), "{text}");
         assert!(home.pass(LONG_AFTER).is_empty(), "{text}");
         assert_eq!(home.writes(), b"", "{text}");

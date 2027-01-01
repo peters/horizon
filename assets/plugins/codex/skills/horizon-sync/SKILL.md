@@ -1105,7 +1105,7 @@ Notes:
 
 - Prefer a planned restart of a running home:
   `horizon home restart --drain 3m --reason "<why>"`. The home writes a
-  notice, and each Claude Code, Pi, Codex and Agy agent panel of the home
+  notice, and each Claude Code, Pi, Codex, Agy and Grok agent panel of the home
   gets this text one time, at its next tool call, prompt or model call: `Horizon restarts in N min (<why>).
   Finish the current step, commit and push, do not start long jobs.` The home
   restarts when no agent panel works for 5 s, or when the drain time ends.
@@ -1207,6 +1207,12 @@ automatically for panels; select the proxy for each command.
   `horizon` member of the file, the set does nothing outside a Horizon Agy
   panel, and the last Horizon that exits removes it. Do not edit or remove the
   `horizon` member by hand while Horizon runs.
+- A Grok panel gets the notice through the file `hooks/horizon.json` that
+  Horizon writes into the Grok home (`$GROK_HOME`, or `~/.grok`) while it runs,
+  with the next tool result. The hooks also report when Grok works, asks for a
+  permission and ends, so the drain waits for it. They do nothing outside a
+  Horizon Grok panel, and the last Horizon that exits removes the file. Grok
+  starts hooks only after the person trusts the folder.
 - If you are an agent and this notice arrives in your context, finish the
   current step, commit and push your work, and do not start a long job. Do not
   cancel the restart unless the person tells you to.

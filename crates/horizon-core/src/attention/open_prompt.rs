@@ -1,7 +1,8 @@
 //! Whether the permission prompt of a hooked panel is still on its screen.
 //!
 //! An approval sends no hook event. The next event is the end of the command, so
-//! only the live screen says that the prompt closed.
+//! only the live screen says that the prompt closed. For Grok, which draws on the
+//! alternate screen, the title of its terminal says it.
 //!
 //! The rule and its limits are in `docs/architecture/permission-prompt-close.md`.
 
@@ -10,7 +11,7 @@ use std::time::Duration;
 use horizon_conversation::{PermissionPrompt, PermissionPromptKind, QuestionCardForm};
 
 use super::{AttentionBoard, Panel, TerminalStateObservation};
-use crate::agent_work::{BlockedCause, TurnState};
+use crate::agent_work::{BlockedCause, TitleState, TurnState, grok_title_state};
 use crate::{PanelAgentState, permission_menu};
 
 /// How long the screen must show work before the prompt counts as answered.
@@ -68,6 +69,8 @@ enum Shown {
     /// No read of the screen showed the prompt of this request.
     #[default]
     NotYet,
+    /// The title of the program names the request.
+    Named,
     Open(Menu),
     /// The screen showed the menu and then work.
     WorkSince(Menu, i64),
@@ -78,7 +81,7 @@ impl Shown {
     const fn menu(self) -> Option<Menu> {
         match self {
             Self::Open(menu) | Self::WorkSince(menu, _) => Some(menu),
-            Self::NotYet | Self::Answered(_) => None,
+            Self::NotYet | Self::Named | Self::Answered(_) => None,
         }
     }
 }
@@ -168,10 +171,24 @@ impl OpenPrompt {
         replaced
     }
 
+    /// Takes what the title of the program says. Work proves an answer only after the title named the request: a
+    /// person can take that field out of the title.
+    fn note_title(&mut self, title: TitleState, now_millis: i64) {
+        self.shown = match (self.shown, title) {
+            (Shown::Named, TitleState::Working) => Shown::Answered(now_millis),
+            (Shown::NotYet, TitleState::NeedsYou) => Shown::Named,
+            (Shown::Answered(_), TitleState::NeedsYou) => {
+                self.replaced += 1;
+                Shown::Named
+            }
+            (shown, _) => shown,
+        };
+    }
+
     pub(super) const fn answered_at_millis(&self) -> Option<i64> {
         match self.shown {
             Shown::Answered(at) => Some(at),
-            Shown::NotYet | Shown::Open(_) | Shown::WorkSince(..) => None,
+            Shown::NotYet | Shown::Named | Shown::Open(_) | Shown::WorkSince(..) => None,
         }
     }
 
@@ -239,6 +256,17 @@ impl AttentionBoard {
                 }
                 changed
             })
+    }
+
+    /// Gives the terminal title of the Grok `panel` to its open permission request. Call it on each pass. Answers
+    /// whether the person answered the request, or whether Grok asks again in the same wait.
+    pub fn observe_grok_title(&mut self, panel: &str, title: &str, now_millis: i64) -> bool {
+        let Some(held) = self.panels.get_mut(panel).filter(|held| held.waits_for_permission()) else {
+            return false;
+        };
+        let before = (held.attention(), held.open_prompt.number());
+        held.open_prompt.note_title(grok_title_state(title), now_millis);
+        (held.attention(), held.open_prompt.number()) != before
     }
 
     /// Gives [`Self::reconcile_terminal_state`] the screen of `panel`. While a permission is open, a screen without

@@ -8,9 +8,12 @@ use horizon_core::{
     PanelKind, RepaintHook, ScreenEvidence, TerminalStateObservation, active_permission, derive_agent_state,
 };
 
-/// Gives the title of a Claude Code panel to the board, in every state of the
-/// panel: a title that spins again is news for a panel that shows no work.
-pub(super) fn observe_claude_title(states: &mut AttentionBoard, panel: &Panel, now_millis: i64) -> bool {
+/// Gives the title of a Claude Code or Grok panel to the board, in every state
+/// of the panel: a title that spins again is news for a panel that shows no work.
+pub(super) fn observe_agent_title(states: &mut AttentionBoard, panel: &Panel, now_millis: i64) -> bool {
+    if panel.kind == PanelKind::Grok {
+        return states.observe_grok_title(&panel.local_id, &panel.terminal_title, now_millis);
+    }
     if panel.kind != PanelKind::Claude {
         return false;
     }
