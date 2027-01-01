@@ -3,7 +3,7 @@
 use super::LineBullet;
 use crate::model::{AgentKind, PERSON_SHELL_TOOL_NAME};
 use crate::reader::agent_common::{AGENT_TOOL_VERBS, has_bold_text, is_heavy_rail, split_verb_arg};
-use crate::reader::common::{parse_tool_call, pending_preview, trim_spaces};
+use crate::reader::common::{ActiveBlock, parse_tool_call, pending_preview, trim_spaces};
 use crate::reader::input::{CellAttributes, TerminalLine};
 use crate::reader::permission::is_prompt_option_line_in_list;
 use crate::reader::timing::is_duration_token;
@@ -44,7 +44,12 @@ pub(super) fn agy_bullet(lead: &str, rest: &str) -> Option<LineBullet> {
 
 /// Keep the visible work label before a tool and the count between two tools.
 /// Neither row is a call, a result or a message from the agent (CONV-172).
-pub(super) fn activity_label(rows: &[String], idx: usize, line: &TerminalLine) -> Option<String> {
+pub(super) fn activity_label(
+    rows: &[String],
+    idx: usize,
+    line: &TerminalLine,
+    active: Option<&ActiveBlock>,
+) -> Option<String> {
     let row = &rows[idx];
     if !row.starts_with(['…', '○']) || line.has_links() {
         return None;
@@ -59,6 +64,10 @@ pub(super) fn activity_label(rows: &[String], idx: usize, line: &TerminalLine) -
         return (is_duration_token(duration) && !detail.is_empty() && is_tool_row(next))
             .then(|| pending_preview(&format!("{detail} · {duration}"), false));
     }
+    // A result hook and its continuation rows still belong to the previous tool.
+    if !active.is_some_and(ActiveBlock::is_tool_or_result) || rows[idx.checked_sub(1)?].is_empty() {
+        return None;
+    }
     let label = row.strip_prefix("… ")?.strip_suffix(" …")?;
     let (count, rest) = label.split_once(" more ")?;
     let number = parse_count(count)?;
@@ -72,7 +81,7 @@ pub(super) fn activity_label(rows: &[String], idx: usize, line: &TerminalLine) -
             return None;
         }
     }
-    (is_tool_row(&rows[idx.checked_sub(1)?]) && is_tool_row(next)).then(|| pending_preview(label, false))
+    is_tool_row(next).then(|| pending_preview(label, false))
 }
 
 fn is_tool_row(row: &str) -> bool {

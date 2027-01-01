@@ -572,7 +572,8 @@ text in the history of the agent, and not only with the terminal.
 
     Result: The count between two tools includes the details that the
     terminal shows, including any failure. Open each group. Each group
-    has only its visible calls. The count stays between the groups.
+    has only its visible calls. The count stays between the groups,
+    also when the first tool shows a result on one or more rows.
 
 11. Queue a message during a step. Change the panel width. Wait for the
     next step and then for the reply. Scroll up and return to the end.

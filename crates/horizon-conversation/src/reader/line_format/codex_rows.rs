@@ -225,9 +225,13 @@ impl LineFormatState<'_, '_> {
                 label: CONVERSATION_COMPACTED_LABEL.to_owned(),
                 rows: 1,
             }),
-            AgentKind::Agy => {
-                activity_label(&plain_slice[..body_end], idx, terminal_line).map(|label| BoundaryRow { label, rows: 1 })
-            }
+            AgentKind::Agy => activity_label(
+                &plain_slice[..body_end],
+                idx,
+                terminal_line,
+                self.builder.active.as_ref(),
+            )
+            .map(|label| BoundaryRow { label, rows: 1 }),
             _ => None,
         };
         let Some(row) = row else {

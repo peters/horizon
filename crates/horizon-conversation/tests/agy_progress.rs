@@ -123,6 +123,19 @@ fn counts_require_the_tool_rows_and_keep_their_own_position() {
     let run = "● Ran (ls)\n… 1 more action (1 read) …\n○ Exploring 2 files (a, b)";
     let doc = read(&format!("> Check it\n{run}\n{run}"));
     assert_eq!(labels(&doc), ["1 more action (1 read)"; 2]);
+    for (result, preview) in [
+        ("  ⎿  Handle with care.", &["Handle with care."][..]),
+        ("  └ First row\n     Second row", &["First row", "Second row"][..]),
+    ] {
+        let doc = read(&format!(
+            "> Check it\n● Explored 1 file (note.txt)\n{result}\n… 3 more actions (2 reads, 1 command) …\n● Ran (pwd)"
+        ));
+        assert_eq!(labels(&doc), ["3 more actions (2 reads, 1 command)"]);
+        let BlockBody::ToolRun(calls) = &doc.blocks[1].body else {
+            panic!("missing first tool: {doc:?}");
+        };
+        assert_eq!(calls[0].preview, preview);
+    }
     for example in [
         "  … 1 more action (1 read) …",
         "… 0 more actions …",
@@ -149,6 +162,9 @@ fn ordinary_text_code_and_output_keep_their_words() {
         format!("> Check it\n\n  ~~~\n● Ran (ls)\n{row}\n● Ran (pwd)\n  ~~~"),
         format!("> Check it\n● Ran (ls)\n  └ output\n     {row}\n● Ran (pwd)"),
         format!("> Check it\n  {row}\n\n  The reply."),
+        format!("> Check it\n  └ Just an example\n{row}\n● Ran (pwd)"),
+        format!("> Check it\n● Ran (ls)\n  └ output\n  Some prose.\n{row}\n● Ran (pwd)"),
+        format!("> Check it\n● Ran (ls)\n\n{row}\n● Ran (pwd)"),
     ] {
         let doc = read(&rows);
         assert_eq!(labels(&doc), NO_LABELS, "{rows}: {doc:?}");

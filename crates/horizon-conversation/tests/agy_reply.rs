@@ -104,7 +104,7 @@ fn a_reply_below_a_thought_stays() {
 #[test]
 fn counts_and_compaction_rows_are_not_text() {
     let doc = read(&with_composer(
-        "> Rydd i huset.\n\n● Ran (ls drivhus)\n… 3 more actions (2 reads, 1 command) …\n● Ran (ls web)\n\n  \
+        "> Rydd i huset.\n\n● Ran (ls drivhus)\n  ⎿  tomat\n… 3 more actions (2 reads, 1 command) …\n● Ran (ls web)\n\n  \
          Ferdig.\n                              1 artifact · /artifact to review\n\n──────────── Conversation \
          compacted ────────────\n        20 steps summarized · context 21.0k → 4.1k\n",
     ));

@@ -1548,7 +1548,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
 - **Progress during long tool runs (`CONV-172`, `CONV-176`).** Agy can
   replace many tool rows with one count. Without that count, a long run
   looks like a few calls and a failure can disappear. Keep the count and
-  its detail on a quiet line between the two tool rows. Keep the short
+  its detail on a quiet line between the two tools. The first tool can
+  have one or more result rows. Use the open tool or result to keep
+  those rows with the call. A blank line ends this context. Keep the
   description and time of a `○ Thought for` row directly above a tool.
   A time alone gives no description. Never add a call for a missing row.
 
@@ -6890,7 +6892,9 @@ For `CONV-172` and `CONV-176`, run
 The long run has four visible calls, a description with a time, a count
 with one failure and a line for the current task. The line changes with
 the task and goes away at the end. Queued messages stay in the queue.
-A full read, a read in steps and a read in pages agree. Use
+A result and its next rows stay with the first tool, above the count.
+A result mark without a tool gives no count. A full read, a read in
+steps and a read in pages agree. Use
 `cargo nextest run -p horizon-core -- all_conversation_fixtures_match_through_real_60x50_terminal`
 to check that the terminal joins a wrapped description before the read.
 A code example, an incomplete count and a label with a link give no progress line. The same
