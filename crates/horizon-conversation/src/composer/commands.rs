@@ -18,13 +18,9 @@
 //!   - `/plan`: recorded in real Agy fixtures `c18-agy.txt` and `c18-agy-draft.txt`.
 //!   - `/config`: recorded in real Agy fixture `c22-agy-tip-interrupted.txt`.
 //!   - `/model`: verified in `horizon-core::sync::agent_model_switch`.
-//! - `OpenCode`:
-//!   - `/connect`: recorded in real `OpenCode` fixture `c18-opencode-wide.txt` (`Connect provider /connect`).
-//!   - No `/model` command is recorded (`OpenCode` exposes `ctrl+p commands` in `c18-opencode*.txt` and
-//!     `c20-opencode-layout.txt`).
-//! - `KiloCode`, `Pi`, `Grok`:
-//!   - No slash commands are recorded in the repository fixtures (`c18-kilo*.txt` uses `ctrl+p commands`;
-//!     `c18-pi*.txt` and `c18-grok*.txt` show no slash commands).
+//! - `Pi`, `Grok`:
+//!   - No slash commands are recorded in the repository fixtures (`c18-pi*.txt` and `c18-grok*.txt` show no slash
+//!     commands).
 //!
 //! Limitation on the interactive `/model` menu:
 //! - No real recording of an interactive `/model` picker menu exists in the repository fixtures yet.
@@ -85,11 +81,6 @@ const AGY_COMMANDS: &[SlashCommand] = &[
     },
 ];
 
-const OPENCODE_COMMANDS: &[SlashCommand] = &[SlashCommand {
-    name: "/connect",
-    description: "Connect provider",
-}];
-
 const PI_COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/model",
@@ -111,9 +102,8 @@ pub const fn slash_commands_for_agent(kind: AgentKind) -> &'static [SlashCommand
         AgentKind::Claude => CLAUDE_COMMANDS,
         AgentKind::Codex => CODEX_COMMANDS,
         AgentKind::Agy => AGY_COMMANDS,
-        AgentKind::OpenCode => OPENCODE_COMMANDS,
         AgentKind::Pi => PI_COMMANDS,
-        AgentKind::KiloCode | AgentKind::Grok => &[],
+        AgentKind::Grok => &[],
     }
 }
 
@@ -151,7 +141,7 @@ pub fn filter_slash_commands(kind: AgentKind, draft: &str) -> Vec<SlashCommand> 
 pub const fn model_command_for_agent(kind: AgentKind) -> Option<&'static str> {
     match kind {
         AgentKind::Claude | AgentKind::Codex | AgentKind::Agy | AgentKind::Pi => Some("/model"),
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Grok => None,
+        AgentKind::Grok => None,
     }
 }
 
@@ -174,7 +164,7 @@ pub fn is_slash_command(text: &str) -> bool {
 pub const fn clear_command_for_agent(kind: AgentKind) -> Option<&'static str> {
     match kind {
         AgentKind::Claude | AgentKind::Codex => Some("/clear"),
-        AgentKind::Agy | AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => None,
+        AgentKind::Agy | AgentKind::Pi | AgentKind::Grok => None,
     }
 }
 
@@ -207,13 +197,7 @@ mod tests {
                 "{kind:?}: the popup list asks nothing before it runs a command"
             );
         }
-        for kind in [
-            AgentKind::Agy,
-            AgentKind::OpenCode,
-            AgentKind::KiloCode,
-            AgentKind::Pi,
-            AgentKind::Grok,
-        ] {
+        for kind in [AgentKind::Agy, AgentKind::Pi, AgentKind::Grok] {
             assert_eq!(clear_command_for_agent(kind), None, "{kind:?}");
         }
     }
@@ -244,11 +228,9 @@ mod tests {
         assert!(filter_slash_commands(AgentKind::Claude, "/model sonnet").is_empty());
         assert!(filter_slash_commands(AgentKind::Claude, "hello").is_empty());
 
-        for kind in [AgentKind::KiloCode, AgentKind::Grok] {
-            assert!(slash_commands_for_agent(kind).is_empty());
-            assert!(filter_slash_commands(kind, "/").is_empty());
-            assert_eq!(model_command_for_agent(kind), None);
-        }
+        assert!(slash_commands_for_agent(AgentKind::Grok).is_empty());
+        assert!(filter_slash_commands(AgentKind::Grok, "/").is_empty());
+        assert_eq!(model_command_for_agent(AgentKind::Grok), None);
 
         let pi_cmds = filter_slash_commands(AgentKind::Pi, "/");
         assert_eq!(pi_cmds.len(), PI_COMMANDS.len());
@@ -258,7 +240,6 @@ mod tests {
         assert_eq!(model_command_for_agent(AgentKind::Codex), Some("/model"));
         assert_eq!(model_command_for_agent(AgentKind::Agy), Some("/model"));
         assert_eq!(model_command_for_agent(AgentKind::Pi), Some("/model"));
-        assert_eq!(model_command_for_agent(AgentKind::OpenCode), None);
     }
 
     #[test]

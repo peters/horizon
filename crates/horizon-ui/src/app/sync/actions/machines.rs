@@ -8,6 +8,7 @@ use horizon_core::sync::{
     SyncOpenMachinePanelAction, SyncPanelKind,
 };
 
+use super::UNSUPPORTED_PANEL_KIND;
 use crate::app::HorizonApp;
 
 impl HorizonApp {
@@ -107,7 +108,9 @@ impl HorizonApp {
         };
         let session = (!a.session.is_empty()).then_some(a.session.as_str());
         let folder = (!a.folder.is_empty()).then_some(a.folder.as_str());
-        let preset = parse_machine_preset(&a.preset);
+        let Some(preset) = parse_machine_preset(&a.preset) else {
+            return (SyncInputOutcome::Refused, UNSUPPORTED_PANEL_KIND.into());
+        };
         if session.is_some()
             && let Some(existing) = self.find_open_machine_panel(&host.label, session, Some(target_ws))
         {
@@ -149,17 +152,18 @@ impl HorizonApp {
     }
 }
 
-fn parse_machine_preset(raw: &str) -> MachinePanelPreset {
-    match raw.trim().to_ascii_lowercase().as_str() {
+/// `None` for a program that this home does not know, for example an agent of an older device: a shell in its place
+/// would look like a successful start.
+fn parse_machine_preset(raw: &str) -> Option<MachinePanelPreset> {
+    Some(match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "shell" => MachinePanelPreset::Shell,
         "claude" => MachinePanelPreset::Claude,
         "codex" => MachinePanelPreset::Codex,
-        "open_code" | "opencode" => MachinePanelPreset::OpenCode,
         "agy" => MachinePanelPreset::Agy,
-        "kilo_code" | "kilocode" => MachinePanelPreset::KiloCode,
         "pi" => MachinePanelPreset::Pi,
         "grok" => MachinePanelPreset::Grok,
-        _ => MachinePanelPreset::Shell,
-    }
+        _ => return None,
+    })
 }
 
 const fn machine_preset_wire_name(preset: MachinePanelPreset) -> &'static str {
@@ -167,9 +171,7 @@ const fn machine_preset_wire_name(preset: MachinePanelPreset) -> &'static str {
         MachinePanelPreset::Shell => "shell",
         MachinePanelPreset::Claude => "claude",
         MachinePanelPreset::Codex => "codex",
-        MachinePanelPreset::OpenCode => "open_code",
         MachinePanelPreset::Agy => "agy",
-        MachinePanelPreset::KiloCode => "kilo_code",
         MachinePanelPreset::Pi => "pi",
         MachinePanelPreset::Grok => "grok",
     }

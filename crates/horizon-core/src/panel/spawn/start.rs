@@ -215,7 +215,6 @@ pub fn prepare_panel_start(request: StartRequest, cancelled: &AtomicBool) -> Pan
         request.session_binding.clone(),
         request.cwd.as_ref(),
         transcript.as_ref(),
-        request.is_restore,
     );
 
     let mut env = prepare_terminal_env_and_replay(

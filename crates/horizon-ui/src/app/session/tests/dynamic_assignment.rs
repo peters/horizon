@@ -5,7 +5,7 @@ fn collect_dynamic_binding_updates_assigns_scoped_groups_first() {
     let panels = vec![
         DynamicPanelBindingState {
             panel_id: PanelId(7),
-            kind: PanelKind::OpenCode,
+            kind: PanelKind::Pi,
             cwd: String::new(),
             launched_at_millis: 10,
             session_binding: None,
@@ -13,7 +13,7 @@ fn collect_dynamic_binding_updates_assigns_scoped_groups_first() {
         },
         DynamicPanelBindingState {
             panel_id: PanelId(8),
-            kind: PanelKind::OpenCode,
+            kind: PanelKind::Pi,
             cwd: "/repo".to_string(),
             launched_at_millis: 10,
             session_binding: None,
@@ -21,7 +21,7 @@ fn collect_dynamic_binding_updates_assigns_scoped_groups_first() {
         },
     ];
     let session = |session_id: &str, cwd: &str, updated_at| horizon_core::AgentSessionRecord {
-        kind: PanelKind::OpenCode,
+        kind: PanelKind::Pi,
         session_id: session_id.to_string(),
         cwd: Some(cwd.to_string()),
         label: None,
@@ -30,7 +30,7 @@ fn collect_dynamic_binding_updates_assigns_scoped_groups_first() {
     };
 
     let updates = collect_dynamic_binding_updates(&panels, &HashSet::new(), |kind, cwd| {
-        assert_eq!(kind, PanelKind::OpenCode);
+        assert_eq!(kind, PanelKind::Pi);
         if cwd == Some("/repo") {
             vec![session("repo-session", "/repo", 20)]
         } else {

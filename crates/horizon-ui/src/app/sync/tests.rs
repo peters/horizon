@@ -13,6 +13,7 @@ mod ownership;
 mod popover_route;
 mod pr_links;
 mod prompt_detail;
+mod unsupported_kind;
 mod update_wait;
 
 use super::*;

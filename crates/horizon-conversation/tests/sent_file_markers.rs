@@ -40,9 +40,7 @@ fn parse_agent_kind(name: &str) -> Option<AgentKind> {
     match name {
         "claude" => Some(AgentKind::Claude),
         "codex" => Some(AgentKind::Codex),
-        "openCode" => Some(AgentKind::OpenCode),
         "agy" => Some(AgentKind::Agy),
-        "kiloCode" => Some(AgentKind::KiloCode),
         "pi" => Some(AgentKind::Pi),
         "grok" => Some(AgentKind::Grok),
         _ => None,
@@ -219,8 +217,8 @@ fn all_manifest_fixtures_satisfy_sent_file_equality_rule() {
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", manifest_path.display()));
     let entries: Vec<ManifestEntry> = serde_json::from_str(&manifest_text).expect("manifest.json must be valid JSON");
     assert!(
-        entries.len() >= 162,
-        "expected at least 162 manifest fixtures, got {}",
+        entries.len() >= 150,
+        "expected at least 150 manifest fixtures, got {}",
         entries.len()
     );
 

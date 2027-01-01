@@ -53,19 +53,22 @@ fn exposes_all_valid_tmux_sessions_and_drops_malformed_names() {
 }
 
 #[test]
-fn recognizes_all_seven_builtin_agents_including_agy_and_interpreter_args() {
+fn recognizes_each_builtin_agent_including_agy_and_interpreter_args() {
     let programs = AgentPrograms::builtin();
     for (cmd, expected) in [
         ("codex", AgentKind::Codex),
         ("claude", AgentKind::Claude),
         ("agy", AgentKind::Agy),
-        ("opencode", AgentKind::OpenCode),
-        ("kilo", AgentKind::KiloCode),
         ("pi", AgentKind::Pi),
         ("grok", AgentKind::Grok),
     ] {
         assert_eq!(programs.kind_of(cmd), Some(expected), "direct command {cmd}");
     }
+    assert_eq!(
+        programs.kind_of("opencode"),
+        None,
+        "an agent that Horizon does not know"
+    );
 
     let mut interpreter_pane = pane("agy-run", "%0", "node", "/workspace/my-app");
     interpreter_pane.command_lines = vec!["node /usr/local/bin/agy --resume abc".to_owned()];

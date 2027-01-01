@@ -109,7 +109,7 @@ pub fn stops_agent(kind: AgentKind, bytes: &[u8]) -> bool {
         && match kind {
             AgentKind::Grok => !is_lone_escape(bytes),
             AgentKind::Pi => is_lone_escape(bytes),
-            AgentKind::Claude | AgentKind::Codex | AgentKind::OpenCode | AgentKind::Agy | AgentKind::KiloCode => true,
+            AgentKind::Claude | AgentKind::Codex | AgentKind::Agy => true,
         }
 }
 

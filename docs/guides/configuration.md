@@ -68,7 +68,7 @@ default value for each key that you leave out. It ignores an unknown top-level k
 Keep the `version` line, because Horizon migrates a text without it.
 
 ```yaml
-version: 19
+version: 20
 
 appearance:
   theme: auto # auto, dark, or light
@@ -205,7 +205,7 @@ entries on the **Advanced** page.
 | `ssh_connection` | `host`, `port`, `user`, `identity_file`, `proxy_jump`, `remote_command`, and `extra_args`. Only `host` is necessary. |
 
 The kinds are `shell`, `ssh`, `command`, `browser`, `device`, `codex`, `claude`,
-`open_code`, `agy`, `kilo_code`, `pi`, and `grok`.
+`agy`, `pi`, and `grok`.
 
 These are the default presets, in their order:
 
@@ -214,9 +214,7 @@ These are the default presets, in their order:
 | Shell | `sh` | none |
 | Codex | `cx` | `--approve-for-me --no-alt-screen` |
 | Claude Code | `cc` | `--permission-mode auto` |
-| OpenCode | `oc` | none |
 | Agy | `ag` | `--mode auto` |
-| KiloCode | `kc` | none |
 | Pi | `pi` | none |
 | Grok | `gb` | none |
 | Browser | `web` | none |
@@ -237,7 +235,7 @@ agents in that mode:
 | Grok | `--permission-mode auto`, if the installed Grok has this option |
 
 For Codex and Grok, Horizon adds the mode only if your shell is `bash`, `zsh`, `sh`,
-`dash`, or `ksh`. OpenCode, KiloCode, and Pi start with their own defaults.
+`dash`, or `ksh`. Pi starts with its own defaults.
 
 If you only remove these arguments from the preset, the agent still starts in
 automatic mode. The preset must name a different mode:
@@ -280,7 +278,7 @@ value for `approvals_reviewer` in the Codex `config.toml` has the same effect.
 ## Files in the folders of the agents
 
 At each start, Horizon installs its skills for Claude Code, Codex, Grok, and Agy. It
-also connects these agents to its browser tools. OpenCode, KiloCode, and Pi do not get
+also connects these agents to its browser tools. Pi does not get
 them. The skills are `horizon-browser`, `horizon-cast`, `horizon-device`,
 `horizon-machines`, `horizon-mobile`, and `horizon-sync`.
 

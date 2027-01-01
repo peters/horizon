@@ -305,7 +305,7 @@ fn sync_allow_of_a_tool_of_a_server_leaves_the_choice_to_the_terminal() {
 #[test]
 fn sync_decision_for_an_unmeasured_agent_sends_no_key() {
     for decision in [PromptDecision::Approve, PromptDecision::Reject] {
-        let mut home = hooked(PanelKind::OpenCode, CLAUDE_COMMAND);
+        let mut home = hooked(PanelKind::Grok, CLAUDE_COMMAND);
         let prompt = home.panel.active_prompt.as_mut().expect("prompt");
         prompt.approve_bytes.clear();
         prompt.reject_bytes.clear();

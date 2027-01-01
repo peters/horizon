@@ -17,7 +17,7 @@ pub struct ComposerProps<'a> {
     pub id_salt: &'a str,
     /// Agent kind for static slash-command lookup and model-picker support.
     pub agent_kind: Option<AgentKind>,
-    /// Whether the panel's home holds messages sent while any of the seven agent kinds works.
+    /// Whether the panel's home holds messages sent while its agent works.
     pub working_queue_supported: bool,
     /// Current agent activity state (`Idle`, `Working`, or `Asking`).
     pub agent_state: AgentState,

@@ -8,7 +8,7 @@ use super::super::{AgentSessionBinding, PanelState, RuntimeState, WorkspaceState
 use super::{
     AgentSessionBootstrapCatalog, AgentSessionCatalog, AgentSessionRecord, ClaudeSessionSummary,
     ExactSessionResolution, PanelKind, codex::CodexSessions, finish_codex_load, load_claude_project_session_summary,
-    load_opencode_sessions_from_path, scan_claude_session_reader,
+    scan_claude_session_reader,
 };
 use crate::error::Error;
 use crate::panel::PanelResume;
@@ -25,13 +25,12 @@ fn strict_catalog_load_propagates_provider_errors() {
     let loaded = AgentSessionCatalog::load_strict(
         || Ok(Vec::new()),
         || Ok(CodexSessions::default()),
-        || Err(Error::State("OpenCode store unavailable".to_string())),
-        || Ok(Vec::new()),
+        || Err(Error::State("Agy store unavailable".to_string())),
         || Ok(Vec::new()),
         || Ok(Vec::new()),
     );
 
-    assert!(matches!(loaded, Err(Error::State(message)) if message == "OpenCode store unavailable"));
+    assert!(matches!(loaded, Err(Error::State(message)) if message == "Agy store unavailable"));
 }
 
 #[test]
@@ -94,7 +93,7 @@ fn exact_or_unbound_last_panels_need_binding_bootstrap() {
                     ..PanelState::default()
                 },
                 PanelState {
-                    kind: PanelKind::OpenCode,
+                    kind: PanelKind::Grok,
                     resume: PanelResume::Fresh,
                     ..PanelState::default()
                 },
@@ -107,7 +106,7 @@ fn exact_or_unbound_last_panels_need_binding_bootstrap() {
     assert!(runtime_state.needs_agent_binding_bootstrap());
     assert!(runtime_state.needs_agent_binding_bootstrap_for(PanelKind::Claude));
     assert!(runtime_state.needs_agent_binding_bootstrap_for(PanelKind::Codex));
-    for kind in [PanelKind::OpenCode, PanelKind::Pi] {
+    for kind in [PanelKind::Grok, PanelKind::Pi] {
         assert!(!runtime_state.needs_agent_binding_bootstrap_for(kind));
     }
 }
@@ -118,9 +117,9 @@ fn provider_catalog_presence_includes_bound_and_fresh_panels() {
         workspaces: vec![WorkspaceState {
             panels: vec![
                 PanelState {
-                    kind: PanelKind::OpenCode,
+                    kind: PanelKind::Grok,
                     resume: PanelResume::Session {
-                        session_id: "open-pinned".to_string(),
+                        session_id: "grok-pinned".to_string(),
                     },
                     ..PanelState::default()
                 },
@@ -135,10 +134,7 @@ fn provider_catalog_presence_includes_bound_and_fresh_panels() {
         ..RuntimeState::default()
     };
 
-    assert!(AgentSessionCatalog::has_provider_panel(
-        &runtime_state,
-        PanelKind::OpenCode
-    ));
+    assert!(AgentSessionCatalog::has_provider_panel(&runtime_state, PanelKind::Grok));
     assert!(AgentSessionCatalog::has_provider_panel(&runtime_state, PanelKind::Pi));
     assert!(!AgentSessionCatalog::has_provider_panel(
         &runtime_state,
@@ -752,7 +748,7 @@ fn explicit_recovery_neutralizes_only_scoped_unverified_ids() {
                 PanelState {
                     local_id: "other".to_string(),
                     name: "Other".to_string(),
-                    kind: PanelKind::OpenCode,
+                    kind: PanelKind::Grok,
                     resume: PanelResume::Session {
                         session_id: "other-session".to_string(),
                     },
@@ -871,74 +867,6 @@ fn load_claude_project_session_summary_reads_head_and_tail_metadata() {
     assert_eq!(session.cwd, stored_cwd("/repo"));
     assert_eq!(session.label.as_deref(), Some("reply with ok only"));
     assert_eq!(session.updated_at, 9);
-}
-
-#[test]
-fn load_opencode_sessions_reads_root_sessions_from_sqlite() {
-    let temp_dir = tempfile::tempdir().expect("temp dir");
-    let sqlite_path = temp_dir.path().join("opencode.db");
-    let conn = Connection::open(&sqlite_path).expect("sqlite");
-    conn.execute_batch(
-        "\
-CREATE TABLE session (
-id TEXT PRIMARY KEY,
-title TEXT NOT NULL,
-directory TEXT NOT NULL,
-parent_id TEXT,
-time_updated INTEGER NOT NULL,
-time_archived INTEGER
-);
-INSERT INTO session (id, title, directory, parent_id, time_updated, time_archived) VALUES
-('session-root', 'Fix auth flow', '/repo', NULL, 1000, NULL),
-('session-child', 'Child', '/repo', 'session-root', 2000, NULL),
-('session-archived', 'Archived', '/repo', NULL, 3000, 1),
-('session-other', 'Other repo', '/other', NULL, 4000, NULL);
-",
-    )
-    .expect("seed");
-
-    let sessions = load_opencode_sessions_from_path(&sqlite_path).expect("opencode sessions");
-
-    assert_eq!(sessions.len(), 2);
-    assert_eq!(sessions[0].kind, PanelKind::OpenCode);
-    assert_eq!(sessions[0].session_id, "session-other");
-    assert_eq!(sessions[0].cwd, stored_cwd("/other"));
-    assert_eq!(sessions[1].session_id, "session-root");
-    assert_eq!(sessions[1].cwd, stored_cwd("/repo"));
-}
-
-#[test]
-fn load_opencode_sessions_caps_rows_at_newest_limit() {
-    let temp_dir = tempfile::tempdir().expect("temp dir");
-    let sqlite_path = temp_dir.path().join("opencode.db");
-    let mut conn = Connection::open(&sqlite_path).expect("sqlite");
-    conn.execute_batch(
-        "\
-CREATE TABLE session (
-id TEXT PRIMARY KEY,
-title TEXT NOT NULL,
-directory TEXT NOT NULL,
-parent_id TEXT,
-time_updated INTEGER NOT NULL,
-time_archived INTEGER
-);",
-    )
-    .expect("schema");
-    let tx = conn.transaction().expect("tx");
-    for idx in 1..=1005_i64 {
-        tx.execute(
-            "INSERT INTO session (id, title, directory, parent_id, time_updated, time_archived) VALUES (?1, ?2, '/repo', NULL, ?3, NULL)",
-            rusqlite::params![format!("session-{idx:04}"), format!("Task {idx}"), idx],
-        )
-        .expect("insert");
-    }
-    tx.commit().expect("commit");
-    drop(conn);
-
-    let sessions = load_opencode_sessions_from_path(&sqlite_path).expect("opencode sessions");
-    assert_eq!(sessions.len(), 1000);
-    assert_eq!(sessions.first().map(|s| s.session_id.as_str()), Some("session-1005"));
-    assert_eq!(sessions.last().map(|s| s.session_id.as_str()), Some("session-0006"));
 }
 
 #[test]

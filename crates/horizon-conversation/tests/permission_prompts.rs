@@ -1,5 +1,5 @@
-//! Reader and document tests for permission and approval prompts across all
-//! seven agent kinds, including unknown prompt-like fallback safety and
+//! Reader and document tests for permission and approval prompts across every
+//! agent kind, including unknown prompt-like fallback safety and
 //! untrusted-text escaping.
 
 use std::fmt::Write as _;
@@ -216,13 +216,11 @@ fn codex_command_and_edit_permission_prompts_parse_cleanly() {
 }
 
 #[test]
-fn unknown_prompt_forms_never_leak_as_plain_idle_across_all_seven_kinds() {
+fn unknown_prompt_forms_never_leak_as_plain_idle_across_all_kinds() {
     let kinds = [
         AgentKind::Claude,
         AgentKind::Codex,
-        AgentKind::OpenCode,
         AgentKind::Agy,
-        AgentKind::KiloCode,
         AgentKind::Pi,
         AgentKind::Grok,
     ];
@@ -253,9 +251,7 @@ fn every_prompt_like_fixture_screen_has_question_or_permission_across_all_kinds(
     let kinds = [
         AgentKind::Claude,
         AgentKind::Codex,
-        AgentKind::OpenCode,
         AgentKind::Agy,
-        AgentKind::KiloCode,
         AgentKind::Pi,
         AgentKind::Grok,
     ];
@@ -483,9 +479,7 @@ fn no_fixture_screen_classifies_prompt_option_list_as_user_turn() {
     let kinds = [
         AgentKind::Claude,
         AgentKind::Codex,
-        AgentKind::OpenCode,
         AgentKind::Agy,
-        AgentKind::KiloCode,
         AgentKind::Pi,
         AgentKind::Grok,
     ];

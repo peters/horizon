@@ -7,7 +7,7 @@ use horizon_conversation::reader::input_field::AgentInputField;
 /// Whether the input field of the agent is on the screen with no open menu above it. A screen without a menu is not
 /// enough: another view can cover the menu, a small panel can cut it, and the program can paint it in part.
 ///
-/// The reader knows no input field of `OpenCode`, `KiloCode` and `Pi`. Their screens always count.
+/// The reader knows no input field of `Pi`. Its screens always count.
 pub(super) fn shows_free_field(
     kind: AgentKind,
     lines: &TerminalLines,
@@ -15,7 +15,7 @@ pub(super) fn shows_free_field(
     field: &AgentInputField,
 ) -> bool {
     match kind {
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => true,
+        AgentKind::Pi => true,
         AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => *field != AgentInputField::Unavailable,
         AgentKind::Claude => *field != AgentInputField::Unavailable && claude_field_is_free(lines, screen_start),
     }
@@ -105,6 +105,6 @@ mod tests {
         let with_rules = format!("● Notes\n\n{RULE}\n  Tide\n{RULE}\n  Wave\n\n  Showing detailed transcript\n");
         assert!(!free(AgentKind::Claude, "", &with_rules));
         assert!(!free(AgentKind::Codex, "", "• Ran make tide\n"));
-        assert!(free(AgentKind::OpenCode, "", "make tide\n"));
+        assert!(free(AgentKind::Pi, "", "make tide\n"));
     }
 }

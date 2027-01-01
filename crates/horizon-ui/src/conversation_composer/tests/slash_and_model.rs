@@ -341,40 +341,36 @@ fn model_chip_click_emits_open_model_picker_only_for_supported_kinds() {
         assert!(!state.model_picker_open());
     }
 
-    for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Grok] {
-        let ctx = egui::Context::default();
-        let mut state = ComposerWidgetState::new();
-        let mut props = ComposerProps::new("model_click_ro");
-        props.agent_kind = Some(kind);
-        props.model_label = Some("sample-model");
+    // Grok has no model picker.
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut props = ComposerProps::new("model_click_ro");
+    props.agent_kind = Some(AgentKind::Grok);
+    props.model_label = Some("sample-model");
 
-        let first = run_frame(&ctx, RawInput::default(), &mut state, &props);
-        let chip_rect = first.model_chip_rect.expect("read-only model chip rect");
+    let first = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let chip_rect = first.model_chip_rect.expect("read-only model chip rect");
 
-        let clicked = run_frame(
-            &ctx,
-            RawInput {
-                events: click_events(chip_rect.center()),
-                ..Default::default()
-            },
-            &mut state,
-            &props,
-        );
-        assert!(
-            clicked.actions.is_empty(),
-            "{kind:?} read-only model chip must emit no action"
-        );
+    let clicked = run_frame(
+        &ctx,
+        RawInput {
+            events: click_events(chip_rect.center()),
+            ..Default::default()
+        },
+        &mut state,
+        &props,
+    );
+    assert!(clicked.actions.is_empty(), "a read-only model chip must emit no action");
 
-        // Read-only kinds hide the chip when no model name is on screen.
-        let mut empty_props = ComposerProps::new("model_empty_ro");
-        empty_props.agent_kind = Some(kind);
-        empty_props.model_label = None;
-        let empty = run_frame(&ctx, RawInput::default(), &mut state, &empty_props);
-        assert!(
-            empty.model_chip_rect.is_none(),
-            "{kind:?} read-only kind without visible model must hide chip"
-        );
-    }
+    // A read-only kind hides the chip when no model name is on screen.
+    let mut empty_props = ComposerProps::new("model_empty_ro");
+    empty_props.agent_kind = Some(AgentKind::Grok);
+    empty_props.model_label = None;
+    let empty = run_frame(&ctx, RawInput::default(), &mut state, &empty_props);
+    assert!(
+        empty.model_chip_rect.is_none(),
+        "a read-only kind without visible model must hide chip"
+    );
 }
 
 #[test]

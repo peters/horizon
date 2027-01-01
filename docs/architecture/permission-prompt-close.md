@@ -114,8 +114,8 @@ the question still waited. It did not come back when the view closed.
    Reason: Claude Code keeps a draft on the screen below an open menu, so the
    field alone is not sufficient.
 
-   Horizon knows no input field of OpenCode, KiloCode and Pi. For these programs
-   the screen without the menu is sufficient, as before.
+   Horizon knows no input field of Pi. For this program the screen without the
+   menu is sufficient, as before.
 10. **A menu that returns brings Needs you back.** This applies when the screen
     closed the prompt and no hook event followed. Then the program shows that the
     request is still open. After a refusal, the read of the menu must have no newer

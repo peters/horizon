@@ -127,14 +127,7 @@ fn only_complete_controls_with_the_right_style_supply_a_label() {
 fn the_same_footer_in_another_program_gives_no_mode() {
     let screen = frame(AUTO, CYCLE, CURSOR);
     let lines = TerminalLines::from_raw_lines(0, screen.lines());
-    for kind in [
-        AgentKind::Codex,
-        AgentKind::Agy,
-        AgentKind::Grok,
-        AgentKind::OpenCode,
-        AgentKind::KiloCode,
-        AgentKind::Pi,
-    ] {
+    for kind in [AgentKind::Codex, AgentKind::Agy, AgentKind::Grok, AgentKind::Pi] {
         assert_eq!(extract_agent_controls(kind, &lines, 0).mode_label, None);
     }
 }

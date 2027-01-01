@@ -83,9 +83,7 @@ fn parse_manifest_agent_kind(name: &str) -> Option<AgentKind> {
     match name {
         "claude" => Some(AgentKind::Claude),
         "codex" => Some(AgentKind::Codex),
-        "openCode" => Some(AgentKind::OpenCode),
         "agy" => Some(AgentKind::Agy),
-        "kiloCode" => Some(AgentKind::KiloCode),
         "pi" => Some(AgentKind::Pi),
         "grok" => Some(AgentKind::Grok),
         _ => None,
@@ -436,9 +434,7 @@ fn panel_view_defaults_and_toggles_by_kind_and_flag() {
     let agent_kinds = [
         PanelKind::Claude,
         PanelKind::Codex,
-        PanelKind::OpenCode,
         PanelKind::Agy,
-        PanelKind::KiloCode,
         PanelKind::Pi,
         PanelKind::Grok,
     ];

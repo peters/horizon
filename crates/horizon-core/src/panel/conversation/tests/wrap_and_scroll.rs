@@ -354,7 +354,7 @@ fn column_resize_200_to_60_to_200_preserves_lines_base_line_and_block_ids() {
         ("c3-lists-and-tables.txt", AgentKind::Claude),
         ("q1-single-two-options.txt", AgentKind::Claude),
         ("c18-codex.txt", AgentKind::Codex),
-        ("c18-opencode-wide.txt", AgentKind::OpenCode),
+        ("c18-pi-article.txt", AgentKind::Pi),
     ];
 
     for (file, kind) in cases {

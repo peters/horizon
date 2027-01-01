@@ -7,8 +7,6 @@ use std::time::UNIX_EPOCH;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
-use crate::local_store::open_read_only_sqlite;
-use crate::opencode_paths::opencode_db_path;
 use crate::util::truncate_chars;
 
 use super::{AgentSessionBinding, PanelKind, RuntimeState, normalize_cwd};
@@ -43,7 +41,7 @@ pub struct AgentSessionBootstrapCatalog {
 }
 
 impl AgentSessionCatalog {
-    /// Load recent Claude, Codex, `OpenCode`, Agy, Pi, and Grok sessions from their local stores.
+    /// Load recent Claude, Codex, Agy, Pi, and Grok sessions from their local stores.
     ///
     /// # Errors
     ///
@@ -52,7 +50,6 @@ impl AgentSessionCatalog {
         Self::load_strict(
             load_claude_sessions,
             || codex::load_sessions(&HashSet::new(), true),
-            load_opencode_sessions,
             agy::load_agy_sessions,
             || Ok(load_pi_sessions()),
             grok::load_grok_sessions,
@@ -67,7 +64,6 @@ impl AgentSessionCatalog {
         let sessions = match kind {
             PanelKind::Claude => load_claude_sessions()?,
             PanelKind::Codex => codex::load_sessions(&HashSet::new(), true)?.sessions,
-            PanelKind::OpenCode => load_opencode_sessions()?,
             PanelKind::Agy => agy::load_agy_sessions()?,
             PanelKind::Pi => load_pi_sessions(),
             PanelKind::Grok => grok::load_grok_sessions()?,
@@ -107,7 +103,6 @@ impl AgentSessionCatalog {
             });
         let has_claude_panels = Self::has_provider_panel(runtime_state, PanelKind::Claude);
         let has_codex_panels = Self::has_provider_panel(runtime_state, PanelKind::Codex);
-        let has_opencode_panels = Self::has_provider_panel(runtime_state, PanelKind::OpenCode);
         let has_agy_panels = Self::has_provider_panel(runtime_state, PanelKind::Agy);
         let has_pi_panels = Self::has_provider_panel(runtime_state, PanelKind::Pi);
         let has_grok_panels = Self::has_provider_panel(runtime_state, PanelKind::Grok);
@@ -115,9 +110,6 @@ impl AgentSessionCatalog {
         let mut sessions = Vec::new();
         if has_claude_panels {
             extend_best_effort(&mut sessions, "Claude", load_claude_sessions());
-        }
-        if has_opencode_panels {
-            extend_best_effort(&mut sessions, "OpenCode", load_opencode_sessions());
         }
         if has_agy_panels {
             extend_best_effort(&mut sessions, "Agy", agy::load_agy_sessions());
@@ -165,14 +157,12 @@ impl AgentSessionCatalog {
     fn load_strict(
         claude: impl FnOnce() -> Result<Vec<AgentSessionRecord>>,
         codex: impl FnOnce() -> Result<codex::CodexSessions>,
-        opencode: impl FnOnce() -> Result<Vec<AgentSessionRecord>>,
         agy: impl FnOnce() -> Result<Vec<AgentSessionRecord>>,
         pi: impl FnOnce() -> Result<Vec<AgentSessionRecord>>,
         grok: impl FnOnce() -> Result<Vec<AgentSessionRecord>>,
     ) -> Result<Self> {
         let mut sessions = claude()?;
         let codex = codex()?;
-        sessions.extend(opencode()?);
         sessions.extend(agy()?);
         sessions.extend(pi()?);
         sessions.extend(grok()?);
@@ -561,51 +551,6 @@ fn file_updated_at_millis(path: &Path) -> Result<i64> {
         .duration_since(UNIX_EPOCH)
         .map_err(|error| Error::State(format!("failed to read mtime for {}: {error}", path.display())))?;
     i64::try_from(elapsed.as_millis()).map_err(|error| Error::State(error.to_string()))
-}
-
-const MAX_OPENCODE_SESSION_ROWS: i64 = 1000;
-
-fn load_opencode_sessions() -> Result<Vec<AgentSessionRecord>> {
-    let Some(sqlite_path) = opencode_db_path() else {
-        return Ok(Vec::new());
-    };
-    if !sqlite_path.exists() {
-        return Ok(Vec::new());
-    }
-    load_opencode_sessions_from_path(&sqlite_path)
-}
-
-fn load_opencode_sessions_from_path(sqlite_path: &Path) -> Result<Vec<AgentSessionRecord>> {
-    let connection = open_read_only_sqlite(sqlite_path)?;
-    let mut statement = connection
-        .prepare(&format!(
-            "SELECT id, title, directory, time_updated
-             FROM session
-             WHERE time_archived IS NULL
-               AND parent_id IS NULL
-             ORDER BY time_updated DESC
-             LIMIT {MAX_OPENCODE_SESSION_ROWS}"
-        ))
-        .map_err(|error| Error::State(error.to_string()))?;
-
-    let rows = statement
-        .query_map([], |row| {
-            Ok(AgentSessionRecord {
-                kind: PanelKind::OpenCode,
-                session_id: row.get(0)?,
-                label: row.get::<_, String>(1).ok().filter(|title| !title.is_empty()),
-                cwd: normalize_cwd(row.get::<_, String>(2).ok().as_deref()),
-                updated_at: row.get::<_, i64>(3)?,
-                interactive: true,
-            })
-        })
-        .map_err(|error| Error::State(error.to_string()))?;
-
-    let mut sessions = Vec::new();
-    for row in rows {
-        sessions.push(row.map_err(|error| Error::State(error.to_string()))?);
-    }
-    Ok(sessions)
 }
 
 fn load_pi_sessions() -> Vec<AgentSessionRecord> {

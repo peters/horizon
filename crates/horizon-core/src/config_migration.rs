@@ -1,14 +1,13 @@
 use crate::config::{
     Config, PresetConfig, SyncConfig, default_agy_preset, default_claude_preset, default_codex_preset,
-    default_kilo_preset, default_opencode_preset, insert_missing_agy_presets, insert_missing_browser_preset,
-    insert_missing_grok_presets, insert_missing_kilo_presets, insert_missing_opencode_presets,
-    insert_missing_pi_presets, migrate_agy_presets,
+    insert_missing_agy_presets, insert_missing_browser_preset, insert_missing_grok_presets, insert_missing_pi_presets,
+    migrate_agy_presets,
 };
 use crate::error::{Error, Result};
 use crate::panel::{PanelKind, PanelResume};
 use crate::shortcuts::ShortcutBinding;
 
-pub const CURRENT_CONFIG_VERSION: u32 = 19;
+pub const CURRENT_CONFIG_VERSION: u32 = 20;
 
 /// Run any pending migrations on `config` and write back to disk.
 ///
@@ -52,6 +51,7 @@ pub fn migrate_in_memory(config: &mut Config) -> Result<bool> {
             16 => migrate_v16_to_v17(config),
             17 => migrate_v17_to_v18(config),
             18 => migrate_v18_to_v19(config),
+            19 => migrate_v19_to_v20(config),
             _ => {
                 return Err(Error::Config(format!(
                     "unknown config version {version}, expected 1..={CURRENT_CONFIG_VERSION}"
@@ -85,18 +85,11 @@ fn migrate_v1_to_v2(config: &mut Config) {
     rewrite(&mut config.shortcuts.fullscreen_window, "Ctrl+F11", "Ctrl+Shift+F11");
 }
 
-/// v2 -> v3: add default `OpenCode` presets when they are missing.
-///
-/// This migration is additive and preserves custom presets.
-fn migrate_v2_to_v3(config: &mut Config) {
-    insert_missing_opencode_presets(&mut config.presets);
-}
+/// v2 -> v3: this step added a preset for a coding agent that is gone.
+fn migrate_v2_to_v3(_config: &mut Config) {}
 
-/// v3 -> v4: add the default `KiloCode` preset when it is missing.
-/// (The Gemini preset that originally shipped in v4 has been retired.)
-fn migrate_v3_to_v4(config: &mut Config) {
-    insert_missing_kilo_presets(&mut config.presets);
-}
+/// v3 -> v4: this step added presets for coding agents that are gone.
+fn migrate_v3_to_v4(_config: &mut Config) {}
 
 /// v4 -> v5: restore the standard zoom/reset bindings.
 ///
@@ -118,12 +111,10 @@ fn migrate_v5_to_v6(_config: &mut Config) {}
 /// has `--permission-mode auto`, so the old interactive/hands-off split has
 /// stopped buying anything for those two — auto mode is now the default
 /// behavior, and the single `Codex` / `Claude Code` preset uses it without
-/// further qualification. The `OpenCode` and `KiloCode` pairs only differed
-/// by resume mode, and we prefer always-fresh as the single default. Drop
-/// default-shaped variants of `Codex`, `Codex (YOLO)`, `Claude Code`,
-/// `Claude Code (Auto)`, `OpenCode`, `OpenCode (Fresh)`, `KiloCode`, and
-/// `KiloCode (Fresh)`, then insert each replacement at the position of the
-/// first removed entry from its agent. User-customised presets are preserved.
+/// further qualification. Drop default-shaped variants of `Codex`,
+/// `Codex (YOLO)`, `Claude Code`, and `Claude Code (Auto)`, then insert each
+/// replacement at the position of the first removed entry from its agent.
+/// User-customised presets are preserved.
 fn migrate_v6_to_v7(config: &mut Config) {
     collapse_agent_presets(config, "Codex", default_codex_preset, |preset| {
         matches_default_codex(preset) || matches_default_yolo(preset)
@@ -131,13 +122,6 @@ fn migrate_v6_to_v7(config: &mut Config) {
     collapse_agent_presets(config, "Claude Code", default_claude_preset, |preset| {
         matches_default_claude(preset) || matches_default_claude_auto(preset)
     });
-    collapse_agent_presets(
-        config,
-        "OpenCode",
-        default_opencode_preset,
-        matches_default_opencode_pair,
-    );
-    collapse_agent_presets(config, "KiloCode", default_kilo_preset, matches_default_kilo_pair);
 }
 
 /// v7 -> v8: add the default `Pi` coding-agent preset when no Pi preset
@@ -266,6 +250,11 @@ fn migrate_v18_to_v19(config: &mut Config) {
     config.browser.firefox_system_access = true;
 }
 
+/// v19 -> v20: the `OpenCode` and `KiloCode` presets are gone.
+/// `retired_panel_kinds` drops them before deserialization, and the new
+/// version writes the shorter list back to the store.
+fn migrate_v19_to_v20(_config: &mut Config) {}
+
 /// Remove every preset matching `should_remove`, then insert `replacement()`
 /// at the slot of the first removed preset (unless a preset named
 /// `replacement_name` already exists).
@@ -356,32 +345,6 @@ fn matches_default_claude_auto(preset: &PresetConfig) -> bool {
     )
 }
 
-/// Matches either of the two default `OpenCode` presets that shipped together
-/// up through v6: the resume-last `OpenCode` and the resume-fresh
-/// `OpenCode (Fresh)`. v7 collapses both into the single always-fresh form.
-fn matches_default_opencode_pair(preset: &PresetConfig) -> bool {
-    if preset.kind != PanelKind::OpenCode || preset.command.is_some() || !preset.args.is_empty() {
-        return false;
-    }
-    matches!(
-        (preset.name.as_str(), preset.alias.as_deref(), &preset.resume),
-        ("OpenCode", Some("oc"), PanelResume::Last) | ("OpenCode (Fresh)", Some("ocf"), PanelResume::Fresh)
-    )
-}
-
-/// Matches either of the two default `KiloCode` presets that shipped together
-/// up through v6: the resume-last `KiloCode` and the resume-fresh
-/// `KiloCode (Fresh)`. v7 collapses both into the single always-fresh form.
-fn matches_default_kilo_pair(preset: &PresetConfig) -> bool {
-    if preset.kind != PanelKind::KiloCode || preset.command.is_some() || !preset.args.is_empty() {
-        return false;
-    }
-    matches!(
-        (preset.name.as_str(), preset.alias.as_deref(), &preset.resume),
-        ("KiloCode", Some("kc"), PanelResume::Last) | ("KiloCode (Fresh)", Some("kcf"), PanelResume::Fresh)
-    )
-}
-
 fn rewrite(field: &mut String, old_default: &str, new_default: &str) {
     if bindings_match(field, old_default) {
         *field = new_default.to_string();
@@ -402,6 +365,7 @@ mod tests {
     mod conversation_pty_width;
     mod conversation_view;
     mod remote_development;
+    mod retired_agents;
 
     use super::*;
 
@@ -418,20 +382,6 @@ shortcuts:
   zoom_out: Ctrl+Minus
   fullscreen_window: Ctrl+F11
   save_editor: Ctrl+S
-";
-
-    const V2_YAML: &str = "\
-version: 2
-presets:
-  - name: Shell
-    alias: sh
-    kind: shell
-  - name: Codex
-    alias: cx
-    kind: codex
-    args:
-      - --no-alt-screen
-    resume: last
 ";
 
     #[test]
@@ -543,76 +493,6 @@ presets:
         assert!(yaml.contains("theme: auto"));
     }
 
-    #[test]
-    fn migration_adds_missing_opencode_presets() {
-        let mut config: Config = serde_yaml::from_str(V2_YAML).expect("should deserialize");
-
-        migrate_v2_to_v3(&mut config);
-
-        let opencode = config
-            .presets
-            .iter()
-            .find(|preset| preset.name == "OpenCode")
-            .expect("OpenCode preset");
-        assert_eq!(opencode.alias.as_deref(), Some("oc"));
-        assert_eq!(opencode.resume, PanelResume::Fresh);
-    }
-
-    #[test]
-    fn migration_does_not_duplicate_existing_opencode_presets() {
-        let mut config: Config = serde_yaml::from_str(
-            "\
-version: 2
-presets:
-  - name: My OpenCode
-    alias: custom-oc
-    kind: open_code
-    resume: last
-  - name: OpenCode (Fresh)
-    alias: ocf
-    kind: open_code
-    resume: fresh
-",
-        )
-        .expect("should deserialize");
-
-        migrate_v2_to_v3(&mut config);
-
-        assert_eq!(
-            config
-                .presets
-                .iter()
-                .filter(|preset| preset.kind == crate::panel::PanelKind::OpenCode)
-                .count(),
-            2
-        );
-    }
-
-    #[test]
-    fn migration_adds_missing_kilo_preset() {
-        let mut config: Config = serde_yaml::from_str(
-            "\
-version: 3
-presets:
-  - name: Shell
-    alias: sh
-    kind: shell
-",
-        )
-        .expect("should deserialize");
-
-        migrate_v3_to_v4(&mut config);
-
-        let kilo = config
-            .presets
-            .iter()
-            .find(|preset| preset.kind == crate::panel::PanelKind::KiloCode)
-            .expect("KiloCode preset");
-        assert_eq!(kilo.name, "KiloCode");
-        assert_eq!(kilo.alias.as_deref(), Some("kc"));
-        assert_eq!(kilo.resume, PanelResume::Fresh);
-    }
-
     const V6_DEFAULT_AGENT_PRESETS_YAML: &str = "\
 version: 6
 presets:
@@ -642,22 +522,6 @@ presets:
     kind: claude
     args:
       - --dangerously-skip-permissions
-    resume: fresh
-  - name: OpenCode
-    alias: oc
-    kind: open_code
-    resume: last
-  - name: OpenCode (Fresh)
-    alias: ocf
-    kind: open_code
-    resume: fresh
-  - name: KiloCode
-    alias: kc
-    kind: kilo_code
-    resume: last
-  - name: KiloCode (Fresh)
-    alias: kcf
-    kind: kilo_code
     resume: fresh
 ";
 
@@ -691,28 +555,6 @@ presets:
             vec!["--permission-mode".to_string(), "auto".to_string()]
         );
         assert_eq!(claude_presets[0].resume, PanelResume::Fresh);
-
-        let opencode_presets: Vec<_> = config
-            .presets
-            .iter()
-            .filter(|preset| preset.kind == PanelKind::OpenCode)
-            .collect();
-        assert_eq!(opencode_presets.len(), 1, "should collapse to a single opencode preset");
-        assert_eq!(opencode_presets[0].name, "OpenCode");
-        assert_eq!(opencode_presets[0].alias.as_deref(), Some("oc"));
-        assert!(opencode_presets[0].args.is_empty());
-        assert_eq!(opencode_presets[0].resume, PanelResume::Fresh);
-
-        let kilo_presets: Vec<_> = config
-            .presets
-            .iter()
-            .filter(|preset| preset.kind == PanelKind::KiloCode)
-            .collect();
-        assert_eq!(kilo_presets.len(), 1, "should collapse to a single kilo preset");
-        assert_eq!(kilo_presets[0].name, "KiloCode");
-        assert_eq!(kilo_presets[0].alias.as_deref(), Some("kc"));
-        assert!(kilo_presets[0].args.is_empty());
-        assert_eq!(kilo_presets[0].resume, PanelResume::Fresh);
     }
 
     #[test]
@@ -739,72 +581,6 @@ presets:
             claude_position, 2,
             "Claude replacement should land at the first removed Claude slot"
         );
-        let opencode_position = config
-            .presets
-            .iter()
-            .position(|preset| preset.kind == PanelKind::OpenCode)
-            .expect("opencode preset position");
-        assert_eq!(
-            opencode_position, 3,
-            "OpenCode replacement should land at the first removed OpenCode slot"
-        );
-        let kilo_position = config
-            .presets
-            .iter()
-            .position(|preset| preset.kind == PanelKind::KiloCode)
-            .expect("kilo preset position");
-        assert_eq!(
-            kilo_position, 4,
-            "KiloCode replacement should land at the first removed KiloCode slot"
-        );
-    }
-
-    #[test]
-    fn migration_v6_to_v7_preserves_customised_opencode_presets() {
-        let mut config: Config = serde_yaml::from_str(
-            "\
-version: 6
-presets:
-  - name: OpenCode
-    alias: oc
-    kind: open_code
-    args:
-      - --model
-      - gpt-5
-    resume: last
-  - name: OpenCode (Fresh)
-    alias: ocf
-    kind: open_code
-    resume: fresh
-",
-        )
-        .expect("should deserialize");
-
-        migrate_v6_to_v7(&mut config);
-
-        // Customised OpenCode (has args) is preserved with its original name.
-        let customised = config
-            .presets
-            .iter()
-            .find(|preset| preset.alias.as_deref() == Some("oc") && !preset.args.is_empty())
-            .expect("customised OpenCode preset should be preserved");
-        assert_eq!(customised.name, "OpenCode");
-        assert_eq!(customised.resume, PanelResume::Last);
-
-        // Default-shaped OpenCode (Fresh) is removed; replacement is inserted.
-        assert!(
-            !config.presets.iter().any(|preset| preset.name == "OpenCode (Fresh)"),
-            "default-shaped OpenCode (Fresh) should be removed"
-        );
-        // The replacement reuses the "OpenCode" name. Because the customised
-        // preset already has that name, the replacement is not inserted —
-        // collapse_agent_presets short-circuits when the target name exists.
-        let opencode_count = config
-            .presets
-            .iter()
-            .filter(|preset| preset.kind == PanelKind::OpenCode)
-            .count();
-        assert_eq!(opencode_count, 1, "only the customised preset should remain");
     }
 
     #[test]

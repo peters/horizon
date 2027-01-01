@@ -426,9 +426,7 @@ impl StatusLine {
 pub enum AgentKind {
     Claude,
     Codex,
-    OpenCode,
     Agy,
-    KiloCode,
     Pi,
     Grok,
 }
@@ -444,7 +442,7 @@ impl AgentKind {
     pub const fn accepts_message_while_working(self) -> bool {
         match self {
             Self::Claude | Self::Codex | Self::Agy => true,
-            Self::OpenCode | Self::KiloCode | Self::Pi | Self::Grok => false,
+            Self::Pi | Self::Grok => false,
         }
     }
 }

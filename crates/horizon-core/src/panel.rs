@@ -136,9 +136,7 @@ pub enum PanelKind {
     Ssh,
     Codex,
     Claude,
-    OpenCode,
     Agy,
-    KiloCode,
     Pi,
     Grok,
     Command,
@@ -174,9 +172,7 @@ impl PanelKind {
             Self::Command => "Command",
             Self::Browser => "Browser",
             Self::Device => "Device",
-            Self::Codex | Self::Claude | Self::OpenCode | Self::Agy | Self::KiloCode | Self::Pi | Self::Grok => {
-                unreachable!()
-            }
+            Self::Codex | Self::Claude | Self::Agy | Self::Pi | Self::Grok => unreachable!(),
         }
     }
 }
@@ -685,7 +681,7 @@ impl Panel {
 
     /// The agent session this panel is currently bound to, if any — either
     /// the captured session binding or an explicit `resume: session` setting.
-    /// Kinds without exact session binding (`Shell`, `KiloCode`, …)
+    /// Kinds without exact session binding (`Shell`, `Ssh`, …)
     /// never report one, even when a `resume: session` is configured.
     #[must_use]
     pub fn session_id(&self) -> Option<&str> {
@@ -978,7 +974,7 @@ mod tests {
 
     #[test]
     fn session_id_is_none_for_kinds_without_exact_binding() {
-        for kind in [PanelKind::Shell, PanelKind::KiloCode] {
+        for kind in [PanelKind::Shell, PanelKind::Ssh] {
             let mut panel = test_panel("Agent", "", false);
             panel.kind = kind;
             panel.resume = PanelResume::Session {
@@ -1124,7 +1120,6 @@ mod tests {
                 resume: &PanelResume::Last,
                 session_binding: None,
                 should_resume_binding: false,
-                is_restore: false,
             },
         );
 
@@ -1149,7 +1144,6 @@ mod tests {
                 },
                 session_binding: Some(&binding),
                 should_resume_binding: true,
-                is_restore: false,
             },
         );
 
@@ -1171,7 +1165,6 @@ mod tests {
                 resume: &PanelResume::Fresh,
                 session_binding: None,
                 should_resume_binding: false,
-                is_restore: false,
             },
         );
 
@@ -1198,7 +1191,6 @@ mod tests {
                 resume: &PanelResume::Fresh,
                 session_binding: Some(&binding),
                 should_resume_binding: true,
-                is_restore: false,
             },
         );
 
@@ -1221,7 +1213,6 @@ mod tests {
                 resume: &PanelResume::Last,
                 session_binding: Some(&binding),
                 should_resume_binding: true,
-                is_restore: false,
             },
         );
 
@@ -1237,7 +1228,7 @@ mod tests {
     #[test]
     fn a_restart_of_an_agent_panel_starts_it_in_its_automatic_mode() {
         // `Panel::restart` resolves its launch with these inputs: the saved
-        // arguments of the panel, its binding and `is_restore`.
+        // arguments of the panel and its binding.
         let binding = AgentSessionBinding::new(PanelKind::Codex, "thread-7".to_string(), None, None, None);
         let (_program, args) = resolve_launch_command(
             None,
@@ -1248,7 +1239,6 @@ mod tests {
                 resume: &PanelResume::Last,
                 session_binding: Some(&binding),
                 should_resume_binding: true,
-                is_restore: true,
             },
         );
         // Codex restores the settings of a saved conversation itself. The
@@ -1267,7 +1257,6 @@ mod tests {
                 resume: &PanelResume::Fresh,
                 session_binding: None,
                 should_resume_binding: false,
-                is_restore: true,
             },
         );
         let codex = &args[1];
@@ -1287,7 +1276,6 @@ mod tests {
                 resume: &PanelResume::Last,
                 session_binding: Some(&binding),
                 should_resume_binding: true,
-                is_restore: true,
             },
         );
         assert!(
@@ -1305,59 +1293,9 @@ mod tests {
                 resume: &PanelResume::Fresh,
                 session_binding: None,
                 should_resume_binding: false,
-                is_restore: true,
             },
         );
         assert_eq!(args[1], "agy --mode auto --continue");
-    }
-
-    #[test]
-    fn opencode_session_resume_uses_session_flag() {
-        let binding = AgentSessionBinding::new(PanelKind::OpenCode, "session-42".to_string(), None, None, None);
-        let (_program, args) = resolve_launch_command(
-            None,
-            vec!["--agent".to_string(), "build".to_string()],
-            None,
-            PanelKind::OpenCode,
-            AgentLaunchContext {
-                resume: &PanelResume::Session {
-                    session_id: "session-42".to_string(),
-                },
-                session_binding: Some(&binding),
-                should_resume_binding: true,
-                is_restore: false,
-            },
-        );
-
-        assert_eq!(args.len(), 2);
-        assert_eq!(args[0], "-ic");
-        assert!(args[1].contains("opencode"));
-        assert!(args[1].contains("--agent"));
-        assert!(args[1].contains("build"));
-        assert!(args[1].contains("--session session-42"));
-    }
-
-    #[test]
-    fn opencode_fresh_without_binding_starts_without_session_flag() {
-        let (_program, args) = resolve_launch_command(
-            None,
-            vec!["--agent".to_string(), "build".to_string()],
-            None,
-            PanelKind::OpenCode,
-            AgentLaunchContext {
-                resume: &PanelResume::Fresh,
-                session_binding: None,
-                should_resume_binding: false,
-                is_restore: false,
-            },
-        );
-
-        assert_eq!(args.len(), 2);
-        assert_eq!(args[0], "-ic");
-        assert!(args[1].contains("opencode"));
-        assert!(args[1].contains("--agent"));
-        assert!(args[1].contains("build"));
-        assert!(!args[1].contains("--session"));
     }
 
     #[test]
@@ -1371,7 +1309,6 @@ mod tests {
                 resume: &PanelResume::Fresh,
                 session_binding: None,
                 should_resume_binding: false,
-                is_restore: false,
             },
         );
 
@@ -1392,7 +1329,6 @@ mod tests {
                 },
                 session_binding: Some(&binding),
                 should_resume_binding: true,
-                is_restore: false,
             },
         );
 
@@ -1412,7 +1348,6 @@ mod tests {
                 resume: &PanelResume::Fresh,
                 session_binding: None,
                 should_resume_binding: false,
-                is_restore: false,
             },
         );
 
@@ -1439,7 +1374,6 @@ mod tests {
                 },
                 session_binding: Some(&binding),
                 should_resume_binding: true,
-                is_restore: false,
             },
         );
 
@@ -1465,7 +1399,6 @@ mod tests {
                 resume: &PanelResume::Fresh,
                 session_binding: None,
                 should_resume_binding: false,
-                is_restore: false,
             },
         );
 
@@ -1489,53 +1422,12 @@ mod tests {
                 },
                 session_binding: Some(&binding),
                 should_resume_binding: true,
-                is_restore: false,
             },
         );
 
         assert_eq!(args.len(), 2);
         assert_eq!(args[0], "-ic");
         assert_eq!(args[1], "agy --resume conv-42 --mode auto");
-    }
-
-    #[test]
-    fn kilocode_last_resume_uses_continue_flag_only_on_restore() {
-        let (_program, restored_args) = resolve_launch_command(
-            None,
-            Vec::new(),
-            None,
-            PanelKind::KiloCode,
-            AgentLaunchContext {
-                resume: &PanelResume::Last,
-                session_binding: None,
-                should_resume_binding: false,
-                is_restore: true,
-            },
-        );
-
-        assert_eq!(restored_args.len(), 2);
-        assert_eq!(restored_args[0], "-ic");
-        assert!(restored_args[1].contains("kilo"));
-        assert!(restored_args[1].contains("--continue"));
-
-        let (_program, added_args) = resolve_launch_command(
-            None,
-            Vec::new(),
-            None,
-            PanelKind::KiloCode,
-            AgentLaunchContext {
-                resume: &PanelResume::Last,
-                session_binding: None,
-                should_resume_binding: false,
-                is_restore: false,
-            },
-        );
-
-        assert!(
-            !added_args[1].contains("--continue"),
-            "newly added KiloCode panels must start a fresh conversation: {}",
-            added_args[1]
-        );
     }
 
     #[test]
@@ -1549,7 +1441,6 @@ mod tests {
                 resume: &PanelResume::Last,
                 session_binding: None,
                 should_resume_binding: false,
-                is_restore: false,
             },
         );
 
@@ -1578,15 +1469,7 @@ mod tests {
             scrollback_limit_for_kind(PanelKind::Claude),
             AGENT_PANEL_SCROLLBACK_LIMIT
         );
-        assert_eq!(
-            scrollback_limit_for_kind(PanelKind::OpenCode),
-            AGENT_PANEL_SCROLLBACK_LIMIT
-        );
         assert_eq!(scrollback_limit_for_kind(PanelKind::Agy), AGENT_PANEL_SCROLLBACK_LIMIT);
-        assert_eq!(
-            scrollback_limit_for_kind(PanelKind::KiloCode),
-            AGENT_PANEL_SCROLLBACK_LIMIT
-        );
         assert_eq!(scrollback_limit_for_kind(PanelKind::Pi), AGENT_PANEL_SCROLLBACK_LIMIT);
         assert_eq!(scrollback_limit_for_kind(PanelKind::Grok), AGENT_PANEL_SCROLLBACK_LIMIT);
     }
@@ -1595,9 +1478,7 @@ mod tests {
     fn all_interactive_panels_enable_kitty_keyboard_protocol() {
         assert!(kitty_keyboard_for_kind(PanelKind::Codex));
         assert!(kitty_keyboard_for_kind(PanelKind::Claude));
-        assert!(kitty_keyboard_for_kind(PanelKind::OpenCode));
         assert!(kitty_keyboard_for_kind(PanelKind::Agy));
-        assert!(kitty_keyboard_for_kind(PanelKind::KiloCode));
         assert!(kitty_keyboard_for_kind(PanelKind::Pi));
         assert!(kitty_keyboard_for_kind(PanelKind::Grok));
         assert!(kitty_keyboard_for_kind(PanelKind::Shell));

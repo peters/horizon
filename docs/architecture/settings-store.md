@@ -66,6 +66,7 @@ copy aside. No reader parses a copy into a setting that a later save writes.
 | A save writes one transaction. | A store that fails leaves the previous settings in place. |
 | A store that cannot be read is never replaced by the defaults. | Defaults must not replace the settings of a person. |
 | A store of another schema is refused, and neither file is written. | The store may hold settings of a newer Horizon. |
+| A preset of an agent that Horizon removed goes. Refer to [the supported agents](agent-kinds.md). | This build cannot start it. |
 | A build of an older Horizon still reads the store. | `schema_version` decides, not the build date. |
 
 ## The export

@@ -19,14 +19,12 @@ pub const SYNC_PROMPT_LABEL_PERMISSION: &str = "Approve agent action?";
 pub const SYNC_PROMPT_LABEL_QUESTION: &str = "Agent is waiting for your reply";
 pub const SYNC_PROMPT_LABEL_INPUT: &str = "Agent needs your input";
 
-const KINDS: [(PanelKind, SyncPanelKind); 12] = [
+const KINDS: [(PanelKind, SyncPanelKind); 10] = [
     (PanelKind::Shell, SyncPanelKind::Shell),
     (PanelKind::Ssh, SyncPanelKind::Ssh),
     (PanelKind::Codex, SyncPanelKind::Codex),
     (PanelKind::Claude, SyncPanelKind::Claude),
-    (PanelKind::OpenCode, SyncPanelKind::OpenCode),
     (PanelKind::Agy, SyncPanelKind::Agy),
-    (PanelKind::KiloCode, SyncPanelKind::KiloCode),
     (PanelKind::Pi, SyncPanelKind::Pi),
     (PanelKind::Grok, SyncPanelKind::Grok),
     (PanelKind::Command, SyncPanelKind::Command),
@@ -164,9 +162,7 @@ impl Config {
                 | SyncPanelKind::Ssh
                 | SyncPanelKind::Codex
                 | SyncPanelKind::Claude
-                | SyncPanelKind::OpenCode
                 | SyncPanelKind::Agy
-                | SyncPanelKind::KiloCode
                 | SyncPanelKind::Pi
                 | SyncPanelKind::Grok
                 | SyncPanelKind::Command)

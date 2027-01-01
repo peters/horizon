@@ -534,3 +534,53 @@ fn panel_text_size_round_trips_through_runtime_index_without_schema_change() {
     assert_eq!(from_store.workspaces[0].panels[1].text_size, Some(150));
     assert_eq!(from_store.workspaces[0].panels[0].text_size, None);
 }
+
+#[test]
+fn a_panel_row_of_a_removed_agent_loads_as_a_shell_and_the_next_save_replaces_the_row() {
+    for (format, kind) in [("json", "open_code"), ("yaml", "kilo_code")] {
+        let fixture = Fixture::new();
+        let state = board();
+        let session = fixture.create(state.clone());
+        let index = fixture.index(&session);
+        let text = "SELECT data FROM panels WHERE local_id = 'agent'";
+        let mut row: Value = serde_json::from_str(&query::<String>(&index, text)).expect("panel row");
+        row["kind"] = kind.into();
+        row["session_binding"]["kind"] = kind.into();
+        let data = if format == "json" {
+            row.to_string()
+        } else {
+            serde_yaml::to_string(&row).expect("YAML row")
+        };
+        Connection::open(&index)
+            .expect("open index")
+            .execute(
+                "UPDATE panels SET kind = ?1, format = ?2, data = ?3 WHERE local_id = 'agent'",
+                [kind, format, data.as_str()],
+            )
+            .expect("write the row of an earlier Horizon");
+        std::fs::remove_file(fixture.yaml(&session)).expect("remove runtime.yaml");
+
+        let loaded = fixture.loaded(&session);
+
+        let mut expected = state;
+        let agent = &mut expected.workspaces[0].panels[1];
+        *agent = PanelState {
+            local_id: agent.local_id.clone(),
+            name: agent.name.clone(),
+            kind: PanelKind::Shell,
+            cwd: agent.cwd.clone(),
+            position: agent.position,
+            size: agent.size,
+            ..PanelState::default()
+        };
+        assert_eq!(value(&loaded), value(&expected), "{kind} as {format}");
+
+        fixture
+            .store
+            .save_runtime_state(&session, &loaded)
+            .expect("save the board");
+        let saved = "SELECT kind FROM panels WHERE local_id = 'agent'";
+        assert_eq!(query::<String>(&index, saved), "shell");
+        assert!(!query::<String>(&index, text).contains(kind));
+    }
+}

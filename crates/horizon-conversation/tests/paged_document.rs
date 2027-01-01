@@ -40,9 +40,7 @@ fn parse_agent_kind(name: &str) -> Option<AgentKind> {
     match name {
         "claude" => Some(AgentKind::Claude),
         "codex" => Some(AgentKind::Codex),
-        "openCode" => Some(AgentKind::OpenCode),
         "agy" => Some(AgentKind::Agy),
-        "kiloCode" => Some(AgentKind::KiloCode),
         "pi" => Some(AgentKind::Pi),
         "grok" => Some(AgentKind::Grok),
         _ => None,
@@ -1270,7 +1268,7 @@ fn recorded_sessions_under_tests_fixtures_match_one_shot_across_page_sizes() {
         ("codex-streaming-busy.txt", AgentKind::Codex),
         ("codex-stop-a-next.txt", AgentKind::Codex),
         ("codex-tool-rows.txt", AgentKind::Codex),
-        ("c18-opencode-wide.txt", AgentKind::OpenCode),
+        ("c18-pi-tool-dark.txt", AgentKind::Pi),
     ];
 
     for (file, kind) in recorded_sessions {
@@ -1301,7 +1299,7 @@ fn recorded_sessions_under_tests_fixtures_match_one_shot_across_page_sizes() {
             assert_matches_one_shot(&entry.file, kind, &input, ps);
         }
     }
-    assert!(checked >= 150, "expected full manifest sweep, checked {checked}");
+    assert!(checked >= 144, "expected full manifest sweep, checked {checked}");
 }
 
 #[test]
@@ -1484,20 +1482,6 @@ fn check_page_join_detects_each_reparse_hazard_class() {
         wide_join_idx,
         ReparseReason::LayoutCoupling,
     );
-
-    let opencode = load_terminal_lines("c18-opencode-wide.txt", 0, None);
-    let turn_chunk = &opencode.lines[1..12];
-    let mut oc_lines = Vec::new();
-    for _ in 0..10 {
-        oc_lines.extend_from_slice(turn_chunk);
-    }
-    oc_lines.extend_from_slice(&opencode.lines);
-    assert_split_reparse_reason(
-        AgentKind::OpenCode,
-        &oc_lines,
-        turn_chunk.len(),
-        ReparseReason::BoxedWindowContext,
-    );
 }
 
 fn measure_single_page_join_us(
@@ -1633,7 +1617,7 @@ fn benchmark_parse_and_join_512_line_page_and_16_pages_and_prove_sublinear_join(
 
 #[test]
 fn fuzz_arbitrary_lines_and_bytes_never_panic_and_respect_bounds() {
-    // Deterministic seeded fuzzing over adversarial/random lines across all 7 AgentKinds.
+    // Deterministic seeded fuzzing over adversarial/random lines across every AgentKind.
     struct Rng(u64);
     impl Rng {
         fn next(&mut self) -> u64 {
@@ -1683,9 +1667,7 @@ fn fuzz_arbitrary_lines_and_bytes_never_panic_and_respect_bounds() {
     let kinds = [
         AgentKind::Claude,
         AgentKind::Codex,
-        AgentKind::OpenCode,
         AgentKind::Agy,
-        AgentKind::KiloCode,
         AgentKind::Pi,
         AgentKind::Grok,
     ];
@@ -1850,15 +1832,13 @@ proptest! {
     #[test]
     fn prop_fuzz_random_utf8_lines_never_panic(
         raw_lines in prop::collection::vec(".*", 0..32),
-        kind_idx in 0usize..7,
+        kind_idx in 0usize..5,
         page_size in 1usize..64,
     ) {
         let kinds = [
             AgentKind::Claude,
             AgentKind::Codex,
-            AgentKind::OpenCode,
             AgentKind::Agy,
-            AgentKind::KiloCode,
             AgentKind::Pi,
             AgentKind::Grok,
         ];

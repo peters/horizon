@@ -312,7 +312,6 @@ fn build_claude_stability(
             || prepass.starts_with_local_command_echo
             || body_out.has_early_option_lookback,
         has_open_fence: prepass.open_fence_start.is_some() || body_out.has_open_fence,
-        sidebar_col: None,
         pi_user_band_bg: None,
         turn_keys: std::mem::take(&mut body_out.post_dedup_turn_keys),
         pre_dedup_turn_keys: std::mem::take(&mut body_out.pre_dedup_turn_keys),

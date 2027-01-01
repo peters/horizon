@@ -378,12 +378,7 @@ pub const fn interrupt_bytes_for_agent(kind: AgentKind, state: PanelAgentState) 
         | PanelAgentState::QuestionOpen(_)
         | PanelAgentState::PermissionOpen(_)
         | PanelAgentState::OverlayOpen => match kind {
-            AgentKind::Claude
-            | AgentKind::Codex
-            | AgentKind::OpenCode
-            | AgentKind::Agy
-            | AgentKind::KiloCode
-            | AgentKind::Pi => b"\x1b",
+            AgentKind::Claude | AgentKind::Codex | AgentKind::Agy | AgentKind::Pi => b"\x1b",
             AgentKind::Grok => b"\x03",
         },
         PanelAgentState::WaitingForInput => b"\x03",

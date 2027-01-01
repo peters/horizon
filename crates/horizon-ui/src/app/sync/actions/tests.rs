@@ -35,6 +35,7 @@ mod model_switch_waiting;
 mod panel_restart;
 mod panel_width;
 mod repo_clone_workspace;
+mod unsupported_kind;
 
 fn sample_registered_host(name: &str) -> RemoteHost {
     RemoteHost {

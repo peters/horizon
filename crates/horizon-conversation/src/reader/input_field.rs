@@ -133,7 +133,6 @@ pub fn extract_agent_controls(kind: AgentKind, input: &TerminalLines, screen_sta
             extract_line_agent_input_field(kind, terminal_slice, &plain_slice, slice_start, screen_start)
         }
         AgentKind::Pi => (extract_pi_input_field(terminal_slice, &plain_slice), None),
-        AgentKind::OpenCode | AgentKind::KiloCode => (AgentInputField::Unavailable, None),
     };
     AgentControls {
         input_field,
@@ -707,8 +706,6 @@ mod tests {
             AgentKind::Codex,
             AgentKind::Agy,
             AgentKind::Grok,
-            AgentKind::OpenCode,
-            AgentKind::KiloCode,
             AgentKind::Pi,
         ] {
             assert_eq!(extract_agent_input_field(kind, &empty), AgentInputField::Unavailable);
@@ -720,8 +717,6 @@ mod tests {
             AgentKind::Codex,
             AgentKind::Agy,
             AgentKind::Grok,
-            AgentKind::OpenCode,
-            AgentKind::KiloCode,
             AgentKind::Pi,
         ] {
             assert_eq!(extract_agent_input_field(kind, &plain), AgentInputField::Unavailable);

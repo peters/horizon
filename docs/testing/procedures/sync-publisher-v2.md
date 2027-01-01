@@ -79,7 +79,7 @@ belongs to `SYNC-204`.
 Equipment:
 
 - A home of this build with one panel for each agent: Claude Code, Codex, Agy
-  and OpenCode. Each agent runs in its own empty folder.
+  and Pi. Each agent runs in its own empty folder.
 - An away device that uses the capability `input-submit-v1`.
 
 > **CAUTION:** DO NOT USE A FOLDER WITH REAL WORK. The agents can change files
@@ -153,7 +153,7 @@ Equipment:
     Result: The results are the same, but the away device sends the two long
     messages and the two messages with pictures as two inputs.
 
-14. Send a message of one line to OpenCode.
+14. Send a message of one line to Pi.
 
     Result: The agent gets the message. The away device sent the text and its
     Enter as two inputs.
@@ -164,8 +164,8 @@ Equipment:
 
 - A home of this build with one panel of Claude Code and one panel of Pi. Each
   agent runs in its own empty folder. Set `"tuiMode": "regular"` in the settings of
-  Pi. In its full-screen mode, and for OpenCode, a desktop shows only the Terminal
-  view, and that view has no composer.
+  Pi. In its full-screen mode, a desktop shows only the Terminal view, and that
+  view has no composer.
 - An away desktop of this build with **Full access** and the Conversation view.
 - An away desktop of this build that uses an older hub without `input-submit-v1`.
 

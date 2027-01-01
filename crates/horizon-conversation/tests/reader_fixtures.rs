@@ -2,6 +2,8 @@
 //! terminal conversation reader.
 
 mod common;
+#[path = "common/pi_band.rs"]
+mod pi_band;
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -16,8 +18,12 @@ use horizon_conversation::reader::{
     RawQuestionReview, RawQuestionState, ReaderLimits, TerminalCell, TerminalColor, TerminalLine, TerminalLines,
     parse_inline_markdown, read,
 };
+use pi_band::{PERSON, band};
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+/// The palette color of a tool call of Pi.
+const TOOL: u8 = 238;
 
 #[derive(Deserialize)]
 struct ManifestEntry {
@@ -209,9 +215,7 @@ fn parse_agent_kind(name: &str) -> Option<AgentKind> {
     match name {
         "claude" => Some(AgentKind::Claude),
         "codex" => Some(AgentKind::Codex),
-        "openCode" => Some(AgentKind::OpenCode),
         "agy" => Some(AgentKind::Agy),
-        "kiloCode" => Some(AgentKind::KiloCode),
         "pi" => Some(AgentKind::Pi),
         "grok" => Some(AgentKind::Grok),
         _ => None,
@@ -329,8 +333,6 @@ fn reader_never_panics_on_fixture_prefixes_or_random_bytes() {
         (AgentKind::Codex, "c18-codex.txt"),
         (AgentKind::Agy, "c18-agy.txt"),
         (AgentKind::Grok, "c18-grok.txt"),
-        (AgentKind::OpenCode, "c18-opencode.txt"),
-        (AgentKind::KiloCode, "c18-kilo.txt"),
         (AgentKind::Pi, "c18-pi-tool-dark.txt"),
     ];
     for &(kind, file) in prefix_cases {
@@ -348,9 +350,7 @@ fn reader_never_panics_on_fixture_prefixes_or_random_bytes() {
     let all_kinds = [
         AgentKind::Claude,
         AgentKind::Codex,
-        AgentKind::OpenCode,
         AgentKind::Agy,
-        AgentKind::KiloCode,
         AgentKind::Pi,
         AgentKind::Grok,
     ];
@@ -899,13 +899,7 @@ fn measure_equal_work_reader_pass(
     (small_batch_best, full_best, input, doc)
 }
 
-fn assert_2000_lines_max_osc8_bounded(
-    label: &str,
-    kind: AgentKind,
-    first_line: &str,
-    line_prefix: &str,
-    trailing_marker: Option<&str>,
-) {
+fn assert_2000_lines_max_osc8_bounded(label: &str, kind: AgentKind, first_lines: &[&str], line_prefix: &str) {
     let prefix = "https://example.com/";
     let target = format!("{prefix}{}", "a".repeat(ReaderLimits::MAX_LINK_BYTES - prefix.len()));
     assert_eq!(target.len(), ReaderLimits::MAX_LINK_BYTES);
@@ -917,15 +911,8 @@ fn assert_2000_lines_max_osc8_bounded(
     assert!(linked_line.len() < ReaderLimits::MAX_LINE_BYTES);
 
     let build_raw_lines = |total_lines: usize| {
-        let body_count = total_lines - 1 - usize::from(trailing_marker.is_some());
-        let mut lines = Vec::with_capacity(total_lines);
-        lines.push(first_line.to_owned());
-        for _ in 0..body_count {
-            lines.push(linked_line.clone());
-        }
-        if let Some(marker) = trailing_marker {
-            lines.push(marker.to_owned());
-        }
+        let mut lines: Vec<String> = first_lines.iter().map(|&line| line.to_owned()).collect();
+        lines.resize(total_lines, linked_line.clone());
         lines
     };
 
@@ -1008,24 +995,22 @@ fn assert_2000_lines_max_osc8_bounded(
 
 #[test]
 fn reader_2000_lines_max_osc8_link_stays_bounded_in_time_and_memory() {
-    assert_2000_lines_max_osc8_bounded("claude", AgentKind::Claude, "❯ link stress", "● ", None);
-    assert_2000_lines_max_osc8_bounded("line-format", AgentKind::Codex, "› link stress", "• ", None);
+    assert_2000_lines_max_osc8_bounded("claude", AgentKind::Claude, &["❯ link stress"], "● ");
+    assert_2000_lines_max_osc8_bounded("line-format", AgentKind::Codex, &["› link stress"], "• ");
     assert_2000_lines_max_osc8_bounded(
-        "boxed",
-        AgentKind::OpenCode,
-        "  ┃  link stress",
-        "     ",
-        Some("     ▣ Build · done"),
+        "bands",
+        AgentKind::Pi,
+        &[&band(PERSON, "link stress"), &band(PERSON, "")],
+        " ",
     );
 }
 
 fn assert_2000_lines_distinct_sgr_bounded(
     label: &str,
     kind: AgentKind,
-    first_line: &str,
+    first_lines: &[&str],
     cell_prefix: &[&str],
     raw_prefix: &str,
-    trailing_marker: Option<&str>,
 ) {
     // 1. Cell-backed input: 2,000 lines of 4,096 styled cells each with a distinct SGR color.
     let mut template_cells = Vec::with_capacity(ReaderLimits::MAX_CELLS_PER_LINE);
@@ -1054,15 +1039,8 @@ fn assert_2000_lines_distinct_sgr_bounded(
     assert_eq!(styled_cell_line.runs.len(), ReaderLimits::MAX_RUNS_PER_LINE);
     assert!(styled_cell_line.raw().len() <= ReaderLimits::MAX_LINE_BYTES);
 
-    let body_count = ReaderLimits::MAX_PARSED_LINES - 1 - usize::from(trailing_marker.is_some());
-    let mut cell_lines = Vec::with_capacity(ReaderLimits::MAX_PARSED_LINES);
-    cell_lines.push(TerminalLine::from_raw(first_line));
-    for _ in 0..body_count {
-        cell_lines.push(styled_cell_line.clone());
-    }
-    if let Some(marker) = trailing_marker {
-        cell_lines.push(TerminalLine::from_raw(marker));
-    }
+    let mut cell_lines: Vec<TerminalLine> = first_lines.iter().map(|&line| TerminalLine::from_raw(line)).collect();
+    cell_lines.resize(ReaderLimits::MAX_PARSED_LINES, styled_cell_line);
     let cell_input = TerminalLines {
         base_line: 0,
         lines: cell_lines,
@@ -1091,14 +1069,8 @@ fn assert_2000_lines_distinct_sgr_bounded(
         raw_styled.push_str(&next);
     }
     assert!(raw_styled.len() < ReaderLimits::MAX_LINE_BYTES);
-    let mut raw_lines = Vec::with_capacity(ReaderLimits::MAX_PARSED_LINES);
-    raw_lines.push(first_line.to_owned());
-    for _ in 0..body_count {
-        raw_lines.push(raw_styled.clone());
-    }
-    if let Some(marker) = trailing_marker {
-        raw_lines.push(marker.to_owned());
-    }
+    let mut raw_lines: Vec<String> = first_lines.iter().map(|&line| line.to_owned()).collect();
+    raw_lines.resize(ReaderLimits::MAX_PARSED_LINES, raw_styled);
 
     let (elapsed_raw_parse, raw_input) =
         common::best_of(common::TIMING_SAMPLES, || TerminalLines::from_raw_lines(0, &raw_lines));
@@ -1139,22 +1111,14 @@ fn assert_2000_lines_distinct_sgr_bounded(
 
 #[test]
 fn reader_2000_lines_4096_distinct_sgr_cells_stays_bounded_in_time_and_memory() {
-    assert_2000_lines_distinct_sgr_bounded("claude", AgentKind::Claude, "❯ color stress", &["●", " "], "● ", None);
+    assert_2000_lines_distinct_sgr_bounded("claude", AgentKind::Claude, &["❯ color stress"], &["●", " "], "● ");
+    assert_2000_lines_distinct_sgr_bounded("line-format", AgentKind::Codex, &["› color stress"], &["•", " "], "• ");
     assert_2000_lines_distinct_sgr_bounded(
-        "line-format",
-        AgentKind::Codex,
-        "› color stress",
-        &["•", " "],
-        "• ",
-        None,
-    );
-    assert_2000_lines_distinct_sgr_bounded(
-        "boxed",
-        AgentKind::OpenCode,
-        "  ┃  color stress",
-        &[" ", " ", " ", " ", " "],
-        "     ",
-        Some("     ▣ Build · done"),
+        "bands",
+        AgentKind::Pi,
+        &[&band(PERSON, "color stress"), &band(PERSON, "")],
+        &[" "],
+        " ",
     );
 }
 
@@ -1162,8 +1126,7 @@ fn reader_2000_lines_4096_distinct_sgr_cells_stays_bounded_in_time_and_memory() 
 fn reader_2000_line_family_passes_meet_timing_budget() {
     run_2000_line_timing("claude", AgentKind::Claude, "c1-conversation.txt");
     run_2000_line_timing("line-format (codex)", AgentKind::Codex, "c18-codex.txt");
-    run_2000_line_timing("boxed (opencode)", AgentKind::OpenCode, "c18-opencode.txt");
-    run_2000_line_timing("boxed (pi)", AgentKind::Pi, "c18-pi-tool-dark.txt");
+    run_2000_line_timing("bands (pi)", AgentKind::Pi, "c18-pi-tool-dark.txt");
 }
 
 #[test]
@@ -1186,21 +1149,22 @@ fn line_format_enforces_block_and_window_limits() {
 }
 
 #[test]
-fn boxed_enforces_block_and_window_limits() {
-    let total_lines = ReaderLimits::MAX_BLOCKS + 500;
-    let mut lines = Vec::with_capacity(total_lines);
-    for idx in 0..total_lines {
-        if idx % 2 == 0 {
-            lines.push(format!("  ┃  prompt {idx}"));
-        } else {
-            lines.push(format!("     answer {idx}"));
-        }
+fn bands_enforce_block_and_window_limits() {
+    // Four rows give one message and one answer, so the window starts at a message.
+    let turns = ReaderLimits::MAX_BLOCKS / 4 + 125;
+    let mut lines = Vec::with_capacity(turns * 4);
+    for idx in 0..turns {
+        lines.extend([
+            band(PERSON, &format!("prompt {idx}")),
+            band(PERSON, ""),
+            format!(" answer {idx}"),
+            String::new(),
+        ]);
     }
-    let doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(20, &lines));
+    let doc = read(AgentKind::Pi, &TerminalLines::from_raw_lines(20, &lines));
     assert!(doc.has_conversation_form);
-    assert!(doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
-    assert_eq!(doc.blocks.len(), ReaderLimits::MAX_PARSED_LINES);
-    let expected_first_id = 20 + (total_lines - ReaderLimits::MAX_PARSED_LINES) as u64;
+    assert_eq!(doc.blocks.len(), ReaderLimits::MAX_PARSED_LINES / 2);
+    let expected_first_id = 20 + (lines.len() - ReaderLimits::MAX_PARSED_LINES) as u64;
     assert_eq!(doc.blocks[0].id, expected_first_id);
 }
 
@@ -1246,19 +1210,20 @@ fn line_format_enforces_text_byte_and_status_limits() {
 }
 
 #[test]
-fn boxed_enforces_text_byte_and_status_limits() {
+fn bands_enforce_text_byte_and_status_limits() {
     let chunk = "x".repeat(15_000);
-    let mut lines = vec!["  ┃  prompt".to_owned(), String::new()];
+    let mut lines = vec![band(PERSON, "prompt"), band(PERSON, "")];
     for _ in 0..25 {
-        lines.push(format!("     {chunk}"));
+        lines.push(format!(" {chunk}"));
     }
     lines.push(String::new());
-    lines.push(format!("  ┃  $ {chunk}"));
-    lines.push(format!("  ┃  {chunk}"));
+    lines.push(band(TOOL, &format!("$ {chunk}")));
+    lines.push(band(TOOL, &chunk));
+    lines.push(band(TOOL, ""));
     lines.push(String::new());
     lines.push(format!("⠋ Working... {}", "s".repeat(2_000)));
 
-    let doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(0, &lines));
+    let doc = read(AgentKind::Pi, &TerminalLines::from_raw_lines(0, &lines));
     assert!(doc.has_conversation_form);
     let agent_len = doc
         .blocks
@@ -1285,7 +1250,7 @@ fn boxed_enforces_text_byte_and_status_limits() {
 }
 
 #[test]
-fn line_format_and_boxed_enforce_table_column_and_row_limits() {
+fn line_format_and_bands_enforce_table_column_and_row_limits() {
     let cols = 200usize;
     let mut raw_row = String::from("  |");
     for c in 0..cols {
@@ -1294,15 +1259,16 @@ fn line_format_and_boxed_enforce_table_column_and_row_limits() {
     let total_rows = ReaderLimits::MAX_TABLE_ROWS + 100;
 
     for (kind, person, agent_prefix, trailing) in [
-        (AgentKind::Codex, "› show table", "• ", "• Done."),
-        (AgentKind::OpenCode, "  ┃  show table", "     ", "     ▣ Build · done"),
+        (AgentKind::Codex, vec!["› show table".to_owned()], "• ", "• Done."),
+        (
+            AgentKind::Pi,
+            vec![band(PERSON, "show table"), band(PERSON, "")],
+            " ",
+            " Done.",
+        ),
     ] {
-        let col_lines = vec![
-            person.to_owned(),
-            format!("{agent_prefix}Pipe:"),
-            raw_row.clone(),
-            trailing.to_owned(),
-        ];
+        let mut col_lines = person.clone();
+        col_lines.extend([format!("{agent_prefix}Pipe:"), raw_row.clone(), trailing.to_owned()]);
         let col_doc = read(kind, &TerminalLines::from_raw_lines(0, &col_lines));
         let col_para = col_doc
             .blocks
@@ -1315,8 +1281,7 @@ fn line_format_and_boxed_enforce_table_column_and_row_limits() {
         let cell_count = col_para.text.split('|').count().saturating_sub(2);
         assert_eq!(cell_count, ReaderLimits::MAX_TABLE_COLUMNS);
 
-        let mut row_lines = Vec::with_capacity(total_rows + 4);
-        row_lines.push(person.to_owned());
+        let mut row_lines = person;
         row_lines.push(format!("{agent_prefix}Rows:"));
         for r in 0..total_rows {
             row_lines.push(format!("  | {r} | x |"));
@@ -1337,21 +1302,20 @@ fn line_format_and_boxed_enforce_table_column_and_row_limits() {
 }
 
 #[test]
-fn line_format_and_boxed_enforce_nesting_depth_limit() {
+fn line_format_and_bands_enforce_nesting_depth_limit() {
     let deep_bars = format!("  {}deep quote", format!("{QUOTE_BAR} ").repeat(60));
     let deep_gt = format!("  {}deep markdown quote", "> ".repeat(60));
 
     for (kind, person, intro) in [
-        (AgentKind::Codex, "› quote test", "• Intro"),
-        (AgentKind::OpenCode, "  ┃  quote test", "     Intro"),
+        (AgentKind::Codex, vec!["› quote test".to_owned()], "• Intro"),
+        (
+            AgentKind::Pi,
+            vec![band(PERSON, "quote test"), band(PERSON, "")],
+            " Intro",
+        ),
     ] {
-        let lines = vec![
-            person.to_owned(),
-            intro.to_owned(),
-            deep_bars.clone(),
-            String::new(),
-            deep_gt.clone(),
-        ];
+        let mut lines = person;
+        lines.extend([intro.to_owned(), deep_bars.clone(), String::new(), deep_gt.clone()]);
         let doc = read(kind, &TerminalLines::from_raw_lines(0, &lines));
         let paragraphs = doc
             .blocks
@@ -1381,7 +1345,7 @@ fn line_format_and_boxed_enforce_nesting_depth_limit() {
 }
 
 #[test]
-fn line_format_and_boxed_enforce_preview_line_limit() {
+fn line_format_and_bands_enforce_preview_line_limit() {
     let mut codex_lines = vec![
         "› run command".to_owned(),
         "• Ran ls -la".to_owned(),
@@ -1402,34 +1366,44 @@ fn line_format_and_boxed_enforce_preview_line_limit() {
     assert_eq!(codex_plain.len(), ReaderLimits::MAX_RESULT_LINES);
     assert_eq!(codex_raw.len(), ReaderLimits::MAX_RESULT_LINES);
 
-    let mut opencode_lines = vec!["  ┃  run command".to_owned(), String::new(), "  ┃  $ ls -la".to_owned()];
+    let mut pi_lines = vec![
+        band(PERSON, "run command"),
+        band(PERSON, ""),
+        String::new(),
+        band(TOOL, ""),
+        band(TOOL, "$ ls -la"),
+    ];
     for idx in 0..150 {
-        opencode_lines.push(format!("  ┃  line {idx}"));
+        pi_lines.push(band(TOOL, &format!("line {idx}")));
     }
-    let opencode_doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(0, &opencode_lines));
-    let (oc_plain, oc_raw) = opencode_doc
+    pi_lines.push(band(TOOL, ""));
+    let pi_doc = read(AgentKind::Pi, &TerminalLines::from_raw_lines(0, &pi_lines));
+    let (pi_plain, pi_raw) = pi_doc
         .blocks
         .iter()
         .find_map(|b| match &b.content {
             RawBlockContent::Result { plain_lines, raw_lines } => Some((plain_lines, raw_lines)),
             _ => None,
         })
-        .expect("opencode result block must exist");
-    assert_eq!(oc_plain.len(), ReaderLimits::MAX_RESULT_LINES);
-    assert_eq!(oc_raw.len(), ReaderLimits::MAX_RESULT_LINES);
+        .expect("pi result block must exist");
+    assert_eq!(pi_plain.len(), ReaderLimits::MAX_RESULT_LINES);
+    assert_eq!(pi_raw.len(), ReaderLimits::MAX_RESULT_LINES);
 }
 
 #[test]
-fn line_format_and_boxed_enforce_inline_run_and_paragraph_row_limits() {
+fn line_format_and_bands_enforce_inline_run_and_paragraph_row_limits() {
     let many_codes = "`a` ".repeat(2_000);
     for (kind, person, agent_line) in [
-        (AgentKind::Codex, "› runs", format!("• {many_codes}")),
-        (AgentKind::OpenCode, "  ┃  runs", format!("     {many_codes}")),
+        (AgentKind::Codex, vec!["› runs".to_owned()], format!("• {many_codes}")),
+        (
+            AgentKind::Pi,
+            vec![band(PERSON, "runs"), band(PERSON, "")],
+            format!(" {many_codes}"),
+        ),
     ] {
-        let doc = read(
-            kind,
-            &TerminalLines::from_raw_lines(0, &[person.to_owned(), agent_line]),
-        );
+        let mut lines = person;
+        lines.push(agent_line);
+        let doc = read(kind, &TerminalLines::from_raw_lines(0, &lines));
         let para = doc
             .blocks
             .iter()

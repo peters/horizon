@@ -71,7 +71,7 @@ impl ModelChipClickState {
 pub const fn agent_kind_supports_model_picker(kind: AgentKind) -> bool {
     match kind {
         AgentKind::Claude | AgentKind::Codex | AgentKind::Agy | AgentKind::Pi => true,
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Grok => false,
+        AgentKind::Grok => false,
     }
 }
 
@@ -336,7 +336,7 @@ pub const fn model_switch_step_state_allowed(
 /// Single pure total decision function for changing an agent's model or effort
 /// from the conversation composer model picker.
 ///
-/// Exhaustive over all seven [`AgentKind`] variants, all [`PanelAgentState`]
+/// Exhaustive over all five [`AgentKind`] variants, all [`PanelAgentState`]
 /// variants (including every [`PermissionPromptForm`] and [`QuestionCardForm`]),
 /// `card_open`, `draft_present`, terminal input-field state, and catalog
 /// membership. A composer draft never blocks switching and always survives.
@@ -348,7 +348,7 @@ pub fn decide_model_switch(input: &ModelSwitchInput<'_>) -> ModelSwitchDecision 
         AgentKind::Codex => SyncPanelKind::Codex,
         AgentKind::Agy => SyncPanelKind::Agy,
         AgentKind::Pi => SyncPanelKind::Pi,
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Grok => {
+        AgentKind::Grok => {
             return ModelSwitchDecision::Refuse {
                 reason: ModelSwitchRefusal::UnsupportedAgent,
                 preserve_draft,

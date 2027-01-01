@@ -2,6 +2,8 @@
 //! `horizon_conversation::document`.
 
 mod common;
+#[path = "common/pi_band.rs"]
+mod pi_band;
 
 use std::fmt::Write as _;
 use std::fs;
@@ -18,6 +20,7 @@ use horizon_conversation::{
     AgentKind, BlockBody, BlockId, ConversationDocument, DocumentLimits, InlineStyle, Node, QuestionFocus, TokenClass,
     changed_blocks,
 };
+use pi_band::{PERSON, band};
 use proptest::prelude::*;
 use serde::Deserialize;
 
@@ -59,9 +62,7 @@ fn parse_agent_kind(name: &str) -> Option<AgentKind> {
     match name {
         "claude" => Some(AgentKind::Claude),
         "codex" => Some(AgentKind::Codex),
-        "openCode" => Some(AgentKind::OpenCode),
         "agy" => Some(AgentKind::Agy),
-        "kiloCode" => Some(AgentKind::KiloCode),
         "pi" => Some(AgentKind::Pi),
         "grok" => Some(AgentKind::Grok),
         _ => None,
@@ -608,7 +609,13 @@ fn differential_all_manifest_fixtures_match_main_except_reviewed_list() {
     );
 }
 
-fn assert_family_delta(label: &str, kind: AgentKind, base_lines: Vec<&str>, updated_lines: Vec<&str>, tail_id: u64) {
+fn assert_family_delta<S: AsRef<str>>(
+    label: &str,
+    kind: AgentKind,
+    base_lines: Vec<S>,
+    updated_lines: Vec<S>,
+    tail_id: u64,
+) {
     let base_input = TerminalLines::from_raw_lines(50, base_lines);
     let doc1 = build(kind, &base_input, None);
     assert_eq!(doc1.revision, 1, "{label}: initial revision");
@@ -658,19 +665,19 @@ fn appending_output_to_last_answer_produces_single_block_delta_and_bumps_revisio
     codex_updated.push("  Continued on next line.");
     assert_family_delta("line-format (codex)", AgentKind::Codex, codex_base, codex_updated, 54);
 
-    let boxed_base = vec![
-        "  ┃  First question",
-        "",
-        "     First answer paragraph.",
-        "",
-        "  ┃  Second question",
-        "",
-        "     Second answer streaming",
+    let pi_base = vec![
+        band(PERSON, "First question"),
+        band(PERSON, ""),
+        " First answer paragraph.".to_owned(),
+        String::new(),
+        band(PERSON, "Second question"),
+        band(PERSON, ""),
+        " Second answer streaming".to_owned(),
     ];
-    let mut boxed_updated = boxed_base.clone();
-    boxed_updated[6] = "     Second answer streaming with more text.";
-    boxed_updated.push("     Continued on next line.");
-    assert_family_delta("boxed (opencode)", AgentKind::OpenCode, boxed_base, boxed_updated, 56);
+    let mut pi_updated = pi_base.clone();
+    pi_updated[6] = " Second answer streaming with more text.".to_owned();
+    pi_updated.push(" Continued on next line.".to_owned());
+    assert_family_delta("bands (pi)", AgentKind::Pi, pi_base, pi_updated, 56);
 }
 
 #[test]
@@ -856,7 +863,7 @@ fn assert_block_text_node_and_nesting_limits() {
         (
             "claude",
             AgentKind::Claude,
-            "❯ prompt",
+            vec!["❯ prompt".to_owned()],
             "● ",
             "  ",
             format!("✻ Working… {}", "s".repeat(2_000)),
@@ -864,21 +871,22 @@ fn assert_block_text_node_and_nesting_limits() {
         (
             "line-format (codex)",
             AgentKind::Codex,
-            "› prompt",
+            vec!["› prompt".to_owned()],
             "• ",
             "  ",
             format!("• Working (esc to interrupt) {}", "s".repeat(2_000)),
         ),
         (
-            "boxed (opencode)",
-            AgentKind::OpenCode,
-            "  ┃  prompt",
-            "     ",
-            "     ",
+            "bands (pi)",
+            AgentKind::Pi,
+            vec![band(PERSON, "prompt"), band(PERSON, "")],
+            " ",
+            " ",
             format!("⠋ Working... {}", "s".repeat(2_000)),
         ),
     ] {
-        let mut text_lines = vec![person.to_owned(), format!("{agent_prefix}{chunk}")];
+        let mut text_lines = person;
+        text_lines.push(format!("{agent_prefix}{chunk}"));
         for _ in 0..25 {
             text_lines.push(format!("{cont_prefix}{chunk}"));
         }
@@ -918,15 +926,13 @@ fn assert_block_text_node_and_nesting_limits() {
     // 4. MAX_NESTING_DEPTH through every reader family (deep QUOTE_BAR)
     let deep_quote = format!("  {}deep", format!("{QUOTE_BAR} ").repeat(60));
     for (kind, person, intro) in [
-        (AgentKind::Claude, "❯ q", "● intro"),
-        (AgentKind::Codex, "› q", "• intro"),
-        (AgentKind::OpenCode, "  ┃  q", "     intro"),
+        (AgentKind::Claude, vec!["❯ q".to_owned()], "● intro"),
+        (AgentKind::Codex, vec!["› q".to_owned()], "• intro"),
+        (AgentKind::Pi, vec![band(PERSON, "q"), band(PERSON, "")], " intro"),
     ] {
-        let nest_doc = build(
-            kind,
-            &TerminalLines::from_raw_lines(0, [person, intro, &deep_quote]),
-            None,
-        );
+        let mut lines = person;
+        lines.extend([intro.to_owned(), deep_quote.clone()]);
+        let nest_doc = build(kind, &TerminalLines::from_raw_lines(0, &lines), None);
         assert_eq!(nest_doc.validate(), Ok(()));
     }
 }
@@ -1026,15 +1032,17 @@ fn assert_inline_code_and_table_limits() {
     // 7. MAX_INLINES_PER_SPAN through every reader family + MAX_CODE_TOKENS + MAX_TABLE_COLUMNS + MAX_TABLE_ROWS
     let many_codes = "`a` ".repeat(2_000);
     for (kind, person, agent_line) in [
-        (AgentKind::Claude, "❯ q", format!("● {many_codes}")),
-        (AgentKind::Codex, "› q", format!("• {many_codes}")),
-        (AgentKind::OpenCode, "  ┃  q", format!("     {many_codes}")),
+        (AgentKind::Claude, vec!["❯ q".to_owned()], format!("● {many_codes}")),
+        (AgentKind::Codex, vec!["› q".to_owned()], format!("• {many_codes}")),
+        (
+            AgentKind::Pi,
+            vec![band(PERSON, "q"), band(PERSON, "")],
+            format!(" {many_codes}"),
+        ),
     ] {
-        let many_inlines_doc = build(
-            kind,
-            &TerminalLines::from_raw_lines(0, &[person.to_owned(), agent_line]),
-            None,
-        );
+        let mut lines = person;
+        lines.push(agent_line);
+        let many_inlines_doc = build(kind, &TerminalLines::from_raw_lines(0, &lines), None);
         assert_eq!(many_inlines_doc.validate(), Ok(()));
     }
 
@@ -1171,8 +1179,7 @@ fn run_2000_line_document_timing(label: &str, kind: AgentKind, fixture: &str) {
 fn document_2000_line_family_builds_meet_timing_budget() {
     run_2000_line_document_timing("claude", AgentKind::Claude, "c1-conversation.txt");
     run_2000_line_document_timing("line-format (codex)", AgentKind::Codex, "c18-codex.txt");
-    run_2000_line_document_timing("boxed (opencode)", AgentKind::OpenCode, "c18-opencode.txt");
-    run_2000_line_document_timing("boxed (pi)", AgentKind::Pi, "c18-pi-tool-dark.txt");
+    run_2000_line_document_timing("bands (pi)", AgentKind::Pi, "c18-pi-tool-dark.txt");
 }
 
 fn adversarial_plain_line() -> impl Strategy<Value = String> {
@@ -1368,13 +1375,12 @@ proptest! {
     fn random_terminal_lines_validate_across_all_reader_families(
         lines in prop::collection::vec(adversarial_plain_line(), 1..12),
     ) {
-        for (kind, person_prefix, agent_prefix) in [
-            (AgentKind::Claude, "❯ ", "● "),
-            (AgentKind::Codex, "› ", "• "),
-            (AgentKind::OpenCode, "  ┃  ", "     "),
+        for (kind, person, agent_prefix) in [
+            (AgentKind::Claude, vec![format!("❯ {}", lines[0])], "● "),
+            (AgentKind::Codex, vec![format!("› {}", lines[0])], "• "),
+            (AgentKind::Pi, vec![band(PERSON, &lines[0]), band(PERSON, "")], " "),
         ] {
-            let mut framed = Vec::with_capacity(lines.len() + 2);
-            framed.push(format!("{person_prefix}{}", lines[0]));
+            let mut framed = person;
             for line in &lines[1..] {
                 framed.push(format!("{agent_prefix}{line}"));
             }

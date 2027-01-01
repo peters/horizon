@@ -2,8 +2,15 @@
 //! recognized in their legal leading positions and that plain and raw views of
 //! every line agree.
 
+#[path = "common/pi_band.rs"]
+mod pi_band;
+
 use horizon_conversation::AgentKind;
 use horizon_conversation::reader::{RawBlockContent, RawQuestionState, TerminalLine, TerminalLines, read};
+use pi_band::{PERSON, band};
+
+/// The palette color of a tool call of Pi.
+const TOOL: u8 = 238;
 
 fn assert_result_plain_and_raw_agree(plain_lines: &[String], raw_lines: &[String]) {
     assert_eq!(
@@ -463,17 +470,23 @@ fn line_format_box_drawn_inside_agent_output_stays_in_agent_block() {
 }
 
 #[test]
-fn boxed_result_with_midline_rail_and_osc8_keeps_plain_and_raw_in_sync() {
+fn pi_result_with_midline_rail_and_osc8_keeps_plain_and_raw_in_sync() {
     let lines = [
-        "  ┃  run diff",
-        "",
-        "  ┃  $ git diff",
-        "  ┃  diff --git a/f b/f",
-        "  ┃  \x1b[32m+  ┃  nested rail\x1b[0m",
-        "  ┃      \x1b[36mprintln!(\"indented\");\x1b[0m",
-        "  ┃  \x1b]8;;https://example.com/rail/\u{2503}\x1b\\linked rail\x1b]8;;\x1b\\",
+        band(PERSON, "run diff"),
+        band(PERSON, ""),
+        String::new(),
+        band(TOOL, ""),
+        band(TOOL, "$ git diff"),
+        band(TOOL, "diff --git a/f b/f"),
+        band(TOOL, "\x1b[32m+  ┃  nested rail\x1b[39m"),
+        band(TOOL, "    \x1b[36mprintln!(\"indented\");\x1b[39m"),
+        band(
+            TOOL,
+            "\x1b]8;;https://example.com/rail/\u{2503}\x1b\\linked rail\x1b]8;;\x1b\\",
+        ),
+        band(TOOL, ""),
     ];
-    let doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(1, lines));
+    let doc = read(AgentKind::Pi, &TerminalLines::from_raw_lines(1, &lines));
     assert!(doc.has_conversation_form);
     assert_eq!(doc.blocks.len(), 3);
 
@@ -494,19 +507,22 @@ fn boxed_result_with_midline_rail_and_osc8_keeps_plain_and_raw_in_sync() {
 }
 
 #[test]
-fn boxed_content_quoting_another_agent_and_diff_stays_in_blocks() {
+fn pi_content_quoting_another_agent_and_diff_stays_in_blocks() {
     let lines = [
-        "  ┃  inspect transcript",
-        "",
-        "     The log contained \x1b[1m❯ prompt\x1b[0m, \x1b[36m● reply\x1b[0m, and ┃ rail mid-line.",
-        "",
-        "  ┃  $ git diff transcript.txt",
-        "  ┃  \x1b[31m-  ┃  old user box\x1b[0m",
-        "  ┃  \x1b[32m+  ┃  new user box\x1b[0m",
-        "  ┃  \x1b[31m-     → Read old.txt\x1b[0m",
-        "  ┃  \x1b[32m+     → Read new.txt\x1b[0m",
+        band(PERSON, "inspect transcript"),
+        band(PERSON, ""),
+        String::new(),
+        " The log contained \x1b[1m❯ prompt\x1b[0m, \x1b[36m● reply\x1b[0m, and ┃ rail mid-line.".to_owned(),
+        String::new(),
+        band(TOOL, ""),
+        band(TOOL, "$ git diff transcript.txt"),
+        band(TOOL, "\x1b[31m-  ┃  old user box\x1b[39m"),
+        band(TOOL, "\x1b[32m+  ┃  new user box\x1b[39m"),
+        band(TOOL, "\x1b[31m-     → Read old.txt\x1b[39m"),
+        band(TOOL, "\x1b[32m+     → Read new.txt\x1b[39m"),
+        band(TOOL, ""),
     ];
-    let doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(1, lines));
+    let doc = read(AgentKind::Pi, &TerminalLines::from_raw_lines(1, &lines));
     assert!(doc.has_conversation_form);
     assert_eq!(doc.blocks.len(), 4, "blocks: {:?}", doc.blocks);
 
@@ -533,29 +549,29 @@ fn boxed_content_quoting_another_agent_and_diff_stays_in_blocks() {
 }
 
 #[test]
-fn boxed_code_printing_glyphs_table_cells_and_drawn_box_stay_in_agent_block() {
-    let lines = [
-        "  ┃  show examples",
+fn pi_code_printing_glyphs_table_cells_and_drawn_box_stay_in_agent_block() {
+    let answer = [
+        " ```text",
+        " ┃  fenced rail must stay code",
+        " → Read fenced.txt",
+        " $ echo fenced",
+        " ▣ Build · fenced",
+        " ```",
         "",
-        "     ```text",
-        "  ┃  fenced rail must stay code",
-        "     → Read fenced.txt",
-        "     $ echo fenced",
-        "     ▣ Build · fenced",
-        "     ```",
+        " ┌────────┬──────────────┐",
+        " │ Glyph  │ Role         │",
+        " ├────────┼──────────────┤",
+        " │ →      │ inline tool  │",
+        " │ ▣      │ footer       │",
+        " └────────┴──────────────┘",
         "",
-        "     ┌────────┬──────────────┐",
-        "     │ Glyph  │ Role         │",
-        "     ├────────┼──────────────┤",
-        "     │ →      │ inline tool  │",
-        "     │ ▣      │ footer       │",
-        "     └────────┴──────────────┘",
-        "",
-        "     ┃  indented box inside agent output",
-        "     ┃  second line of drawn box",
-        "         $ indented_code_line",
+        " ┃  indented box inside agent output",
+        " ┃  second line of drawn box",
+        "     $ indented_code_line",
     ];
-    let doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(1, lines));
+    let mut lines = vec![band(PERSON, "show examples"), band(PERSON, ""), String::new()];
+    lines.extend(answer.map(str::to_owned));
+    let doc = read(AgentKind::Pi, &TerminalLines::from_raw_lines(1, &lines));
     assert!(doc.has_conversation_form);
     assert_eq!(
         doc.blocks.len(),
@@ -647,40 +663,17 @@ fn line_format_indented_result_rows_keep_indentation_and_sync_plain_with_raw() {
 }
 
 #[test]
-fn boxed_indented_result_rows_keep_indentation_and_sync_plain_with_raw() {
-    // OpenCode / Kilo Code heavy rail (`┃`) tool box.
-    for kind in [AgentKind::OpenCode, AgentKind::KiloCode] {
-        let lines = [
-            "  ┃  show file",
-            "",
-            "  ┃  $ cat main.rs",
-            "  ┃  fn main() {",
-            "  ┃      \x1b[36mprintln!(\"hi\");\x1b[0m",
-            "  ┃  }",
-        ];
-        let doc = read(kind, &TerminalLines::from_raw_lines(1, lines));
-        assert!(doc.has_conversation_form);
-        let RawBlockContent::Result { plain_lines, raw_lines } = &doc.blocks[2].content else {
-            panic!("expected {kind:?} Result block, got {:?}", doc.blocks);
-        };
-        assert_eq!(plain_lines, &["fn main() {", "    println!(\"hi\");", "}"]);
-        assert_result_plain_and_raw_agree(plain_lines, raw_lines);
-    }
-
-    // Pi full-row background band tool box.
-    let user_bg = "\x1b[48;5;236m";
-    let tool_bg = "\x1b[48;5;238m";
-    let pad = " ".repeat(30);
+fn pi_indented_result_rows_keep_indentation_and_sync_plain_with_raw() {
     let pi_lines = [
-        format!("{user_bg}{pad}\x1b[0m"),
-        format!("{user_bg} show app.py{pad}\x1b[0m"),
-        format!("{user_bg}{pad}\x1b[0m"),
+        band(PERSON, ""),
+        band(PERSON, "show app.py"),
+        band(PERSON, ""),
         String::new(),
-        format!("{tool_bg}{pad}\x1b[0m"),
-        format!("{tool_bg} \x1b[1mread\x1b[22m app.py{pad}\x1b[0m"),
-        format!("{tool_bg} def f():{pad}\x1b[0m"),
-        format!("{tool_bg}     \x1b[32mreturn 1\x1b[39m{pad}\x1b[0m"),
-        format!("{tool_bg}{pad}\x1b[0m"),
+        band(TOOL, ""),
+        band(TOOL, "\x1b[1mread\x1b[22m app.py"),
+        band(TOOL, "def f():"),
+        band(TOOL, "    \x1b[32mreturn 1\x1b[39m"),
+        band(TOOL, ""),
     ];
     let pi_doc = read(AgentKind::Pi, &TerminalLines::from_raw_lines(1, &pi_lines));
     assert!(pi_doc.has_conversation_form);

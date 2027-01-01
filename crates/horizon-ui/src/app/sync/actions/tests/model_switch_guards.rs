@@ -401,13 +401,13 @@ fn sync_remote_model_switch_refuses_every_blocked_state_with_zero_pty_bytes() {
         "unknown effort",
     );
 
-    let (_, opencode_local, opencode_writes, _) = add_capturing_home_panel(&mut app, PanelKind::OpenCode, b"ready\r\n");
+    let (_, grok_local, grok_writes, _) = add_capturing_home_panel(&mut app, PanelKind::Grok, b"ready\r\n");
     assert_remote_refusal_zero_bytes(
         &mut app,
-        &opencode_local,
+        &grok_local,
         "sonnet",
         "high",
-        &opencode_writes,
+        &grok_writes,
         ModelSwitchRefusal::UnsupportedAgent,
         "unsupported agent kind",
     );

@@ -31,14 +31,7 @@ fn only_a_reviewed_mode_is_a_default_and_never_a_bypass_mode() {
     assert_eq!(auto_mode_args(PanelKind::Claude), ["--permission-mode", "auto"]);
     assert_eq!(auto_mode_args(PanelKind::Agy), ["--mode", "auto"]);
     assert_eq!(auto_mode_args(PanelKind::Grok), ["--permission-mode", "auto"]);
-    for kind in [
-        PanelKind::OpenCode,
-        PanelKind::KiloCode,
-        PanelKind::Pi,
-        PanelKind::Shell,
-        PanelKind::Command,
-        PanelKind::Ssh,
-    ] {
+    for kind in [PanelKind::Pi, PanelKind::Shell, PanelKind::Command, PanelKind::Ssh] {
         assert!(auto_mode_args(kind).is_empty(), "{kind:?}");
     }
     for kind in crate::all_agent_kinds() {
@@ -170,8 +163,6 @@ fn a_custom_program_and_a_program_without_a_mode_stay_unchanged() {
         (PanelKind::Codex, Some("/opt/custom-codex")),
         (PanelKind::Claude, Some("claude-wrapper")),
         (PanelKind::Grok, Some("custom-grok")),
-        (PanelKind::OpenCode, None),
-        (PanelKind::KiloCode, None),
         (PanelKind::Pi, None),
         (PanelKind::Shell, None),
         (PanelKind::Command, Some("codex")),
@@ -263,8 +254,6 @@ fn each_default_preset_starts_its_agent_in_the_mode() {
     );
     assert!(line_of(PanelKind::Claude).ends_with(" --permission-mode auto"));
     assert_eq!(line_of(PanelKind::Agy), "agy --mode auto");
-    assert_eq!(line_of(PanelKind::OpenCode), "opencode");
-    assert_eq!(line_of(PanelKind::KiloCode), "kilo");
     assert_eq!(line_of(PanelKind::Pi), "pi");
 }
 

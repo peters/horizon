@@ -430,9 +430,7 @@ mod tests {
             PanelKind::Claude,
             PanelKind::Pi,
             PanelKind::Grok,
-            PanelKind::OpenCode,
             PanelKind::Agy,
-            PanelKind::KiloCode,
             PanelKind::Browser,
         ] {
             assert!(!title_reports_state(kind), "{kind:?}");

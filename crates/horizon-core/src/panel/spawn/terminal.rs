@@ -504,7 +504,6 @@ fn resolve_spawn_launch(
         opts.session_binding.clone(),
         opts.cwd.as_ref(),
         transcript,
-        opts.is_restore,
     )
 }
 

@@ -315,8 +315,6 @@ fn sync_reply_keeps_its_enter_on_each_recorded_screen_without_a_prompt() {
         ("codex", PanelKind::Codex),
         ("agy", PanelKind::Agy),
         ("grok", PanelKind::Grok),
-        ("kiloCode", PanelKind::KiloCode),
-        ("openCode", PanelKind::OpenCode),
         ("pi", PanelKind::Pi),
     ];
     let (mut with_enter, mut without_enter) = (0, 0);

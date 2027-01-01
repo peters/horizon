@@ -59,7 +59,7 @@ impl SyncSubscriber {
         Duration::from_millis(u64::from(DEFAULT_INPUT_TTL_MS))
     }
 
-    /// Whether the connected home holds ordinary messages sent while any of the seven agent kinds works.
+    /// Whether the connected home holds ordinary messages sent while an agent of any kind works.
     #[must_use]
     pub fn home_queues_working_messages(&self) -> bool {
         self.0.lock().message_submit.home_message_queue
@@ -79,7 +79,7 @@ impl SyncSubscriber {
     }
 
     /// Queue `paste` as one message to a working agent on a home that supports [`CAPABILITY_HOME_MESSAGE_QUEUE_V1`],
-    /// bypassing idle field-readback exclusions so all seven agent kinds enqueue in one input.
+    /// bypassing idle field-readback exclusions so all agent kinds enqueue in one input.
     #[must_use]
     pub fn submit_message_while_working(&self, node: &str, panel: &str, paste: &[u8]) -> Option<SyncInputDispatch> {
         self.submit_message_inner(node, panel, paste, true)

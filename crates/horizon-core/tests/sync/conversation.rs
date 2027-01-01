@@ -218,11 +218,12 @@ fn doc_with_revision(doc: &ConversationDocument, revision: u64) -> ConversationD
 }
 
 fn family_fixtures() -> Vec<(&'static str, SyncPanelKind, AgentKind, String, String)> {
-    let opencode_step1 = concat!(
+    let pi_step1 = concat!(
         "\r\n",
-        "  \x1b[38;2;92;156;245m\u{2503}\x1b[38;2;255;255;255m\x1b[48;2;20;20;20m  Check tide-pool tests                               \x1b[49m\r\n",
+        "\x1b[48;2;52;53;65m Check tide-pool tests\x1b[K\x1b[0m\r\n",
+        "\x1b[48;2;52;53;65m\x1b[K\x1b[0m\r\n",
         "\r\n",
-        "     Running the suite now.\r\n",
+        " Running the suite now.\r\n",
     );
     vec![
         (
@@ -233,11 +234,11 @@ fn family_fixtures() -> Vec<(&'static str, SyncPanelKind, AgentKind, String, Str
             "\r\n\u{23fa} All tests passed in tide-pool.\r\n\u{203a} [image] ~/work/out/step2.png (24KB)\r\n".into(),
         ),
         (
-            "opencode",
-            SyncPanelKind::OpenCode,
-            AgentKind::OpenCode,
-            opencode_step1.into(),
-            "\r\n     All tests passed in tide-pool.\r\n".into(),
+            "pi",
+            SyncPanelKind::Pi,
+            AgentKind::Pi,
+            pi_step1.into(),
+            "\r\n All tests passed in tide-pool.\r\n".into(),
         ),
         (
             "agy",

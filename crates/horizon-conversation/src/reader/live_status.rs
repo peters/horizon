@@ -38,12 +38,6 @@
 //! |---|---|---|---|---|
 //! | Live status row | Directly above the `❯` / `>` input box (final non-empty row before `body_end`, preceded by a blank line or `body_start`, outside any open code fence, and with no completed timing marker at or below it) | Indent 0–2, spinner (`⠋`–`⠏`, `✢`, `✳`, `✶`, `✻`, `✽`, `◦`) + space + either ellipsis word (`…`/`...`) or balanced trailing `(... esc to interrupt)` / `(... ctrl+c to ...)` | Yes | `❯ `, `> `, `┃`, `│`, `▎`, `• `, `● `, `◆ `, `◈ `, `╶╶ `, `▾ `, prose/code/quotes mid-body |
 //!
-//! ## `OpenCode` and Kilo Code (`AgentKind::OpenCode`, `AgentKind::KiloCode`)
-//!
-//! | Signal | Position relative to input box | Positive structure | Means working | Must not count |
-//! |---|---|---|---|---|
-//! | Live status row | Directly above the composer rail (`╹▀▀▀▀`), final non-empty row before `body_end`, outside any `BoxSpan` and open code fence, preceded by a blank line or start of window, and not preceded/followed by a `▣` completed turn footer at the tail | Indent 0–5, braille (`\u{2800}`–`\u{28FF}`) or star spinner (`✢`, `✳`, `✶`, `✻`, `✽`, `◦`) + space + either ellipsis word (`…`/`...`) or balanced trailing `(... esc to interrupt)` / `(... esc to cancel)` | Yes | `▣` completed footers, `+ Thought` lines, `┃` rail boxes, `│` quotes, code fences, prose mid-body |
-//!
 //! ## Pi (`AgentKind::Pi`)
 //!
 //! | Signal | Position relative to input box | Positive structure | Means working | Must not count |
@@ -61,14 +55,11 @@ use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
 use crate::reader::raw::RawStatus;
 use crate::reader::timing::is_duration_token;
 
-/// Maximum leading spaces allowed before an `OpenCode`/Kilo Code live status row.
-const MAX_OPEN_CODE_STATUS_INDENT: usize = 5;
-
 /// Spinner glyphs used by Claude Code active status rows, including ASCII `*`
 /// (observed in Claude Code 2.1.340 alongside `·`, `✢`, `✶`, `✻`, `✽`).
 const CLAUDE_ACTIVE_SPINNERS: &[char] = &['·', '✢', '*', '✳', '✶', '✻', '✽'];
 
-/// Unicode spinner glyphs used by Codex/Agy/Grok/Boxed active status rows.
+/// Unicode spinner glyphs used by Codex/Agy/Grok/Pi active status rows.
 const AGENT_ACTIVE_SPINNERS: &[char] = &['✢', '✳', '✶', '✻', '✽', '◦'];
 
 const fn is_braille_spinner(ch: char) -> bool {
@@ -326,17 +317,11 @@ fn parse_agy_live_thought(plain: &str) -> Option<RawStatus> {
     })
 }
 
-/// Parse a live working status row for a boxed-format agent (`OpenCode`,
-/// `KiloCode`, `Pi`). Callers must invoke this **only** on the isolated final
-/// non-empty row directly above the composer box.
+/// Parse a live working status row of `Pi`. Callers must invoke this **only**
+/// on the isolated final non-empty row directly above the composer box.
 #[must_use]
-pub(crate) fn parse_boxed_live_status(kind: AgentKind, plain: &str) -> Option<RawStatus> {
-    let max_indent = match kind {
-        AgentKind::OpenCode | AgentKind::KiloCode => MAX_OPEN_CODE_STATUS_INDENT,
-        AgentKind::Pi => MAX_RAIL_INDENT,
-        _ => return None,
-    };
-    parse_spinner_live_status(plain, max_indent, false, &["esc to interrupt", "esc to cancel"])
+pub(crate) fn parse_pi_live_status(plain: &str) -> Option<RawStatus> {
+    parse_spinner_live_status(plain, MAX_RAIL_INDENT, false, &["esc to interrupt", "esc to cancel"])
 }
 
 /// Return `true` when `plain` matches the positive live-status structure for
@@ -347,7 +332,7 @@ pub(crate) fn is_live_status_line(kind: AgentKind, plain: &str) -> bool {
     match kind {
         AgentKind::Claude => parse_claude_live_status(plain).is_some(),
         AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => parse_line_format_live_status(kind, plain).is_some(),
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => parse_boxed_live_status(kind, plain).is_some(),
+        AgentKind::Pi => parse_pi_live_status(plain).is_some(),
     }
 }
 

@@ -244,7 +244,7 @@ fn idle_answers_with_every_status_phrase_and_spinner_in_prose_quote_tool_and_cod
         }
     }
 
-    // Also verify Agy, Grok, OpenCode, KiloCode, and Pi never trigger Working
+    // Also verify Agy, Grok and Pi never trigger Working
     // from status phrases inside prose, quotes, code fences, or above completed footers.
     let agy_idle = [
         "> Show status examples.",
@@ -280,23 +280,6 @@ fn idle_answers_with_every_status_phrase_and_spinner_in_prose_quote_tool_and_cod
         "  ? for shortcuts · ⇣ 1.2k tokens",
     ];
     assert!(!is_active_work(&build_from_lines(AgentKind::Grok, &grok_idle)));
-
-    let opencode_idle = [
-        "  ┃  Show status examples.",
-        "",
-        "     ✽ Working… (4s)",
-        "     │ ✻ Thinking... (esc to interrupt)",
-        "     ```",
-        "     ⠋ Working (12s • esc to interrupt)",
-        "     ```",
-        "     ▣  Build · example · 90ms",
-        "",
-        "  ┃  ",
-        "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
-        "     ctrl+p commands",
-    ];
-    assert!(!is_active_work(&build_from_lines(AgentKind::OpenCode, &opencode_idle)));
-    assert!(!is_active_work(&build_from_lines(AgentKind::KiloCode, &opencode_idle)));
 
     let pi_idle = [
         "\x1b[48;2;33;59;73m                                                                \x1b[49m",
@@ -833,8 +816,6 @@ fn parse_manifest_agent_kind(name: &str) -> AgentKind {
         "codex" => AgentKind::Codex,
         "agy" => AgentKind::Agy,
         "grok" => AgentKind::Grok,
-        "opencode" => AgentKind::OpenCode,
-        "kilocode" => AgentKind::KiloCode,
         "pi" => AgentKind::Pi,
         other => panic!("unexpected agent_kind in differential manifest: {other}"),
     }

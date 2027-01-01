@@ -150,7 +150,7 @@ mod tests {
             assert!(on_alternate_screen(AgentKind::Codex, columns, &view), "{columns}");
             assert!(!on_alternate_screen(AgentKind::Codex, columns + 2, &view), "{columns}");
             assert!(!on_alternate_screen(AgentKind::Claude, columns, &view));
-            assert!(!on_alternate_screen(AgentKind::OpenCode, columns, &view));
+            assert!(!on_alternate_screen(AgentKind::Pi, columns, &view));
         }
     }
 
@@ -181,7 +181,7 @@ mod tests {
                 let mut screen = codex_rows(columns, footer);
                 assert!(is_codex_view(&screen), "{columns}: {footer:?}");
                 assert!(!is_on_live_rows(AgentKind::Claude, &screen));
-                assert!(!is_on_live_rows(AgentKind::OpenCode, &screen));
+                assert!(!is_on_live_rows(AgentKind::Pi, &screen));
 
                 // The panel has another width, and Codex did not draw again.
                 screen.columns += 2;

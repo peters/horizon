@@ -66,9 +66,7 @@ pub(crate) fn agent_kind_from_sync_panel(kind: i32) -> Option<AgentKind> {
     match SyncPanelKind::try_from(kind).ok()? {
         SyncPanelKind::Claude => Some(AgentKind::Claude),
         SyncPanelKind::Codex => Some(AgentKind::Codex),
-        SyncPanelKind::OpenCode => Some(AgentKind::OpenCode),
         SyncPanelKind::Agy => Some(AgentKind::Agy),
-        SyncPanelKind::KiloCode => Some(AgentKind::KiloCode),
         SyncPanelKind::Pi => Some(AgentKind::Pi),
         SyncPanelKind::Grok => Some(AgentKind::Grok),
         SyncPanelKind::Unspecified

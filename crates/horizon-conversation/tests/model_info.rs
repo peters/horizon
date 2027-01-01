@@ -1,5 +1,5 @@
 //! Exhaustive tests for reading model name and effort level across EVERY
-//! terminal and smoke fixture in the repository for all seven agent kinds.
+//! terminal and smoke fixture in the repository for every agent kind.
 //!
 //! Adding a new file to `crates/horizon-conversation/tests/fixtures/terminal/`
 //! or `scripts/conversation-smoke/fixtures/` without adding a row to the table
@@ -856,57 +856,6 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         origin: FixtureOrigin::RealRecording,
         expected: Some(("Gemini 4 Neon", Some("high"))), // Both banner `Gemini 4 Neon (High)` and status bar.
     },
-    // --- OpenCode: real recordings ---
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c18-opencode.txt",
-        kind: AgentKind::OpenCode,
-        origin: FixtureOrigin::RealRecording,
-        expected: Some(("Big Pickle", None)), // Footer: `┃  Build · Big Pickle OpenCode Zen`
-    },
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c18-opencode-wide.txt",
-        kind: AgentKind::OpenCode,
-        origin: FixtureOrigin::RealRecording,
-        expected: Some(("Big Pickle", None)), // Footer: `┃  Build · Big Pickle OpenCode Zen`
-    },
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c20-opencode-layout.txt",
-        kind: AgentKind::OpenCode,
-        origin: FixtureOrigin::RealRecording,
-        expected: Some(("Big Pickle", None)), // Footer: `┃  Build · Big Pickle OpenCode`
-    },
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c23-opencode-inline.txt",
-        kind: AgentKind::OpenCode,
-        origin: FixtureOrigin::RealRecording,
-        expected: None, // Body excerpt only.
-    },
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c24-opencode-loop.txt",
-        kind: AgentKind::OpenCode,
-        origin: FixtureOrigin::RealRecording,
-        expected: None, // Body excerpt only.
-    },
-    // --- KiloCode: real recordings ---
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c18-kilo.txt",
-        kind: AgentKind::KiloCode,
-        origin: FixtureOrigin::RealRecording,
-        expected: Some(("Auto Free", None)), // Footer: `┃  Code  · Auto Free Kilo Gateway`
-    },
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c18-kilo-wide.txt",
-        kind: AgentKind::KiloCode,
-        origin: FixtureOrigin::RealRecording,
-        expected: Some(("Auto Free", None)), // Footer: `┃  Code  · Auto Free Kilo Gateway`
-    },
     // --- Pi: real recordings ---
     FixtureCase {
         dir: FixtureDir::Terminal,
@@ -1066,20 +1015,6 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Smoke,
-        file: "kilocode.txt",
-        kind: AgentKind::KiloCode,
-        origin: FixtureOrigin::SyntheticUnitFixture,
-        expected: None,
-    },
-    FixtureCase {
-        dir: FixtureDir::Smoke,
-        file: "opencode.txt",
-        kind: AgentKind::OpenCode,
-        origin: FixtureOrigin::SyntheticUnitFixture,
-        expected: None,
-    },
-    FixtureCase {
-        dir: FixtureDir::Smoke,
         file: "pi.txt",
         kind: AgentKind::Pi,
         origin: FixtureOrigin::SyntheticUnitFixture,
@@ -1166,8 +1101,6 @@ fn every_fixture_in_terminal_and_smoke_dirs_has_a_table_row_and_matches() {
         AgentKind::Claude,
         AgentKind::Codex,
         AgentKind::Agy,
-        AgentKind::OpenCode,
-        AgentKind::KiloCode,
         AgentKind::Pi,
         AgentKind::Grok,
     ] {
@@ -1188,8 +1121,6 @@ fn non_agent_shell_returns_none_for_every_agent_kind() {
         AgentKind::Claude,
         AgentKind::Codex,
         AgentKind::Agy,
-        AgentKind::OpenCode,
-        AgentKind::KiloCode,
         AgentKind::Pi,
         AgentKind::Grok,
     ] {
@@ -1444,25 +1375,14 @@ fn codex_and_agy_recorded_confirmations_and_unconfirmed_commands_follow_same_rul
 }
 
 #[test]
-fn kinds_without_recorded_confirmations_stay_neutral_after_model_command() {
-    let cases = [
-        (AgentKind::OpenCode, "c18-opencode.txt", "┃  /model"),
-        (AgentKind::KiloCode, "c18-kilo.txt", "┃  /model"),
-        (AgentKind::Grok, "c18-grok-draft.txt", "❯ /model"),
-    ];
-    for (kind, fixture, cmd) in cases {
-        let base = load_fixture(FixtureDir::Terminal, fixture);
-        assert!(
-            extract_model_info(kind, &base).is_some(),
-            "{kind:?} baseline should have live footer model"
-        );
-        let after_cmd = append_lines(base, &[cmd]);
-        assert_eq!(
-            extract_model_info(kind, &after_cmd),
-            None,
-            "{kind:?} must go neutral after a model command with no recorded confirmation"
-        );
-    }
+fn a_kind_without_a_recorded_confirmation_stays_neutral_after_a_model_command() {
+    let base = load_fixture(FixtureDir::Terminal, "c18-grok-draft.txt");
+    assert!(
+        extract_model_info(AgentKind::Grok, &base).is_some(),
+        "the baseline should have a live footer model"
+    );
+    let after_cmd = append_lines(base, &["❯ /model"]);
+    assert_eq!(extract_model_info(AgentKind::Grok, &after_cmd), None);
 }
 
 #[test]

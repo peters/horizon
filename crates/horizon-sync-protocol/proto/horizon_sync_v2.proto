@@ -11,14 +11,16 @@ enum DeviceRole {
 
 // Kind of panel published by a Horizon node.
 enum PanelKind {
+  // OpenCode and Kilo Code, removed on 1 January 2027. Do not use these numbers and names again.
+  reserved 5, 7;
+  reserved "PANEL_KIND_OPEN_CODE", "PANEL_KIND_KILO_CODE";
+
   PANEL_KIND_UNSPECIFIED = 0;
   PANEL_KIND_SHELL = 1;
   PANEL_KIND_SSH = 2;
   PANEL_KIND_CODEX = 3;
   PANEL_KIND_CLAUDE = 4;
-  PANEL_KIND_OPEN_CODE = 5;
   PANEL_KIND_AGY = 6;
-  PANEL_KIND_KILO_CODE = 7;
   PANEL_KIND_PI = 8;
   PANEL_KIND_GROK = 9;
   PANEL_KIND_COMMAND = 10;

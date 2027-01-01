@@ -1,4 +1,4 @@
-//! Messages sent while any of the seven agent kinds works enter the shared home message queue (`SYNC-247`,
+//! Messages sent while an agent of any kind works enter the shared home message queue (`SYNC-247`,
 //! `CONV-354`). They go out together once the turn finishes, or when the person sends them now (`CONV-355`).
 
 use std::time::Duration;
@@ -91,24 +91,6 @@ const IDLE_AGY: &[u8] = concat!(
 )
 .as_bytes();
 
-const WORKING_OPENCODE: &[u8] = concat!(
-    "\x1b[?2004h\x1b[2J\x1b[3J\x1b[H┃  Count the garden badges.\r\n\r\n",
-    "⣾ Thinking... (esc to interrupt)\r\n\r\n",
-    "┃  \r\n",
-    "╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\r\n",
-    "  ctrl+p commands\r\n",
-)
-.as_bytes();
-
-const IDLE_OPENCODE: &[u8] = concat!(
-    "\x1b[?2004h\x1b[2J\x1b[3J\x1b[H┃  Count the garden badges.\r\n\r\n",
-    "Found twelve badges.\r\n\r\n",
-    "┃  \r\n",
-    "╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\r\n",
-    "  ctrl+p commands\r\n",
-)
-.as_bytes();
-
 const WORKING_PI: &[u8] = concat!(
     "\x1b[?2004h\x1b[2J\x1b[3J\x1b[H\x1b[48;2;52;53;65m Count the garden badges.\x1b[K\x1b[0m\r\n",
     "\x1b[48;2;52;53;65m\x1b[K\x1b[0m\r\n\r\n",
@@ -127,13 +109,11 @@ const IDLE_PI: &[u8] = concat!(
 )
 .as_bytes();
 
-fn all_working_and_idle_kinds() -> [(PanelKind, &'static [u8], &'static [u8]); 7] {
+fn all_working_and_idle_kinds() -> [(PanelKind, &'static [u8], &'static [u8]); 5] {
     [
         (PanelKind::Claude, WORKING_CLAUDE, IDLE_CLAUDE),
         (PanelKind::Codex, WORKING_CODEX, IDLE_CODEX),
-        (PanelKind::OpenCode, WORKING_OPENCODE, IDLE_OPENCODE),
         (PanelKind::Agy, WORKING_AGY, IDLE_AGY),
-        (PanelKind::KiloCode, WORKING_OPENCODE, IDLE_OPENCODE),
         (PanelKind::Pi, WORKING_PI, IDLE_PI),
         (PanelKind::Grok, WORKING_GROK_TRANSCRIPT, IDLE_GROK_TRANSCRIPT),
     ]
@@ -163,7 +143,7 @@ fn press_enter(ctx: &egui::Context, app: &mut super::HorizonApp) {
 }
 
 #[test]
-fn enter_and_send_queue_on_home_for_all_seven_agents_and_drain_fifo_when_idle() {
+fn enter_and_send_queue_on_home_for_every_agent_and_drain_fifo_when_idle() {
     for (kind, working_screen, idle_screen) in all_working_and_idle_kinds() {
         for by_click in [false, true] {
             let (_temp, ctx, mut app) = app_with_flag(true);
@@ -250,19 +230,10 @@ fn stop_key(kind: PanelKind) -> Vec<u8> {
     if kind == PanelKind::Grok { b"\x03" } else { b"\x1b" }.to_vec()
 }
 
-/// What went to the agent after the Stop key. Two agents get a second Escape a moment later, from its own thread.
-fn writes_after_stop(writes: &super::CapturedWrites, kind: PanelKind) -> Vec<Vec<u8>> {
-    let mut sent = take_writes(writes);
-    if matches!(kind, PanelKind::OpenCode | PanelKind::KiloCode) {
-        sent.retain(|bytes| *bytes != stop_key(kind));
-    }
-    sent
-}
-
 const BOTH: &[u8] = b"\x1b[200~Use blue\n\nOnly the locks\x1b[201~";
 
 #[test]
-fn stop_keeps_the_messages_of_all_seven_agents_and_a_later_message_goes_out_alone() {
+fn stop_keeps_the_messages_of_every_agent_and_a_later_message_goes_out_alone() {
     for (kind, working_screen, idle_screen) in all_working_and_idle_kinds() {
         let (_temp, ctx, mut app) = app_with_flag(true);
         let mut clock = TestClock::new(&ctx);
@@ -281,23 +252,19 @@ fn stop_keeps_the_messages_of_all_seven_agents_and_a_later_message_goes_out_alon
 
         show_idle(&ctx, &mut app, id, idle_screen);
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_secs(3)));
-        assert_eq!(
-            writes_after_stop(&writes, kind),
-            [] as [Vec<u8>; 0],
-            "{kind:?}: kept messages wait"
-        );
+        assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0], "{kind:?}: kept messages wait");
         assert!(!app.has_pending_home_message_queues(), "{kind:?}: the home can rest");
 
         let _ = frame(&ctx, &mut app, vec![Event::Text("Count the gates".into())]);
         press_enter(&ctx, &mut app);
-        let sent = writes_after_stop(&writes, kind);
+        let sent = take_writes(&writes);
         assert_eq!(sent, [b"\x1b[200~Count the gates\x1b[201~".to_vec()], "{kind:?}");
         assert_eq!(waiting(&app, id), kept, "{kind:?}");
     }
 }
 
 #[test]
-fn send_now_stops_each_of_the_seven_agents_and_then_sends_all_messages_together() {
+fn send_now_stops_every_agent_and_then_sends_all_messages_together() {
     for (kind, working_screen, idle_screen) in all_working_and_idle_kinds() {
         let (_temp, ctx, mut app) = app_with_flag(true);
         let mut clock = TestClock::new(&ctx);
@@ -311,23 +278,19 @@ fn send_now_stops_each_of_the_seven_agents_and_then_sends_all_messages_together(
             "{kind:?}: the agent stops first"
         );
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(50)));
-        assert_eq!(
-            writes_after_stop(&writes, kind),
-            [] as [Vec<u8>; 0],
-            "{kind:?}: it still works"
-        );
+        assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0], "{kind:?}: it still works");
 
         show_idle(&ctx, &mut app, id, idle_screen);
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(300)));
         assert_eq!(
-            writes_after_stop(&writes, kind),
+            take_writes(&writes),
             [] as [Vec<u8>; 0],
             "{kind:?}: too soon after the key"
         );
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(300)));
-        assert_eq!(writes_after_stop(&writes, kind), [BOTH.to_vec()], "{kind:?}");
+        assert_eq!(take_writes(&writes), [BOTH.to_vec()], "{kind:?}");
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
-        assert_eq!(writes_after_stop(&writes, kind), [b"\r".to_vec()], "{kind:?}");
+        assert_eq!(take_writes(&writes), [b"\r".to_vec()], "{kind:?}");
         assert!(waiting(&app, id).is_empty(), "{kind:?}");
     }
 }

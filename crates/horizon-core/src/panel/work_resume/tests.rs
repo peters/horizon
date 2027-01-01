@@ -348,13 +348,6 @@ fn exercise_catalog_rows(panel: &mut Panel, home: &std::path::Path) {
                  INSERT INTO threads VALUES ('fixture-session', NULL, 'cli', 'Fixture', '/repo', 1, 0);",
             ),
             (
-                PanelKind::OpenCode,
-                crate::opencode_paths::opencode_db_path().expect("session DB path"),
-                "session",
-                "CREATE TABLE session (id TEXT, title TEXT, directory TEXT, time_updated INTEGER, time_archived INTEGER, parent_id TEXT);
-                 INSERT INTO session VALUES ('fixture-session', 'Fixture', '/repo', 1, NULL, NULL);",
-            ),
-            (
                 PanelKind::Grok,
                 crate::local_store::grok_sessions_db_path().expect("session DB path"),
                 "session_docs",

@@ -346,9 +346,7 @@ fn only_local_agent_panels_receive_named_secrets_never_shells_ssh_or_remote_mach
     for agent_kind in [
         PanelKind::Codex,
         PanelKind::Claude,
-        PanelKind::OpenCode,
         PanelKind::Agy,
-        PanelKind::KiloCode,
         PanelKind::Pi,
         PanelKind::Grok,
     ] {

@@ -109,18 +109,14 @@ const GROK: AutoMode = AutoMode {
     own_choice: None,
 };
 
-/// `OpenCode` and `KiloCode` have only `--auto`, which approves each action
-/// without a review, and Pi has no approval at all: this rule selects nothing
-/// for them.
+/// Pi has no approval at all: this rule selects nothing for it.
 const fn auto_mode(kind: PanelKind) -> Option<AutoMode> {
     match kind {
         PanelKind::Codex => Some(CODEX),
         PanelKind::Claude => Some(CLAUDE),
         PanelKind::Agy => Some(AGY),
         PanelKind::Grok => Some(GROK),
-        PanelKind::OpenCode
-        | PanelKind::KiloCode
-        | PanelKind::Pi
+        PanelKind::Pi
         | PanelKind::Shell
         | PanelKind::Ssh
         | PanelKind::Command

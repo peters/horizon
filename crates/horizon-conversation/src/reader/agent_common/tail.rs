@@ -1,21 +1,19 @@
 //! Trailing composer-box, draft-prompt, and footer-hint trimming shared by
-//! line-format and boxed-format readers.
+//! line-format and Pi readers.
 
 use crate::AgentKind;
 use crate::reader::common::{is_border, strip_left, trim_spaces};
-use crate::reader::input::{TerminalLine, display_width};
+use crate::reader::input::TerminalLine;
 
 use crate::reader::live_status::is_live_status_line;
 
 use super::codex::drop_codex_tail;
-use super::{full_row_band_bg, is_dim_placeholder, is_heavy_rail, strip_heavy_border};
+use super::{full_row_band_bg, is_dim_placeholder};
 
 const AGENT_FOOTER_HINTS: &[&str] = &[
     "? for shortcuts",
     "shift+tab",
     "ctrl+c",
-    "ctrl+p",
-    "tab agents",
     "context left",
     "ai credits:",
     "esc to interrupt",
@@ -52,12 +50,6 @@ pub(crate) fn drop_agent_tail(terminal_slice: &[TerminalLine], plain_slice: &[St
             .rposition(|line| !line.is_empty())
             .map_or(0, |i| i + 1)
     };
-    let walk_up_heavy = |mut top: usize| -> usize {
-        while top > 0 && is_heavy_rail(&plain_slice[top - 1]) {
-            top -= 1;
-        }
-        top
-    };
 
     if kind == AgentKind::Codex {
         return drop_codex_tail(terminal_slice, plain_slice);
@@ -68,17 +60,7 @@ pub(crate) fn drop_agent_tail(terminal_slice: &[TerminalLine], plain_slice: &[St
         return 0;
     }
 
-    let is_open_code = matches!(kind, AgentKind::OpenCode | AgentKind::KiloCode);
-    if is_open_code {
-        let bar = (0..tail)
-            .rev()
-            .filter(|&i| !plain_slice[i].is_empty())
-            .take(5)
-            .find(|&i| open_code_composer_bottom_edge(&plain_slice[i]).is_some());
-        if let Some(bar_idx) = bar {
-            return trim_blanks(walk_up_heavy(bar_idx));
-        }
-    } else if let Some(box_start) = paired_composer_start(terminal_slice, plain_slice, tail, kind) {
+    if let Some(box_start) = paired_composer_start(terminal_slice, plain_slice, tail, kind) {
         return trim_blanks(box_start);
     }
 
@@ -110,19 +92,7 @@ pub(crate) fn drop_agent_tail(terminal_slice: &[TerminalLine], plain_slice: &[St
         }
     }
 
-    if dropped && is_open_code {
-        let trimmed_cut = trim_blanks(cut);
-        if trimmed_cut > 0 && is_heavy_rail(&plain_slice[trimmed_cut - 1]) {
-            let top = walk_up_heavy(trimmed_cut);
-            let inner: Vec<&str> = (top..trimmed_cut)
-                .map(|i| trim_spaces(strip_heavy_border(&plain_slice[i]).body))
-                .filter(|s| !s.is_empty())
-                .collect();
-            if inner.is_empty() || inner.last().is_some_and(|s| s.contains(" · ")) {
-                cut = top;
-            }
-        }
-    } else if dropped && !dropped_empty_prompt && matches!(kind, AgentKind::Codex | AgentKind::Grok) {
+    if dropped && !dropped_empty_prompt && matches!(kind, AgentKind::Codex | AgentKind::Grok) {
         let trimmed_cut = trim_blanks(cut);
         if trimmed_cut > 0 {
             let mut lead = trimmed_cut - 1;
@@ -463,34 +433,6 @@ fn is_draft_prompt_line(plain: &str, kind: AgentKind) -> bool {
     }
     let lead = strip_left(plain, 2);
     lead.starts_with("❯ ") || lead.starts_with("❯\u{00A0}")
-}
-
-/// Detect the bottom edge (`╹▀▀▀▀...`) of an `OpenCode`/Kilo Code composer rail,
-/// returning the column index immediately past the last block glyph.
-#[must_use]
-pub(crate) fn open_code_composer_bottom_edge(line: &str) -> Option<usize> {
-    let mut col = 0usize;
-    let mut saw_corner = false;
-    let mut blocks = 0usize;
-    let mut last_end = 0usize;
-    for ch in line.chars() {
-        let w = display_width(ch);
-        if !saw_corner {
-            if ch != '\u{2579}' && ch != ' ' {
-                return None;
-            }
-            saw_corner = ch == '\u{2579}';
-        } else if ch == '\u{2580}' {
-            blocks += 1;
-            last_end = col + w;
-        } else if blocks > 0 {
-            break;
-        } else {
-            return None;
-        }
-        col += w;
-    }
-    (blocks >= 16).then_some(last_end)
 }
 
 /// Return `true` when `plain` is an empty prompt glyph (`❯`, `>`, or `›`).

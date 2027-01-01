@@ -189,7 +189,6 @@ impl Panel {
                 resume: &self.resume,
                 session_binding: self.session_binding.as_ref(),
                 should_resume_binding: should_resume,
-                is_restore: true,
             },
         );
 
@@ -601,7 +600,6 @@ mod tests {
                 resume,
                 session_binding: binding,
                 should_resume_binding: binding.is_some(),
-                is_restore: true,
             },
         );
         let joined = launch_args.join(" ");

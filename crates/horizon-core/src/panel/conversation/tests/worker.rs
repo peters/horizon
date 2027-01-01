@@ -18,9 +18,7 @@ fn agent_kind_mapping_and_fallback_states() {
     for (panel_kind, expected) in [
         (PanelKind::Claude, Some(AgentKind::Claude)),
         (PanelKind::Codex, Some(AgentKind::Codex)),
-        (PanelKind::OpenCode, Some(AgentKind::OpenCode)),
         (PanelKind::Agy, Some(AgentKind::Agy)),
-        (PanelKind::KiloCode, Some(AgentKind::KiloCode)),
         (PanelKind::Pi, Some(AgentKind::Pi)),
         (PanelKind::Grok, Some(AgentKind::Grok)),
         (PanelKind::Shell, None),

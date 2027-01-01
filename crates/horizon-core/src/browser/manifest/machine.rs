@@ -44,9 +44,7 @@ pub enum MachinePanelPreset {
     Shell,
     Claude,
     Codex,
-    OpenCode,
     Agy,
-    KiloCode,
     Pi,
     Grok,
 }
@@ -59,9 +57,7 @@ impl MachinePanelPreset {
             Self::Shell => PanelKind::Shell,
             Self::Claude => PanelKind::Claude,
             Self::Codex => PanelKind::Codex,
-            Self::OpenCode => PanelKind::OpenCode,
             Self::Agy => PanelKind::Agy,
-            Self::KiloCode => PanelKind::KiloCode,
             Self::Pi => PanelKind::Pi,
             Self::Grok => PanelKind::Grok,
         }

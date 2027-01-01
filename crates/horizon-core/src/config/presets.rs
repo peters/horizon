@@ -50,22 +50,6 @@ impl PresetConfig {
     }
 }
 
-pub(crate) fn default_opencode_presets() -> [PresetConfig; 1] {
-    [default_opencode_preset()]
-}
-
-pub(crate) fn default_opencode_preset() -> PresetConfig {
-    PresetConfig {
-        name: "OpenCode".to_string(),
-        alias: Some("oc".to_string()),
-        kind: PanelKind::OpenCode,
-        command: None,
-        args: Vec::new(),
-        resume: PanelResume::Fresh,
-        ssh_connection: None,
-    }
-}
-
 /// Single Agy preset. `--mode auto` auto-approves workspace file edits and
 /// sandboxed terminal commands while evaluating out-of-sandbox commands
 /// automatically; safer than `--dangerously-skip-permissions` and the right
@@ -86,22 +70,6 @@ pub(crate) fn default_agy_preset() -> PresetConfig {
 
 pub(crate) fn default_agy_presets() -> [PresetConfig; 1] {
     [default_agy_preset()]
-}
-
-pub(crate) fn default_kilo_presets() -> [PresetConfig; 1] {
-    [default_kilo_preset()]
-}
-
-pub(crate) fn default_kilo_preset() -> PresetConfig {
-    PresetConfig {
-        name: "KiloCode".to_string(),
-        alias: Some("kc".to_string()),
-        kind: PanelKind::KiloCode,
-        command: None,
-        args: Vec::new(),
-        resume: PanelResume::Fresh,
-        ssh_connection: None,
-    }
 }
 
 pub(crate) fn default_pi_preset() -> PresetConfig {
@@ -135,31 +103,6 @@ pub(crate) fn default_grok_preset() -> PresetConfig {
 
 pub(crate) fn default_grok_presets() -> [PresetConfig; 1] {
     [default_grok_preset()]
-}
-
-fn insert_missing_agent_presets(presets: &mut Vec<PresetConfig>, defaults: impl IntoIterator<Item = PresetConfig>) {
-    for default_preset in defaults {
-        let expected_name = default_preset.name.to_ascii_lowercase();
-        let expected_alias = default_preset.alias.as_deref().map(str::to_ascii_lowercase);
-        let exists = presets.iter().any(|preset| {
-            preset.name.eq_ignore_ascii_case(&default_preset.name)
-                || preset
-                    .alias
-                    .as_deref()
-                    .zip(expected_alias.as_deref())
-                    .is_some_and(|(alias, expected)| alias.eq_ignore_ascii_case(expected))
-                || (preset.kind == default_preset.kind && preset.resume == default_preset.resume)
-                || preset.name.to_ascii_lowercase() == expected_name
-        });
-
-        if !exists {
-            presets.push(default_preset);
-        }
-    }
-}
-
-pub(crate) fn insert_missing_opencode_presets(presets: &mut Vec<PresetConfig>) {
-    insert_missing_agent_presets(presets, default_opencode_presets());
 }
 
 pub(crate) fn insert_missing_agy_presets(presets: &mut Vec<PresetConfig>) {
@@ -223,10 +166,6 @@ fn command_targets_agy(command: Option<&str>) -> bool {
     basename.eq_ignore_ascii_case("agy")
         || basename.eq_ignore_ascii_case("agy.exe")
         || basename.eq_ignore_ascii_case("agy.cmd")
-}
-
-pub(crate) fn insert_missing_kilo_presets(presets: &mut Vec<PresetConfig>) {
-    insert_missing_agent_presets(presets, default_kilo_presets());
 }
 
 pub(crate) fn insert_missing_pi_presets(presets: &mut Vec<PresetConfig>) {
@@ -339,9 +278,7 @@ pub(super) fn default_presets() -> Vec<PresetConfig> {
         default_codex_preset(),
         default_claude_preset(),
     ];
-    presets.extend(default_opencode_presets());
     presets.extend(default_agy_presets());
-    presets.extend(default_kilo_presets());
     insert_missing_pi_presets(&mut presets);
     presets.extend(default_grok_presets());
     insert_missing_browser_preset(&mut presets);

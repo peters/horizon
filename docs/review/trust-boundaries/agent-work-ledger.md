@@ -307,8 +307,8 @@ untrusted input.
   `AttentionBoard::screen_over_open_prompt`). A view that covers the menu is not
   evidence. A menu that is only in the scrollback is no evidence for an open and no
   evidence for a closed prompt
-  (`crates/horizon-core/src/panel/conversation/live_menu.rs`). The reader knows no input field of `OpenCode`, `KiloCode` and `Pi`, so
-  their idle screen is sufficient. For a question of `Claude Code`, a view that
+  (`crates/horizon-core/src/panel/conversation/live_menu.rs`). The reader knows no input field of `Pi`, so
+  its idle screen is sufficient. For a question of `Claude Code`, a view that
   covers the form is the open question while its last row says that a dialog waits
   (`crates/horizon-core/src/panel/conversation/waiting_dialog.rs`). This row is
   untrusted terminal text. It can only keep a wait that a hook event opened. A

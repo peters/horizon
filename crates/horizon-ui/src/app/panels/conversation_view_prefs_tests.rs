@@ -111,7 +111,7 @@ fn create_new_panel(app: &mut HorizonApp, kind: PanelKind) -> PanelId {
 }
 
 #[test]
-fn all_seven_agent_kinds_open_in_conversation_and_non_agent_panels_hide_control() {
+fn every_agent_kind_opens_in_conversation_and_non_agent_panels_hide_control() {
     // Fresh default config (no explicit conversation_view override) must default to on.
     let config = fixture_config();
     assert!(
@@ -122,9 +122,7 @@ fn all_seven_agent_kinds_open_in_conversation_and_non_agent_panels_hide_control(
     let agent_kinds = [
         PanelKind::Claude,
         PanelKind::Codex,
-        PanelKind::OpenCode,
         PanelKind::Agy,
-        PanelKind::KiloCode,
         PanelKind::Pi,
         PanelKind::Grok,
     ];

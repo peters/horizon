@@ -153,7 +153,7 @@ fn sync_plain_question_reply_rejects_commands_and_unsupported_agents() {
         }
         assert!(home.writes().is_empty(), "{kind:?}");
     }
-    let mut unsupported = Home::new(PanelKind::OpenCode, IDLE);
+    let mut unsupported = Home::new(PanelKind::Pi, IDLE);
     let outcome = unsupported.submit(&question_reply(&id, "Yes")).map(|(o, _)| o);
     assert_eq!(outcome, Some(InputOutcome::SubmitUnsupported));
     assert!(unsupported.writes().is_empty());

@@ -19,7 +19,6 @@ fn exact_resume_without_saved_options_uses_the_inline_screen_once() {
         resume: &PanelResume::Last,
         session_binding: Some(&binding),
         should_resume_binding: true,
-        is_restore: true,
     };
     let selected = AgentLaunchContext {
         resume: &PanelResume::Session {
@@ -27,7 +26,6 @@ fn exact_resume_without_saved_options_uses_the_inline_screen_once() {
         },
         session_binding: None,
         should_resume_binding: false,
-        is_restore: false,
     };
     for launch in [restored, selected] {
         for args in [&[][..], &["--no-alt-screen"], &["--approve-for-me", "--no-alt-screen"]] {
@@ -48,7 +46,6 @@ fn exact_resume_keeps_custom_launches_and_leaves_unbound_starts_alone() {
         },
         session_binding: None,
         should_resume_binding: false,
-        is_restore: false,
     };
     for args in [&["-c", "tui.alternate_screen=always"], &["--profile", "work"]] {
         let cmd = command_line(None, args, launch);

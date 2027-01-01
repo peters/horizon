@@ -66,10 +66,6 @@ pub(super) struct AgentLaunchContext<'a> {
     pub(super) resume: &'a PanelResume,
     pub(super) session_binding: Option<&'a AgentSessionBinding>,
     pub(super) should_resume_binding: bool,
-    /// True when reconnecting an existing panel (restore or restart) rather
-    /// than launching a newly added one; continue-style agents only pass
-    /// their continue flag when reconnecting.
-    pub(super) is_restore: bool,
 }
 
 impl StaticPanelSeed {
@@ -290,7 +286,6 @@ fn resolve_terminal_launch(
     session_binding: Option<AgentSessionBinding>,
     saved_cwd: Option<&PathBuf>,
     transcript: Option<&PanelTranscript>,
-    is_restore: bool,
 ) -> ResolvedTerminalLaunch {
     let saved_cwd_string = saved_cwd.map(|path| path.display().to_string());
     let (session_binding, should_resume_binding) = resolve_session_binding(
@@ -310,7 +305,6 @@ fn resolve_terminal_launch(
             resume,
             session_binding: session_binding.as_ref(),
             should_resume_binding,
-            is_restore,
         },
     );
 
@@ -527,13 +521,9 @@ pub(super) fn resolve_launch_command(
                 (default_shell(), args)
             }
         }
-        PanelKind::Codex
-        | PanelKind::Claude
-        | PanelKind::OpenCode
-        | PanelKind::Agy
-        | PanelKind::KiloCode
-        | PanelKind::Pi
-        | PanelKind::Grok => resolve_agent_launch_command(command, &args, kind, launch),
+        PanelKind::Codex | PanelKind::Claude | PanelKind::Agy | PanelKind::Pi | PanelKind::Grok => {
+            resolve_agent_launch_command(command, &args, kind, launch)
+        }
     }
 }
 
@@ -602,15 +592,6 @@ fn resolve_agent_launch_command(
                 launch_args.extend([fresh_session_flag.to_string(), Uuid::new_v4().to_string()]);
             }
             launch_args.extend(args);
-        }
-        AgentResumeMode::ContinueFlag { flag } => {
-            launch_args.extend(args);
-            // Continue-style agents have no per-session ids, so `resume:
-            // last` maps to the continue flag, and only when reconnecting an
-            // existing panel; a newly added panel always starts fresh.
-            if launch.is_restore && matches!(launch.resume, PanelResume::Last) {
-                launch_args.push(flag.to_string());
-            }
         }
         AgentResumeMode::None => launch_args.extend(args),
     }
@@ -891,13 +872,7 @@ pub(super) fn scrollback_limit_for_kind(kind: PanelKind) -> usize {
         match kind {
             PanelKind::Shell | PanelKind::Ssh | PanelKind::Command => DEFAULT_PANEL_SCROLLBACK_LIMIT,
             PanelKind::Browser | PanelKind::Device => 0,
-            PanelKind::Codex
-            | PanelKind::Claude
-            | PanelKind::OpenCode
-            | PanelKind::Agy
-            | PanelKind::KiloCode
-            | PanelKind::Pi
-            | PanelKind::Grok => unreachable!(),
+            PanelKind::Codex | PanelKind::Claude | PanelKind::Agy | PanelKind::Pi | PanelKind::Grok => unreachable!(),
         }
     }
 }
@@ -919,7 +894,6 @@ pub(crate) fn launch_command_for_test(opts: &PanelOptions) -> (String, Vec<Strin
         opts.session_binding.clone(),
         opts.cwd.as_ref(),
         None,
-        opts.is_restore,
     );
     (launch.program, launch.launch_args)
 }
@@ -1243,7 +1217,6 @@ mod tests {
             resume,
             session_binding: None,
             should_resume_binding: false,
-            is_restore: false,
         }
     }
 
@@ -1398,7 +1371,6 @@ mod tests {
                 resume: &PanelResume::Fresh,
                 session_binding: Some(&binding),
                 should_resume_binding: false,
-                is_restore: false,
             },
         );
 

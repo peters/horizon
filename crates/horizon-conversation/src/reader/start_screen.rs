@@ -62,8 +62,8 @@ impl StartScreen {
 /// Examine the current screen of a document without a conversation form. `screen_start` is the first logical row on
 /// the screen, and `field` is the input field that the same read found.
 ///
-/// Grok always gives [`StartScreen::Other`]: it draws its start in the full screen. The reader knows no input field
-/// of `OpenCode`, `KiloCode` and `Pi`.
+/// Grok always gives [`StartScreen::Other`]: it draws its start in the full screen. Pi does the same, because the
+/// reader knows no start of it.
 #[must_use]
 pub fn read_start_screen(
     kind: AgentKind,
@@ -89,7 +89,7 @@ pub fn read_start_screen(
         AgentKind::Claude => claude_field(&rows, screen),
         AgentKind::Codex => codex_field(&rows, screen),
         AgentKind::Agy => agy_field(&rows),
-        AgentKind::Grok | AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => None,
+        AgentKind::Grok | AgentKind::Pi => None,
     };
     match field_rows {
         Some(field_rows) if !has_problem_row(&rows, &field_rows) => found,

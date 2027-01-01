@@ -491,9 +491,7 @@ fn panel_kind_for_agent(kind: AgentKind) -> PanelKind {
     match kind {
         AgentKind::Claude => PanelKind::Claude,
         AgentKind::Codex => PanelKind::Codex,
-        AgentKind::OpenCode => PanelKind::OpenCode,
         AgentKind::Agy => PanelKind::Agy,
-        AgentKind::KiloCode => PanelKind::KiloCode,
         AgentKind::Pi => PanelKind::Pi,
         AgentKind::Grok => PanelKind::Grok,
     }

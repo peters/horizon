@@ -21,7 +21,7 @@ pub const AGENT_WORKING_SCAN_ROWS: usize = 6;
 
 /// Status words agent TUIs print next to their working spinner. Covers the
 /// working/thinking labels of the built-in agents (Pi, Codex, Claude Code,
-/// Agy, `OpenCode`, Grok) plus the retry/reuse/compaction variants.
+/// Agy, Grok) plus the retry/reuse/compaction variants.
 const WORKING_KEYWORDS: [&str; 7] = [
     "Working",
     "Thinking",
@@ -120,9 +120,6 @@ pub enum AgentResumeMode {
         flag: &'static str,
         fresh_session_flag: Option<&'static str>,
     },
-    ContinueFlag {
-        flag: &'static str,
-    },
     None,
 }
 
@@ -211,22 +208,6 @@ const CLAUDE: AgentDefinition = AgentDefinition {
     prompt_mode: AgentPromptMode::Argument,
 };
 
-const OPENCODE: AgentDefinition = AgentDefinition {
-    id: "open_code",
-    display_name: "OpenCode",
-    icon_label: "OC",
-    accent_rgb: [102, 214, 173],
-    default_command: "opencode",
-    resume_mode: AgentResumeMode::ExactFlag {
-        flag: "--session",
-        fresh_session_flag: None,
-    },
-    session_validation: AgentSessionValidationMode::None,
-    integration: AgentIntegrationKind::None,
-    kitty_keyboard: true,
-    prompt_mode: AgentPromptMode::Paste,
-};
-
 /// Google Antigravity CLI (`agy`). Resumes by exact conversation id via
 /// `--resume <conversation-id>` (alias for `--conversation`).
 const AGY: AgentDefinition = AgentDefinition {
@@ -239,19 +220,6 @@ const AGY: AgentDefinition = AgentDefinition {
         flag: "--resume",
         fresh_session_flag: None,
     },
-    session_validation: AgentSessionValidationMode::None,
-    integration: AgentIntegrationKind::None,
-    kitty_keyboard: true,
-    prompt_mode: AgentPromptMode::Paste,
-};
-
-const KILO_CODE: AgentDefinition = AgentDefinition {
-    id: "kilo_code",
-    display_name: "KiloCode",
-    icon_label: "KC",
-    accent_rgb: [235, 160, 172],
-    default_command: "kilo",
-    resume_mode: AgentResumeMode::ContinueFlag { flag: "--continue" },
     session_validation: AgentSessionValidationMode::None,
     integration: AgentIntegrationKind::None,
     kitty_keyboard: true,
@@ -293,12 +261,10 @@ const GROK: AgentDefinition = AgentDefinition {
     prompt_mode: AgentPromptMode::Paste,
 };
 
-pub const BUILTIN_AGENT_KINDS: [PanelKind; 7] = [
+pub const BUILTIN_AGENT_KINDS: [PanelKind; 5] = [
     PanelKind::Codex,
     PanelKind::Claude,
-    PanelKind::OpenCode,
     PanelKind::Agy,
-    PanelKind::KiloCode,
     PanelKind::Pi,
     PanelKind::Grok,
 ];
@@ -313,9 +279,7 @@ pub const fn agent_definition(kind: PanelKind) -> Option<AgentDefinition> {
     match kind {
         PanelKind::Codex => Some(CODEX),
         PanelKind::Claude => Some(CLAUDE),
-        PanelKind::OpenCode => Some(OPENCODE),
         PanelKind::Agy => Some(AGY),
-        PanelKind::KiloCode => Some(KILO_CODE),
         PanelKind::Pi => Some(PI),
         PanelKind::Grok => Some(GROK),
         PanelKind::Shell | PanelKind::Ssh | PanelKind::Command | PanelKind::Browser | PanelKind::Device => None,
@@ -342,11 +306,6 @@ mod tests {
                 .supports_session_binding()
         );
         assert!(
-            agent_definition(PanelKind::OpenCode)
-                .expect("opencode agent")
-                .supports_session_binding()
-        );
-        assert!(
             agent_definition(PanelKind::Pi)
                 .expect("pi agent")
                 .supports_session_binding()
@@ -361,19 +320,6 @@ mod tests {
                 .expect("agy agent")
                 .supports_session_binding()
         );
-        assert!(
-            !agent_definition(PanelKind::KiloCode)
-                .expect("kilo agent")
-                .supports_session_binding()
-        );
-    }
-
-    #[test]
-    fn kilo_uses_workspace_continue_resume_mode() {
-        assert_eq!(
-            agent_definition(PanelKind::KiloCode).expect("kilo agent").resume_mode,
-            AgentResumeMode::ContinueFlag { flag: "--continue" }
-        );
     }
 
     #[test]
@@ -383,13 +329,7 @@ mod tests {
                 .expect("codex agent")
                 .requires_exact_session_validation()
         );
-        for kind in [
-            PanelKind::Claude,
-            PanelKind::OpenCode,
-            PanelKind::Agy,
-            PanelKind::Pi,
-            PanelKind::Grok,
-        ] {
+        for kind in [PanelKind::Claude, PanelKind::Agy, PanelKind::Pi, PanelKind::Grok] {
             assert!(
                 !agent_definition(kind)
                     .expect("catalog-backed agent")
@@ -469,12 +409,7 @@ mod tests {
                 "{kind:?}"
             );
         }
-        for kind in [
-            PanelKind::OpenCode,
-            PanelKind::Agy,
-            PanelKind::KiloCode,
-            PanelKind::Grok,
-        ] {
+        for kind in [PanelKind::Agy, PanelKind::Grok] {
             assert_eq!(
                 agent_definition(kind).expect("agent").prompt_mode,
                 AgentPromptMode::Paste,

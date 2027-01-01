@@ -25,7 +25,7 @@ pub struct AgentPrograms {
 
 impl AgentPrograms {
     /// Default commands of every built-in agent kind (`Codex`, `Claude`,
-    /// `OpenCode`, `Agy`, `KiloCode`, `Pi`, `Grok`).
+    /// `Agy`, `Pi`, `Grok`).
     #[must_use]
     pub fn builtin() -> Self {
         let programs = all_agent_kinds()
