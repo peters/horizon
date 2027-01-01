@@ -90,6 +90,8 @@ jobs:
         run: ./scripts/check-version-sync.sh
       - name: Verify CI change detection
         run: python3 -B scripts/test_detect_ci_build_inputs.py -v
+      - name: Verify the required CI result
+        run: python3 -B scripts/test_check_ci_result.py -v
       - name: Verify the nightly macOS release builds watcher
         run: python3 -B scripts/test_nightly_release_watch.py -v
       - name: Verify the PR readiness check
@@ -330,3 +332,20 @@ jobs:
       platforms: >-
         linux-x64
         ${{ (github.event_name == 'workflow_dispatch' || needs.changes.outputs.macos_release_inputs == 'true') && 'macos-arm64 macos-x64' || '' }}
+
+  # The ruleset of main requires this check by its name. It always runs, because
+  # GitHub accepts a skipped required check. See
+  # docs/architecture/ci-required-result.md.
+  ci-result:
+    name: CI result
+    if: ${{ always() }}
+    needs: [repo-checks, changes, browser-harness-tests, clippy, rust-test, rust-artifacts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require a green result of every job
+        if: ${{ !env.LOCALCI }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -B scripts/check_ci_result.py
