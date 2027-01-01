@@ -372,8 +372,10 @@ untrusted input.
 ## Horizon guarantees
 
 - **Links from terminal calls stay in memory.** The worker reads a command and
-  its result in the current scan. It keeps up to 16 pending tool IDs of at most
-  256 bytes each or 16 Agy step numbers. A change of agent kind or a shorter
+  its result in the current scan. Keep at most 16 pending entries in total.
+  An entry is an Agy step number or a tool or task ID of at most 256 bytes.
+  A running Agy command can replace its step with a background task ID.
+  A change of agent kind or a shorter
   or replaced log clears these matches. For Grok, the local index must give
   one working directory. Use a single session name and a regular history file.
   A missing or ambiguous path gives no link. See the [limits on the use of

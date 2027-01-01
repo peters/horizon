@@ -134,6 +134,9 @@ The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`,
   A terminal call must show `gh pr create`, a matching successful result
   and one pull request address on its own line. Check the GitHub host, the
   repository name and the number. A message or a lookup alone gives no link.
+  A background task ID must come from the matching Agy command step.
+  Accept the result only from the same sender in a complete system record.
+  Read the exit status before the output. A failed result consumes the ID.
 - Only an agent panel in the published catalog can appear in `panel_id`.
   `GithubReferenceReply` leaves `panel_id` empty. A transcript cannot add a row
   to the list from GitHub or change its review or merge state.

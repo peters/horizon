@@ -122,6 +122,9 @@ picture host.
    All tests must pass. Check that the home keeps the Claude Code `pr-link`
    record and the correct Agy result when two tools run in parallel.
    The Agy log must give the goal and the link when the hook gives no path.
+   A background call must wait for its own system result. Check that the
+   link appears after an intervening planner response. A different sender,
+   a failed result and a repeated result must give no new link.
    Check the Codex rollout, the Pi tool ID and the Grok session index.
    A command in a here-document must give no link. A successful command
    after the end marker must give a link.

@@ -109,6 +109,95 @@ fn scan(kind: PanelKind, records: &[Value]) -> Vec<LinkedPullRequest> {
     read(&mut SessionFactsCache::default(), kind, file.path())
 }
 
+const TASK: &str = "00000000-0000-4000-8000-000000000001/task-9";
+const OTHER: &str = "00000000-0000-4000-8000-000000000001/task-90";
+
+fn running(id: &str) -> Value {
+    json!({
+        "type":"GENERIC","source":"MODEL","status":"RUNNING","step_index":91,
+        "content":format!("Start time: 12:00:00\nTool is running as a background task with task id: {id}\nTool Description: example")
+    })
+}
+
+fn finished(id: &str, code: u64, output: &str) -> Value {
+    json!({
+        "type":"SYSTEM_MESSAGE","source":"SYSTEM","status":"DONE","created_at":"2026-04-01T10:00:00.250Z",
+        "content":format!("Example\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=12:01:00 sender={id} priority=normal\nDuration: 60s\nCommand exited with code {code}.\n\nCommand output:\n{output}\n</SYSTEM_MESSAGE>")
+    })
+}
+
+#[test]
+fn agy_pr_link_waits_for_the_matching_background_task_across_planner_responses() {
+    let mut file = tempfile::NamedTempFile::new().expect("file");
+    let mut cache = SessionFactsCache::default();
+    for record in [
+        plan(CREATE),
+        running(TASK),
+        plan("gh pr view 9"),
+        finished(OTHER, 0, URL),
+    ] {
+        writeln!(file, "{record}").expect("write");
+    }
+    assert_eq!(read(&mut cache, PanelKind::Agy, file.path()), []);
+    let output = format!("push succeeded\r\n{URL}\r\n");
+    writeln!(file, "{}", finished(TASK, 0, &output)).expect("done");
+    writeln!(file, "{}", finished(TASK, 0, "https://github.com/example/board/pull/9")).expect("replay");
+    let links = read(&mut cache, PanelKind::Agy, file.path());
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].number, 42);
+    assert_eq!(links[0].linked_at_ms, Some(1_775_037_600_250));
+}
+
+#[test]
+fn agy_pr_link_rejects_unconfirmed_background_results() {
+    let mut user = finished(TASK, 0, URL);
+    user["source"] = json!("USER_EXPLICIT");
+    let mut pending = finished(TASK, 0, URL);
+    pending["status"] = json!("RUNNING");
+    let mut example = finished(TASK, 0, URL);
+    example["content"] = json!(format!(
+        "sender={TASK}\nCommand exited with code 0.\n\nCommand output:\n{URL}"
+    ));
+    for (id, result) in [
+        (TASK, user),
+        (TASK, pending),
+        (TASK, example),
+        ("task-9", finished("task-9", 0, URL)),
+        (TASK, finished(OTHER, 0, URL)),
+        (
+            TASK,
+            finished(
+                TASK,
+                1,
+                &format!("Command exited with code 0.\n\nCommand output:\n{URL}"),
+            ),
+        ),
+        (TASK, finished(TASK, 0, &format!("{URL}\n{URL}"))),
+    ] {
+        assert_eq!(scan(PanelKind::Agy, &[plan(CREATE), running(id), result]), []);
+    }
+    let records = [
+        plan(CREATE),
+        running(TASK),
+        finished(TASK, 1, URL),
+        finished(TASK, 0, URL),
+    ];
+    assert_eq!(scan(PanelKind::Agy, &records), []);
+}
+
+#[test]
+fn agy_pr_link_bounds_foreground_steps_and_pending_background_calls_together() {
+    let ids: Vec<_> = (0..=16)
+        .map(|n| format!("00000000-0000-4000-8000-000000000001/task-{n}"))
+        .collect();
+    let mut records: Vec<_> = ids.iter().flat_map(|id| [plan(CREATE), running(id)]).collect();
+    records.push(finished(&ids[0], 0, "https://github.com/example/board/pull/1"));
+    records.push(finished(&ids[16], 0, URL));
+    let links = scan(PanelKind::Agy, &records);
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].number, 42);
+}
+
 #[test]
 fn agy_skips_a_body_file_and_simple_arguments_before_creation() {
     for command in [

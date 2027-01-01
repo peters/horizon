@@ -52,21 +52,40 @@ impl PrCreations {
         };
         self.calls.retain(|call| call != id);
         if command.is_some_and(runs_create) {
-            if self.calls.len() == MAX_PENDING {
-                self.calls.remove(0);
-            }
-            self.calls.push(id.to_owned());
+            self.push_call(id);
         }
     }
 
+    fn make_room(&mut self) {
+        if self.calls.len() + self.steps.len() >= MAX_PENDING {
+            // A planner batch can overlap older background tasks.
+            if self.calls.is_empty() {
+                self.steps.remove(0);
+            } else {
+                self.calls.remove(0);
+            }
+        }
+    }
+
+    fn push_call(&mut self, id: &str) {
+        self.make_room();
+        self.calls.push(id.to_owned());
+    }
+
     fn take(&mut self, id: &Value) -> Option<()> {
-        let id = id.as_str()?;
+        self.take_id(id.as_str()?)
+    }
+
+    fn take_id(&mut self, id: &str) -> Option<()> {
         let index = self.calls.iter().position(|call| call == id)?;
         self.calls.swap_remove(index);
         Some(())
     }
 
     fn agy<'a>(&mut self, record: &'a Value) -> Option<&'a str> {
+        if record["type"] == "SYSTEM_MESSAGE" {
+            return self.agy_completion(record);
+        }
         if record["type"] == "PLANNER_RESPONSE" {
             self.steps.clear();
             if record["source"] == "MODEL" && record["status"] == "DONE" {
@@ -76,6 +95,7 @@ impl PrCreations {
                         && call["args"]["CommandLine"].as_str().is_some_and(runs_create)
                         && let Some(number) = step.checked_add(delta)
                     {
+                        self.make_room();
                         self.steps.push(number);
                         if self.steps.len() == MAX_PENDING {
                             break;
@@ -88,18 +108,49 @@ impl PrCreations {
         let step = record["step_index"].as_u64()?;
         let index = self.steps.iter().position(|&s| s == step)?;
         self.steps.swap_remove(index);
-        if record["type"] != "GENERIC"
-            || record["source"] != "MODEL"
-            || record["status"] != "DONE"
-            || record["exit_code"].as_i64() != Some(0)
-        {
+        if record["type"] != "GENERIC" || record["source"] != "MODEL" {
             return None;
         }
-        let (header, output) = record["content"].as_str()?.split_once("\nCommand output:\n")?;
+        let content = record["content"].as_str()?;
+        if record["status"] == "RUNNING" {
+            let id = background_task_id(content)?;
+            self.calls.retain(|call| call != id);
+            self.push_call(id);
+            return None;
+        }
+        if record["status"] != "DONE" || record["exit_code"].as_i64() != Some(0) {
+            return None;
+        }
+        let (header, output) = content.split_once("\nCommand output:\n")?;
         header
             .trim_end()
             .ends_with("Command exited with code 0.")
             .then_some(output)
+    }
+
+    // A long-running command finishes in a separate system record, possibly after the next model call.
+    fn agy_completion<'a>(&mut self, record: &'a Value) -> Option<&'a str> {
+        if record["source"] != "SYSTEM" || record["status"] != "DONE" {
+            return None;
+        }
+        let (_, block) = record["content"].as_str()?.split_once("\n<SYSTEM_MESSAGE>\n")?;
+        let (header, body) = block.split_once('\n')?;
+        let mut fields = header.strip_prefix("[Message] timestamp=")?.split_ascii_whitespace();
+        fields.next()?;
+        let id = fields.next()?.strip_prefix("sender=")?;
+        fields.next()?.strip_prefix("priority=")?;
+        self.take_id(id)?;
+        let body = body.trim_end().strip_suffix("</SYSTEM_MESSAGE>")?;
+        let (status, output) = body.split_once("\nCommand output:\n")?;
+        let mut lines = status.trim_end().lines().rev();
+        if lines.next()? != "Command exited with code 0."
+            || !lines.next()?.starts_with("Duration: ")
+            || lines.any(|line| line.starts_with("Command exited with code "))
+            || body.contains("<SYSTEM_MESSAGE>")
+        {
+            return None;
+        }
+        Some(output)
     }
 
     fn codex<'a>(&mut self, record: &'a Value) -> Option<&'a str> {
@@ -182,6 +233,20 @@ impl PrCreations {
             _ => None,
         }
     }
+}
+
+fn background_task_id(content: &str) -> Option<&str> {
+    let id = content
+        .lines()
+        .nth(1)?
+        .strip_prefix("Tool is running as a background task with task id: ")?;
+    let (session, number) = id.split_once("/task-")?;
+    (id.len() <= MAX_CALL_ID_BYTES
+        && session.len() == 36
+        && uuid::Uuid::try_parse(session).is_ok()
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit()))
+    .then_some(id)
 }
 
 fn command_args(call: &Value, name: &str) -> Value {

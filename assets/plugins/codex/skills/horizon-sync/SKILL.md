@@ -963,6 +963,8 @@ blocks the merge. "Ready" is not a person's approval to merge.
 A row can name the open agent panel that first linked the pull request.
 The home reads Claude Code `pr-link` records. For Agy, Codex, Pi and Grok,
 it can match a successful `gh pr create` terminal call to its result.
+For an Agy background command, the home waits for a successful system
+result from the same task ID.
 Use a direct command and keep the GitHub address on its own line.
 A preview, a link in a message or an ambiguous result gives no link.
 The field can stay empty until the home reads the log. It gives no approval.

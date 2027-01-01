@@ -3304,6 +3304,10 @@ search:
   - For Agy, match `run_command` to the `GENERIC` result at the planner step
     plus the position of the tool in the list. The first position is 1.
     Check `DONE`, exit code 0 and the command output header. Use `created_at`.
+    A `RUNNING` step can give a background task ID. Keep that ID in place
+    of the step number. Another planner response can arrive before the
+    result. Wait for a complete `SYSTEM_MESSAGE` from `SYSTEM` with this
+    exact sender, exit code 0 and one address in the command output.
   - For Codex, read `exec_command_end` with its command, exit code and output.
     Also accept an `exec_command` call and its successful result with the same
     call ID.
@@ -6000,6 +6004,10 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   non-merged rows, withheld errors and checked query parts.
   `agy_pr_link_matches_the_right_parallel_step_across_polls` checks two
   parallel calls and a result that arrives in two parts.
+  `agy_pr_link_waits_for_the_matching_background_task_across_planner_responses`
+  checks a later result from the correct task.
+  `agy_pr_link_rejects_unconfirmed_background_results` checks failed
+  commands, a different sender and a message that copies a tool result.
   `agy_store_keeps_the_goal_and_pr_from_one_session_without_a_hook_path`
   checks the goal and the link after the home finds the log.
   `sync_pull_requests_node_panel_join_accepts_all_published_agents` checks
