@@ -544,10 +544,15 @@ Prove these results:
    ```
 
 3. Write the scripted model of step 6.3.1 to `$HZ/pi-mock-model.py`. Replace
-   the tool name `bash` with `run_terminal_command`, and add the argument
-   `"description": "wait"` to its call. Start it:
+   the tool name `bash` with `run_terminal_command`. Replace the command
+   `sleep 12; date` with `./wait.sh`, and add the argument
+   `"description": "wait"` to its call. Grok runs `sleep` and `date` without a
+   permission, but it asks before it runs a script. Write the script and start
+   the model:
 
    ```bash
+   printf '#!/bin/bash\nsleep 12; date\n' > /var/tmp/hz-notice-grok-work/wait.sh
+   chmod +x /var/tmp/hz-notice-grok-work/wait.sh
    python3 "$HZ/pi-mock-model.py" 18931 "$HZ/model.log" &
    ```
 
@@ -561,11 +566,13 @@ Prove these results:
    The ledger of the panel in `$HORIZON_HOME/agent-work` has the state
    `blocked`.
 
-5. Connect a second device to the home, and open the Grok panel. Select
+5. Connect a second device to the home, and open the Grok panel. If the second
+   device is a Horizon window on the same computer, start the home and the
+   window with different values of `HORIZON_SYNC_NODE_ID`. Select
    **Yes, proceed**.
 
    Result: The panel shows **Needs you** before the answer. Not more than 1
-   second after the answer it shows **Working**, while `sleep 12; date` runs.
+   second after the answer it shows **Working**, while `./wait.sh` runs.
 
 6. Answer the next request in the same way. While the command runs, request a
    planned restart and read the status:
@@ -575,14 +582,14 @@ Prove these results:
    <candidate> home restart --status
    ```
 
-   Result: The status shows `Agent panels that work now: 1.` It shows `0` after
-   the Grok turn ended.
+   Result: The status shows `Agent panels that work now: 1.` The home restarts
+   after the Grok turn ended, and not before.
 
 7. Read the requests of the scripted model and the log of the home as in steps
    6.3.4 and 6.3.5.
 
    Result: The first request after the next tool result has `1` notice. The log
-   line shows `cause=Drained`.
+   line shows `cause=Drained working=0`.
 
 8. Stop the home with `<candidate> home stop`, and stop the scripted model.
    Wait until no process of the home runs.
