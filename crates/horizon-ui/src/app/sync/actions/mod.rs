@@ -28,6 +28,7 @@ pub(super) use self::fit_lease::{AwayFitLease, HomeFitLease, release_away_fit_le
 pub(super) use self::model_switch::{ModelSwitchJob, ModelWaits, PendingAwayModelSwitch};
 use super::NOTICE_TTL;
 use crate::app::HorizonApp;
+use crate::terminal_widget::stop_guard_now;
 
 impl HorizonApp {
     /// Drain inbound board actions from the local publisher and maintain fit leases.
@@ -182,6 +183,7 @@ impl HorizonApp {
             SyncBoardActionKind::SetBrowserEngine(a) => self.exec_set_browser_engine(&a),
             SyncBoardActionKind::RestartPanel(a) => self.exec_restart_panel(&a),
             SyncBoardActionKind::OpenDesktop(a) => self.exec_open_desktop(ctx, &a),
+            SyncBoardActionKind::MessageQueue(a) => self.exec_message_queue(ctx, &a, stop_guard_now(ctx)),
         }
     }
 
@@ -190,7 +192,7 @@ impl HorizonApp {
         (!self.sync.is_mirror_workspace(ws_id)).then_some(ws_id)
     }
 
-    pub(super) fn resolve_local_home_panel(&self, local_id: &str) -> Option<PanelId> {
+    pub(in crate::app::sync) fn resolve_local_home_panel(&self, local_id: &str) -> Option<PanelId> {
         let pid = self.board.panel_id_by_local_id(local_id)?;
         self.board.panel(pid).is_some_and(|p| !p.transient).then_some(pid)
     }

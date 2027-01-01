@@ -24,6 +24,7 @@ mod browser_engine;
 mod fit_insets;
 mod fresh_agent;
 mod machine_activity;
+mod message_queue;
 mod mirror_engine;
 mod model_switch;
 mod model_switch_answers;

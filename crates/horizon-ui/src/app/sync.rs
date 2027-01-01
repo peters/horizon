@@ -10,6 +10,7 @@ mod file_open;
 mod file_upload;
 pub(super) mod geometry_hold;
 pub(super) mod home_ctrl;
+mod message_queue;
 pub(super) mod pending_restart;
 pub(super) mod prompt;
 mod reconcile;

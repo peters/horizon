@@ -611,5 +611,23 @@ pub(super) fn live_agent(
     Some((kind, LiveAgentScreen::read(kind, terminal)))
 }
 
+/// The state of the agent for a message or a Stop. The home can know that an agent works while its screen looks idle.
+pub(super) fn state_for_message(panel: &SyncPanelRegistration, screen: &LiveAgentScreen) -> PanelAgentState {
+    let works = panel.summary.attention == horizon_sync_protocol::Attention::Working as i32;
+    if works && screen.state == PanelAgentState::WaitingForInput {
+        PanelAgentState::Working
+    } else {
+        screen.state
+    }
+}
+
+pub(super) fn live_agent_state(
+    panel: &SyncPanelRegistration,
+    terminal: &crate::SyncTerminalHandle,
+) -> Option<(AgentKind, PanelAgentState)> {
+    let (kind, screen) = live_agent(panel, terminal)?;
+    Some((kind, state_for_message(panel, &screen)))
+}
+
 #[cfg(test)]
 mod tests;

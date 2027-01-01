@@ -3,8 +3,8 @@ use std::collections::VecDeque;
 use alacritty_terminal::term::TermMode;
 use egui::Key;
 use horizon_core::{
-    InterruptDecision, InterruptPath, OutgoingPanelAction, Panel, PanelKind, ShortcutBinding, ShortcutKey,
-    ShortcutModifiers, SshConnectionStatus, classify_interrupt_like_action,
+    AgentStatus, InterruptDecision, InterruptPath, OutgoingPanelAction, Panel, PanelKind, ShortcutBinding, ShortcutKey,
+    ShortcutModifiers, SshConnectionStatus, classify_interrupt_like_action, is_interrupt_like_terminal_bytes,
 };
 
 use super::super::grid_viewport::GridViewport;
@@ -81,6 +81,7 @@ pub(crate) fn handle_terminal_keyboard_input(
         .stop_guard()
         .decide_interrupt(InterruptPath::for_terminal_handler(card_or_overlay_open), now)
         != InterruptDecision::Swallow;
+    let agent_works = panel.agent_status() == AgentStatus::Working && !card_or_overlay_open;
     let Some(terminal) = panel.terminal_mut() else {
         return KeyboardInputOutcome::default();
     };
@@ -95,6 +96,7 @@ pub(crate) fn handle_terminal_keyboard_input(
         forwarder: KeyboardInputForwarder::default(),
         ime_enabled,
         card_or_overlay_open,
+        agent_works,
         terminal_interrupt_allowed,
         wrote_pty_input: false,
         keyboard,
@@ -119,12 +121,7 @@ pub(crate) fn handle_terminal_keyboard_input(
         {
             record_predicted_bytes(dispatch.terminal, &emission.bytes, now);
         }
-        dispatch.wrote_pty_input |= write_or_block(
-            dispatch.terminal,
-            &emission.bytes,
-            dispatch.keyboard.input_blocked,
-            dispatch.keyboard.input_blocked_triggered,
-        );
+        dispatch.write_or_block(&emission.bytes);
     }
 
     store_terminal_ime_enabled(ui, terminal_id, dispatch.ime_enabled);
@@ -143,6 +140,7 @@ struct KeyboardDispatch<'a, 'b> {
     forwarder: KeyboardInputForwarder,
     ime_enabled: bool,
     card_or_overlay_open: bool,
+    agent_works: bool,
     terminal_interrupt_allowed: bool,
     wrote_pty_input: bool,
     keyboard: &'a mut TerminalKeyboardContext<'b>,
@@ -323,12 +321,17 @@ impl KeyboardDispatch<'_, '_> {
     }
 
     fn write_or_block(&mut self, bytes: &[u8]) {
-        self.wrote_pty_input |= write_or_block(
+        let wrote = write_or_block(
             self.terminal,
             bytes,
             self.keyboard.input_blocked,
             self.keyboard.input_blocked_triggered,
         );
+        if wrote && self.agent_works && is_interrupt_like_terminal_bytes(bytes) {
+            // This key stops the agent, so its messages wait for the person (CONV-355).
+            self.terminal.message_queue().keep_all();
+        }
+        self.wrote_pty_input |= wrote;
     }
 
     /// Run a chord that the terminal window owns. Nothing here reaches the PTY.

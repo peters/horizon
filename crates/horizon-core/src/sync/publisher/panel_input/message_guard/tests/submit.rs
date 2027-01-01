@@ -430,8 +430,10 @@ fn sync_submitted_message_while_working_enqueues_in_home_queue_for_all_agents() 
             )),
             "{kind:?}"
         );
-        assert_eq!(home.send(b"\x1b"), Ok(()), "{kind:?} Stop clears home queue");
-        assert!(home.terminal.message_queue().is_empty(), "{kind:?}");
+        assert_eq!(home.send(b"\x1b"), Ok(()), "{kind:?}");
+        let queue = home.terminal.message_queue();
+        assert_eq!(queue.len(), 2, "{kind:?}: a Stop keeps the messages");
+        assert!(!queue.has_waiting(), "{kind:?}: and they wait for the person");
     }
 }
 

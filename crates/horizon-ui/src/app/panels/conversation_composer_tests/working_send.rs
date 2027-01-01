@@ -1,5 +1,5 @@
-//! Messages sent while any of the seven agent kinds works enter the shared home
-//! message queue and drain in FIFO order once the turn finishes (`SYNC-247`, `CONV-354`).
+//! Messages sent while any of the seven agent kinds works enter the shared home message queue (`SYNC-247`,
+//! `CONV-354`). They go out together once the turn finishes, or when the person sends them now (`CONV-355`).
 
 use std::time::Duration;
 
@@ -198,98 +198,161 @@ fn enter_and_send_queue_on_home_for_all_seven_agents_and_drain_fifo_when_idle() 
                 collect_texts(&queued_out)
             );
 
-            // Turn 0 finishes: first queued message drains immediately + delayed Enter.
-            feed_screen(&app, id, idle_screen);
-            let _ = wait_for_conversation(&ctx, &mut app, id, &format!("idle after turn 0 ({kind:?})"), |conv| {
-                conv.current().is_some_and(|doc| {
-                    !doc.status
-                        .as_ref()
-                        .is_some_and(horizon_conversation::StatusLine::is_active_work)
-                })
-            });
+            // The turn finishes: both messages go out as one text, and one Enter sends them.
+            show_idle(&ctx, &mut app, id, idle_screen);
             app.poll_delayed_composer_writes_at(&ctx, clock.now());
             assert_eq!(
                 take_writes(&writes),
-                [b"\x1b[200~Also count the gates\x1b[201~".to_vec()],
-                "{kind:?} first paste"
+                [b"\x1b[200~Also count the gates\n\nThen check the locks\x1b[201~".to_vec()],
+                "{kind:?} paste"
             );
             app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
-            assert_eq!(take_writes(&writes), [b"\r".to_vec()], "{kind:?} first enter");
-
-            // Second message stays queued until Turn 1 runs and returns to idle.
-            app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(50)));
-            assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0], "{kind:?} waits for turn 1");
-
-            feed_screen(&app, id, working_screen);
-            let _ = wait_for_conversation(&ctx, &mut app, id, &format!("turn 1 working ({kind:?})"), |conv| {
-                conv.current().is_some_and(|doc| {
-                    doc.status
-                        .as_ref()
-                        .is_some_and(horizon_conversation::StatusLine::is_active_work)
-                })
-            });
-            app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(50)));
-            assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0], "{kind:?} working turn 1");
-
-            feed_screen(&app, id, idle_screen);
-            let _ = wait_for_conversation(&ctx, &mut app, id, &format!("idle after turn 1 ({kind:?})"), |conv| {
-                conv.current().is_some_and(|doc| {
-                    !doc.status
-                        .as_ref()
-                        .is_some_and(horizon_conversation::StatusLine::is_active_work)
-                })
-            });
-            app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(50)));
+            assert_eq!(take_writes(&writes), [b"\r".to_vec()], "{kind:?} enter");
+            assert!(waiting(&app, id).is_empty());
+            app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_secs(5)));
             assert_eq!(
                 take_writes(&writes),
-                [b"\x1b[200~Then check the locks\x1b[201~".to_vec()],
-                "{kind:?} second paste"
-            );
-            app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
-            assert_eq!(take_writes(&writes), [b"\r".to_vec()], "{kind:?} second enter");
-            assert!(
-                app.board
-                    .panel(id)
-                    .and_then(horizon_core::Panel::message_queue)
-                    .is_some_and(horizon_core::PanelMessageQueueHandle::is_empty)
+                [] as [Vec<u8>; 0],
+                "{kind:?} nothing goes out twice"
             );
         }
     }
 }
 
-#[test]
-fn stop_while_working_clears_queued_messages_and_restores_first_local_draft() {
-    let (_temp, ctx, mut app) = app_with_flag(true);
-    let mut clock = TestClock::new(&ctx);
-    let (id, writes) = working_panel(&ctx, &mut app, &clock, PanelKind::Pi, WORKING_PI);
-
-    let _ = frame(&ctx, &mut app, vec![Event::Text("Run benchmarks next".into())]);
-    press_enter(&ctx, &mut app);
-    assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0]);
-
-    app.execute_composer_actions(&ctx, id, vec![ComposerAction::Interrupt], PanelAgentState::Working);
-    assert_eq!(take_writes(&writes), [b"\x1b".to_vec()]);
-    assert!(
-        app.board
-            .panel(id)
-            .and_then(horizon_core::Panel::message_queue)
-            .is_some_and(horizon_core::PanelMessageQueueHandle::is_empty)
-    );
-    assert_eq!(
-        app.panel_render_caches.conversation_composers[&id].draft.text,
-        "Run benchmarks next"
-    );
-
-    feed_screen(&app, id, IDLE_PI);
-    let _ = wait_for_conversation(&ctx, &mut app, id, "idle after stop", |conv| {
+fn show_idle(ctx: &egui::Context, app: &mut super::HorizonApp, id: PanelId, screen: &[u8]) {
+    feed_screen(app, id, screen);
+    let _ = wait_for_conversation(ctx, app, id, "the agent waits for input", |conv| {
         conv.current().is_some_and(|doc| {
             !doc.status
                 .as_ref()
                 .is_some_and(horizon_conversation::StatusLine::is_active_work)
         })
     });
-    app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_secs(2)));
-    assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0], "cleared queue must not drain");
+}
+
+/// The messages that stand on the home, each with its mark "kept after a Stop".
+fn waiting(app: &super::HorizonApp, id: PanelId) -> Vec<(String, bool)> {
+    let panel = app.board.panel(id).expect("panel");
+    let queue = panel.message_queue().expect("queue").entries();
+    queue.into_iter().map(|item| (item.text, item.kept)).collect()
+}
+
+fn queue_two(ctx: &egui::Context, app: &mut super::HorizonApp, writes: &super::CapturedWrites) {
+    for text in ["Use blue", "Only the locks"] {
+        let _ = frame(ctx, app, vec![Event::Text(text.into())]);
+        press_enter(ctx, app);
+    }
+    assert_eq!(take_writes(writes), [] as [Vec<u8>; 0]);
+}
+
+const BOTH: &[u8] = b"\x1b[200~Use blue\n\nOnly the locks\x1b[201~";
+
+#[test]
+fn stop_keeps_the_messages_of_all_seven_agents_and_a_later_message_goes_out_alone() {
+    for (kind, working_screen, idle_screen) in all_working_and_idle_kinds() {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let mut clock = TestClock::new(&ctx);
+        let (id, writes) = working_panel(&ctx, &mut app, &clock, kind, working_screen);
+        queue_two(&ctx, &mut app, &writes);
+
+        app.execute_composer_actions(&ctx, id, vec![ComposerAction::Interrupt], PanelAgentState::Working);
+        assert_eq!(take_writes(&writes), [b"\x1b".to_vec()], "{kind:?}");
+        let kept = [("Use blue".to_owned(), true), ("Only the locks".to_owned(), true)];
+        assert_eq!(waiting(&app, id), kept, "{kind:?}");
+        let composer = &app.panel_render_caches.conversation_composers[&id];
+        assert!(
+            composer.draft.is_empty_or_whitespace(),
+            "{kind:?}: the messages stay in the queue"
+        );
+
+        show_idle(&ctx, &mut app, id, idle_screen);
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_secs(3)));
+        assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0], "{kind:?}: kept messages wait");
+        assert!(!app.has_pending_home_message_queues(), "{kind:?}: the home can rest");
+
+        let _ = frame(&ctx, &mut app, vec![Event::Text("Count the gates".into())]);
+        press_enter(&ctx, &mut app);
+        let sent = take_writes(&writes);
+        assert_eq!(sent, [b"\x1b[200~Count the gates\x1b[201~".to_vec()], "{kind:?}");
+        assert_eq!(waiting(&app, id), kept, "{kind:?}");
+    }
+}
+
+#[test]
+fn send_now_stops_each_of_the_seven_agents_and_then_sends_all_messages_together() {
+    for (kind, working_screen, idle_screen) in all_working_and_idle_kinds() {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let mut clock = TestClock::new(&ctx);
+        let (id, writes) = working_panel(&ctx, &mut app, &clock, kind, working_screen);
+        queue_two(&ctx, &mut app, &writes);
+
+        assert_eq!(app.send_home_queue_now(&ctx, id, clock.now()), Ok(()), "{kind:?}");
+        assert_eq!(
+            take_writes(&writes),
+            [b"\x1b".to_vec()],
+            "{kind:?}: the agent stops first"
+        );
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(50)));
+        assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0], "{kind:?}: it still works");
+
+        show_idle(&ctx, &mut app, id, idle_screen);
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(300)));
+        assert_eq!(
+            take_writes(&writes),
+            [] as [Vec<u8>; 0],
+            "{kind:?}: too soon after the key"
+        );
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(300)));
+        assert_eq!(take_writes(&writes), [BOTH.to_vec()], "{kind:?}");
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+        assert_eq!(take_writes(&writes), [b"\r".to_vec()], "{kind:?}");
+        assert!(waiting(&app, id).is_empty(), "{kind:?}");
+    }
+}
+
+#[test]
+fn send_now_after_a_stop_sends_the_kept_messages_without_another_key() {
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let mut clock = TestClock::new(&ctx);
+    let (id, writes) = working_panel(&ctx, &mut app, &clock, PanelKind::Codex, WORKING_CODEX);
+    queue_two(&ctx, &mut app, &writes);
+    app.execute_composer_actions(&ctx, id, vec![ComposerAction::Interrupt], PanelAgentState::Working);
+    assert_eq!(take_writes(&writes), [b"\x1b".to_vec()]);
+    show_idle(&ctx, &mut app, id, IDLE_CODEX);
+
+    let now = clock.advance(Duration::from_secs(5));
+    assert_eq!(app.send_home_queue_now(&ctx, id, now), Ok(()));
+    app.poll_delayed_composer_writes_at(&ctx, now);
+    assert_eq!(take_writes(&writes), [BOTH.to_vec()]);
+    assert!(app.send_home_queue_now(&ctx, id, now).is_err(), "no message is left");
+}
+
+#[test]
+fn send_now_keeps_a_stopped_prompt_that_claude_puts_back_and_sends_the_messages_behind_it() {
+    let put_back = String::from_utf8(IDLE_CLAUDE.to_vec()).expect("screen");
+    let put_back = put_back.replace("❯\u{00A0}", "❯\u{00A0}Count the garden badges.");
+    for typed_since in [false, true] {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let mut clock = TestClock::new(&ctx);
+        let (id, writes) = working_panel(&ctx, &mut app, &clock, PanelKind::Claude, WORKING_CLAUDE);
+        queue_two(&ctx, &mut app, &writes);
+        assert_eq!(app.send_home_queue_now(&ctx, id, clock.now()), Ok(()));
+        assert_eq!(take_writes(&writes), [b"\x1b".to_vec()]);
+
+        show_idle(&ctx, &mut app, id, put_back.as_bytes());
+        if typed_since {
+            // The mark of Send now is too old, so the text can be one of the person.
+            clock.advance(Duration::from_secs(20));
+        }
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(700)));
+        let expected: &[&[u8]] = if typed_since {
+            &[]
+        } else {
+            &[b"\x1b[200~\n\nUse blue\n\nOnly the locks\x1b[201~"]
+        };
+        assert_eq!(take_writes(&writes), expected);
+        assert_eq!(waiting(&app, id).len(), if typed_since { 2 } else { 0 });
+    }
 }
 
 #[test]

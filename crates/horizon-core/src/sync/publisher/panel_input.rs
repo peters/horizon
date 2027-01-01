@@ -32,6 +32,7 @@ mod permission_guard;
 mod placeholder;
 mod plain_question;
 mod question_digit;
+mod stop_key;
 mod text_submit;
 mod waiting_questions;
 
@@ -896,13 +897,16 @@ pub(super) fn evaluate_panel_input(
                     oc = InputOutcome::TargetMissing;
                 }
             }
-            (Some(t), Some(b)) if t.write_input(&b) => {
-                if !inp.direct_terminal_input && crate::is_interrupt_like_terminal_bytes(&b) {
-                    let _ = t.message_queue().take_all();
-                }
-            }
             (_, None) if is_prompt_action => {
                 oc = InputOutcome::PromptStale;
+            }
+            (Some(t), Some(b)) => {
+                let stop = stop_key::StopKey::read(inp, panel, t, &b);
+                match (t.write_counted_input(&b), stop) {
+                    (Some(typed), Some(stop)) => stop.went_out(t, typed, now),
+                    (Some(_), None) => {}
+                    (None, _) => oc = InputOutcome::TargetMissing,
+                }
             }
             _ => oc = InputOutcome::TargetMissing,
         }

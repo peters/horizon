@@ -131,7 +131,7 @@ pub use panel::conversation::{
     ModelChipClickState, ModelChipState, ModelPickerRequest, ModelRowAction, ModelSelection, ModelSwitchComposerGate,
     ModelSwitchDecision, ModelSwitchEnd, ModelSwitchInput, ModelSwitchRefusal, ModelWaitPhase, OutgoingPanelAction,
     PageRequestStatus, PanelAgentState, PanelMessageQueueHandle, PermissionDecision, QueueEnqueueError,
-    QueueGateVerdict, QueuedPanelMessage, RemoteTerminalInputKind, RepaintHook, STOP_CLEAR_BYTE,
+    QueueGateVerdict, QueuedBatch, QueuedPanelMessage, RemoteTerminalInputKind, RepaintHook, STOP_CLEAR_BYTE,
     STOP_CLEAR_OBSERVE_STEP, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, STOP_RESTORE_OBSERVE_WINDOW, ScreenRead,
     StepAdvanceOutcome, StopGuard, StopPromptRecovery, StopRecoveryStep, TextPoint, TextRun, TrackerTransition,
     WaitingModelChange, active_permission, active_question, active_status_text, agent_kind_for_panel,

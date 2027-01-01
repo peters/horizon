@@ -500,7 +500,10 @@ impl HorizonApp {
             }
         }
         if is_interrupt {
-            self.clear_local_home_queue_on_interrupt(ctx, panel_id);
+            // The same key to an open card or menu is another command.
+            if interrupt_path != Some(InterruptPath::CardOrOverlay) {
+                self.keep_local_home_queue_after_stop(panel_id, kind, agent_state);
+            }
             self.delayed_composer_writes.cancel_panel(panel_id);
             self.forget_older_input(panel_id);
             self.cancel_model_switch_for_panel(panel_id, now);
