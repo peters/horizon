@@ -443,7 +443,7 @@ pub(super) fn reply(
         return None;
     }
     let (kind, screen) = live_agent(panel?, terminal?)?;
-    if let Some(refusal) = screen.reply_refusal() {
+    if let Some(refusal) = screen.prompt_reply_refusal() {
         return Some(Err(refusal.to_owned()));
     }
     let LiveAgentScreen { state, field, .. } = screen;

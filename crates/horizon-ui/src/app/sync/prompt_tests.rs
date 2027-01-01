@@ -535,7 +535,14 @@ fn an_agent_that_asks_on_its_own_full_screen_gets_no_prompt_bar() {
     assert!(app.panel_prompt_state(id).is_some(), "a question in the usual rows");
 
     let terminal = app.board.panel(id).and_then(Panel::terminal).expect("mirror");
-    terminal.feed_static_bytes(b"\x1b[?1049h");
+    let mut state = horizon_core::sync::SyncPanelMirrorState::new("studio", "p-grok");
+    let mut snap = horizon_core::sync::SyncScreenSnapshot::default();
+    (snap.node_id, snap.panel_id, snap.epoch, snap.screen_rev) = ("studio".into(), "p-grok".into(), 1, 1);
+    (snap.rows, snap.cols, snap.lines) = (24, 80, vec!["3 Yes, proceed".to_owned()]);
+    snap.input_modes = 1 << 8; // INPUT_MODE_ALT_SCREEN
+    let _ = state.apply_screen_snapshot(&snap);
+    let mirror = terminal.sync_mirror_for_test().expect("handle of the mirror");
+    assert!(mirror.apply_mirror_state(&state));
     assert!(app.panel_prompt_state(id).is_none(), "its own screen");
 }
 

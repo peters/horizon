@@ -153,12 +153,16 @@ impl LiveAgentScreen {
         permission_key(shown, decision)
     }
 
-    /// Why a text reply to an open prompt must not go to the agent now.
+    /// Why text for an open prompt must not go to the agent now.
     pub(crate) fn reply_refusal(&self) -> Option<&'static str> {
-        if self.dialog_waits_below_view {
-            return Some(PROMPT_OUT_OF_VIEW);
-        }
-        (self.state == PanelAgentState::AlternateScreen).then_some(PROMPT_ON_OWN_SCREEN)
+        self.dialog_waits_below_view.then_some(PROMPT_OUT_OF_VIEW)
+    }
+
+    /// The same for the reply of a prompt bar, which a person writes without a look at the terminal.
+    pub(crate) fn prompt_reply_refusal(&self) -> Option<&'static str> {
+        let on_own_screen = self.state == PanelAgentState::AlternateScreen;
+        self.reply_refusal()
+            .or_else(|| on_own_screen.then_some(PROMPT_ON_OWN_SCREEN))
     }
 
     /// Why no key goes to a prompt that the screen does not show. A screen without it is no proof that it closed.
@@ -226,7 +230,7 @@ pub fn live_permission_key(
 /// not go out now.
 #[must_use]
 pub fn live_reply_refusal(kind: AgentKind, terminal: &SyncTerminalHandle) -> Option<&'static str> {
-    LiveAgentScreen::read(kind, terminal).reply_refusal()
+    LiveAgentScreen::read(kind, terminal).prompt_reply_refusal()
 }
 
 fn permission_key(prompt: &PermissionPrompt, decision: PermissionDecision) -> Result<Vec<u8>, &'static str> {
