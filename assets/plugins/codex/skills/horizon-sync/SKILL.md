@@ -336,6 +336,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   composer, and delivers all waiting messages together as one text once the
   agent waits for input. **Stop** keeps the waiting messages, and they do not go
   out by themselves after it. Slash commands wait until the agent is idle.
+  For Grok and Pi on the full screen, the hooks of the agent tell the home when
+  the agent works. While such an agent asks, answer it in **Terminal** first.
+  Without a report, for example with a custom start command, the message goes
+  directly to the agent.
   Against an
   older home without `home-message-queue-v1`, `OpenCode`, `Kilo Code`, `Pi`,
   and `Grok` keep the grey send arrow and **Not queued · Support unknown**

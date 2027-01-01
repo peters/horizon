@@ -3684,6 +3684,35 @@ Enter:
   reaches `WaitingForInput`. When idle and no entry waits, agents without a
   readable terminal field (`OpenCode`, `Kilo Code`, `Pi`, `Grok`) keep
   returning `SubmitUnsupported` as before.
+- **The hooks give the turn of an agent on the full screen (`SYNC-252`).** Grok
+  and Pi draw their own full screen. Horizon does not read their state from that
+  screen: the two programs draw it in different ways, a new version can change
+  it, and a wrong reading sends a message into a running turn. Their hooks
+  already report each turn to the attention board (`SYNC-82`, `SYNC-251`), so
+  the same report decides about a message. A turn is open, the agent asks, or
+  the agent rests. The report counts only while the program draws on the full
+  screen. A panel without a report, for example with a start command of its own
+  or a Grok in a folder that the person does not trust, has no queue, and a
+  message goes directly to the agent as before.
+  A report comes up to 1 second after the change. An Enter that goes to the
+  agent therefore counts as the start of a turn until the next report, but for
+  3 seconds at most. Without this, a second message in that second goes into the
+  turn of the first one. The limit of 3 seconds is for an Enter that starts no
+  turn, for example the Enter of a command.
+  While the agent asks, its keys choose an answer. The home then refuses a
+  message with the reason, and sends nothing by itself.
+  The person can also type in the field of the agent. The home cannot read that
+  field, so it counts the characters that went there since the last Enter. With
+  text in the field, the waiting messages stay, because one Enter would send
+  both texts. Limits: text that the agent puts into its field itself, for example
+  with Arrow Up, does not count. A key that removes a word counts as an empty
+  field.
+  Ctrl+C is the Stop key of Grok, and Escape is the Stop key of Pi. Escape does
+  not stop Grok, so it does not count as a Stop there. While subagents run, the
+  first Ctrl+C only opens a question in Grok. The home then sends a second
+  Ctrl+C after 1.5 seconds, only when the turn is still open and no other input
+  came after the first. Two Ctrl+C without an open turn end Grok, so without a
+  report the home sends one.
 - **A device reads and changes the waiting messages (`SYNC-250`).** A preview
   is one short line of the conversation document, so a device could not edit a
   message, and it could not say which message to remove. `PanelSummary.message_queue`

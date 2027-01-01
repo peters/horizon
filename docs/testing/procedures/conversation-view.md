@@ -5028,6 +5028,36 @@ board for the run before and the run after.
       while it works.
       Result: the message goes directly to OpenCode. Horizon shows no bubble and no
       count beside the tabs.
+- **CV-357** Check the messages that wait for Grok and Pi (`SYNC-252`).
+  1. Run `cargo nextest run --locked -p horizon-core -p horizon-ui -- turn_signal turn_report reported_turn second_stop`.
+     Result: all tests pass.
+  2. Prepare an isolated home with a local model server and the real programs:
+     Grok 1.0.122 or newer and Pi 1.12.0 or newer. Trust the folder in Grok. The
+     model runs a command of 60 seconds after `Check all garden gates`.
+  3. Pair a second isolated Horizon with the home. Give it **Full access**.
+  4. Open the panel of Grok. Send `Check all garden gates`.
+     Result: the panel shows **Working** in less than 2 seconds.
+  5. From the second Horizon, send `Use blue for the gates`. Then send
+     `Count only the locks`.
+     Result: Grok reads nothing. **2 not sent yet** is beside the tabs.
+  6. Let the command end.
+     Result: Grok gets one text with the two messages and an empty line between them.
+  7. Do steps 4 and 5 again. Press Ctrl+C in the terminal.
+     Result: Grok stops. The two messages stay, and the text is **2 not sent**.
+  8. Send `Go on`.
+     Result: Grok gets only `Go on`.
+  9. Set Grok to ask before a command. Send `Check all garden gates`. While Grok
+     asks, send `And the bridge` from the second Horizon.
+     Result: the home refuses the message, and the field keeps it. The answer in
+     the terminal does not change.
+  10. While Grok works with one waiting message, type `half a line` in the terminal
+      and do not press Enter. Let the turn end.
+      Result: the waiting message stays. Remove the text with Ctrl+U.
+      Result: the waiting message goes out.
+  11. Do steps 4 to 8 again with Pi, and use Escape in step 7.
+      Result: the results are the same.
+  12. Start Grok with a command of its own and do steps 4 and 5.
+      Result: the messages go directly to Grok. Horizon shows no count.
 - **CV-343** Check the empty page of a new agent (`CONV-343`).
   1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -E 'binary(start_screen) + test(start_page)'`.
      Result: all tests pass.

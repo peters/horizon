@@ -321,8 +321,9 @@ Limits:
     menu, and it cannot give the key for an answer. A Grok panel on the alternate
     screen therefore has no **Reply** row, on the home and on an away device. The
     home also refuses the text reply of each device, and it gives the reason that
-    the person must answer in the terminal. Limit: an ordinary message of an away
-    device goes directly to Grok, as before, also while Grok asks.
+    the person must answer in the terminal. The home also refuses an ordinary
+    message while Grok asks (`SYNC-252`). Limit: a Grok without a report, for example
+    in a folder that the person does not trust, gets such a message directly.
 
 ## Verification
 
