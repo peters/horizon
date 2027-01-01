@@ -58,6 +58,11 @@ impl ComposerWidgetState {
         }
     }
 
+    /// Whether a text can come into the field without a change of a draft.
+    pub(crate) fn field_is_free(&self) -> bool {
+        self.draft.is_empty() && self.pending_attachments.is_empty() && !self.ime_composing && !self.waiting_for_paste()
+    }
+
     /// The next typed character must follow the text that came back, and Undo
     /// must not bring the draft before it into the field.
     pub(super) fn place_caret_after_restored_text(&mut self, ctx: &egui::Context, text_edit_id: Id) {

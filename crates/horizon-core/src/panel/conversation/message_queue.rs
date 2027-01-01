@@ -191,16 +191,6 @@ impl PanelMessageQueueHandle {
         self.lock().items.iter().map(|item| item.preview.clone()).collect()
     }
 
-    /// Atomic snapshot of `(id, preview)` pairs in FIFO order.
-    #[must_use]
-    pub fn id_preview_pairs(&self) -> Vec<(u64, String)> {
-        self.lock()
-            .items
-            .iter()
-            .map(|item| (item.id, item.preview.clone()))
-            .collect()
-    }
-
     /// Enqueue a validated ordinary message in FIFO order.
     ///
     /// # Errors
@@ -219,7 +209,7 @@ impl PanelMessageQueueHandle {
         if plan_submit_bytes(&text, &attachments).is_err() {
             return Err(QueueEnqueueError::InvalidMessage);
         }
-        let preview = build_item_preview(&text, &attachments).ok_or(QueueEnqueueError::InvalidMessage)?;
+        let preview = queued_message_preview(&text, attachments.len()).ok_or(QueueEnqueueError::InvalidMessage)?;
         self.change(|inner| {
             if inner.items.len() >= MAX_QUEUED_PANEL_MESSAGES {
                 return None;
@@ -323,15 +313,17 @@ fn unix_micros() -> u64 {
     since.map_or(0, |since| u64::try_from(since.as_micros()).unwrap_or(0))
 }
 
-fn build_item_preview(text: &str, attachments: &[AssetRef]) -> Option<String> {
+/// The one-line preview of a message with `files` attached files, or `None` when it has no text and no file.
+#[must_use]
+pub fn queued_message_preview(text: &str, files: usize) -> Option<String> {
     if let Some(preview) = format_queued_preview(text) {
-        if attachments.is_empty() {
+        if files == 0 {
             return Some(preview);
         }
-        let suffix = attachment_count_label(attachments.len());
+        let suffix = attachment_count_label(files);
         return format_queued_preview(&format!("{preview} ({suffix})")).or(Some(preview));
     }
-    (!attachments.is_empty()).then(|| attachment_count_label(attachments.len()))
+    (files > 0).then(|| attachment_count_label(files))
 }
 
 fn attachment_count_label(count: usize) -> String {

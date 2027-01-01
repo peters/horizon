@@ -9,7 +9,7 @@ use egui::{Color32, CornerRadius, CursorIcon, FontId, Rect, Sense, Stroke, Strok
 use horizon_conversation::WhySummary;
 use horizon_core::agent_work::sync_why::summary_from_agent_why;
 use horizon_core::agent_work::{AgentBrief, AgentModelInUse, BlockedCause};
-use horizon_core::sync::{SyncDeviceRole, SyncPanelSummary, SyncPromptAction};
+use horizon_core::sync::{SyncDeviceRole, SyncPanelMessageQueue, SyncPanelSummary, SyncPromptAction};
 use horizon_core::{Attention, Config, PanelId, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION};
 
 use super::ui::origin_display_text;
@@ -56,6 +56,8 @@ pub(in crate::app) struct RemoteMirrorState {
     pub(in crate::app) model_in_use: Option<AgentModelInUse>,
     /// Why the agent runs, for a document without a message of the person (`None` when the home names no message).
     pub(in crate::app) why: Option<Arc<WhySummary>>,
+    /// The messages that wait on the home for this agent (`None` when there is none).
+    pub(in crate::app) message_queue: Option<Arc<SyncPanelMessageQueue>>,
 }
 
 impl RemoteMirrorState {
@@ -112,6 +114,7 @@ impl RemoteMirrorState {
                 effort: ps.agent_effort.clone(),
             }),
             why: ps.agent_why.as_ref().and_then(summary_from_agent_why).map(Arc::new),
+            message_queue: ps.message_queue.clone().map(Arc::new),
         }
     }
 

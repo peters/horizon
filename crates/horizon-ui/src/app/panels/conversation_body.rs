@@ -21,7 +21,7 @@ use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus, S
 use horizon_core::{
     AgentProcessLife, ConversationFallback, ConversationFindWorker, ConversationWorker, ModelChangeState,
     ModelSwitchComposerGate, Panel, PanelAgentState, PanelId, RepaintHook, Terminal, active_permission,
-    active_question, active_status_text, derive_agent_state_with_status,
+    active_question, active_status_text, agent_definition, derive_agent_state_with_status,
 };
 
 use super::super::panel_chrome::view_toggle::remote_fallback;
@@ -50,6 +50,7 @@ mod kept_draft;
 mod live_state;
 mod pending;
 mod start_page;
+mod waiting;
 
 use composer::{
     COMPOSER_BOTTOM_MARGIN, COMPOSER_TOP_GAP, ComposerShowInput, clamp_reserved_composer_height,
@@ -574,33 +575,33 @@ pub(super) fn show_conversation_body(
             composer.request_focus();
         }
     }
-    let removable_ids: Vec<Option<u64>> = if is_remote {
-        Vec::new()
-    } else {
-        (0..queued.len())
-            .map(|row| panel.conversation().removable_home_queue_id_for_row(row))
-            .collect()
-    };
-    let mut removed_queue_id = None;
-    find_pre.list_rect = pending::show_with_remove(
+    let (rows_of_agent, look_again) = composer.waiting.previews_of_agent(queued, now);
+    if let Some(delay) = look_again {
+        ui.ctx().request_repaint_after(delay);
+    }
+    find_pre.list_rect = waiting::show(
+        ui,
+        ui.scope_id().with(("waiting_messages", panel.id.0)),
+        find_pre.list_rect,
+        &conv_columns,
+        &mut composer.waiting,
+        &waiting::WaitingInput {
+            agent: agent_definition(panel.kind).map_or("the agent", |agent| agent.display_name),
+            local: !is_remote,
+            can_change: !model_read_only,
+            interactive: conv_options.pointer_interactive,
+            now,
+        },
+    );
+    find_pre.list_rect = pending::show(
         ui,
         ui.scope_id()
             .with(("pending_messages", panel.id.0, remote_stream_epoch)),
         find_pre.list_rect,
         &conv_columns,
-        queued,
+        &queued[..rows_of_agent],
         conv_options.pointer_interactive,
-        &removable_ids,
-        &mut removed_queue_id,
     );
-    if let Some(qid) = removed_queue_id
-        && let Some(removed) = panel.remove_queued_message_by_id(qid)
-    {
-        if let Some(draft) = removed.local_draft {
-            composer.restore_draft_if_empty(draft);
-        }
-        ui.ctx().request_repaint();
-    }
     conv_options.list_top = Some(find_pre.list_rect.min.y - body_rect.min.y);
     conv_options.list_end = Some(split_y - body_rect.min.y);
     if find_state.is_open() && render_doc.status.is_some() {

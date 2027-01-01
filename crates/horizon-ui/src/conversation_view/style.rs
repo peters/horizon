@@ -543,7 +543,7 @@ impl ConversationMetrics {
     /// Widest person bubble inside `column_width`. In a wide column the bubble
     /// stops at `person_max_width`.
     #[must_use]
-    pub(super) fn person_bubble_width(&self, column_width: f32) -> f32 {
+    pub(crate) fn person_bubble_width(&self, column_width: f32) -> f32 {
         (column_width * self.person_max_width_ratio)
             .min(self.person_max_width)
             .max(80.0)
