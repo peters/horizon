@@ -48,6 +48,8 @@ cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic
 
 The Clippy commands of the three tiers are in the [full local matrix](#full-local-matrix). The blocking tier (`--features trace-profiling -D warnings`) and the strict tier (`-D clippy::unwrap_used -D clippy::expect_used`) must pass. The pedantic tier (`-W clippy::pedantic`) is advisory; it will become required later.
 
+The ruleset of `main` requires the check `CI result`, which passes only when every other job of the workflow passes or has no inputs to check. It has no bypass, so it also stops a direct push without a green result. See [the ADR](../architecture/ci-required-result.md).
+
 ## Local CI with localci
 
 [localci](https://github.com/peters/localci) runs the jobs of
