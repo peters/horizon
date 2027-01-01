@@ -291,7 +291,8 @@ See [DESK-08](../../testing/procedures/native-desktop.md).
   `PanelSummary.agent_update_wait` (field `36`, `SYNC-150`) after protocol
   sanitization as a home-side display hint. It relays
   `PanelSummary.agent_context_tokens` (field `37`) and
-  `agent_cache_expires_at_ms` (field `38`, `SYNC-151`) in the same way.
+  `agent_cache_expires_at_ms` (field `38`, `SYNC-151`) in the same way, and
+  `agent_turn` (field `42`, `SYNC-253`).
 - **The allowed desktops and publisher `run_id` stay RAM-only, bound to the active node owner, and clear on disconnect (`SYNC-96`, `SYNC-243`).**
   `HubState::node_desktops` (`crates/horizon-hub/src/node_desktops.rs`) and
   `HubState::node_run_ids` (`crates/horizon-hub/src/node_health.rs`) take values

@@ -4414,11 +4414,13 @@ The conversation view has a text field below the conversation.
   Escape after 120 ms. An Escape that a person types in the Terminal view
   also keeps the messages, but the home adds no key to it. The queue is in
   memory only, so a restart of the home removes it.
-  Limit: the home keeps a message only when it knows that the agent works. It
-  reads that in the conversation of the panel. Grok, Pi, OpenCode and Kilo Code
-  start on the full screen, and Horizon cannot read the state of Grok, OpenCode
-  and Kilo Code without it either. A message to such a panel goes directly to
-  the agent, which puts it in its own queue.
+  The home keeps a message only when it knows that the agent works. It reads
+  that in the conversation of the panel. Grok and Pi draw their own full screen,
+  and Horizon reads no conversation from it. For these two the hooks of the
+  agent give the state (`SYNC-252`).
+  Limit: OpenCode and Kilo Code also draw on the full screen, and no hook of
+  them reports a turn. A message to such a panel goes directly to the agent,
+  which puts it in its own queue.
   **Messages that wait look unsent (`CONV-356`).** A closed line with
   **2 queued** told nobody that the agent did not have the messages, and it
   hid the way to change them. Conversation therefore shows each waiting
@@ -4435,6 +4437,23 @@ The conversation view has a text field below the conversation.
   see the conversation and the field at the same time. Terminal has no room
   for the messages without a change of the size of the terminal, so it shows
   only their count beside the view tabs.
+  **The field stands below the terminal of a full-screen agent (`CONV-357`).**
+  Horizon reads no conversation from the screen of Grok and Pi. Without a field
+  of Horizon, each message went into the field of the agent, and the person
+  could not see, edit or stop the messages that waited. The terminal is
+  therefore the conversation of such an agent, and the field and the waiting
+  messages stand below it. The rule needs the turn that the agent reports
+  (`SYNC-252`): without it, the home cannot keep a message back, and an Enter
+  from the field could answer a question of the agent. The state comes from
+  that report on this computer and from `SYNC-253` on an away device
+  (`turn_above_field` in `conversation_body/live_state.rs`).
+  The person answers a question of the agent with the keys of its terminal.
+  The field does not give up the keyboard by itself when a question comes,
+  because the next letter of a message could then choose an option. Only a
+  click into the terminal, or `Ctrl+Escape` in the field, moves the keys
+  there (`settle_keys_below_terminal`). Limit: the
+  terminal gets fewer rows while messages wait or the field grows, so the agent
+  draws its screen again.
   A slash command is different: during a turn, `/status` opens a menu
   at once, and Codex discards `/compact`. Refuse a draft that starts
   with a slash command, keep it and show

@@ -14,6 +14,7 @@ mod resize;
 mod second_stop;
 mod selection;
 mod support;
+mod turn_signal;
 mod wake;
 
 use std::borrow::Cow;
@@ -63,8 +64,10 @@ use self::resize::{queue_debounced_pty_resize, should_debounce_pty_resize};
 use self::support::default_terminal_rgb;
 use self::support::{ColorLookup, current_cwd_for_pid, replay_live_bytes, replay_terminal_bytes};
 pub use self::support::{file_url_to_path, open_url, reveal_path};
+pub use self::turn_signal::{ReportedTurn, TurnReport};
 use self::wake::OutputWakeState;
 pub(crate) use self::wake::SyncWakeFn;
+pub(crate) use self::wake::is_lone_escape;
 pub use self::wake::{OutputWake, Wake};
 
 #[allow(unused_imports)] // Used by panel_holder in follow-up PR.

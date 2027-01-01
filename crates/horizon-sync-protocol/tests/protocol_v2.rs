@@ -1146,6 +1146,36 @@ fn panel_summary_last_activity_roundtrips_clamps_future_and_old_peer_ignores_fie
 }
 
 #[test]
+fn panel_summary_agent_turn_keeps_known_values_and_maps_unknown_ones_to_none() {
+    use horizon_sync_protocol::AgentTurn;
+
+    let sent = [0, 1, 2, 3, 4, -1];
+    let panels = sent
+        .iter()
+        .enumerate()
+        .map(|(index, turn)| PanelSummary {
+            node_id: "n1".into(),
+            panel_id: format!("p-{index}"),
+            workspace_id: "w1".into(),
+            name: "Grok".into(),
+            agent_turn: *turn,
+            ..Default::default()
+        })
+        .collect();
+    let EnvelopePayload::NodePublish(published) = roundtrip_wire(EnvelopePayload::NodePublish(NodePublish {
+        node_id: "n1".into(),
+        catalog_rev: 1,
+        panels,
+        ..Default::default()
+    })) else {
+        panic!("another payload");
+    };
+    let turns: Vec<i32> = published.panels.iter().map(|panel| panel.agent_turn).collect();
+    let known = [AgentTurn::Works, AgentTurn::Asks, AgentTurn::Rests].map(|turn| turn as i32);
+    assert_eq!(turns, [&[0], &known[..], &[0, 0]].concat());
+}
+
+#[test]
 fn panel_summary_agent_update_wait_roundtrips_maps_unknown_to_none_and_old_peer_ignores_field_36() {
     use horizon_sync_protocol::AgentUpdateWait;
 

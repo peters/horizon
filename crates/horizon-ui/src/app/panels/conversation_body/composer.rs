@@ -203,6 +203,7 @@ pub(super) fn show_conversation_composer(
             terminal_has_text: panel.conversation().input_field().is_non_empty(),
         },
         question: input.question,
+        asks_in_terminal: input.agent_state == PanelAgentState::OverlayOpen,
         permission_prompt: input.permission_prompt,
         pasted_image: None,
         file_drop_hovered: input.file_drop_hovered,

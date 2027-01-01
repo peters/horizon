@@ -48,6 +48,9 @@ impl StopKey {
         }
         let panel = panel?;
         let (kind, state) = message_guard::live_agent_state(panel, terminal)?;
+        if !crate::stops_agent(kind, bytes) {
+            return None;
+        }
         let working = state == PanelAgentState::Working;
         // The turn can end while the key is on its way. In the Terminal view the key has more uses for an idle agent.
         let just_ended = matches!(

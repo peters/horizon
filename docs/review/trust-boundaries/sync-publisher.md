@@ -289,7 +289,8 @@ input.
   republish signature, so a panel that writes continuously causes one
   publication each minute. It maps unknown `agent_update_wait` (field `36`,
   `SYNC-150`) values to `0` and keeps the value in the republish signature so
-  changes publish once and steady state publishes nothing. The publisher
+  changes publish once and steady state publishes nothing. `agent_turn`
+  (field `42`, `SYNC-253`) follows the same rule. The publisher
   worker itself never spawns panels or runs shell commands outside existing
   registered PTYs.
 - **Panel file requests run off the UI thread with strict path, owner, content, size, and descriptor checks.**

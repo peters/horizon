@@ -20,6 +20,7 @@ use horizon_conversation::{
 use super::permission_decision::draft_has_the_keys;
 use super::source::AgentProcessLife;
 use crate::agents::AgentStatus;
+use crate::terminal::ReportedTurn;
 
 pub(crate) const OPEN_QUEUED_QUESTIONS: &[u8] = b"\x1b[1;2D";
 
@@ -68,6 +69,18 @@ pub enum PanelAgentState {
 }
 
 impl PanelAgentState {
+    /// This state with the turn that the agent itself reports. An agent that draws its own full screen shows no form
+    /// that Horizon reads, so its report is the only proof of a turn (`SYNC-252`).
+    #[must_use]
+    pub const fn with_reported_turn(self, turn: Option<ReportedTurn>) -> Self {
+        match (self, turn) {
+            (Self::AlternateScreen, Some(ReportedTurn::Works)) => Self::Working,
+            (Self::AlternateScreen, Some(ReportedTurn::Asks)) => Self::OverlayOpen,
+            (Self::AlternateScreen, Some(ReportedTurn::Rests)) => Self::WaitingForInput,
+            _ => self,
+        }
+    }
+
     /// Map this panel state to the composer widget's [`AgentState`].
     #[must_use]
     pub const fn composer_agent_state(self) -> AgentState {

@@ -1,6 +1,8 @@
 //! The state that one read of a work ledger gives a panel.
 
+use super::AttentionBoard;
 use crate::agent_work::{BlockedCause, BlockedKind, TurnLedger, TurnState};
+use crate::terminal::{ReportedTurn, TurnReport};
 
 #[derive(Clone)]
 pub(super) struct LedgerOutcome {
@@ -46,5 +48,27 @@ pub(super) fn ledger_outcome(ledger: &TurnLedger) -> LedgerOutcome {
         open_tool_use_count: ledger.open_tool_use_count(),
         requests: ledger.requests,
         requested_at_millis: ledger.requested_at_millis,
+    }
+}
+
+impl AttentionBoard {
+    /// What the hooks of the agent in `panel` say about its turn, or `None` while no hook of this launch ran.
+    #[must_use]
+    pub fn turn_report(&self, panel: &str) -> Option<TurnReport> {
+        let held = self
+            .panels
+            .get(panel)
+            .filter(|held| held.hooked && held.observed_at_millis > 0)?;
+        let turn = match self.turn_state(panel) {
+            TurnState::Blocked if held.open_prompt.answered_at_millis().is_none() => ReportedTurn::Asks,
+            TurnState::Blocked | TurnState::Working => ReportedTurn::Works,
+            TurnState::Unknown | TurnState::Finished | TurnState::Interrupted | TurnState::Failed => {
+                ReportedTurn::Rests
+            }
+        };
+        Some(TurnReport {
+            turn,
+            updated_at_millis: held.observed_at_millis,
+        })
     }
 }

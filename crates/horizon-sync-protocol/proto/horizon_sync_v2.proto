@@ -352,6 +352,14 @@ enum AgentUpdateWait {
   AGENT_UPDATE_WAIT_FOCUSED = 5;
 }
 
+// What an agent that draws its own full screen does, as its hooks report it to the home.
+enum AgentTurn {
+  AGENT_TURN_UNSPECIFIED = 0; // no report, a screen that the home reads, or an older home
+  AGENT_TURN_WORKS = 1;
+  AGENT_TURN_ASKS = 2; // the agent waits for an answer in its terminal
+  AGENT_TURN_RESTS = 3; // a message starts a turn
+}
+
 // Compact panel metadata owned by `node_id`.
 message PanelSummary {
   string node_id = 1;
@@ -412,6 +420,9 @@ message PanelSummary {
   // home. A device sends a `MessageQueueAction` only for a message that it reads here, because an older home ends the
   // connection at an action that it does not know.
   PanelMessageQueue message_queue = 41;
+  // The turn that the agent reports while it draws its own full screen. The home then holds each message until the agent
+  // can take it, so a device can show a message field below the terminal. Display only.
+  AgentTurn agent_turn = 42;
 }
 
 // A message that stands on the home and did not go to the agent yet.

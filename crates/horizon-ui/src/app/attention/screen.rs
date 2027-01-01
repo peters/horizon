@@ -10,9 +10,15 @@ use horizon_core::{
 
 /// Gives the title of a Claude Code or Grok panel to the board, in every state
 /// of the panel: a title that spins again is news for a panel that shows no work.
+/// The terminal of an agent that draws its own full screen gets its turn back.
 pub(super) fn observe_agent_title(states: &mut AttentionBoard, panel: &Panel, now_millis: i64) -> bool {
-    if panel.kind == PanelKind::Grok {
-        return states.observe_grok_title(&panel.local_id, &panel.terminal_title, now_millis);
+    if matches!(panel.kind, PanelKind::Grok | PanelKind::Pi) {
+        let changed = panel.kind == PanelKind::Grok
+            && states.observe_grok_title(&panel.local_id, &panel.terminal_title, now_millis);
+        if let Some(terminal) = panel.terminal() {
+            terminal.note_turn_report(states.turn_report(&panel.local_id));
+        }
+        return changed;
     }
     if panel.kind != PanelKind::Claude {
         return false;

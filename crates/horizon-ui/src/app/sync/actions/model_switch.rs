@@ -307,7 +307,7 @@ impl HorizonApp {
         action: &SyncSetAgentModelAction,
         now: Instant,
     ) -> Option<Failure> {
-        let Some(mut state) = self.live_panel_agent_state(panel_id, now) else {
+        let Some(mut state) = self.screen_agent_state(panel_id, now) else {
             return Some(panel_missing());
         };
         let Some(panel) = self.board.panel(panel_id) else {
@@ -699,9 +699,7 @@ impl HorizonApp {
         keys: ChangeKeys,
         now: Instant,
     ) -> Result<(), Failure> {
-        let agent_state = self
-            .live_panel_agent_state(job.panel_id, now)
-            .ok_or_else(closed_failure)?;
+        let agent_state = self.screen_agent_state(job.panel_id, now).ok_or_else(closed_failure)?;
         if let Err(reason) = model_switch_step_state_allowed(agent_state, keys == ChangeKeys::Answer) {
             job.refusal = Some(reason);
             return Err(state_failure(reason));

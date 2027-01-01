@@ -7,6 +7,7 @@ use horizon_conversation::{AssetRef, ComposerAction, ComposerAttachment, Compose
 use horizon_core::{Panel, PanelAgentState, PanelId, PanelKind, PanelView, STOP_POST_COOLDOWN};
 
 use super::background_shell::{SyncedAway, synced_away_claude_panel};
+use super::permission_card::CLAUDE_CMD_PERMISSION;
 use super::refused_delivery::run_until;
 use super::stop_recovery::{TestClock, working_claude_screen};
 use super::{
@@ -175,6 +176,26 @@ fn the_terminal_names_the_waiting_messages_and_one_click_shows_them() {
     let panel = app.board.panel(id).expect("panel");
     assert_eq!(panel.effective_view(true), PanelView::Conversation);
     assert_eq!(texts(&output, "Send all now").len(), 1);
+}
+
+#[test]
+fn messages_behind_a_permission_wait_for_the_answer_and_have_no_button_to_send_them() {
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let _clock = TestClock::new(&ctx);
+    let size = [820.0, 760.0];
+    let (id, writes) = add_capturing_panel(&mut app, PanelKind::Claude, CLAUDE_CMD_PERMISSION, [40.0, 40.0], size);
+    let _ = wait_for_doc(&ctx, &mut app, id);
+    for text in ["Use blue", "Only the locks"] {
+        let panel = app.board.panel_mut(id).expect("panel");
+        let queued = panel.enqueue_home_message(text.into(), Vec::new(), None);
+        queued.expect("the message waits");
+    }
+    let output = settled(&ctx, &mut app);
+    assert_eq!(texts(&output, "2 not sent yet").len(), 1);
+    assert_eq!(texts(&output, "When you have answered").len(), 1);
+    assert!(texts(&output, "Send all now").is_empty());
+    assert_eq!(texts(&output, "Delete").len(), 2);
+    assert_eq!(take_writes(&writes), NOTHING);
 }
 
 #[test]

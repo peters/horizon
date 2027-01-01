@@ -31,6 +31,7 @@ mod conversation_paging;
 mod conversation_reading;
 mod conversation_why;
 mod remote_conversation_images;
+use conversation_body::turn_above_field;
 pub(crate) use conversation_body::{
     ConversationEmbedOpener, PanelComposerAttachmentImageCache, PanelConversationImageCache,
     default_conversation_embed_opener,
@@ -661,7 +662,7 @@ impl HorizonApp {
                         rects.titlebar,
                         toggle_rects,
                         active_view,
-                        fallback,
+                        fallback.filter(|reason| self.conversation_falls_back(panel_id, active_view, *reason)),
                         snapshot.first_document,
                         self.shortcuts.toggle_conversation_view,
                         panel_chrome_accent(snapshot.kind, snapshot.workspace_accent),
@@ -822,6 +823,7 @@ impl HorizonApp {
                                     let offline_notice =
                                         self.sync.offline_draft_notice(panel_id, remote_sync_key.as_ref());
                                     let waiting_messages = self.sync.waiting_messages(panel);
+                                    let turn_above_field = turn_above_field(panel, &self.sync);
                                     let (remote_sync_sub, remote_brief, sent_file_downloads) =
                                         self.sync.conversation_body_downloads_parts(panel_id);
                                     let started_with =
@@ -856,6 +858,7 @@ impl HorizonApp {
                                         why_goal,
                                         started_with,
                                         waiting_messages,
+                                        turn_above_field,
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),

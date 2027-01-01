@@ -157,7 +157,7 @@ pub use horizon_netsim::{
 pub use horizon_sync_protocol::{
     AgentEffortOption as SyncAgentEffortOption, AgentModelCatalog as SyncAgentModelCatalog,
     AgentModelOption as SyncAgentModelOption, AgentModelWait as SyncAgentModelWait,
-    AgentModelWaitState as SyncAgentModelWaitState, AgentUpdateWait as SyncAgentUpdateWait,
+    AgentModelWaitState as SyncAgentModelWaitState, AgentTurn as SyncAgentTurn, AgentUpdateWait as SyncAgentUpdateWait,
     ArrangeWorkspaceAction as SyncArrangeWorkspaceAction, Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS,
     BoardAction as SyncBoardAction, BoardActionKind as SyncBoardActionKind, BoardSummary as SyncBoardSummary,
     BrowserAction as SyncBrowserAction, BrowserActionKind as SyncBrowserActionKind, BrowserEngine as SyncBrowserEngine,

@@ -62,6 +62,7 @@ const NO_FIELD: &str = "the home cannot read a message in the input field of thi
 const NO_PROOF_SCREEN: &str = "the home cannot read the input field of this program now; nothing was typed";
 const NO_PROOF_TEXT: &str = "the home cannot compare this text with the input field; nothing was typed";
 const PROMPT_ACTIVE: &str = "a prompt waits for an answer; nothing was typed";
+const AGENT_ASKS: &str = "the agent waits for an answer; answer it first";
 
 const ALREADY_TYPED: &str = "this text already stands in the input field without its Enter";
 const AGENT_ENDED: &str = "the agent ended before the Enter";
@@ -176,7 +177,11 @@ fn try_enqueue_working_message(
     let panel = panel?;
     let terminal = panel.terminal.as_ref()?;
     let (kind, screen) = message_guard::live_agent(panel, terminal)?;
-    let effective_state = message_guard::state_for_message(panel, &screen);
+    let effective_state = message_guard::state_for_message(panel, terminal, &screen);
+    let asks = screen.state == PanelAgentState::AlternateScreen && effective_state == PanelAgentState::OverlayOpen;
+    if asks && !input.direct_terminal_input {
+        return Some(evaluation(input, Err(Untyped::refused(AGENT_ASKS)), now));
+    }
     let should_queue = effective_state == PanelAgentState::Working
         || (terminal.message_queue().has_waiting() && effective_state == PanelAgentState::WaitingForInput);
     if !should_queue {

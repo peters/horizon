@@ -309,7 +309,7 @@ impl HorizonApp {
     /// What the agent of the panel does, from the state that the home knows; `None` when the panel is closed.
     fn agent_turn(&self, panel_id: PanelId, now: Instant) -> Option<AgentTurn> {
         let panel = self.board.panel(panel_id)?;
-        let state = self.live_panel_agent_state(panel_id, now)?;
+        let state = self.screen_agent_state(panel_id, now)?;
         if panel.child_exited() || state == PanelAgentState::Exited {
             return Some(AgentTurn::Ended);
         }

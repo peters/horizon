@@ -8,7 +8,7 @@ use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::{SyncAgentModelCatalog, SyncPanelMessageQueue};
 use horizon_core::{
     AppShortcuts, Config, ConversationFindWorker, ConversationWorker, ModelChangeState, Panel, PanelAgentState,
-    PanelId, PanelKind, PanelView, RepaintHook, ShortcutBinding, Terminal,
+    PanelId, PanelKind, PanelView, RepaintHook, ReportedTurn, ShortcutBinding, Terminal,
 };
 
 use crate::conversation_composer::ComposerWidgetState;
@@ -29,6 +29,7 @@ use super::SyncPromptBarOutcome;
 use super::conversation_body::{
     ConversationBodyOutcome, ConversationEmbedOpener, DockedComposerFrame, FallbackComposer, FallbackComposerInput,
     PanelComposerAttachmentImageCache, PanelConversationImageCache, show_conversation_body, show_fallback_composer,
+    turn_above_field,
 };
 use super::conversation_find::ConversationFindState;
 use super::conversation_why::WhyGoalFrame;
@@ -115,6 +116,8 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) why_goal: WhyGoalFrame,
     pub(super) started_with: Option<&'a str>,
     pub(super) waiting_messages: Option<Arc<SyncPanelMessageQueue>>,
+    /// What the agent in the terminal above the message field does (`CONV-357`).
+    pub(super) turn_above_field: Option<ReportedTurn>,
     pub(super) remote_sync: Option<(&'a horizon_core::sync::SyncSubscriber, &'a str, &'a str)>,
     pub(super) sent_file_downloads: &'a mut ConversationFileDownloads,
     pub(super) auto_save_files_enabled: bool,
@@ -307,6 +310,8 @@ fn show_conversation_or_fallback_body(
             interactive,
             pointer_interactive,
             remote_fallback,
+            turn_above_field: conv.turn_above_field,
+            local: conv.remote_sync.is_none(),
             working_queue_supported: conv
                 .remote_sync
                 .is_none_or(|(sub, _, _)| sub.home_queues_working_messages()),
@@ -681,6 +686,7 @@ impl HorizonApp {
                                     };
                                     let model_change = self.sync.local_model_changes.get(&panel_id).cloned();
                                     let waiting_messages = self.sync.waiting_messages(panel);
+                                    let turn_above_field = turn_above_field(panel, &self.sync);
                                     let model_read_only = remote_sync_key
                                         .as_ref()
                                         .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
@@ -730,6 +736,7 @@ impl HorizonApp {
                                         why_goal,
                                         started_with,
                                         waiting_messages,
+                                        turn_above_field,
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),
