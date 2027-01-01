@@ -23,6 +23,12 @@ input. Keep focus on the window until the measurement ends. A focus
 change clears the timing state of the click queue. For a missing file on
 a home, also check [FOPEN-02](../../../docs/testing/procedures/sync-mirror-file-open.md#62-fopen-02--files-that-the-home-does-not-send).
 
+For a delay after a **Text size** choice, use
+[CV-84](../../../docs/testing/procedures/conversation-view.md#63-drawing).
+Compare the message and the draft in the frame that selects the size
+with the next frame. Repeat with **Turns** in view. Keep the same
+history and panel width for each pair of measurements.
+
 If workspace rows appear to flash, record two seconds of the isolated sidebar
 while two terminals write output. Under `By last activity`, rows that show
 `<1m` keep board order. Compare their positions frame by frame. Use

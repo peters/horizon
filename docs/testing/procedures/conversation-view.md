@@ -1554,15 +1554,57 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   `https` link on the second wrapped row at each automatic body size (15, 16,
   17 and 18 points). Result: the underline sits 3 to 4.5 points below the text
   baseline on both the first row and the second row.
-- **CV-84** Open a Conversation panel at a view width of 936 points. Click the
-  **Text size** tool in row 2 of the panel head, select **150 %**, and verify
-  the body and composer text grow immediately while the terminal keeps its rows
-  and columns and receives no input. Close Horizon and start it again with the
-  same private home: the panel keeps **150 %** and a second Conversation panel
-  stays at **Auto**. Narrow the panel to 300 points: the readout hides first,
-  then the **Text size** tool hides while **Cast** and **Details** stay and
-  **150 %** stays applied. Hold `Ctrl` and turn the wheel over the conversation
-  text: the canvas zooms and the text size of the panel stays unchanged.
+- **CV-84** Change the text size in a long conversation.
+
+  Use `--saved-session` and `--reuse-state` for both runs.
+  See [Restart the candidate in the same state](../../../scripts/device-smoke/README.md#restart-the-candidate-in-the-same-state).
+
+  1. In a Claude Code panel 936 points wide, start this command from the repository root in the fixture.
+
+     ```bash
+     ./scripts/conversation-smoke/replay_fixture.py --fixture scripts/conversation-smoke/fixtures/wide-conversation.txt --repeat 40
+     ```
+
+  2. Open a second Conversation panel at **Auto**.
+  3. In the first panel, type `Harbor` in the draft field.
+  4. In row 2 of the panel head, click **Text size**.
+  5. Select **150 %**.
+
+     Result: The messages and the draft grow on the click. No further input is necessary.
+     The terminal keeps its rows and columns. It receives no input.
+  6. Close Horizon.
+  7. Start it again with the same private home.
+     If a new session opens, open the saved board from **Menu** > **Sessions**.
+
+     Result: The first panel keeps **150 %**. The second panel stays at **Auto**.
+  8. Make the first panel 320 points wide.
+     Open **Aa**, select **80 %**, then select **150 %** again.
+
+     Result: **Aa** replaces the size label. The text changes on each click.
+     The second panel stays at **Auto**.
+     If there is too little space for **Aa**, it hides before it overlaps the tabs.
+     See `text_size_tool_hides_before_it_overlaps_the_tabs`.
+  9. Hold `Ctrl` and turn the wheel over the messages.
+
+     Result: The canvas zooms. The text size of the panel stays the same.
+  10. Set the view width to 2,200 points.
+  11. At the end of the conversation, select **80 %**.
+
+      Result: The text gets smaller on the click. **Turns** shows the last turn in full.
+  12. Scroll up to an earlier message.
+  13. Select **Auto**.
+
+      Result: The same message stays in view. **Turns** shows the current turn.
+  14. Scroll through **Turns**.
+
+      Result: Each row shows one or two lines. No rows overlap. The messages stay in place.
+  15. Run the tests for the frame that selects the size and for the work in that frame.
+
+      ```bash
+      cargo nextest run -p horizon-ui -- text_size_changes_on_the_frame text_size_reuses_slot_content text_size_lays_out_only_nearby_turns scrolling_up_keeps_the_wheel_distance
+      ```
+
+      Result: All four tests pass.
 - **CV-109** Examine the **Text size** menu in a short Conversation panel.
   1. Make the candidate window 600 points high.
   2. Open a Conversation panel 520 points wide and 220 points high near
