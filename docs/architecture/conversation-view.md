@@ -4411,6 +4411,11 @@ The conversation view has a text field below the conversation.
   Escape after 120 ms. An Escape that a person types in the Terminal view
   also keeps the messages, but the home adds no key to it. The queue is in
   memory only, so a restart of the home removes it.
+  Limit: the home keeps a message only when it knows that the agent works. It
+  reads that in the conversation of the panel. Grok, Pi, OpenCode and Kilo Code
+  start on the full screen, and Horizon cannot read the state of Grok, OpenCode
+  and Kilo Code without it either. A message to such a panel goes directly to
+  the agent, which puts it in its own queue.
   A slash command is different: during a turn, `/status` opens a menu
   at once, and Codex discards `/compact`. Refuse a draft that starts
   with a slash command, keep it and show
