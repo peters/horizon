@@ -226,11 +226,19 @@ untrusted input.
   When `Stop` maps to a normal `Stop` and `fullyIdle` is `false`, `agy::translate`
   sets `background_tasks` to `1` so the panel shows `Background` instead of
   `Done` while subagents or background tasks still run; a later `PreInvocation`
-  resets the count to `0`. It ignores every call from another conversation of
-  the process except a `SessionStart`, which starts a new conversation
-  (`clear`). It reads only the conversation ID, the event name, `cwd`,
-  `transcriptPath`, `terminationReason` and `fullyIdle`, never `lastUserInput`
-  or tool arguments.
+  resets the count to `0`. The same conversation can also clear the count
+  with a final normal `Stop` and `fullyIdle: true`. The hook compares
+  `rootConversationId` with `conversationId` before it accepts a turn,
+  a message or a notice, including at `SessionStart`. These IDs describe
+  the call. They do not authenticate the process. A hook without the root
+  field keeps the earlier behavior. A different ID requires `SessionStart`,
+  with one exception. An explicit root `PreInvocation` can replace a child
+  that an old hook recorded. A read-only query checks up to 16 parents in
+  the local index. The hook sets `replaces_subagent` only for that child.
+  Input JSON cannot set this field. The store checks the launch and the
+  previous ID under its lock. The other input fields are the event name,
+  `cwd`, `transcriptPath`, `terminationReason` and `fullyIdle`. The hook
+  does not store prompt text or tool arguments.
 - **The Grok input names its turn only at a prompt and at a turn end.**
   `grok::translate` gives a tool event the last turn of the ledger, and gives a
   notification or the end of the session only an open turn. A turn end applies

@@ -509,6 +509,21 @@ Prove these results:
 
    Result: The command prints `same` or `removed`.
 
+#### NOTICE-05A — The main conversation owns the panel
+
+1. From the repository root, run the tests with synthetic hook input.
+
+   ```bash
+   cargo nextest run -p horizon-core -p horizon-ui -- agy_subagent_start only_a_verified_root_call agy_recovers_only
+   ```
+
+2. Check that all three tests pass. A child starts before the main call
+   and again during work. Its calls leave the turn and transcript unchanged.
+   Only the main conversation gets the notice. The panel shows **Working**,
+   then **Background**, then **Done** when the main conversation is idle.
+3. Check the repair cases. The root can recover a child session from the
+   local test index. A busy index or an unrelated session prevents the change.
+
 ### 6.6 NOTICE-06 — A real Grok agent gets the notice, and the drain waits for it
 
 1. Make the private folders and a Grok home with the scripted model:

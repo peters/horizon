@@ -20,6 +20,8 @@ pub(super) const PRE_INVOCATION: &str = "PreInvocation";
 #[derive(Debug)]
 struct AgyInput {
     conversation_id: String,
+    /// Earlier versions do not give the ID of the root conversation.
+    is_root: Option<bool>,
     hook_event_name: String,
     cwd: PathBuf,
     transcript_path: Option<PathBuf>,
@@ -31,8 +33,13 @@ impl AgyInput {
     fn parse(bytes: &[u8]) -> Option<Self> {
         let value: Value = serde_json::from_slice(bytes).ok()?;
         let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+        let conversation_id = text("conversationId")?;
+        let is_root = value
+            .get("rootConversationId")
+            .map(|root| !conversation_id.is_empty() && root.as_str() == Some(&conversation_id));
         Some(Self {
-            conversation_id: text("conversationId")?,
+            conversation_id,
+            is_root,
             hook_event_name: text("hookEventName")?,
             cwd: PathBuf::from(text("cwd")?),
             transcript_path: text("transcriptPath").map(PathBuf::from),
@@ -57,13 +64,37 @@ pub(super) struct AgyCall {
 /// Reads one Agy hook input against the current ledger of the panel. Gives
 /// `None` for an input without a conversation, an event or a folder.
 pub(super) fn translate(bytes: &[u8], ledger: Option<&TurnLedger>, now: i64) -> Option<AgyCall> {
+    translate_with(bytes, ledger, now, horizon_core::AgentSessionCatalog::agy_is_descendant)
+}
+
+fn translate_with(
+    bytes: &[u8],
+    ledger: Option<&TurnLedger>,
+    now: i64,
+    is_descendant: impl FnOnce(&str, &str) -> bool,
+) -> Option<AgyCall> {
     let input = AgyInput::parse(bytes)?;
-    let foreign = is_foreign(&input, ledger) && input.hook_event_name != "SessionStart";
-    let lifecycle = lifecycle_event(&input, ledger, now).map(|event| HookInput {
-        event,
-        transcript_path: input.transcript_path.clone().unwrap_or_else(|| input.cwd.clone()),
-        cwd: input.cwd.clone(),
+    let previous = ledger
+        .map(|ledger| ledger.session_id.as_str())
+        .filter(|id| !id.is_empty() && *id != input.conversation_id);
+    // A previous hook version could bind a panel to a subagent at SessionStart.
+    // Only its own root can reclaim it, on an actual model call.
+    let recovery = previous.filter(|id| {
+        input.is_root == Some(true)
+            && input.hook_event_name == PRE_INVOCATION
+            && is_descendant(id, &input.conversation_id)
     });
+    let foreign = input.is_root == Some(false)
+        || (previous.is_some() && input.hook_event_name != "SessionStart" && recovery.is_none());
+    let lifecycle = if foreign {
+        None
+    } else {
+        lifecycle_event(&input, ledger, previous, now).map(|event| HookInput {
+            event,
+            transcript_path: input.transcript_path.clone().unwrap_or_else(|| input.cwd.clone()),
+            cwd: input.cwd.clone(),
+        })
+    };
     Some(AgyCall {
         conversation_id: input.conversation_id,
         event: input.hook_event_name,
@@ -72,15 +103,14 @@ pub(super) fn translate(bytes: &[u8], ledger: Option<&TurnLedger>, now: i64) -> 
     })
 }
 
-fn is_foreign(input: &AgyInput, ledger: Option<&TurnLedger>) -> bool {
-    let current = ledger.map_or("", |ledger| ledger.session_id.as_str());
-    !current.is_empty() && current != input.conversation_id
-}
-
-fn lifecycle_event(input: &AgyInput, ledger: Option<&TurnLedger>, now: i64) -> Option<HookEvent> {
-    let foreign = is_foreign(input, ledger);
+fn lifecycle_event(
+    input: &AgyInput,
+    ledger: Option<&TurnLedger>,
+    previous: Option<&str>,
+    now: i64,
+) -> Option<HookEvent> {
     let open_prompt = ledger
-        .filter(|ledger| !foreign && ledger.state == TurnState::Working)
+        .filter(|ledger| previous.is_none() && ledger.state == TurnState::Working)
         .and_then(|ledger| ledger.prompt_id.clone());
     let event = |name: &str| HookEvent {
         session_id: input.conversation_id.clone(),
@@ -90,13 +120,11 @@ fn lifecycle_event(input: &AgyInput, ledger: Option<&TurnLedger>, now: i64) -> O
     match input.hook_event_name.as_str() {
         // A new conversation in the same panel replaces the one before it.
         "SessionStart" => Some(HookEvent {
-            source: Some(if foreign { "clear" } else { "startup" }.to_owned()),
+            source: Some(if previous.is_some() { "clear" } else { "startup" }.to_owned()),
             ..event("SessionStart")
         }),
-        // The calls of another conversation in the same process, such as a
-        // subagent, do not change the turn of the panel.
-        _ if foreign => None,
         PRE_INVOCATION if open_prompt.is_none() => Some(HookEvent {
+            replaces_subagent: previous.map(str::to_owned),
             prompt_id: Some(format!("agy-{now}")),
             ..event("UserPromptSubmit")
         }),
@@ -107,7 +135,18 @@ fn lifecycle_event(input: &AgyInput, ledger: Option<&TurnLedger>, now: i64) -> O
                 _ => "Stop",
             };
             let background_tasks = (name == "Stop" && input.fully_idle == Some(false)).then_some(1);
-            open_prompt.map(|prompt| HookEvent {
+            // The final idle report can follow a background Stop without a new model call.
+            let prompt = open_prompt.or_else(|| {
+                ledger
+                    .filter(|ledger| {
+                        ledger.state == TurnState::Finished
+                            && ledger.background_tasks > 0
+                            && name == "Stop"
+                            && input.fully_idle == Some(true)
+                    })
+                    .and_then(|ledger| ledger.prompt_id.clone())
+            });
+            prompt.map(|prompt| HookEvent {
                 prompt_id: Some(prompt),
                 background_tasks,
                 ..event(name)
@@ -182,6 +221,138 @@ mod tests {
         assert!(translated("Stop", "c1", Some(&finished)).is_none(), "no open turn");
         let next = translated(PRE_INVOCATION, "c1", Some(&finished)).expect("a new turn");
         assert_eq!(next.hook_event_name, "UserPromptSubmit");
+    }
+
+    #[test]
+    fn agy_subagent_start_never_takes_the_panel_or_its_messages() {
+        use super::super::{HookContext, Moment};
+        use horizon_core::agent_work::WorkStore;
+        use horizon_core::restart_drain::{NoticeStore, RestartNotice};
+        use horizon_core::{Attention, AttentionBoard, PanelKind};
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().expect("private home");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let context = HookContext {
+            root: dir.path().to_owned(),
+            store: WorkStore::new(dir.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Agy,
+            restored_session: None,
+        };
+        context
+            .store
+            .register_owner("panel", context.kind, "owner", None, dir.path())
+            .expect("launch");
+        let call = |event: &str, id: &str, root: &str, idle: bool, at| {
+            let bytes = input(
+                event,
+                id,
+                &serde_json::json!({
+                    "rootConversationId": root, "fullyIdle": idle,
+                    "transcriptPath": dir.path().join(format!("{id}.jsonl")),
+                }),
+            );
+            let answer = context.answer(bytes.as_slice(), at);
+            (answer.moment, answer.result.expect("hook succeeds"))
+        };
+        let read = || context.store.read("panel").expect("healthy").expect("launch");
+        let mut board = AttentionBoard::default();
+        let mut attention = |at| {
+            let _ = board.observe_ledger("panel", &read().ledger, at);
+            board.state("panel")
+        };
+
+        // A child can report before the first event of a resumed panel.
+        assert_eq!(call("SessionStart", "child", "main", true, 1), (Moment::Other, None));
+        assert_eq!(call(PRE_INVOCATION, "child", "main", true, 2), (Moment::Other, None));
+        assert_eq!(read().ledger.session_id, "");
+
+        call("SessionStart", "main", "main", true, 10);
+        assert_eq!(call(PRE_INVOCATION, "main", "main", true, 20).0, Moment::TurnBegins);
+        assert_eq!(attention(21), Attention::Working);
+        let work = read();
+        let notice = RestartNotice::new(30, Duration::from_secs(120), None).expect("notice");
+        NoticeStore::new(dir.path()).write(&notice).expect("notice");
+
+        for id in ["child", "grandchild"] {
+            for event in ["SessionStart", PRE_INVOCATION, PRE_INVOCATION, "Stop"] {
+                assert_eq!(call(event, id, "main", true, 40), (Moment::Other, None));
+                assert_eq!(read().ledger, work.ledger);
+                assert_eq!(read().transcript_path, work.transcript_path);
+                assert_eq!(attention(41), Attention::Working);
+            }
+        }
+        let (moment, delivered) = call(PRE_INVOCATION, "main", "main", true, 50);
+        assert_eq!(moment, Moment::BetweenSteps);
+        assert!(delivered.is_some());
+        assert_eq!(call(PRE_INVOCATION, "main", "main", true, 60).1, None);
+        call("Stop", "main", "main", false, 70);
+        assert_eq!(attention(71), Attention::Background);
+        call("SessionStart", "child", "main", true, 80);
+        call("Stop", "child", "main", true, 90);
+        assert_eq!(attention(91), Attention::Background);
+        call("Stop", "main", "main", true, 95);
+        assert_eq!(attention(96), Attention::Done);
+        call(PRE_INVOCATION, "main", "main", true, 100);
+        assert_eq!(attention(101), Attention::Working);
+        call("Stop", "main", "main", true, 110);
+        assert_eq!(attention(111), Attention::Done);
+
+        call("SessionStart", "new", "new", true, 120);
+        call(PRE_INVOCATION, "new", "new", true, 130);
+        call("Stop", "main", "main", true, 140);
+        assert_eq!(read().ledger.session_id, "new");
+        assert_eq!(attention(141), Attention::Working);
+    }
+
+    #[test]
+    fn only_a_verified_root_call_can_recover_a_child_binding() {
+        for state in [TurnState::Working, TurnState::Finished] {
+            let mut child = ledger("child", state, Some("p"));
+            let hook = |event, id, root, verified| {
+                let bytes = input(event, id, &serde_json::json!({"rootConversationId": root}));
+                translate_with(&bytes, Some(&child), 10, |child, root| {
+                    assert_eq!((child, root), ("child", "main"));
+                    verified
+                })
+                .expect("valid input")
+            };
+            for ignored in [
+                hook(PRE_INVOCATION, "main", "main", false),
+                hook("Stop", "main", "main", true),
+                hook("Stop", "child", "main", true),
+                hook(PRE_INVOCATION, "child", "main", true),
+                hook("SessionStart", "child", "", true),
+            ] {
+                assert!(ignored.foreign && ignored.lifecycle.is_none());
+            }
+            let event = hook(PRE_INVOCATION, "main", "main", true)
+                .lifecycle
+                .expect("repair")
+                .event;
+            let mut other = ledger("other", state, Some("q"));
+            other.deliberate_exit = true;
+            let before = other.clone();
+            other.apply(&event, 11);
+            assert_eq!(other, before, "the owner switched sessions during the lookup");
+            child.apply(&event, 11);
+            assert_eq!(child.session_id, "main");
+            assert_eq!(child.prompt_id.as_deref(), Some("agy-10"));
+            assert_eq!(child.state, TurnState::Working);
+        }
+    }
+
+    #[test]
+    fn untrusted_input_cannot_replace_the_session() {
+        let input = br#"{"session_id":"other","hook_event_name":"UserPromptSubmit","replaces_subagent":"main"}"#;
+        let event: HookEvent = serde_json::from_slice(input).expect("event");
+        let mut working = ledger("main", TurnState::Working, Some("p"));
+        working.apply(&event, 12);
+        assert_eq!(working.session_id, "main");
+        assert_eq!(working.prompt_id.as_deref(), Some("p"));
     }
 
     #[test]
