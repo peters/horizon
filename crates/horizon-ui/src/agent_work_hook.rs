@@ -988,16 +988,18 @@ mod tests {
         };
         let asks = |context: &HookContext, event: &serde_json::Value| {
             let answer = context.answer(event.to_string().as_bytes(), 1_000);
-            assert!(answer.result.is_ok(), "{event}");
+            assert!(answer.result.is_ok(), "{event}: {:?}", answer.result.err());
             answer.between_steps
         };
 
+        let transcript = temp.path().join("s1.jsonl");
+        std::fs::write(&transcript, "{}\n").expect("transcript");
         for kind in [PanelKind::Claude, PanelKind::Codex, PanelKind::Pi] {
             let context = context(kind);
             let event = |name: &str| {
                 serde_json::json!({
                     "session_id": "s1", "prompt_id": "p1", "turn_id": "p1", "hook_event_name": name, "tool_name": "Bash",
-                    "tool_use_id": "u1", "cwd": temp.path(), "transcript_path": temp.path(),
+                    "tool_use_id": "u1", "cwd": temp.path(), "transcript_path": transcript,
                 })
             };
             for (name, expected) in [
