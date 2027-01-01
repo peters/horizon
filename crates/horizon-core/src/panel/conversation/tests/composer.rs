@@ -442,14 +442,7 @@ fn interrupt_bytes_match_agent_kind_and_state() {
         has_cursor: true,
         focus: QuestionFocus::Choice,
     });
-    for kind in [
-        AgentKind::Claude,
-        AgentKind::Codex,
-        AgentKind::OpenCode,
-        AgentKind::Agy,
-        AgentKind::KiloCode,
-        AgentKind::Pi,
-    ] {
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy, AgentKind::Pi] {
         assert_eq!(interrupt_bytes_for_agent(kind, PanelAgentState::Working), b"\x1b");
         assert_eq!(interrupt_bytes_for_agent(kind, q_state), b"\x1b");
         assert_eq!(interrupt_bytes_for_agent(kind, PanelAgentState::Exited), b"");
@@ -674,12 +667,10 @@ fn property_submit_never_emits_bare_enter_unless_state_accepts_free_text() {
         }
     }
 
-    const KINDS: [AgentKind; 7] = [
+    const KINDS: [AgentKind; 5] = [
         AgentKind::Claude,
         AgentKind::Codex,
-        AgentKind::OpenCode,
         AgentKind::Agy,
-        AgentKind::KiloCode,
         AgentKind::Pi,
         AgentKind::Grok,
     ];

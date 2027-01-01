@@ -357,16 +357,14 @@ pub fn resume_brief(record: &StoredWork, now: i64) -> String {
 pub(crate) fn append_seed(kind: PanelKind, args: &mut [String], brief: &str) -> bool {
     if !matches!(
         kind,
-        PanelKind::Claude | PanelKind::Codex | PanelKind::Pi | PanelKind::Grok | PanelKind::OpenCode | PanelKind::Agy
+        PanelKind::Claude | PanelKind::Codex | PanelKind::Pi | PanelKind::Grok | PanelKind::Agy
     ) {
         return false;
     }
     if args.len() != 2 || args[0] != "-ic" {
         return false;
     }
-    args[1].push_str(if kind == PanelKind::OpenCode {
-        " --prompt "
-    } else if kind == PanelKind::Agy {
+    args[1].push_str(if kind == PanelKind::Agy {
         " --prompt-interactive "
     } else {
         " "

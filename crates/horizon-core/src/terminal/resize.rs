@@ -700,9 +700,7 @@ mod tests {
         let agent_kinds = [
             PanelKind::Claude,
             PanelKind::Codex,
-            PanelKind::OpenCode,
             PanelKind::Agy,
-            PanelKind::KiloCode,
             PanelKind::Pi,
             PanelKind::Grok,
         ];

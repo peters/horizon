@@ -132,8 +132,6 @@ fn active_prompt_bytes_never_confirm_the_marked_row_on_a_refusal() {
         (PanelKind::Claude, &b"1"[..], &b"\x1b"[..]),
         (PanelKind::Agy, b"1", b"\x1b"),
         (PanelKind::Codex, b"1", b"\x1b"),
-        (PanelKind::OpenCode, b"", b""),
-        (PanelKind::KiloCode, b"", b""),
         (PanelKind::Pi, b"", b""),
         (PanelKind::Grok, b"", b""),
     ] {

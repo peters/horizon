@@ -85,8 +85,6 @@ fn queued_question_writes_only_the_open_key_and_accepts_plain_messages() {
             AgentKind::Claude,
             AgentKind::Agy,
             AgentKind::Grok,
-            AgentKind::OpenCode,
-            AgentKind::KiloCode,
             AgentKind::Pi,
         ] {
             let plan = plan_composer_action(&open, kind, state, true);

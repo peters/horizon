@@ -1,7 +1,7 @@
 //! Read and strip the pending steering and follow-up queue rows that Pi 1.x
 //! renders directly above its ruled composer box.
 
-use crate::model::{AgentKind, DocumentLimits};
+use crate::model::DocumentLimits;
 use crate::reader::agent_common::{full_row_band_bg, pi_composer_span};
 use crate::reader::common::{pending_preview, trim_spaces};
 use crate::reader::input::TerminalLine;
@@ -13,13 +13,12 @@ const PI_DEQUEUE_PREFIX: &str = " ↳ ";
 /// Extract Pi's trailing terminal-queued message rows above a live Pi composer,
 /// returning `(trimmed_body_end, queued_previews)` when present.
 #[must_use]
-pub(super) fn extract_pi_queued_tail(
-    kind: AgentKind,
+pub(super) fn extract_queued_tail(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
     body_end: usize,
 ) -> Option<(usize, Vec<String>)> {
-    if kind != AgentKind::Pi || body_end == 0 || pi_composer_span(terminal_slice, plain_slice).is_none() {
+    if body_end == 0 || pi_composer_span(terminal_slice, plain_slice).is_none() {
         return None;
     }
     let cut = trim_blank_end(plain_slice, body_end);
@@ -77,7 +76,7 @@ fn trim_blank_end(lines: &[String], mut end: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::model::AgentKind;
     use crate::reader::input::TerminalLines;
     use crate::reader::read;
 

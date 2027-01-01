@@ -172,8 +172,6 @@ fn the_three_programs_of_this_round_have_a_store_and_the_others_do_not() {
     assert!(reads_sessions(PanelKind::Pi));
     for kind in [
         PanelKind::Agy,
-        PanelKind::KiloCode,
-        PanelKind::OpenCode,
         PanelKind::Grok,
         PanelKind::Shell,
         PanelKind::Ssh,
@@ -196,7 +194,7 @@ fn the_programs_of_the_presets_are_the_three_that_pickup_reads() {
         preset("Shell", PanelKind::Shell, None),
         preset("Claude", PanelKind::Claude, None),
         preset("Agy", PanelKind::Agy, None),
-        preset("Kilo", PanelKind::KiloCode, None),
+        preset("Grok", PanelKind::Grok, None),
         preset("Codex", PanelKind::Codex, Some("codex --full-auto")),
         preset("Pi", PanelKind::Pi, None),
         preset("Claude again", PanelKind::Claude, None),

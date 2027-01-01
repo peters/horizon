@@ -1,7 +1,7 @@
 //! End-to-end replay tests driving the real conversation reader, state
 //! derivation, composer write planner, and checked multi-step write state
 //! machine against the recorded terminal fixtures for Claude question cards
-//! and all seven agent kinds.
+//! and all agent kinds.
 
 use std::fs;
 use std::time::{Duration, Instant};
@@ -413,15 +413,11 @@ fn claude_question_card_negative_state_change_drops_enter_and_restores_draft() {
 }
 
 #[test]
-fn all_seven_agent_kinds_complete_plain_prompt_paste_then_enter_through_real_reader() {
+fn all_agent_kinds_complete_plain_prompt_paste_then_enter_through_real_reader() {
     let codex_draft = read_fixture_text("c18-codex-draft.txt");
     let codex_empty = codex_draft.replace("› Unsent sample draft", "› ");
-    let opencode_draft = read_fixture_text("c18-opencode.txt");
-    let opencode_empty = opencode_draft.replace("Unsent sample draft", "                   ");
-    let kilo_draft = read_fixture_text("c18-kilo.txt");
-    let kilo_empty = kilo_draft.replace("Unsent sample draft", "                   ");
 
-    let cases: [(AgentKind, &str, String, String); 7] = [
+    let cases: [(AgentKind, &str, String, String); 5] = [
         (
             AgentKind::Claude,
             "Claude (c20-claude-layout -> c17-input-draft)",
@@ -435,22 +431,10 @@ fn all_seven_agent_kinds_complete_plain_prompt_paste_then_enter_through_real_rea
             codex_draft,
         ),
         (
-            AgentKind::OpenCode,
-            "OpenCode (empty input box -> c18-opencode)",
-            opencode_empty,
-            opencode_draft,
-        ),
-        (
             AgentKind::Agy,
             "Agy (c18-agy -> c18-agy-draft)",
             read_fixture_text("c18-agy.txt"),
             read_fixture_text("c18-agy-draft.txt"),
-        ),
-        (
-            AgentKind::KiloCode,
-            "KiloCode (empty input box -> c18-kilo)",
-            kilo_empty,
-            kilo_draft,
         ),
         (
             AgentKind::Pi,
@@ -516,14 +500,9 @@ fn plain_prompt_negative_state_change_drops_enter_and_restores_draft() {
     let question = state_from_screen(AgentKind::Claude, &read_fixture_text("q4-two-questions.txt"));
     assert_eq!(working, PanelAgentState::Working);
 
-    // Claude Code takes a message while it works. OpenCode does not.
+    // Claude Code takes a message while it works. Pi does not.
     let cases = [
-        (
-            "started Working",
-            AgentKind::OpenCode,
-            working,
-            ComposerError::AgentBusy,
-        ),
+        ("started Working", AgentKind::Pi, working, ComposerError::AgentBusy),
         (
             "question card appeared",
             AgentKind::Claude,
@@ -781,8 +760,6 @@ fn open_model_picker_and_picked_commands_replay_through_total_write_rule_per_kin
         AgentKind::Claude,
         AgentKind::Codex,
         AgentKind::Agy,
-        AgentKind::OpenCode,
-        AgentKind::KiloCode,
         AgentKind::Pi,
         AgentKind::Grok,
     ] {
@@ -806,7 +783,6 @@ fn open_model_picker_and_picked_commands_replay_through_total_write_rule_per_kin
         (AgentKind::Claude, "/status"),
         (AgentKind::Codex, "/model"),
         (AgentKind::Agy, "/plan"),
-        (AgentKind::OpenCode, "/connect"),
     ] {
         let (written, draft, err) = replay_submit(
             kind,

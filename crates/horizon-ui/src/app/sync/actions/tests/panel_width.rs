@@ -38,7 +38,7 @@ fn check_initial_grid(remote: bool, mode: ConversationPtyWidthMode) {
     let preset = PresetConfig {
         name: "Width probe".into(),
         alias: None,
-        kind: PanelKind::OpenCode,
+        kind: PanelKind::Pi,
         command: Some("/bin/sh".into()),
         args: vec!["-c".into(), "stty size > first-size && exec cat".into()],
         resume: horizon_core::PanelResume::Fresh,
@@ -48,7 +48,7 @@ fn check_initial_grid(remote: bool, mode: ConversationPtyWidthMode) {
         app.presets = vec![preset];
         let create = SyncCreatePanelAction {
             workspace_id: app.board.workspace(ws).expect("workspace").local_id.clone(),
-            kind: SyncPanelKind::OpenCode as i32,
+            kind: SyncPanelKind::Pi as i32,
             name: "Width probe".into(),
             ..Default::default()
         };

@@ -1130,7 +1130,7 @@ mod tests {
             .expect("claude")
             .add_to(&mut claude, "/p");
         assert_eq!(claude, "claude --plugin-dir '/p'");
-        assert_eq!(WorkIntegration::of(PanelKind::OpenCode), None);
+        assert_eq!(WorkIntegration::of(PanelKind::Shell), None);
     }
 
     #[test]

@@ -2,7 +2,6 @@
 
 pub(crate) mod active_block;
 pub(crate) mod agent_common;
-pub mod boxed;
 pub mod claude;
 pub(crate) mod common;
 mod cut_reply;
@@ -15,6 +14,7 @@ pub(crate) mod live_status;
 pub mod model_info;
 pub(crate) mod open_reply;
 pub mod permission;
+pub mod pi;
 pub(crate) mod program_notices;
 pub mod prompt_suggestion;
 pub mod raw;
@@ -122,9 +122,7 @@ fn read_window_rows(
             min_window_width,
             open_reply,
         ),
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => {
-            boxed::read_with_stability_with_min_width(kind, input, min_window_width, open_reply)
-        }
+        AgentKind::Pi => pi::read_with_stability_with_min_width(input, min_window_width, open_reply),
     }
 }
 

@@ -116,5 +116,5 @@ fn an_agent_that_ended_shows_the_terminal() {
 #[test]
 fn a_program_without_a_known_start_shows_the_terminal() {
     assert_eq!(show_field(&mut Agent::new(PanelKind::Grok), ""), TERMINAL);
-    assert_eq!(show_field(&mut Agent::new(PanelKind::OpenCode), ""), TERMINAL);
+    assert_eq!(show_field(&mut Agent::new(PanelKind::Pi), ""), TERMINAL);
 }

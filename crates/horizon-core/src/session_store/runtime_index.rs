@@ -526,7 +526,10 @@ fn read_board(path: &Path) -> std::result::Result<Option<StoredBoard>, IndexErro
             return Err(IndexError::Damaged("the panels of a workspace have a gap".into()));
         }
         counts[workspace] += 1;
-        panels.push((workspace, decoded(&row.get::<_, String>(2)?, row.get(3)?)?));
+        let panel = stored(&row.get::<_, String>(2)?, row.get(3)?)?
+            .decode_panel()
+            .map_err(|error| IndexError::Damaged(error.to_string()))?;
+        panels.push((workspace, panel));
     }
 
     // Rows that do not make a valid board are damage too.

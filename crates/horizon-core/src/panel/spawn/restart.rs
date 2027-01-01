@@ -314,7 +314,6 @@ fn preflight_restart_launch(request: &RestartRequest) -> std::result::Result<Pre
             resume: &request.resume,
             session_binding: request.session_binding.as_ref(),
             should_resume_binding: should_resume,
-            is_restore: true,
         },
     );
 

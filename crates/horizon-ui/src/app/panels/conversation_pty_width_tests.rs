@@ -36,12 +36,10 @@ const SYNTHETIC_CLAUDE_TRANSCRIPT: &[u8] = b"\
 \r\n\
 \xe2\x8f\xba The harbour tide table shifts by one hour on 25 October.\r\n";
 
-const ALL_AGENT_KINDS: [PanelKind; 7] = [
+const ALL_AGENT_KINDS: [PanelKind; 5] = [
     PanelKind::Claude,
     PanelKind::Codex,
-    PanelKind::OpenCode,
     PanelKind::Agy,
-    PanelKind::KiloCode,
     PanelKind::Pi,
     PanelKind::Grok,
 ];

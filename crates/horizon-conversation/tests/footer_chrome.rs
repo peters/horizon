@@ -1,7 +1,7 @@
 //! Exhaustive regression tests verifying that terminal UI chrome (footer hints,
 //! mode lines, context meters, key legends, input box borders, and non-status
 //! timing lines) stays out of conversation blocks across every real recording
-//! of all seven agent kinds, while the same text inside code blocks, quotes,
+//! of every agent kind, while the same text inside code blocks, quotes,
 //! and prose stays intact.
 //!
 //! Adding a new file to `crates/horizon-conversation/tests/fixtures/terminal/`
@@ -1282,93 +1282,6 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         ],
         expected_status: None,
     },
-    // --- OpenCode: real recordings ---
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c18-opencode.txt",
-        kind: AgentKind::OpenCode,
-        origin: FixtureOrigin::RealRecording,
-        forbidden_chrome: &[
-            "Build · example · 90ms",
-            "Unsent sample draft",
-            "Build · Big Pickle OpenCode Zen",
-            "ctrl+p commands",
-        ],
-        expected_status: None,
-    },
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c18-opencode-wide.txt",
-        kind: AgentKind::OpenCode,
-        origin: FixtureOrigin::RealRecording,
-        forbidden_chrome: &[
-            "Build · example · 90ms",
-            "Unsent sample draft",
-            "Build · Big Pickle OpenCode Zen",
-            "ctrl+p commands",
-            "Getting started",
-            "OpenCode 1.18.27",
-        ],
-        expected_status: None,
-    },
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c20-opencode-layout.txt",
-        kind: AgentKind::OpenCode,
-        origin: FixtureOrigin::RealRecording,
-        forbidden_chrome: &[
-            "+ Thought: 89ms",
-            "Build · Big Pickle · 8.2s",
-            "Build · Big Pickle OpenCode",
-            "22.3K (11%)  ctrl+p commands",
-        ],
-        expected_status: None,
-    },
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c23-opencode-inline.txt",
-        kind: AgentKind::OpenCode,
-        origin: FixtureOrigin::RealRecording,
-        forbidden_chrome: &["+ Thought: 515ms"],
-        expected_status: None,
-    },
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c24-opencode-loop.txt",
-        kind: AgentKind::OpenCode,
-        origin: FixtureOrigin::RealRecording,
-        forbidden_chrome: &[],
-        expected_status: None,
-    },
-    // --- KiloCode: real recordings ---
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c18-kilo.txt",
-        kind: AgentKind::KiloCode,
-        origin: FixtureOrigin::RealRecording,
-        forbidden_chrome: &[
-            "Code · example · 90ms",
-            "Unsent sample draft",
-            "Code  · Auto Free Kilo Gateway",
-            "ctrl+p commands",
-        ],
-        expected_status: None,
-    },
-    FixtureCase {
-        dir: FixtureDir::Terminal,
-        file: "c18-kilo-wide.txt",
-        kind: AgentKind::KiloCode,
-        origin: FixtureOrigin::RealRecording,
-        forbidden_chrome: &[
-            "Code · example · 90ms",
-            "Unsent sample draft",
-            "Code  · Auto Free Kilo Gateway",
-            "ctrl+p commands",
-            "Kilo 7.8.40",
-            "Code Indexing",
-        ],
-        expected_status: None,
-    },
     // --- Pi: real recordings ---
     FixtureCase {
         dir: FixtureDir::Terminal,
@@ -1552,22 +1465,6 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         dir: FixtureDir::Smoke,
         file: "grok.txt",
         kind: AgentKind::Grok,
-        origin: FixtureOrigin::SyntheticUnitFixture,
-        forbidden_chrome: &[],
-        expected_status: None,
-    },
-    FixtureCase {
-        dir: FixtureDir::Smoke,
-        file: "kilocode.txt",
-        kind: AgentKind::KiloCode,
-        origin: FixtureOrigin::SyntheticUnitFixture,
-        forbidden_chrome: &[],
-        expected_status: None,
-    },
-    FixtureCase {
-        dir: FixtureDir::Smoke,
-        file: "opencode.txt",
-        kind: AgentKind::OpenCode,
         origin: FixtureOrigin::SyntheticUnitFixture,
         forbidden_chrome: &[],
         expected_status: None,
@@ -1758,8 +1655,6 @@ fn every_fixture_has_a_table_row_and_real_recordings_keep_chrome_out_of_blocks()
         AgentKind::Claude,
         AgentKind::Codex,
         AgentKind::Agy,
-        AgentKind::OpenCode,
-        AgentKind::KiloCode,
         AgentKind::Pi,
         AgentKind::Grok,
     ] {
@@ -2303,36 +2198,6 @@ fn other_agent_footer_text_stays_inside_code_quote_and_prose() {
         3,
         "only fenced text, quote, and prose instances should remain, not the trailing footer: {grok_texts:?}"
     );
-
-    // OpenCode
-    let opencode_screen = [
-        "  ┃  Show footer examples.",
-        "  ┃",
-        "",
-        "     ```text",
-        "     ▣  Build · Big Pickle · 8.2s",
-        "     ctrl+p commands",
-        "     ```",
-        "",
-        "     │ ▣  Build · Big Pickle · 8.2s",
-        "",
-        "     Prose mentioning ctrl+p commands stays.",
-        "",
-        "     ▣  Build · Big Pickle · 8.2s",
-        "",
-        "  ┃",
-        "  ┃  Build · Big Pickle OpenCode",
-        "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
-        "   /home/demo/opencode                     22.3K (11%)  ctrl+p commands",
-    ];
-    let opencode_doc = build_from_lines(AgentKind::OpenCode, &opencode_screen);
-    let opencode_texts = collect_document_texts(&opencode_doc);
-    assert!(
-        opencode_texts
-            .iter()
-            .any(|t| t.contains("Prose mentioning ctrl+p commands stays."))
-    );
-    assert!(!opencode_texts.iter().any(|t| t.contains("22.3K (11%)")));
 }
 
 #[test]

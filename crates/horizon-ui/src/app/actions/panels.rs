@@ -9,8 +9,6 @@ use super::{add_panel_position, workspace_cwd};
 
 /// Newly added agent panels always start a new session. `resume: last` on a
 /// preset only governs how existing panels reconnect when they are restored.
-/// Continue-style agents (`KiloCode`) keep `last` on the panel because their
-/// reconnect flag is applied only on restore, not on the initial launch.
 fn normalize_new_panel_resume(options: &mut PanelOptions) {
     if options.kind.supports_session_binding() && matches!(options.resume, PanelResume::Last) {
         options.resume = PanelResume::Fresh;
@@ -381,7 +379,6 @@ mod tests {
         for kind in [
             PanelKind::Claude,
             PanelKind::Codex,
-            PanelKind::OpenCode,
             PanelKind::Agy,
             PanelKind::Pi,
             PanelKind::Grok,
@@ -396,19 +393,6 @@ mod tests {
 
             assert_eq!(options.resume, PanelResume::Fresh, "kind {kind:?}");
         }
-    }
-
-    #[test]
-    fn continue_style_agents_keep_last_resume() {
-        let mut options = PanelOptions {
-            kind: PanelKind::KiloCode,
-            resume: PanelResume::Last,
-            ..PanelOptions::default()
-        };
-
-        normalize_new_panel_resume(&mut options);
-
-        assert_eq!(options.resume, PanelResume::Last);
     }
 
     #[test]

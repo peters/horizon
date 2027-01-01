@@ -5,7 +5,7 @@ fn failed_bootstrap_recovery_deduplicates_other_provider_bindings() {
     let (_temp, mut app) = test_app();
     let (command, args) = exiting_command();
     let duplicate_binding =
-        || AgentSessionBinding::new(PanelKind::OpenCode, "duplicate-session".to_string(), None, None, None);
+        || AgentSessionBinding::new(PanelKind::Pi, "duplicate-session".to_string(), None, None, None);
     app.pending_startup_runtime_state = Some(RuntimeState {
         workspaces: vec![WorkspaceState {
             local_id: "workspace".to_string(),
@@ -24,8 +24,8 @@ fn failed_bootstrap_recovery_deduplicates_other_provider_bindings() {
                 },
                 PanelState {
                     local_id: "first".to_string(),
-                    name: "First OpenCode".to_string(),
-                    kind: PanelKind::OpenCode,
+                    name: "First Pi".to_string(),
+                    kind: PanelKind::Pi,
                     command: Some(command.clone()),
                     args: args.clone(),
                     resume: PanelResume::Last,
@@ -34,8 +34,8 @@ fn failed_bootstrap_recovery_deduplicates_other_provider_bindings() {
                 },
                 PanelState {
                     local_id: "second".to_string(),
-                    name: "Second OpenCode".to_string(),
-                    kind: PanelKind::OpenCode,
+                    name: "Second Pi".to_string(),
+                    kind: PanelKind::Pi,
                     command: Some(command),
                     args,
                     resume: PanelResume::Last,
@@ -51,14 +51,14 @@ fn failed_bootstrap_recovery_deduplicates_other_provider_bindings() {
 
     app.handle_startup_bootstrap_failure(StartupBootstrapFailureAction::ContinueWithoutExactResumes);
 
-    let opencode_panels: Vec<_> = app
+    let pi_panels: Vec<_> = app
         .board
         .panels
         .iter()
-        .filter(|panel| panel.kind == PanelKind::OpenCode)
+        .filter(|panel| panel.kind == PanelKind::Pi)
         .collect();
-    assert_eq!(opencode_panels.len(), 2);
-    assert_eq!(opencode_panels[0].session_id(), Some("duplicate-session"));
-    assert_eq!(opencode_panels[1].session_id(), None);
-    assert!(matches!(opencode_panels[1].resume, PanelResume::Last));
+    assert_eq!(pi_panels.len(), 2);
+    assert_eq!(pi_panels[0].session_id(), Some("duplicate-session"));
+    assert_eq!(pi_panels[1].session_id(), None);
+    assert!(matches!(pi_panels[1].resume, PanelResume::Last));
 }

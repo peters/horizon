@@ -64,7 +64,7 @@ impl AgentProcessLife {
 /// terminal fallback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConversationFallback {
-    /// The panel is not one of the seven supported agent kinds.
+    /// The panel is not one of the supported agent kinds.
     NotAnAgent,
     /// A full-screen program is using the terminal's alternate screen buffer.
     AlternateScreen,
@@ -87,9 +87,7 @@ pub const fn agent_kind_for_panel(kind: PanelKind) -> Option<AgentKind> {
     match kind {
         PanelKind::Claude => Some(AgentKind::Claude),
         PanelKind::Codex => Some(AgentKind::Codex),
-        PanelKind::OpenCode => Some(AgentKind::OpenCode),
         PanelKind::Agy => Some(AgentKind::Agy),
-        PanelKind::KiloCode => Some(AgentKind::KiloCode),
         PanelKind::Pi => Some(AgentKind::Pi),
         PanelKind::Grok => Some(AgentKind::Grok),
         PanelKind::Shell | PanelKind::Ssh | PanelKind::Command | PanelKind::Browser | PanelKind::Device => None,

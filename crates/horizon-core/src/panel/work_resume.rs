@@ -176,12 +176,7 @@ impl Panel {
             || !self.launch_args.is_empty()
             || !matches!(
                 self.kind,
-                PanelKind::Claude
-                    | PanelKind::Codex
-                    | PanelKind::OpenCode
-                    | PanelKind::Agy
-                    | PanelKind::Pi
-                    | PanelKind::Grok
+                PanelKind::Claude | PanelKind::Codex | PanelKind::Agy | PanelKind::Pi | PanelKind::Grok
             )
             || self
                 .session_binding
@@ -455,12 +450,7 @@ fn supported_content_source(source: &serde_json::Value) -> bool {
 }
 
 fn saved_session_backing_exists(session: &crate::runtime_state::AgentSessionRecord) -> bool {
-    match session.kind {
-        PanelKind::Codex => saved_rollout_header(&session.session_id).is_some(),
-        // This database is the authoritative store rather than a search index.
-        PanelKind::OpenCode => true,
-        _ => false,
-    }
+    session.kind == PanelKind::Codex && saved_rollout_header(&session.session_id).is_some()
 }
 
 fn saved_rollout_header(session_id: &str) -> Option<()> {

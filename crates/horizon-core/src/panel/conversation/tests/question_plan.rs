@@ -300,13 +300,7 @@ fn a_skip_that_would_keep_the_ticks_is_refused() {
 #[test]
 fn an_agent_without_proven_submit_keys_asks_for_the_terminal() {
     let open = agy_multi(QuestionFocus::Choice, None, true);
-    for kind in [
-        AgentKind::Codex,
-        AgentKind::OpenCode,
-        AgentKind::KiloCode,
-        AgentKind::Pi,
-        AgentKind::Grok,
-    ] {
+    for kind in [AgentKind::Codex, AgentKind::Pi, AgentKind::Grok] {
         assert_eq!(
             plan_composer_action(&ComposerAction::SubmitQuestion, kind, open, true),
             ComposerWriteOutcome::Refused(ComposerError::UnknownPromptRequiresTerminal),

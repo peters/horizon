@@ -9,7 +9,7 @@ use horizon_conversation::{AgentKind, BlockBody, IncrementalDocumentBuilder};
 struct Family {
     label: &'static str,
     kind: AgentKind,
-    prompt: &'static str,
+    prompt: [&'static str; 2],
     answer_start: &'static str,
     continuation_indent: &'static str,
 }
@@ -18,30 +18,34 @@ const FAMILIES: [Family; 3] = [
     Family {
         label: "claude",
         kind: AgentKind::Claude,
-        prompt: "❯ Describe every tide station",
+        prompt: ["❯ Describe every tide station", ""],
         answer_start: "● Station report follows.",
         continuation_indent: "  ",
     },
     Family {
         label: "line-format (codex)",
         kind: AgentKind::Codex,
-        prompt: "› Describe every tide station",
+        prompt: ["› Describe every tide station", ""],
         answer_start: "• Station report follows.",
         continuation_indent: "  ",
     },
     Family {
-        label: "boxed (opencode)",
-        kind: AgentKind::OpenCode,
-        prompt: "  ┃  Describe every tide station",
-        answer_start: "     Station report follows.",
-        continuation_indent: "     ",
+        label: "bands (pi)",
+        kind: AgentKind::Pi,
+        prompt: [
+            "\x1b[48;5;236m Describe every tide station \x1b[0m",
+            "\x1b[48;5;236m                             \x1b[0m",
+        ],
+        answer_start: " Station report follows.",
+        continuation_indent: " ",
     },
 ];
 
 /// One prompt, one answer marker and `continuation_lines` lines of answer text
 /// with no further marker.
 fn single_marker_reply(family: &Family, continuation_lines: usize) -> Vec<String> {
-    let mut lines = vec![family.prompt.to_owned(), String::new(), family.answer_start.to_owned()];
+    let [prompt, below_prompt] = family.prompt;
+    let mut lines = [prompt, below_prompt, family.answer_start].map(str::to_owned).to_vec();
     for idx in 0..continuation_lines {
         lines.push(format!(
             "{}Station {idx:04} reports a nominal water level.",
@@ -77,7 +81,7 @@ fn reply_at_the_former_200_line_boundary_stays_a_conversation() {
 
 #[test]
 fn reply_of_400_and_of_the_full_reader_input_stays_a_conversation() {
-    // Three lines hold the prompt, the blank line and the answer marker.
+    // Three lines hold the two rows of the prompt and the answer marker.
     let full_input = ReaderLimits::MAX_PARSED_LINES - 3;
     for family in &FAMILIES {
         for continuation_lines in [400, 1_000, full_input] {
@@ -88,7 +92,7 @@ fn reply_of_400_and_of_the_full_reader_input_stays_a_conversation() {
 
 #[test]
 fn reply_longer_than_the_reader_input_continues_for_each_reader_family() {
-    // Line of the answer marker: the prompt and one blank line are before it.
+    // Line of the answer marker: the two rows of the prompt are before it.
     const MARKER_LINE: u64 = 2;
     for family in &FAMILIES {
         let lines = single_marker_reply(family, ReaderLimits::MAX_PARSED_LINES + 600);

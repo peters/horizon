@@ -1,5 +1,5 @@
-//! Exhaustive table-driven tests for the per-panel `StopGuard` across all
-//! seven `AgentKind`s, every interactive audit-table input path, every
+//! Exhaustive table-driven tests for the per-panel `StopGuard` across every
+//! `AgentKind`, every interactive audit-table input path, every
 //! interrupt-like key/encoding, and every timing phase (inside the Stop
 //! window, after it with an idle agent, after it with a working agent).
 
@@ -14,12 +14,10 @@ use super::{add_capturing_panel, app_with_flag, frame, key_press, take_writes, w
 use crate::conversation_composer::copy_event_forwards_ctrl_c;
 use crate::terminal_widget::set_test_stop_guard_now;
 
-const ALL_AGENT_KINDS: [AgentKind; 7] = [
+const ALL_AGENT_KINDS: [AgentKind; 5] = [
     AgentKind::Claude,
     AgentKind::Codex,
-    AgentKind::OpenCode,
     AgentKind::Agy,
-    AgentKind::KiloCode,
     AgentKind::Pi,
     AgentKind::Grok,
 ];
@@ -28,9 +26,7 @@ fn panel_kind_for(kind: AgentKind) -> PanelKind {
     match kind {
         AgentKind::Claude => PanelKind::Claude,
         AgentKind::Codex => PanelKind::Codex,
-        AgentKind::OpenCode => PanelKind::OpenCode,
         AgentKind::Agy => PanelKind::Agy,
-        AgentKind::KiloCode => PanelKind::KiloCode,
         AgentKind::Pi => PanelKind::Pi,
         AgentKind::Grok => PanelKind::Grok,
     }
@@ -48,11 +44,7 @@ fn idle_fixture_for(kind: AgentKind) -> &'static str {
             include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c20-claude-layout.txt")
         }
         AgentKind::Codex => include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-codex.txt"),
-        AgentKind::OpenCode => {
-            include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-opencode.txt")
-        }
         AgentKind::Agy => include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-agy.txt"),
-        AgentKind::KiloCode => include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-kilo.txt"),
         AgentKind::Pi => include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-pi-dark.txt"),
         AgentKind::Grok => include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-grok.txt"),
     }
@@ -65,12 +57,7 @@ fn expected_stop_control_bytes(kind: AgentKind, state: PanelAgentState) -> &'sta
         | PanelAgentState::QuestionOpen(_)
         | PanelAgentState::PermissionOpen(_)
         | PanelAgentState::OverlayOpen => match kind {
-            AgentKind::Claude
-            | AgentKind::Codex
-            | AgentKind::OpenCode
-            | AgentKind::Agy
-            | AgentKind::KiloCode
-            | AgentKind::Pi => b"\x1b",
+            AgentKind::Claude | AgentKind::Codex | AgentKind::Agy | AgentKind::Pi => b"\x1b",
             AgentKind::Grok => b"\x03",
         },
         PanelAgentState::Starting | PanelAgentState::Exited | PanelAgentState::AlternateScreen => b"",
@@ -540,7 +527,7 @@ fn send_terminal_key_events(ctx: &egui::Context, app: &mut crate::app::HorizonAp
 }
 
 #[test]
-fn all_seven_agent_kinds_x_audit_paths_x_interrupt_keys_match_stop_guard_matrix() {
+fn all_agent_kinds_x_audit_paths_x_interrupt_keys_match_stop_guard_matrix() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
     app.minimap_visible = false;
     let base_t0 = Instant::now();
@@ -613,7 +600,7 @@ fn all_seven_agent_kinds_x_audit_paths_x_interrupt_keys_match_stop_guard_matrix(
 }
 
 #[test]
-fn ctrl_c_outside_window_copies_selection_and_forwards_when_empty_for_all_seven_kinds() {
+fn ctrl_c_outside_window_copies_selection_and_forwards_when_empty_for_all_kinds() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
     app.minimap_visible = false;
     let t_outside = Instant::now() + Duration::from_secs(60);

@@ -29,9 +29,7 @@ fn submit_cell_per_kind(state: PanelAgentState) -> String {
     let differing = [
         AgentKind::Claude,
         AgentKind::Codex,
-        AgentKind::OpenCode,
         AgentKind::Agy,
-        AgentKind::KiloCode,
         AgentKind::Pi,
         AgentKind::Grok,
     ]
@@ -46,9 +44,7 @@ fn submit_cell_per_kind(state: PanelAgentState) -> String {
         [
             AgentKind::Claude,
             AgentKind::Codex,
-            AgentKind::OpenCode,
             AgentKind::Agy,
-            AgentKind::KiloCode,
             AgentKind::Pi,
             AgentKind::Grok,
         ]
@@ -425,8 +421,6 @@ fn working_guidance_says_enter_sends_for_all_agents_and_refuses_when_unsupported
         (Some(AgentKind::Claude), true),
         (Some(AgentKind::Codex), true),
         (Some(AgentKind::Agy), true),
-        (Some(AgentKind::OpenCode), true),
-        (Some(AgentKind::KiloCode), true),
         (Some(AgentKind::Pi), true),
         (Some(AgentKind::Grok), true),
         (None, false),

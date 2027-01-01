@@ -138,7 +138,7 @@ fn a_question_a_menu_or_an_error_keeps_the_terminal() {
             agy(&["  Sign in with Google to continue"], AGY_FIELD, &AGY_FOOTER),
         ),
         ("Grok", screen(AgentKind::Grok, &[RULE, "❯ ", RULE])),
-        ("OpenCode", screen(AgentKind::OpenCode, &[RULE, "❯ ", RULE])),
+        ("Pi", screen(AgentKind::Pi, &[RULE, "❯ ", RULE])),
     ] {
         assert_eq!(found, StartScreen::Other, "{name}");
     }

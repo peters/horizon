@@ -235,7 +235,7 @@ fn a_model_or_level_outside_the_catalog_and_other_agents_are_refused() {
         Err(SwitchRefusal::UnknownModel)
     );
     assert_eq!(
-        plan_model_switch(SyncPanelKind::OpenCode, Some(&cat), "gpt-6.2-sol", ""),
+        plan_model_switch(SyncPanelKind::Grok, Some(&cat), "gpt-6.2-sol", ""),
         Err(SwitchRefusal::UnsupportedAgent)
     );
 }

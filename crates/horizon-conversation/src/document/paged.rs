@@ -22,8 +22,8 @@
 //! 2. [`check_page_join`] verifies every seam against [`crate::reader::ReaderStability`]
 //!    (tail look-back windows, open code fences, sentinel parity, clear and
 //!    `/compact` session boundaries, Claude Code Ink redraw deduplication
-//!    fingerprints, whole-window ANSI layout properties, boxed-format sidebar
-//!    or band context, and document embed budgets).
+//!    fingerprints, whole-window ANSI layout properties, the band color of
+//!    Pi, and document embed budgets).
 //! 3. When [`check_page_join`] reports a [`ReparseReason`],
 //!    [`build_paged_document`] reparses across that unsafe seam (bounded by
 //!    [`ReaderLimits::MAX_PARSED_LINES`]) rather than approximating.

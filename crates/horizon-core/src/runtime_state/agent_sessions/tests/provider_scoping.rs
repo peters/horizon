@@ -61,10 +61,10 @@ fn bootstrap_deduplicates_equal_session_ids_within_a_provider() {
     let bound_panel = |local_id: &str| PanelState {
         local_id: local_id.to_string(),
         name: local_id.to_string(),
-        kind: PanelKind::OpenCode,
+        kind: PanelKind::Grok,
         resume: PanelResume::Last,
         session_binding: Some(AgentSessionBinding::new(
-            PanelKind::OpenCode,
+            PanelKind::Grok,
             duplicate_id.to_string(),
             stored_cwd("/repo"),
             None,
@@ -80,7 +80,7 @@ fn bootstrap_deduplicates_equal_session_ids_within_a_provider() {
                 PanelState {
                     local_id: "explicit".to_string(),
                     name: "explicit".to_string(),
-                    kind: PanelKind::OpenCode,
+                    kind: PanelKind::Grok,
                     resume: PanelResume::Session {
                         session_id: duplicate_id.to_string(),
                     },

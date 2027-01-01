@@ -23,7 +23,7 @@
 //! | `line_format` (`Codex` / `Agy` / `Grok` tail, dismiss tips, menus) | 80 lines with a Codex question preview, 40 for other Codex tails, 26 otherwise + active block | `body_end - tail_margin`, `agy_trailing_rail_start`, `unstripped_menu_start`, `perm_start` |
 //! | `line_format` Codex `■ ` notice (`parse_line_bullet`) | Single-line (0 cross-line look-back; checks `full_row_band_bg` on current line outside fences) | Fence state tracked by `has_open_fence` |
 //! | `line_format::codex_rows` (Codex interruption, compaction and review boundary rows; startup tip below a banner) | Look-ahead of up to 3 rows for a wrapped interruption row and up to 16 rows for a wrapped review row; the tip pass reads from a banner header to the first blank row after the tip | Inside the 26-line `line_format` tail; fence state tracked by `has_open_fence` |
-//! | `boxed` (`OpenCode` / `KiloCode` / `Pi` frames, sidebar crop, band color) | Up to 80 lines + whole-window sidebar/band | `body_end - 80`, `sidebar_col`, `pi_user_band_bg` |
+//! | `pi` (`Pi` bands, band color) | Up to 80 lines + whole-window band | `body_end - 80`, `pi_user_band_bg` |
 //! | `layout` (`mark_layout`, `mark_code`, `tables`) | Whole-window ANSI colors, max width, soft-wrap threshold, open frames, trailing tables | `LayoutStability` (`has_ansi`, color locks, `max_line_width`, `min_soft_wrap_threshold`, `unstable_from_line`, `has_table_at_start`) |
 //! | `input_field::extract_agent_input_field` & `model_info::extract_model_info` (banner or proved local-command pair only, anti-spoof gated) | Full trailing snapshot (not spliced incrementally) | Computed directly from the full `TerminalLines` snapshot on every worker revision |
 //! | `interrupt::extract_interrupt_marker` | Full trailing snapshot (`drop_input_box_end`, fence state, up to 24 tool/declined context lines + 3 wrapped continuations; not spliced incrementally) | Computed directly from the full `TerminalLines` snapshot on every worker revision |
@@ -99,13 +99,11 @@ pub struct ReaderStability {
     /// Whole-window layout invariants for `mark_layout`.
     pub layout: LayoutStability,
     /// Whether this slice (when parsed as a tail or head) contains an unbounded
-    /// look-back trigger (such as a clear, `/compact`, a banner redraw, a
-    /// redraw seam, or a sidebar crop) that invalidates splicing.
+    /// look-back trigger (such as a clear, `/compact`, a banner redraw, or a
+    /// redraw seam) that invalidates splicing.
     pub invalidates_prefix: bool,
     /// Whether an unclosed code fence remained open at the end of this slice.
     pub has_open_fence: bool,
-    /// Sidebar crop column detected for `OpenCode` / Kilo Code, if any.
-    pub sidebar_col: Option<usize>,
     /// Pi user-message background band color detected from the first box, if any.
     pub pi_user_band_bg: Option<TerminalColor>,
     /// Post-dedup turn keys for the document (stored on the cached previous
@@ -125,9 +123,6 @@ impl ReaderStability {
     /// Exclusive upper bound of the reusable prefix, if any.
     #[must_use]
     pub const fn stable_before_line(&self) -> Option<u64> {
-        if self.sidebar_col.is_some() {
-            return None;
-        }
         self.stable_before_line
     }
 
@@ -135,12 +130,7 @@ impl ReaderStability {
     /// can be spliced safely before the reused middle starting at `head_end_abs`.
     #[must_use]
     pub fn can_splice_head(&self, head_end_abs: u64, head: &Self) -> bool {
-        if self.sidebar_col.is_some()
-            || head.sidebar_col.is_some()
-            || head.invalidates_prefix
-            || head.has_open_fence
-            || self.pi_user_band_bg != head.pi_user_band_bg
-        {
+        if head.invalidates_prefix || head.has_open_fence || self.pi_user_band_bg != head.pi_user_band_bg {
             return false;
         }
         if !layout_compatible_for_slice(&self.layout, &head.layout, true) {
@@ -170,12 +160,7 @@ impl ReaderStability {
     /// spliced safely onto the reused prefix `[window_base .. splice_abs_line)`.
     #[must_use]
     pub fn can_splice_tail(&self, splice_abs_line: u64, window_base: u64, prev_base_line: u64, tail: &Self) -> bool {
-        if self.sidebar_col.is_some()
-            || tail.sidebar_col.is_some()
-            || tail.invalidates_prefix
-            || tail.layout.has_table_at_start
-            || self.pi_user_band_bg != tail.pi_user_band_bg
-        {
+        if tail.invalidates_prefix || tail.layout.has_table_at_start || self.pi_user_band_bg != tail.pi_user_band_bg {
             return false;
         }
         let head_slid = window_base > prev_base_line;
@@ -253,7 +238,6 @@ impl ReaderStability {
             layout,
             invalidates_prefix,
             has_open_fence,
-            sidebar_col: None,
             pi_user_band_bg: None,
             turn_keys: Vec::new(),
             pre_dedup_turn_keys: Vec::new(),
@@ -365,7 +349,6 @@ impl ReaderStability {
             layout,
             invalidates_prefix: false,
             has_open_fence: tail.has_open_fence,
-            sidebar_col: tail.sidebar_col,
             pi_user_band_bg: self.pi_user_band_bg,
             turn_keys,
             pre_dedup_turn_keys: Vec::new(),

@@ -58,7 +58,7 @@ pub(super) fn count(kind: AgentKind, text: &str) -> Option<usize> {
     match kind {
         AgentKind::Codex => Some(text.chars().count()),
         AgentKind::Claude => Some(text.matches('\n').count()).filter(|line_breaks| *line_breaks > 0),
-        AgentKind::Agy | AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => None,
+        AgentKind::Agy | AgentKind::Pi | AgentKind::Grok => None,
     }
 }
 

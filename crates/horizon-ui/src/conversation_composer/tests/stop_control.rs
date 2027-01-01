@@ -102,9 +102,7 @@ fn interrupt_sends_exact_bytes_per_agent_kind() {
     let cases = [
         (AgentKind::Claude, b"\x1b".as_slice()),
         (AgentKind::Codex, b"\x1b".as_slice()),
-        (AgentKind::OpenCode, b"\x1b".as_slice()),
         (AgentKind::Agy, b"\x1b".as_slice()),
-        (AgentKind::KiloCode, b"\x1b".as_slice()),
         (AgentKind::Pi, b"\x1b".as_slice()),
         (AgentKind::Grok, b"\x03".as_slice()),
     ];

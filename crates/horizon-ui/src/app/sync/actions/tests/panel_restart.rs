@@ -62,7 +62,7 @@ fn home_restarts_an_agent_panel_for_an_away_device_and_refuses_other_targets() {
     let (temp, mut app) = test_app();
     let agent_log = temp.path().join("agent-launches.log");
     let command_log = temp.path().join("command-launches.log");
-    let agent = logging_panel(&mut app, PanelKind::OpenCode, &agent_log, temp.path());
+    let agent = logging_panel(&mut app, PanelKind::Pi, &agent_log, temp.path());
     let command = logging_panel(&mut app, PanelKind::Command, &command_log, temp.path());
     app.settle_panel_starts();
     wait_for_launches(&agent_log, 1);

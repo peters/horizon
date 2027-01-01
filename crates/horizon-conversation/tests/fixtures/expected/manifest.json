@@ -461,117 +461,6 @@
     ]
   },
   {
-    "file": "c18-kilo-wide.txt",
-    "expected": "c18-kilo-wide.base10.json",
-    "agent_kind": "kiloCode",
-    "options": {
-      "baseLineNo": 10
-    },
-    "checks": [
-      "0022 C18"
-    ]
-  },
-  {
-    "file": "c18-kilo-wide.txt",
-    "expected": "c18-kilo-wide.json",
-    "agent_kind": "kiloCode",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0025 C13"
-    ]
-  },
-  {
-    "file": "c18-kilo.txt",
-    "expected": "c18-kilo.base10.json",
-    "agent_kind": "kiloCode",
-    "options": {
-      "baseLineNo": 10
-    },
-    "checks": [
-      "0022 C18"
-    ]
-  },
-  {
-    "file": "c18-kilo.txt",
-    "expected": "c18-kilo.base40.json",
-    "agent_kind": "kiloCode",
-    "options": {
-      "baseLineNo": 40
-    },
-    "checks": [
-      "0022 C18"
-    ]
-  },
-  {
-    "file": "c18-kilo.txt",
-    "expected": "c18-kilo.json",
-    "agent_kind": "kiloCode",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0025 C13"
-    ]
-  },
-  {
-    "file": "c18-opencode-wide.txt",
-    "expected": "c18-opencode-wide.base10.json",
-    "agent_kind": "openCode",
-    "options": {
-      "baseLineNo": 10
-    },
-    "checks": [
-      "0022 C18"
-    ]
-  },
-  {
-    "file": "c18-opencode-wide.txt",
-    "expected": "c18-opencode-wide.json",
-    "agent_kind": "openCode",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0025 C13"
-    ]
-  },
-  {
-    "file": "c18-opencode.txt",
-    "expected": "c18-opencode.base10.json",
-    "agent_kind": "openCode",
-    "options": {
-      "baseLineNo": 10
-    },
-    "checks": [
-      "0022 C18"
-    ]
-  },
-  {
-    "file": "c18-opencode.txt",
-    "expected": "c18-opencode.base40.json",
-    "agent_kind": "openCode",
-    "options": {
-      "baseLineNo": 40
-    },
-    "checks": [
-      "0022 C18"
-    ]
-  },
-  {
-    "file": "c18-opencode.txt",
-    "expected": "c18-opencode.json",
-    "agent_kind": "openCode",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0025 C11",
-      "0025 C13"
-    ]
-  },
-  {
     "file": "c18-pi-article.txt",
     "expected": "c18-pi-article.json",
     "agent_kind": "pi",
@@ -719,20 +608,6 @@
     ]
   },
   {
-    "file": "c20-opencode-layout.txt",
-    "expected": "c20-opencode-layout.json",
-    "agent_kind": "openCode",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0025 C1",
-      "0025 C13",
-      "0025 C2",
-      "0025 C3"
-    ]
-  },
-  {
     "file": "c21-claude-wrapped-table.txt",
     "expected": "c21-claude-wrapped-table.json",
     "agent_kind": "claude",
@@ -783,30 +658,6 @@
     "file": "c23-codex-inline.txt",
     "expected": "c23-codex-inline.json",
     "agent_kind": "codex",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0025 C11",
-      "0025 C13"
-    ]
-  },
-  {
-    "file": "c23-opencode-inline.txt",
-    "expected": "c23-opencode-inline.json",
-    "agent_kind": "openCode",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0025 C11",
-      "0025 C13"
-    ]
-  },
-  {
-    "file": "c24-opencode-loop.txt",
-    "expected": "c24-opencode-loop.json",
-    "agent_kind": "openCode",
     "options": {
       "baseLineNo": 0
     },
@@ -876,28 +727,6 @@
   },
   {
     "file": "c5-shell.txt",
-    "expected": "c5-shell.kiloCode.json",
-    "agent_kind": "kiloCode",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0022 C18"
-    ]
-  },
-  {
-    "file": "c5-shell.txt",
-    "expected": "c5-shell.openCode.json",
-    "agent_kind": "openCode",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0022 C18"
-    ]
-  },
-  {
-    "file": "c5-shell.txt",
     "expected": "c5-shell.pi.json",
     "agent_kind": "pi",
     "options": {
@@ -951,28 +780,6 @@
       "0023 C1",
       "0023 C6",
       "0025 C13"
-    ]
-  },
-  {
-    "file": "q1-single-two-options.txt",
-    "expected": "q1-single-two-options.kiloCode.json",
-    "agent_kind": "kiloCode",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0022 C19"
-    ]
-  },
-  {
-    "file": "q1-single-two-options.txt",
-    "expected": "q1-single-two-options.openCode.json",
-    "agent_kind": "openCode",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0022 C19"
     ]
   },
   {
@@ -1140,28 +947,6 @@
       "0023 C3",
       "0023 C7",
       "0025 C13"
-    ]
-  },
-  {
-    "file": "q3-multi-select.txt",
-    "expected": "q3-multi-select.kiloCode.json",
-    "agent_kind": "kiloCode",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0022 C19"
-    ]
-  },
-  {
-    "file": "q3-multi-select.txt",
-    "expected": "q3-multi-select.openCode.json",
-    "agent_kind": "openCode",
-    "options": {
-      "baseLineNo": 0
-    },
-    "checks": [
-      "0022 C19"
     ]
   },
   {

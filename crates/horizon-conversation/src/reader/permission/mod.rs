@@ -1,7 +1,7 @@
 //! Trailing permission and approval prompt extraction for conversation readers.
 //!
 //! Recognizes recorded interactive permission prompts for Claude Code and Codex,
-//! and provides a conservative unknown-prompt safety net across all seven agent
+//! and provides a conservative unknown-prompt safety net across all agent
 //! kinds so an unrecognized interactive prompt never leaves the composer in a
 //! state that accepts free text and sends Enter into it.
 
@@ -113,7 +113,7 @@ pub(crate) fn extract_trailing_permission_with_claude_positions(
         AgentKind::Codex => {
             return codex_prompt(tail, term_tail).map(|(rel_start, prompt)| (tail_start + rel_start, prompt));
         }
-        AgentKind::OpenCode | AgentKind::Agy | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => {}
+        AgentKind::Agy | AgentKind::Pi | AgentKind::Grok => {}
     }
 
     detect_unknown_prompt_tail(tail).map(|(rel_start, prompt)| (tail_start + rel_start, prompt))
@@ -395,7 +395,7 @@ fn bounded_tail_start(kind: AgentKind, lines: &[String], last_idx: usize) -> usi
                         || ((t == ">" || t == "❯" || s.starts_with("> ") || s.starts_with("❯ "))
                             && parse_numbered_option(s, &['❯', '›', '>']).is_none())
                 }
-                AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => false,
+                AgentKind::Pi => false,
             }
         })
         .map_or(win, |i| i + 1)

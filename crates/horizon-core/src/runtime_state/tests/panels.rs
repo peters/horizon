@@ -510,6 +510,90 @@ workspaces:
 }
 
 #[test]
+fn a_saved_panel_of_a_removed_agent_comes_back_as_a_plain_shell_in_its_place() {
+    for kind in ["open_code", "kilo_code"] {
+        let yaml = format!(
+            "\
+version: 3
+active_workspace_local_id: ws-1
+focused_panel_local_id: agent
+workspaces:
+- local_id: ws-1
+  name: Work
+  panels:
+  - local_id: before
+    name: Before
+    kind: shell
+    command: null
+    args: [--login]
+  - local_id: agent
+    name: Tide work
+    name_is_custom: true
+    kind: {kind}
+    view: conversation
+    command: /opt/agent
+    args: [--model, sample]
+    cwd: /work/tide
+    rows: 30
+    cols: 100
+    resume: !session
+      session_id: saved-session
+    work_resume:
+      enabled: true
+    position: [10.0, 20.0]
+    size: [640.0, 480.0]
+    session_binding:
+      kind: {kind}
+      session_id: saved-session
+      cwd: /work/tide
+      label: null
+      updated_at: 7
+    template:
+      workspace_index: 0
+      workspace_name: Work
+      panel_index: 1
+      kind: {kind}
+      command: /opt/agent
+      args: [--model, sample]
+      cwd: /work/tide
+  - local_id: after
+    name: After
+    kind: pi
+"
+        );
+
+        let state = RuntimeState::from_yaml(&yaml).unwrap_or_else(|error| panic!("{kind}: {error}"));
+
+        assert_eq!(state.focused_panel_local_id.as_deref(), Some("agent"));
+        let [before, panel, after] = state.workspaces[0].panels.as_slice() else {
+            panic!("{kind}: each panel stays");
+        };
+        assert_eq!((before.kind, before.args.len()), (PanelKind::Shell, 1));
+        assert_eq!((after.name.as_str(), after.kind), ("After", PanelKind::Pi));
+        assert_eq!((panel.local_id.as_str(), panel.kind), ("agent", PanelKind::Shell));
+        assert_eq!((panel.name.as_str(), panel.name_is_custom), ("Tide work", Some(true)));
+        assert_eq!(panel.cwd.as_deref(), Some("/work/tide"));
+        assert_eq!((panel.rows, panel.cols), (30, 100));
+        assert_eq!((panel.position, panel.size), (Some([10.0, 20.0]), Some([640.0, 480.0])));
+        assert_eq!(
+            panel.template.as_ref().map(|template| template.kind),
+            Some(PanelKind::Shell)
+        );
+
+        // Nothing of the old program stays, so the panel starts the default shell.
+        assert_eq!((panel.command.as_ref(), panel.args.len()), (None, 0), "{kind}");
+        assert_eq!((panel.stored_session_id(), panel.view), (None, None), "{kind}");
+        assert_eq!(panel.work_resume, crate::agent_work::ResumePolicy::default(), "{kind}");
+        let options = panel.to_panel_options(&crate::browser::BrowserConfig::default());
+        assert_eq!((options.kind, options.command), (PanelKind::Shell, None));
+        assert!(options.args.is_empty() && options.session_binding.is_none(), "{kind}");
+
+        let written = state.to_yaml().expect("the board is written back");
+        assert!(!written.contains(kind) && !written.contains("/opt/agent"), "{written}");
+    }
+}
+
+#[test]
 fn a_persisted_browser_host_restores_the_panel_on_that_host_and_profile() {
     let panel = PanelState {
         kind: PanelKind::Browser,

@@ -37,9 +37,9 @@
 //!      `horizon-core::sync::agent_model_switch` and `reader/common.rs`).
 //!    - `Pi`: `Model: <id>`, `Default model: <provider/id>`,
 //!      `Thinking level: <level>`, and `Default thinking level: <level>`.
-//!    - `OpenCode`, `KiloCode`, `Grok`: no confirmation line is recorded in
-//!      the repository; after a model or effort command without a newer live
-//!      footer below it, the chip stays neutral (`None`).
+//!    - `Grok`: no confirmation line is recorded in the repository; after a
+//!      model or effort command without a newer live footer below it, the chip
+//!      stays neutral (`None`).
 //!
 //! # Recorded screen forms
 //!
@@ -56,11 +56,6 @@
 //!   (`? for shortcuts ... plan|auto · Gemini 4 Neon · high · AI Credits: ...`),
 //!   with startup banner in `c22-agy-tip-interrupted.txt`
 //!   (`Antigravity CLI 1.5.24` followed by `▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)`).
-//! - `OpenCode`: composer footer in `c18-opencode.txt`, `c18-opencode-wide.txt`,
-//!   and `c20-opencode-layout.txt` (`┃  Build · Big Pickle OpenCode Zen`,
-//!   `┃  Build · Big Pickle OpenCode`, and turn footer `▣  Build · Big Pickle · 8.2s`).
-//! - `KiloCode`: composer footer in `c18-kilo.txt` and `c18-kilo-wide.txt`
-//!   (`┃  Code  · Auto Free Kilo Gateway`).
 //! - `Pi`: status footer in `c18-pi-draft.txt` (`sample-model · 10%`).
 //! - `Grok`: input-box bottom border in `c18-grok-draft.txt`
 //!   (`╰─ sample model ────────────────────────────────────────────────╯`).
@@ -365,7 +360,6 @@ fn footer_window_start(kind: AgentKind, lines: &[String]) -> usize {
     let trailing_non_empty = match kind {
         AgentKind::Claude => return lines.len(),
         AgentKind::Codex | AgentKind::Agy => 12,
-        AgentKind::OpenCode | AgentKind::KiloCode => 16,
         AgentKind::Pi | AgentKind::Grok => 8,
     };
     let mut seen = 0usize;
@@ -403,7 +397,7 @@ fn is_session_start_or_restart(kind: AgentKind, line: &str) -> bool {
         AgentKind::Agy => body
             .strip_prefix("Antigravity CLI ")
             .is_some_and(|rest| rest.chars().next().is_some_and(|c| c.is_ascii_digit())),
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => false,
+        AgentKind::Pi | AgentKind::Grok => false,
     }
 }
 
@@ -482,8 +476,7 @@ fn extract_user_slash_command(trimmed: &str) -> Option<&str> {
     let rest = trimmed
         .strip_prefix('❯')
         .or_else(|| trimmed.strip_prefix('›'))
-        .or_else(|| trimmed.strip_prefix('>'))
-        .or_else(|| trimmed.strip_prefix('┃'))?;
+        .or_else(|| trimmed.strip_prefix('>'))?;
     // Ignore Codex startup header `>_ OpenAI Codex`.
     if trimmed.starts_with(">_") {
         return None;
@@ -518,8 +511,6 @@ fn is_shell_agent_launch(kind: AgentKind, trimmed: &str) -> bool {
         AgentKind::Claude => "claude",
         AgentKind::Codex => "codex",
         AgentKind::Agy => "agy",
-        AgentKind::OpenCode => "opencode",
-        AgentKind::KiloCode => "kilo",
         AgentKind::Pi => "pi",
         AgentKind::Grok => "grok",
     };
@@ -565,7 +556,7 @@ fn parse_proved_confirmation_line(
             parse_agy_confirmation(strip_agent_reply_prefix(trimmed))
         }
         AgentKind::Pi => parse_pi_confirmation(line, &windowed[idx]),
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Grok => None,
+        AgentKind::Grok => None,
     }
 }
 
@@ -696,8 +687,6 @@ fn parse_live_footer_line(
             .all(String::is_empty)
             .then(|| parse_agy_status_line(line))
             .flatten(),
-        AgentKind::OpenCode => parse_boxed_footer_line(line, "Build", &["OpenCode Zen", "OpenCode"]),
-        AgentKind::KiloCode => parse_boxed_footer_line(line, "Code", &["Kilo Gateway", "Kilo"]),
         AgentKind::Pi => parse_pi_footer_line(line),
         AgentKind::Grok => parse_grok_footer_line(line),
     }
@@ -891,35 +880,6 @@ fn uniform_explicit_fg(line: &TerminalLine, start: usize, end: usize) -> Option<
         }
     }
     fg
-}
-
-fn parse_boxed_footer_line(line: &str, mode_prefix: &str, provider_suffixes: &[&str]) -> Option<ModelInfo> {
-    // Recorded forms:
-    // OpenCode (`c18-opencode.txt`, `c18-opencode-wide.txt`, `c20-opencode-layout.txt`):
-    //   `  ┃  Build · Big Pickle OpenCode Zen` / `  ┃  Build · Big Pickle OpenCode`
-    // KiloCode (`c18-kilo.txt`, `c18-kilo-wide.txt`):
-    //   `  ┃  Code  · Auto Free Kilo Gateway`
-    let t = trim_spaces(line);
-    let body = t
-        .strip_prefix('┃')
-        .or_else(|| t.strip_prefix('▣'))
-        .map_or(t, trim_spaces);
-    let (left, right) = body.split_once('·')?;
-    if !trim_spaces(left).eq_ignore_ascii_case(mode_prefix) {
-        return None;
-    }
-    let mut candidate = trim_spaces(right.split('·').next().unwrap_or(right));
-    if let Some((main_col, _)) = candidate.split_once("    ") {
-        candidate = trim_spaces(main_col);
-    }
-    for suffix in provider_suffixes {
-        if let Some(stripped) = candidate.strip_suffix(suffix) {
-            candidate = trim_spaces(stripped);
-            break;
-        }
-    }
-    let model = sanitize_bounded(candidate, MAX_MODEL_NAME_BYTES);
-    (!model.is_empty()).then_some(ModelInfo { model, effort: None })
 }
 
 fn parse_grok_footer_line(line: &str) -> Option<ModelInfo> {

@@ -531,11 +531,9 @@ fn clear_context_of_a_panel_that_closes_or_starts_again_sends_no_enter() {
 
 #[test]
 fn clear_context_of_an_agent_without_a_proved_command_types_nothing() {
-    for kind in [PanelKind::Grok, PanelKind::OpenCode] {
-        let mut desk = Desk::new(kind);
-        let _ = desk.paint();
-        assert_eq!(desk.composer().clear_card_screen().button, None, "{kind:?}");
-        desk.clear_late();
-        desk.assert_refused(ClearContextRefusal::UnsupportedAgent);
-    }
+    let mut desk = Desk::new(PanelKind::Grok);
+    let _ = desk.paint();
+    assert_eq!(desk.composer().clear_card_screen().button, None);
+    desk.clear_late();
+    desk.assert_refused(ClearContextRefusal::UnsupportedAgent);
 }

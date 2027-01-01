@@ -1,6 +1,6 @@
 //! Shared per-panel message queue on the home workstation (`SYNC-247`).
 //!
-//! Holds ordinary submitted messages across all seven agent kinds while a panel
+//! Holds ordinary submitted messages across all agent kinds while a panel
 //! is actively working (or behind earlier queued messages) and exposes single-line
 //! previews in `ConversationDocument.queued_previews`. Once the panel returns to
 //! `WaitingForInput` with an empty input field, the waiting messages go out

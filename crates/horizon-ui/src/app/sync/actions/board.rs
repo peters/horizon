@@ -9,12 +9,12 @@ use horizon_core::browser::backend_from_sync_browser_engine;
 use horizon_core::sync::{
     SyncArrangeWorkspaceAction, SyncBoardActionKind, SyncBrowserEngine, SyncClosePanelAction, SyncCloseWorkspaceAction,
     SyncCreatePanelAction, SyncCreateWorkspaceAction, SyncDeviceRole, SyncInputOutcome, SyncMovePanelAction,
-    SyncMoveWorkspaceAction, SyncRenamePanelAction, SyncRenameWorkspaceAction, SyncRestartPanelAction,
+    SyncMoveWorkspaceAction, SyncPanelKind, SyncRenamePanelAction, SyncRenameWorkspaceAction, SyncRestartPanelAction,
     SyncSetBrowserEngineAction,
 };
 use horizon_core::{Config, PanelId, PanelKind, PanelOptions, WORKSPACE_COLORS, WorkspaceId, WorkspaceLayout};
 
-use super::NOTICE_TTL;
+use super::{NOTICE_TTL, UNSUPPORTED_PANEL_KIND};
 use crate::app::HorizonApp;
 use crate::app::util::clamp_panel_size;
 use crate::dir_picker::{DirPicker, DirPickerPurpose, SubscriberFolderLister, SubscriberRepoCloner};
@@ -61,6 +61,10 @@ impl HorizonApp {
         &mut self,
         a: &SyncCreatePanelAction,
     ) -> Result<PanelOptions, (SyncInputOutcome, String)> {
+        // A Shell in the place of a kind that this home does not know would look like a successful start.
+        if matches!(SyncPanelKind::try_from(a.kind), Err(_) | Ok(SyncPanelKind::Unspecified)) {
+            return Err((SyncInputOutcome::Refused, UNSUPPORTED_PANEL_KIND.into()));
+        }
         let kind = Config::from_sync_panel_kind(a.kind);
         let req_name = a.name.trim();
         let req_cmd = a.command.trim();

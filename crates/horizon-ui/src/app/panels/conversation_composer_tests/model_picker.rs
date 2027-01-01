@@ -21,12 +21,10 @@ use horizon_core::{
 use super::{IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, frame, key_press, take_writes, wait_for_doc};
 use crate::terminal_widget::set_test_stop_guard_now;
 
-const ALL_AGENT_KINDS: [AgentKind; 7] = [
+const ALL_AGENT_KINDS: [AgentKind; 5] = [
     AgentKind::Claude,
     AgentKind::Codex,
-    AgentKind::OpenCode,
     AgentKind::Agy,
-    AgentKind::KiloCode,
     AgentKind::Pi,
     AgentKind::Grok,
 ];
@@ -37,11 +35,7 @@ fn decode_idle_fixture(kind: AgentKind) -> Vec<u8> {
             include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c20-claude-layout.txt")
         }
         AgentKind::Codex => include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-codex.txt"),
-        AgentKind::OpenCode => {
-            include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-opencode.txt")
-        }
         AgentKind::Agy => include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-agy.txt"),
-        AgentKind::KiloCode => include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-kilo.txt"),
         AgentKind::Pi => include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-pi-dark.txt"),
         AgentKind::Grok => include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-grok.txt"),
     };
@@ -60,9 +54,7 @@ fn panel_kind_for(kind: AgentKind) -> PanelKind {
     match kind {
         AgentKind::Claude => PanelKind::Claude,
         AgentKind::Codex => PanelKind::Codex,
-        AgentKind::OpenCode => PanelKind::OpenCode,
         AgentKind::Agy => PanelKind::Agy,
-        AgentKind::KiloCode => PanelKind::KiloCode,
         AgentKind::Pi => PanelKind::Pi,
         AgentKind::Grok => PanelKind::Grok,
     }
@@ -284,7 +276,7 @@ fn assert_select_model_matrix_for_kind(
 }
 
 #[test]
-fn select_model_matrix_over_all_seven_agent_kinds_and_panel_states_preserves_draft_and_guards_writes() {
+fn select_model_matrix_over_all_agent_kinds_and_panel_states_preserves_draft_and_guards_writes() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
     app.minimap_visible = false;
     let t0 = Instant::now();

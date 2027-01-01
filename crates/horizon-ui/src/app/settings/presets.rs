@@ -7,14 +7,12 @@ use crate::theme;
 const PRESETS_MAX_WIDTH: f32 = 1100.0;
 const INLINE_ROW_MIN_WIDTH: f32 = 660.0;
 
-const ALL_KINDS: [PanelKind; 12] = [
+const ALL_KINDS: [PanelKind; 10] = [
     PanelKind::Shell,
     PanelKind::Ssh,
     PanelKind::Codex,
     PanelKind::Claude,
-    PanelKind::OpenCode,
     PanelKind::Agy,
-    PanelKind::KiloCode,
     PanelKind::Pi,
     PanelKind::Grok,
     PanelKind::Command,

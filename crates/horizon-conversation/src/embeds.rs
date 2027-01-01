@@ -173,7 +173,7 @@ pub fn embed_from_markdown_image(dest_url: &str, alt: &str) -> Option<Embed> {
 /// Only explicit attachment markers are recognized (never free prose):
 /// - Leading attachment paths placed before the message by the composer
 ///   (absolute paths, `~/...`, or single-quoted paths with a file extension)
-/// - `@path/to/file.ext` mentions (used across Claude, Codex, `OpenCode`, Agy, Kilo Code, Pi, Grok)
+/// - `@path/to/file.ext` mentions (used across Claude, Codex, Agy, Pi, Grok)
 /// - `[file: path]` / `[Attached: path]` markers
 ///
 /// The returned list is deduplicated and bounded by `max_embeds.min(DocumentLimits::MAX_EMBEDS_PER_BLOCK)`.
@@ -941,9 +941,7 @@ mod tests {
         for agent in [
             AgentKind::Claude,
             AgentKind::Codex,
-            AgentKind::OpenCode,
             AgentKind::Agy,
-            AgentKind::KiloCode,
             AgentKind::Pi,
             AgentKind::Grok,
         ] {

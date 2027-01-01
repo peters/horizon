@@ -134,7 +134,7 @@ fn scrubbed_section<T: DeserializeOwned>(rows: &BTreeMap<String, String>, name: 
     let Some(data) = rows.get(name) else {
         return Ok(None);
     };
-    let scrubbed = crate::retired_panel_kinds::without_retired_json(data);
+    let scrubbed = crate::retired_panel_kinds::json_without_retired(name, data);
     serde_json::from_str(&scrubbed)
         .map(Some)
         .map_err(|error| Error::State(format!("settings section {name} cannot be read: {error}")))

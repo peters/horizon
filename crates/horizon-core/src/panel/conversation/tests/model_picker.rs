@@ -19,12 +19,10 @@ use crate::panel::conversation::model_picker::{
 };
 use crate::sync::SwitchStep;
 
-const ALL_AGENT_KINDS: [AgentKind; 7] = [
+const ALL_AGENT_KINDS: [AgentKind; 5] = [
     AgentKind::Claude,
     AgentKind::Codex,
-    AgentKind::OpenCode,
     AgentKind::Agy,
-    AgentKind::KiloCode,
     AgentKind::Pi,
     AgentKind::Grok,
 ];
@@ -217,7 +215,7 @@ fn catalog_for(kind: AgentKind) -> Option<(AgentModelCatalog, &'static str, &'st
         AgentKind::Codex => Some((codex_catalog(), "gpt-6.2-astra", "high")),
         AgentKind::Agy => Some((agy_catalog(), "gemini-4-neon", "high")),
         AgentKind::Pi => Some((pi_catalog(), "demo-pool/sample-reasoner", "xhigh")),
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Grok => None,
+        AgentKind::Grok => None,
     }
 }
 
@@ -272,7 +270,7 @@ fn assert_idle_switch_chunks(kind: AgentKind, decision: &ModelSwitchDecision, dr
             b"\x1b".to_vec(),
             b"\r".to_vec(),
         ],
-        other => unreachable!("unsupported kind {other:?}"),
+        AgentKind::Grok => unreachable!("Grok has no model picker"),
     };
     assert_eq!(sent_chunks(decision), expected);
 }
@@ -308,7 +306,7 @@ fn generated_matrix_all_agent_kinds_x_all_states_x_card_open_x_draft_present() {
                     });
 
                     match kind {
-                        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Grok => {
+                        AgentKind::Grok => {
                             assert_eq!(
                                 decision,
                                 ModelSwitchDecision::Refuse {
@@ -724,13 +722,11 @@ fn row_action_and_effective_selection_cover_unknown_known_pending_done_and_faile
 
 #[test]
 fn model_chip_click_state_table_covers_every_agent_kind_state_catalog_and_read_only_cell() {
-    let kinds: [Option<AgentKind>; 8] = [
+    let kinds: [Option<AgentKind>; 6] = [
         None,
         Some(AgentKind::Claude),
         Some(AgentKind::Codex),
         Some(AgentKind::Agy),
-        Some(AgentKind::OpenCode),
-        Some(AgentKind::KiloCode),
         Some(AgentKind::Pi),
         Some(AgentKind::Grok),
     ];

@@ -33,7 +33,7 @@ pub(super) fn assert_working_submit_per_kind(message: &ComposerAction, state: Pa
             "{kind:?} gets no command while it works in {label}"
         );
     }
-    for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
+    for kind in [AgentKind::Pi, AgentKind::Grok] {
         for action in [message, &command] {
             assert_eq!(
                 plan_composer_action_with_prompt(action, kind, state, None, true),
@@ -72,7 +72,7 @@ fn an_enter_for_a_queueing_agent_waits_out_only_the_turn() {
             }
         }
     }
-    for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
+    for kind in [AgentKind::Pi, AgentKind::Grok] {
         assert!(
             !ExpectedPanelStates::for_message_enter(WaitingForInput, kind).matches(Working),
             "{kind:?} is not checked"

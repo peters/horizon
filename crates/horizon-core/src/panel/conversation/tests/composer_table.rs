@@ -951,8 +951,6 @@ fn assert_model_control_rule(
         AgentKind::Claude,
         AgentKind::Codex,
         AgentKind::Agy,
-        AgentKind::OpenCode,
-        AgentKind::KiloCode,
         AgentKind::Pi,
         AgentKind::Grok,
     ] {

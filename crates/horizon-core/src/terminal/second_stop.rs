@@ -1,7 +1,4 @@
-//! The second key of a Stop (CONV-355).
-//!
-//! `OpenCode` and Kilo Code answer the first Escape with "esc again to interrupt" and stop at the second one. Two
-//! Escapes in one write count as one key there, so the second one goes out on its own a moment later.
+//! The second key of a Stop for Grok (CONV-355).
 //!
 //! Grok stops at the first Ctrl+C, but asks first when agents of its own run. A second Ctrl+C says yes. It goes out only
 //! while the reports of Grok still show an open turn: the same key to an idle Grok starts to close it.
@@ -12,33 +9,23 @@ use horizon_conversation::AgentKind;
 
 use super::{ReportedTurn, SyncTerminalHandle};
 
-/// Measured: 50 ms between the two keys is enough, and both programs wait some seconds for the second one.
-const SECOND_STOP_DELAY: Duration = Duration::from_millis(120);
-
 /// Longer than the report of a stopped turn needs: the start of the hook program and one read of its ledger.
 const GROK_STOP_REPORT: Duration = Duration::from_millis(1_500);
 
-/// The second key for a working agent of `kind`, and how long after the first one it goes out.
-const fn second_key(kind: AgentKind) -> Option<(Duration, &'static [u8])> {
-    match kind {
-        AgentKind::OpenCode | AgentKind::KiloCode => Some((SECOND_STOP_DELAY, b"\x1b")),
-        AgentKind::Grok => Some((GROK_STOP_REPORT, b"\x03")),
-        AgentKind::Claude | AgentKind::Codex | AgentKind::Agy | AgentKind::Pi => None,
-    }
-}
+const GROK_STOP_KEY: &[u8] = b"\x03";
 
 impl SyncTerminalHandle {
     /// Complete a Stop of a working agent after its first key went out as input `typed`, see
     /// [`SyncTerminalHandle::input_count`]. No key goes out when somebody typed since.
     pub(crate) fn finish_stop(&self, kind: AgentKind, typed: u64) {
-        let Some((delay, key)) = second_key(kind) else {
+        if kind != AgentKind::Grok {
             return;
-        };
+        }
         let terminal = self.clone();
         let second_key = move || {
-            std::thread::sleep(delay);
-            if kind != AgentKind::Grok || terminal.reported_turn() == Some(ReportedTurn::Works) {
-                let _ = terminal.write_input_if_untouched(typed, key);
+            std::thread::sleep(GROK_STOP_REPORT);
+            if terminal.reported_turn() == Some(ReportedTurn::Works) {
+                let _ = terminal.write_input_if_untouched(typed, GROK_STOP_KEY);
             }
         };
         let started = std::thread::Builder::new()
@@ -72,6 +59,9 @@ mod tests {
     use super::super::{Terminal, TerminalSpawnOptions, TurnReport};
     use super::*;
 
+    /// Time for the second key to reach the observer.
+    const MARGIN: Duration = Duration::from_millis(360);
+
     fn stopped(kind: AgentKind, typed_between: Option<&[u8]>, turn: Option<ReportedTurn>) -> Vec<Vec<u8>> {
         let mut terminal = Terminal::spawn(TerminalSpawnOptions {
             program: "/bin/sh".into(),
@@ -98,7 +88,11 @@ mod tests {
             turn,
             updated_at_millis: 1,
         }));
-        let (delay, key) = second_key(kind).unwrap_or((SECOND_STOP_DELAY, b"\x1b"));
+        let key = if kind == AgentKind::Grok {
+            GROK_STOP_KEY
+        } else {
+            b"\x1b"
+        };
         let writes = Arc::new(Mutex::new(Vec::<(Vec<u8>, Instant)>::new()));
         let seen = Arc::clone(&writes);
         let away = terminal.sync_handle().with_input_observer(Arc::new(move |bytes, at| {
@@ -109,31 +103,27 @@ mod tests {
         if let Some(bytes) = typed_between {
             assert!(away.write_input(bytes));
         }
-        std::thread::sleep(delay + SECOND_STOP_DELAY * 3);
+        std::thread::sleep(GROK_STOP_REPORT + MARGIN);
         let _ = terminal.shutdown_with_timeout(Duration::from_secs(2));
         let writes = writes.lock().expect("writes");
         if let [(_, first), (second_bytes, second)] = writes.as_slice()
             && second_bytes == key
         {
-            assert!(second.duration_since(*first) >= delay, "{kind:?}");
+            assert!(second.duration_since(*first) >= GROK_STOP_REPORT, "{kind:?}");
         }
         writes.iter().map(|(bytes, _)| bytes.clone()).collect()
     }
 
     #[test]
-    fn a_stop_writes_a_second_escape_only_for_the_agents_that_need_it() {
-        let escape = || b"\x1b".to_vec();
-        for kind in [AgentKind::OpenCode, AgentKind::KiloCode] {
-            assert_eq!(stopped(kind, None, None), [escape(), escape()], "{kind:?}");
-            assert_eq!(
-                stopped(kind, Some(b"text"), None),
-                [escape(), b"text".to_vec()],
-                "{kind:?}: somebody typed after the first key"
-            );
-        }
-        for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy, AgentKind::Pi] {
-            assert_eq!(stopped(kind, None, None), [escape()], "{kind:?}");
-        }
+    fn a_stop_writes_one_escape_for_the_agents_that_stop_at_the_first_key() {
+        std::thread::scope(|scope| {
+            for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy, AgentKind::Pi] {
+                scope.spawn(move || {
+                    let sent = stopped(kind, None, Some(ReportedTurn::Works));
+                    assert_eq!(sent, [b"\x1b".to_vec()], "{kind:?}");
+                });
+            }
+        });
     }
 
     #[test]

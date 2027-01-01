@@ -26,9 +26,9 @@ pub enum ReparseReason {
     /// or `mark_code` max line width vs soft-wrap threshold) are incompatible
     /// across the boundary.
     LayoutCoupling,
-    /// Boxed-format whole-window context (`sidebar_col` or `pi_user_band_bg`)
-    /// differs across the boundary.
-    BoxedWindowContext,
+    /// The whole-window band color of Pi (`pi_user_band_bg`) differs across
+    /// the boundary.
+    BandColor,
     /// A normalized table touches the start of the newer page.
     TableAtBoundary,
     /// Combined embed count exceeds [`DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`].
@@ -66,11 +66,8 @@ pub(super) fn check_page_join_with_stability(
         return Err(ReparseReason::OpenFenceOrSentinelMismatch);
     }
 
-    if older.stability.sidebar_col.is_some()
-        || newer_stability.sidebar_col.is_some()
-        || older.stability.pi_user_band_bg != newer_stability.pi_user_band_bg
-    {
-        return Err(ReparseReason::BoxedWindowContext);
+    if older.stability.pi_user_band_bg != newer_stability.pi_user_band_bg {
+        return Err(ReparseReason::BandColor);
     }
 
     if newer_is_tail {
@@ -303,9 +300,52 @@ pub(super) fn merge_stability_prepend(
         layout,
         invalidates_prefix: older.invalidates_prefix || newer.invalidates_prefix,
         has_open_fence: newer.has_open_fence,
-        sidebar_col: older.sidebar_col.or(newer.sidebar_col),
         pi_user_band_bg: older.pi_user_band_bg.or(newer.pi_user_band_bg),
         turn_keys,
         pre_dedup_turn_keys,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::paged::{parse_older_history_page, parse_tail_history_page};
+    use crate::model::AgentKind;
+    use crate::reader::TerminalLines;
+
+    #[test]
+    fn pages_of_pi_with_different_band_colors_do_not_join_directly() {
+        const TURN_ROWS: usize = 6;
+        let band = |text: &str| format!("\x1b[48;5;236m {text:30}\x1b[0m");
+        let rows: Vec<String> = (0..40)
+            .flat_map(|turn| {
+                [
+                    band(""),
+                    band(&format!("Question {turn}")),
+                    band(""),
+                    String::new(),
+                    format!(" Reply {turn}."),
+                    String::new(),
+                ]
+            })
+            .collect();
+        // The message starts below the empty first row of its band.
+        let tail_start = 10 * TURN_ROWS;
+        let join = tail_start + 1;
+        let tail_input = TerminalLines::from_raw_lines(tail_start as u64, &rows[tail_start..]);
+        let older = parse_older_history_page(
+            AgentKind::Pi,
+            &TerminalLines::from_raw_lines(0, &rows[..join]),
+            tail_input.lines.get(1),
+            join as u64,
+        );
+        let mut tail = parse_tail_history_page(AgentKind::Pi, &tail_input);
+        assert_eq!(check_page_join(&older, &tail, join as u64), Ok(()));
+
+        tail.stability.pi_user_band_bg = Some(TerminalColor::DefaultBackground);
+        assert_eq!(
+            check_page_join(&older, &tail, join as u64),
+            Err(ReparseReason::BandColor)
+        );
     }
 }

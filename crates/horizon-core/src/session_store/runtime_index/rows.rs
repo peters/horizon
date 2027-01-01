@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
+use crate::retired_panel_kinds::{PANELS, json_without_retired, yaml_without_retired};
 use crate::runtime_state::{PanelState, RuntimeState, WorkspaceState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +67,19 @@ impl Encoded {
             Format::Json => serde_json::from_str(&self.data).map_err(|error| Error::State(error.to_string())),
             Format::Yaml => serde_yaml::from_str(&self.data).map_err(|error| Error::State(error.to_string())),
         }
+    }
+
+    /// The panel of this row. A panel of an agent that is gone comes back as a plain shell.
+    pub(super) fn decode_panel(&self) -> Result<PanelState> {
+        let data = match self.format {
+            Format::Json => json_without_retired(PANELS, &self.data),
+            Format::Yaml => yaml_without_retired(PANELS, &self.data),
+        };
+        Self {
+            format: self.format,
+            data: data.into_owned(),
+        }
+        .decode()
     }
 }
 

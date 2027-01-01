@@ -616,7 +616,7 @@ const fn unfolded_paste(kind: AgentKind) -> Option<UnfoldedPaste> {
         AgentKind::Codex => (1000, usize::MAX, true),
         AgentKind::Claude => (800, 2, true),
         AgentKind::Agy => (200, 0, false),
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => return None,
+        AgentKind::Pi | AgentKind::Grok => return None,
     };
     Some(UnfoldedPaste {
         characters,
@@ -761,7 +761,7 @@ mod tests {
             assert!(is_provable_in(AgentKind::Claude, text, SIZE), "{text:?}");
         }
         assert_eq!(form_in(AgentKind::Codex, &"a".repeat(1000), SIZE), Some(Shown::Text));
-        for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
+        for kind in [AgentKind::Pi, AgentKind::Grok] {
             assert!(!is_provable_in(kind, "Check the parcel", SIZE), "{kind:?}");
         }
     }

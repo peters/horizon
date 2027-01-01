@@ -14,7 +14,7 @@ use super::agents::{AgentObservation, AgentPrograms, clean_display_token, folder
 use super::report::Report;
 
 /// Built-in agent kind alias aligned with [`crate::agents`] (including `Codex`,
-/// `Claude`, `Agy`, `OpenCode`, `KiloCode`, `Pi`, `Grok`, and `Shell` for
+/// `Claude`, `Agy`, `Pi`, `Grok`, and `Shell` for
 /// plain panes reporting `@horizon_state`).
 pub type AgentKind = PanelKind;
 

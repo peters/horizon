@@ -29,7 +29,7 @@ fn deserializes_operations_presets_and_rejects_unknown_fields() {
         "operation": "open",
         "name": "gpu-box",
         "session": "hz-a1b2c3d4-1",
-        "preset": "open_code",
+        "preset": "grok",
         "folder": "/workspace/sub",
         "place_workspace": true
     }))
@@ -37,7 +37,7 @@ fn deserializes_operations_presets_and_rejects_unknown_fields() {
     assert!(matches!(
         open,
         MachineOperation::Open {
-            preset: Some(MachinePanelPreset::OpenCode),
+            preset: Some(MachinePanelPreset::Grok),
             folder: Some(ref dir),
             place_workspace: Some(true),
             ..
@@ -49,14 +49,18 @@ fn deserializes_operations_presets_and_rejects_unknown_fields() {
         ("shell", MachinePanelPreset::Shell),
         ("claude", MachinePanelPreset::Claude),
         ("codex", MachinePanelPreset::Codex),
-        ("open_code", MachinePanelPreset::OpenCode),
         ("agy", MachinePanelPreset::Agy),
-        ("kilo_code", MachinePanelPreset::KiloCode),
         ("pi", MachinePanelPreset::Pi),
         ("grok", MachinePanelPreset::Grok),
     ] {
         let parsed: MachinePanelPreset = serde_json::from_value(wire.into()).expect("preset");
         assert_eq!(parsed, expected);
+    }
+    for removed in ["open_code", "kilo_code"] {
+        assert!(
+            serde_json::from_value::<MachinePanelPreset>(removed.into()).is_err(),
+            "{removed} is no preset, and no other program starts for it"
+        );
     }
 
     assert!(

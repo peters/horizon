@@ -124,13 +124,7 @@ pub(super) fn panel_kind_icon(kind: PanelKind, workspace_color: Color32, focused
         PanelKind::Ssh => ("SSH", panel_kind_label_color(theme::PALETTE_YELLOW(), focused)),
         PanelKind::Browser => ("WEB", panel_kind_label_color(theme::PALETTE_CYAN(), focused)),
         PanelKind::Device => ("VNC", panel_kind_label_color(theme::PALETTE_CYAN(), focused)),
-        PanelKind::Codex
-        | PanelKind::Claude
-        | PanelKind::OpenCode
-        | PanelKind::Agy
-        | PanelKind::KiloCode
-        | PanelKind::Pi
-        | PanelKind::Grok => {
+        PanelKind::Codex | PanelKind::Claude | PanelKind::Agy | PanelKind::Pi | PanelKind::Grok => {
             unreachable!()
         }
     }

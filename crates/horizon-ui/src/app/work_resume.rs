@@ -1,6 +1,6 @@
 use egui::Context;
+use horizon_core::PanelId;
 use horizon_core::agent_work::AskReason;
-use horizon_core::{PanelId, PanelKind};
 
 use super::HorizonApp;
 
@@ -9,9 +9,7 @@ impl HorizonApp {
         let Some(panel) = self.board.panel(panel_id) else {
             return;
         };
-        if (!panel.kind.supports_session_binding() && panel.kind != PanelKind::KiloCode)
-            || panel.remote_workspace().is_some()
-        {
+        if !panel.kind.supports_session_binding() || panel.remote_workspace().is_some() {
             return;
         }
         let mut enabled = panel.work_resume.enabled;

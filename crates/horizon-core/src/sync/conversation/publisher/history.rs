@@ -161,8 +161,6 @@ const fn panel_kind_for_agent(agent_kind: AgentKind) -> PanelKind {
         AgentKind::Claude => PanelKind::Claude,
         AgentKind::Codex => PanelKind::Codex,
         AgentKind::Agy => PanelKind::Agy,
-        AgentKind::OpenCode => PanelKind::OpenCode,
-        AgentKind::KiloCode => PanelKind::KiloCode,
         AgentKind::Grok => PanelKind::Grok,
         AgentKind::Pi => PanelKind::Pi,
     }

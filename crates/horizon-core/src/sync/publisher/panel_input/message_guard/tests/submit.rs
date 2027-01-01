@@ -377,7 +377,6 @@ fn sync_submitted_message_while_working_enqueues_in_home_queue_for_all_agents() 
     let working_agy = "> Count badges.\r\n\r\n● Command(sleep 10)\r\n\r\n⣾ Generating...\r\n\r\n\
                        ────────────────────────────────────────\r\n>\r\n\
                        ────────────────────────────────────────\r\nesc to cancel\r\n";
-    let working_opencode = "┃  Count badges\r\n\r\n⣾ Thinking... (esc to interrupt)\r\n";
     let working_pi = "\x1b[48;2;52;53;65m Count badges\x1b[K\x1b[0m\r\n\
                       \x1b[48;2;52;53;65m\x1b[K\x1b[0m\r\n\
                       \r\n⠋ Working... (esc to interrupt)\r\n\
@@ -396,8 +395,6 @@ fn sync_submitted_message_while_working_enqueues_in_home_queue_for_all_agents() 
             recorded(screen!("draft-chrome/codex-07a-working-empty-draft")),
         ),
         (PanelKind::Agy, working_agy.to_owned()),
-        (PanelKind::OpenCode, working_opencode.to_owned()),
-        (PanelKind::KiloCode, working_opencode.to_owned()),
         (PanelKind::Pi, working_pi.to_owned()),
         (PanelKind::Grok, working_grok.to_owned()),
     ] {
@@ -501,8 +498,6 @@ fn sync_text_that_the_field_would_not_show_as_it_is_goes_back_before_it_is_typed
 #[test]
 fn sync_program_without_a_readable_field_gets_no_submitted_message() {
     for (kind, screen) in [
-        (PanelKind::OpenCode, screen!("terminal/c18-opencode")),
-        (PanelKind::KiloCode, screen!("terminal/c18-kilo")),
         (PanelKind::Pi, screen!("terminal/c18-pi-draft")),
         (PanelKind::Grok, screen!("terminal/c18-grok")),
         (PanelKind::Grok, screen!("terminal/c18-grok-draft")),

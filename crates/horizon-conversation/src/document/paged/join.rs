@@ -203,10 +203,7 @@ fn expand_tail_from(
 }
 
 fn find_safe_tail_join_rel(tail_page: &HistoryPage, base_line: u64, tail_start: usize, total: usize) -> Option<usize> {
-    if tail_page.stability.invalidates_prefix
-        || tail_page.stability.sidebar_col.is_some()
-        || tail_page.stability.layout.has_table_at_start
-    {
+    if tail_page.stability.invalidates_prefix || tail_page.stability.layout.has_table_at_start {
         return None;
     }
     let stable_before = tail_page.stability.stable_before_line()?;

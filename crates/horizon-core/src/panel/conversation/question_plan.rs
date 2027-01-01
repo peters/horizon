@@ -112,7 +112,7 @@ pub fn plan_question_submit_bytes(kind: AgentKind, form: QuestionCardForm) -> Co
             QuestionFocus::OwnAnswer => write_then_enter(ForwardedKey::ArrowUp.terminal_bytes()),
             QuestionFocus::Choice | QuestionFocus::Submit => write_now(SUBMIT_ENTER_BYTES),
         },
-        AgentKind::Codex | AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => {
+        AgentKind::Codex | AgentKind::Pi | AgentKind::Grok => {
             ComposerWriteOutcome::Refused(ComposerError::UnknownPromptRequiresTerminal)
         }
     }
@@ -209,12 +209,7 @@ pub fn follow_up_steps(
     };
     let row = match kind {
         AgentKind::Claude => QuestionFocus::Submit,
-        AgentKind::Agy
-        | AgentKind::Codex
-        | AgentKind::OpenCode
-        | AgentKind::KiloCode
-        | AgentKind::Pi
-        | AgentKind::Grok => QuestionFocus::Choice,
+        AgentKind::Agy | AgentKind::Codex | AgentKind::Pi | AgentKind::Grok => QuestionFocus::Choice,
     };
     let enter_on_row = ExpectedPanelStates::QuestionRow { form, row };
     match (action, kind) {

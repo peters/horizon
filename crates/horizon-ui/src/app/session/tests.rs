@@ -84,32 +84,6 @@ fn runtime_state_needs_bootstrap_for_unbound_last_agent_panel() {
 }
 
 #[test]
-fn runtime_state_needs_bootstrap_for_unbound_last_opencode_panel() {
-    let state = RuntimeState {
-        workspaces: vec![WorkspaceState {
-            local_id: "workspace".to_string(),
-            remote_workspace: None,
-            name: "alpha".to_string(),
-            cwd: None,
-            position: None,
-            template: None,
-            layout: None,
-            place: horizon_core::WorkspacePlace::Local,
-            panels: vec![PanelState {
-                local_id: "panel".to_string(),
-                name: "OpenCode".to_string(),
-                kind: PanelKind::OpenCode,
-                resume: PanelResume::Last,
-                ..PanelState::default()
-            }],
-        }],
-        ..RuntimeState::default()
-    };
-
-    assert!(HorizonApp::runtime_state_needs_session_bootstrap(&state));
-}
-
-#[test]
 fn runtime_state_needs_bootstrap_for_unbound_last_pi_panel() {
     let state = RuntimeState {
         workspaces: vec![WorkspaceState {
@@ -208,11 +182,11 @@ fn runtime_state_needs_bootstrap_for_a_bound_non_codex_panel() {
             name: "alpha".to_string(),
             panels: vec![PanelState {
                 local_id: "panel".to_string(),
-                name: "OpenCode".to_string(),
-                kind: PanelKind::OpenCode,
+                name: "Pi".to_string(),
+                kind: PanelKind::Pi,
                 resume: PanelResume::Last,
                 session_binding: Some(AgentSessionBinding::new(
-                    PanelKind::OpenCode,
+                    PanelKind::Pi,
                     "session-9".to_string(),
                     None,
                     None,
@@ -686,32 +660,6 @@ fn automatic_repair_is_saved_before_the_board_opens() {
     );
     assert!(app.pending_startup_runtime_state.is_none());
     assert!(app.startup_bootstrap_failure.is_none());
-}
-
-#[test]
-fn runtime_state_skips_bootstrap_for_agents_without_exact_session_catalogs() {
-    let state = RuntimeState {
-        workspaces: vec![WorkspaceState {
-            local_id: "workspace".to_string(),
-            remote_workspace: None,
-            name: "alpha".to_string(),
-            cwd: None,
-            position: None,
-            template: None,
-            layout: None,
-            place: horizon_core::WorkspacePlace::Local,
-            panels: vec![PanelState {
-                local_id: "kilo".to_string(),
-                name: "KiloCode".to_string(),
-                kind: PanelKind::KiloCode,
-                resume: PanelResume::Last,
-                ..PanelState::default()
-            }],
-        }],
-        ..RuntimeState::default()
-    };
-
-    assert!(!HorizonApp::runtime_state_needs_session_bootstrap(&state));
 }
 
 #[test]

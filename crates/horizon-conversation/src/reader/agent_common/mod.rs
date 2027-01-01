@@ -1,13 +1,11 @@
 //! Shared builder, status, quote, and row-style helpers for line-format and
-//! boxed-format terminal conversation readers.
+//! Pi terminal conversation readers.
 
 pub(crate) mod codex;
 mod codex_sent_text;
 pub(crate) mod codex_status_rows;
 pub(crate) mod tail;
 pub(crate) mod uploads;
-
-use std::collections::BTreeMap;
 
 use crate::reader::OpenReply;
 use crate::reader::common::{
@@ -21,11 +19,10 @@ use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, R
 use crate::reader::wrap::{RowFlow, WrapInfo, is_pipe_table_row};
 
 pub(crate) use tail::{
-    drop_agent_tail, has_live_agy_composer, is_agent_empty_prompt, is_agent_footer_hint,
-    open_code_composer_bottom_edge, pi_composer_span,
+    drop_agent_tail, has_live_agy_composer, is_agent_empty_prompt, is_agent_footer_hint, pi_composer_span,
 };
 
-/// Maximum leading spaces before a `┃` rail in boxed or Grok formats.
+/// Maximum leading spaces before a `┃` rail or the marker of a row.
 pub(crate) const MAX_RAIL_INDENT: usize = 2;
 
 /// Maximum leading spaces before a `└` or `⎿` result hook line.
@@ -476,14 +473,6 @@ pub(crate) fn is_heavy_rail(plain: &str) -> bool {
     cut_line_prefix(plain, HEAVY_RAIL_PREFIX).is_some()
 }
 
-/// Cut a leading `┃` rail (within [`MAX_RAIL_INDENT`] spaces) and up to two
-/// fixed padding spaces, returning the single [`PrefixCut`] used for both plain
-/// and raw forms while preserving any extra indentation beyond the padding.
-#[must_use]
-pub(crate) fn strip_heavy_border(plain: &str) -> PrefixCut<'_> {
-    cut_line_prefix(plain, HEAVY_RAIL_PREFIX).unwrap_or(PrefixCut { cut: 0, body: plain })
-}
-
 /// Cut a leading `└` or `⎿` result hook line within [`MAX_RESULT_HOOK_INDENT`]
 /// spaces and up to two fixed padding spaces, returning the single [`PrefixCut`]
 /// used for both plain and raw forms.
@@ -608,6 +597,3 @@ pub(crate) fn trim_empty_rows(rows: &[(usize, String, String)]) -> &[(usize, Str
     };
     &rows[lo..=hi]
 }
-
-/// Deterministic map of sidebar column candidates.
-pub(crate) type SidebarCounts = BTreeMap<usize, (usize, TerminalColor)>;

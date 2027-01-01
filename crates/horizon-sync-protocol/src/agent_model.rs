@@ -38,13 +38,7 @@ pub fn is_valid_agent_effort(effort: &str) -> bool {
 pub const fn is_agent_panel_kind(kind: PanelKind) -> bool {
     matches!(
         kind,
-        PanelKind::Codex
-            | PanelKind::Claude
-            | PanelKind::OpenCode
-            | PanelKind::Agy
-            | PanelKind::KiloCode
-            | PanelKind::Pi
-            | PanelKind::Grok
+        PanelKind::Codex | PanelKind::Claude | PanelKind::Agy | PanelKind::Pi | PanelKind::Grok
     )
 }
 

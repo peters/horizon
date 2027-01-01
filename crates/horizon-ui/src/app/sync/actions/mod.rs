@@ -30,6 +30,10 @@ use super::NOTICE_TTL;
 use crate::app::HorizonApp;
 use crate::terminal_widget::stop_guard_now;
 
+/// The answer to a device that asks for a panel kind or a program that this home does not know, for example an agent
+/// that only an older version supports.
+const UNSUPPORTED_PANEL_KIND: &str = "This home does not support this kind of panel.";
+
 impl HorizonApp {
     /// Drain inbound board actions from the local publisher and maintain fit leases.
     pub(super) fn poll_inbound_board_actions(&mut self, ctx: &Context) -> bool {
