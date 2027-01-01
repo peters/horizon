@@ -129,7 +129,7 @@ fn messages_stay_for_a_kept_queue_a_permission_and_a_send_now() {
         match case {
             "kept" => app.execute_composer_actions(&ctx, id, vec![ComposerAction::Interrupt], PanelAgentState::Working),
             "permission" => {
-                feed_screen(&mut app, id, CLAUDE_CMD_PERMISSION);
+                feed_screen(&app, id, CLAUDE_CMD_PERMISSION);
                 let _ = wait_for_conversation(&ctx, &mut app, id, "the permission", |conv| {
                     horizon_core::active_permission(conv.current().as_deref()).is_some()
                 });
