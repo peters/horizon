@@ -25,7 +25,7 @@ pub use client::{pick_up, takes_messages_between_steps};
 const BEGIN_BOUND: Duration = Duration::from_millis(1200);
 /// How long the app thread has from there to the Enter. The hook of Claude Code and Pi has 3 seconds in total.
 const FINISH_BOUND: Duration = Duration::from_millis(800);
-/// How long the hook waits for a line of the other side.
+/// How long the hook waits in total, and how long one side waits for a line of the other side.
 const ANSWER_BOUND: Duration = Duration::from_millis(2200);
 const MAX_REQUEST_BYTES: u64 = 4 * 1024;
 

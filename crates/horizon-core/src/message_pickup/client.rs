@@ -2,7 +2,7 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{ANSWER_BOUND, PickupAnswer, PickupCall, PickupCarrier, socket_folder};
 use crate::agent_work::GROK_FOLLOW_UP_ENV;
@@ -31,25 +31,29 @@ pub fn pick_up(home_root: &Path, panel: &str, owner: &str, kind: PanelKind) -> O
     };
     let mut line = serde_json::to_vec(&call).ok()?;
     line.push(b'\n');
+    let since = Instant::now();
     for entry in std::fs::read_dir(socket_folder(home_root)).ok()?.flatten() {
-        match ask(&entry.path(), &line) {
+        let left = ANSWER_BOUND.saturating_sub(since.elapsed());
+        if left.is_zero() {
+            break;
+        }
+        match ask(&entry.path(), &line, left) {
             Ok(Some(PickupAnswer::Message(text))) => return Some(text),
             Ok(Some(PickupAnswer::Typed)) => {
                 std::thread::sleep(ENTER_SETTLE);
                 return None;
             }
-            Ok(Some(PickupAnswer::Nothing)) => return None,
-            // Another Horizon of this home shows the panel, or this one ended.
-            Ok(None) | Err(_) => {}
+            // Another Horizon of this home can have the messages.
+            Ok(Some(PickupAnswer::Nothing) | None) | Err(_) => {}
         }
     }
     None
 }
 
 /// The answer of one Horizon, or `None` when it does not know the launch of this panel.
-fn ask(socket: &Path, line: &[u8]) -> io::Result<Option<PickupAnswer>> {
-    let mut stream = connect_with_read_timeout(socket, ANSWER_BOUND)?;
-    stream.set_write_timeout(Some(ANSWER_BOUND))?;
+fn ask(socket: &Path, line: &[u8], bound: Duration) -> io::Result<Option<PickupAnswer>> {
+    let mut stream = connect_with_read_timeout(socket, bound)?;
+    stream.set_write_timeout(Some(bound))?;
     stream.write_all(line)?;
     let mut answer = String::new();
     BufReader::new(stream.try_clone()?).read_line(&mut answer)?;

@@ -166,6 +166,28 @@ fn another_launch_and_a_panel_without_messages_get_nothing_at_once() {
 }
 
 #[test]
+fn a_hook_finds_the_horizon_that_has_the_messages() {
+    let home = Home::new(PanelKind::Agy);
+    let others: Vec<_> = (0..3).map(|_| PickupDesk::new()).collect();
+    for other in &others {
+        other.serve(home.folder.path().to_path_buf(), || {});
+    }
+    let end = Instant::now() + Duration::from_secs(10);
+    while std::fs::read_dir(socket_folder(home.folder.path()))
+        .expect("folder")
+        .count()
+        < 4
+    {
+        assert!(Instant::now() < end, "no sockets");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let hook = home.hook(OWNER, PanelKind::Agy);
+    home.woken();
+    home.hand_over();
+    assert!(hook.join().expect("hook").is_some());
+}
+
+#[test]
 fn a_hook_ends_when_the_app_does_not_begin() {
     let home = Home::new(PanelKind::Claude);
     let since = Instant::now();
