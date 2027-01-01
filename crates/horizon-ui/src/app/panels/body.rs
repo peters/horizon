@@ -680,6 +680,7 @@ impl HorizonApp {
                                         self.sync.remote_model_in_use(panel_id)
                                     };
                                     let model_change = self.sync.local_model_changes.get(&panel_id).cloned();
+                                    let waiting_messages = self.sync.waiting_messages(panel);
                                     let model_read_only = remote_sync_key
                                         .as_ref()
                                         .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
@@ -728,6 +729,7 @@ impl HorizonApp {
                                         frame_index: conversation_frame_index,
                                         why_goal,
                                         started_with,
+                                        waiting_messages,
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),

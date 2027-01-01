@@ -111,12 +111,9 @@ fn edit_brings_the_message_into_an_empty_field_and_never_over_a_draft() {
     assert_eq!(texts(&output, "2 not sent yet").len(), 1, "the message waits");
     assert!(find_text_rect(&output, "The message field is in use").is_some());
 
-    app.panel_render_caches
-        .conversation_composers
-        .get_mut(&id)
-        .expect("composer")
-        .draft
-        .clear();
+    let composers = &mut app.panel_render_caches.conversation_composers;
+    let composer = composers.get_mut(&id).expect("composer");
+    composer.draft.set_text("").expect("an empty field");
     let output = click_text(&ctx, &mut app, "Edit", 0);
     assert_eq!(draft(&app, id), "Use blue");
     assert_eq!(texts(&output, "Not sent yet").len(), 1);

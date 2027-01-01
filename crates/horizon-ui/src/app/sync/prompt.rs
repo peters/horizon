@@ -29,7 +29,7 @@ const LINKED_PILL_MAX_LABEL_CHARS: usize = 18;
 pub(in crate::app) const VIEW_AND_APPROVE_NOTICE: &str =
     "View & approve mode: terminal input is disabled; use the prompt controls to answer.";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::app) struct RemoteMirrorState {
     pub(in crate::app) node_id: String,
     pub(in crate::app) remote_panel_id: String,
