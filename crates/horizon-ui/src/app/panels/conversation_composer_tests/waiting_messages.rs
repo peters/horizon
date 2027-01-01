@@ -260,6 +260,27 @@ fn sync_away_device_shows_edits_and_deletes_the_messages_of_the_home() {
 }
 
 #[test]
+fn sync_send_now_that_comes_too_late_says_so_without_a_message() {
+    let mut pair = away_with_two_messages();
+    let _ = click_text(&pair.away_ctx, &mut pair.away_app, "Send all now", 0);
+    // The turn ends at home just before the action arrives there.
+    let panel = pair.home_app.board.panel(PanelId(1)).expect("home panel");
+    let queue = panel.message_queue().expect("queue");
+    for message in queue.entries() {
+        assert!(queue.remove_by_id(message.id).is_some());
+    }
+    run_until(&mut pair, "the empty queue and the answer", |pair| {
+        let composer = &pair.away_app.panel_render_caches.conversation_composers[&pair.away_panel_id];
+        messages_on_away(pair) == 0 && composer.waiting.requests.is_empty()
+    });
+    let output = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
+    let notice = texts(&output, "This message already went to the agent.");
+    assert_eq!(notice.len(), 1, "{:?}", collect_texts(&output));
+    assert_eq!(texts(&output, "Send all now"), []);
+    assert_eq!(pair.typed_at_home(), "", "the agent works on");
+}
+
+#[test]
 fn sync_send_now_of_an_away_device_stops_the_agent_and_sends_both_messages_together() {
     let mut pair = away_with_two_messages();
     let _ = click_text(&pair.away_ctx, &mut pair.away_app, "Send all now", 0);

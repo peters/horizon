@@ -52,7 +52,7 @@ pub(super) fn show(
     input: &WaitingInput<'_>,
 ) -> Rect {
     let Some(queue) = waiting.shown() else {
-        return area;
+        return show_notice_alone(ui, area, columns, waiting, input.now);
     };
     let zoom = columns.layout.zoom;
     let (footer, gap) = ((FOOTER_HEIGHT * zoom).round_ui(), (GAP * zoom).round_ui());
@@ -134,6 +134,28 @@ pub(super) fn show(
         ui.ctx().request_repaint();
     }
     Rect::from_min_max(area.min, pos2(area.right(), list.top()))
+}
+
+/// The home sent the messages before the action arrived, so its reason has no message to stand below.
+fn show_notice_alone(ui: &Ui, area: Rect, columns: &ViewColumns, waiting: &mut WaitingMessages, now: Instant) -> Rect {
+    let zoom = columns.layout.zoom;
+    let height = (FOOTER_HEIGHT * zoom).round_ui();
+    let (left, right) = composer_inner_horizontal_bounds(area, columns);
+    if area.height() < height || right - left < 60.0 {
+        return area;
+    }
+    let Some((text, time_left)) = waiting.notice(now) else {
+        return area;
+    };
+    ui.ctx().request_repaint_after(time_left);
+    let color = theme::PALETTE_YELLOW();
+    let font = FontId::proportional(FOOTER_SIZE * zoom);
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = TextWrapping::truncate_at_width(right - left);
+    let galley = ui.painter().layout_job(job);
+    let rect = Align2::RIGHT_CENTER.anchor_size(pos2(right, area.bottom() - height * 0.5), galley.size());
+    ui.painter().galley(rect.min, galley, color);
+    area.with_max_y(area.bottom() - height)
 }
 
 /// The button at the right end of `rect` that sends all of the `count` messages.

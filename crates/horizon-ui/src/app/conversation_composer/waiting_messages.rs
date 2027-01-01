@@ -125,16 +125,17 @@ impl HorizonApp {
                 }
                 let id = request.action.message_id();
                 let delivered = record.is_some_and(|record| record.outcome == Some(SyncInputOutcome::Delivered));
+                // Without an answer the home can still have done the action. Then the text of an Edit must not be lost,
+                // and there is nothing to try again.
+                let lost = record.is_none_or(|record| record.outcome == Some(SyncInputOutcome::Expired))
+                    && !composer.waiting.stands_in_queue(id);
                 if delivered {
                     if !matches!(request.action, WaitingAction::SendNow(_)) {
                         composer.waiting.hide(id);
                     }
-                } else {
+                } else if !lost {
                     composer.waiting.tell(failure(record), now);
                 }
-                // Without an answer the home can still have given the message up. Its text must not be lost.
-                let lost = record.is_none_or(|record| record.outcome == Some(SyncInputOutcome::Expired))
-                    && !composer.waiting.stands_in_queue(id);
                 if let Some(draft) = request.edit.filter(|_| delivered || lost) {
                     composer.keep_after_canceled_enter(ctx, native_paste_pending(ctx, *panel_id), draft);
                     composer.request_focus();
