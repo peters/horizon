@@ -5018,12 +5018,16 @@ board for the run before and the run after.
   12. Send eight messages of five lines. Make the panel small, then large.
       Result: the list shows the newest message and scrolls to the first one. The
       field and a part of the conversation stay visible.
-  13. Do steps 3 to 11 again with the light theme, with OpenCode, and on an away
+  13. Do steps 3 to 11 again with the light theme, with Codex, and on an away
       desktop with the role **Full access**.
       Result: the results are the same. A bubble on the away desktop goes away after
       the answer of the home.
   14. Set the role of the away desktop to **View and approve**. Look at the bubbles.
       Result: the texts show. **Edit**, **Delete** and **Send all now** are off.
+  15. Open a panel with OpenCode, which starts on the full screen. Send a message
+      while it works.
+      Result: the message goes directly to OpenCode. Horizon shows no bubble and no
+      count beside the tabs.
 - **CV-343** Check the empty page of a new agent (`CONV-343`).
   1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -E 'binary(start_screen) + test(start_page)'`.
      Result: all tests pass.
