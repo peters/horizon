@@ -12,10 +12,10 @@ use horizon_conversation::{
 };
 use horizon_core::sync::SyncSubscriber;
 use horizon_core::{
-    AgentStatus, CONVERSATION_MIN_BUILD_INTERVAL, Panel, PanelAgentState, PanelId, PanelMessageQueueHandle,
-    QueueGateVerdict, QueuedBatch, STOP_POST_COOLDOWN, StopPromptRecovery, Terminal, active_permission,
-    active_question, active_status_text, check_input_field_for_composer_send, follow_up_steps, plan_message_submit,
-    strip_bracketed_paste,
+    AgentStatus, CONVERSATION_MIN_BUILD_INTERVAL, InterruptPath, Panel, PanelAgentState, PanelId,
+    PanelMessageQueueHandle, QueueGateVerdict, QueuedBatch, STOP_POST_COOLDOWN, StopPromptRecovery, Terminal,
+    active_permission, active_question, active_status_text, check_input_field_for_composer_send, follow_up_steps,
+    plan_message_submit, strip_bracketed_paste,
 };
 
 use super::HorizonApp;
@@ -102,7 +102,12 @@ impl HorizonApp {
         panel_id: PanelId,
         kind: AgentKind,
         agent_state: PanelAgentState,
+        path: Option<InterruptPath>,
     ) {
+        // The same key to an open card or menu is another command.
+        if path == Some(InterruptPath::CardOrOverlay) {
+            return;
+        }
         self.home_queue_drains.remove(panel_id);
         if self.sync.is_mirror_panel(panel_id) {
             return;
