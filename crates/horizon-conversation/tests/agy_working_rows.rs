@@ -26,6 +26,7 @@ fn blocks(doc: &ConversationDocument) -> Vec<String> {
                 .map(|call| format!("{} {} [{}]", call.name, call.argument, call.preview.join("/")))
                 .collect::<Vec<_>>()
                 .join(", "),
+            BlockBody::Divider(label) => format!("divider {label}"),
             other => format!("other {other:?}"),
         })
         .collect()
@@ -59,7 +60,11 @@ fn the_task_list_below_the_live_row_is_not_text() {
             ),
             "esc to cancel",
         );
-        assert_eq!(blocks(&doc), ["person", "Running ls drivhus []"], "{hook}");
+        let mut expected = vec!["person", "Running ls drivhus []"];
+        if hook.contains('●') {
+            expected.push("divider Now · Bygg veggene");
+        }
+        assert_eq!(blocks(&doc), expected, "{hook}");
         assert!(
             status(&doc).is_some_and(|text| text.contains("Running command")),
             "{hook}: {:?}",
@@ -92,7 +97,10 @@ fn messages_in_the_queue_below_a_task_list_are_queued() {
          Bygg veggene\n     ● Legg taket\n     ○ Plant tomater\n▸ Mal døra\n▸ Vask vinduene (alt+m to send immediately)",
         "  press ↑ to edit queued messages",
     );
-    assert_eq!(blocks(&doc), ["person", "Ran ls drivhus []"]);
+    assert_eq!(
+        blocks(&doc),
+        ["person", "Ran ls drivhus []", "divider Now · Legg taket"]
+    );
     assert_eq!(status(&doc), Some("1/3 steps · Running command... 37s"));
     assert_eq!(doc.queued_previews, ["Mal døra", "Vask vinduene"]);
 }

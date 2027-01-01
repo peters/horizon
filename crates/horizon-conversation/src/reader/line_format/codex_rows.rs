@@ -2,6 +2,7 @@
 //! them, not the agent, so they are not text of a reply (CONV-106).
 
 use super::LineFormatState;
+use super::agy_rows::activity_label;
 use super::agy_screen::COMPACTION_ROW;
 use super::codex_queue::is_terminal_note;
 use crate::model::AgentKind;
@@ -206,7 +207,7 @@ fn review_boundary_row(
 }
 
 impl LineFormatState<'_, '_> {
-    /// Turn the Codex boundary row that starts at `idx` into a divider.
+    /// Turn the boundary row that starts at `idx` into a divider.
     /// Return `true` when the row was one.
     pub(super) fn take_boundary_row(
         &mut self,
@@ -224,6 +225,9 @@ impl LineFormatState<'_, '_> {
                 label: CONVERSATION_COMPACTED_LABEL.to_owned(),
                 rows: 1,
             }),
+            AgentKind::Agy => {
+                activity_label(&plain_slice[..body_end], idx, terminal_line).map(|label| BoundaryRow { label, rows: 1 })
+            }
             _ => None,
         };
         let Some(row) = row else {

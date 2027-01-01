@@ -228,7 +228,7 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
     ("claude-resumed.json", NO_PROOF_OF_A_CLEAR),
     (
         "c22-agy-tip-interrupted.json",
-        "the parentheses that Agy draws around a command are not in the command (CONV-346)",
+        "Agy keeps its visible work label before the command and drops the command parentheses (CONV-172, CONV-346)",
     ),
     ("claude-question-ask-after.json", PERSON_INDENTATION),
     ("claude-model-picker-open.json", PERSON_INDENTATION),

@@ -1533,7 +1533,7 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   source has only bold text. Code has no language. Two code blocks with one
   blank row between them are one block. Nested tasks and the paragraph of an
   item below its nested items lose their level.
-- **Working rows of Agy are not text (`CONV-172`, `CONV-176`,
+- **Keep Agy progress separate from the reply (`CONV-172`, `CONV-176`,
   `CONV-177`).** Agy 1.6 paints its thought, its task list, its tips, its
   counts and its command list in the area of the reply. `line_format/agy_screen.rs`
   clears a row only when its form and its neighbor prove it. For example, the
@@ -1545,6 +1545,23 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   Code and Codex also have. The rule is as wide as the terminal. The reader
   replaces the row with a short one, because the wide row would change the width
   that shows which rows the program wrapped.
+- **Progress during long tool runs (`CONV-172`, `CONV-176`).** Agy can
+  replace many tool rows with one count. Without that count, a long run
+  looks like a few calls and a failure can disappear. Keep the count and
+  its detail on a quiet line between the two tool rows. Keep the short
+  description and time of a `○ Thought for` row directly above a tool.
+  A time alone gives no description. Never add a call for a missing row.
+
+  Below a live status with a step count, show the tasks with a solid dot
+  in the task column on one `Now` line. Use the existing check for a live
+  task list above the input box. Replace this line when the tasks change.
+  Remove it when the list goes away. Keep the status text separate because
+  the **Stop** control reads it. Use the existing divider block on the home
+  and away devices. Each label is plain text within the status byte limit.
+
+  Claude Code uses its activity rows. Codex uses its tool cells and
+  status row. Pi and Grok use their own tool rows and live status.
+  Only the Agy reader interprets these marks as progress.
 - **One command of Agy (`CONV-346`).** Agy draws one command in parentheses,
   `● Ran (<command>)`, and writes `failed` after it when the command failed. The
   parentheses were a part of the argument, so a copy did not run. Now
@@ -6867,6 +6884,17 @@ records stay apart, a sentence below a short item is a paragraph, and a reply
 that starts with the name of a tool is text. The command of a tool row has no
 parentheses, and the title of `/compact` is a divider. The `···` row of a diff stays a
 row of its own. For the real program, do `CRA-11`.
+
+For `CONV-172` and `CONV-176`, run
+`cargo nextest run -p horizon-conversation --test agy_progress`.
+The long run has four visible calls, a description with a time, a count
+with one failure and a line for the current task. The line changes with
+the task and goes away at the end. Queued messages stay in the queue.
+A full read, a read in steps and a read in pages agree. Use
+`cargo nextest run -p horizon-core -- all_conversation_fixtures_match_through_real_60x50_terminal`
+to check that the terminal joins a wrapped description before the read.
+A code example, an incomplete count and a label with a link give no progress line. The same
+input gives no such line for Claude Code, Codex, Pi or Grok.
 
 For the rows of an approval prompt in `CONV-30`, run
 `cargo nextest run -p horizon-conversation --test prompt_rows`. A Claude Code
