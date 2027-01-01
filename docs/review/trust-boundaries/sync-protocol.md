@@ -406,6 +406,16 @@ limit. `SetAgentModelAction.wait` with an unknown value, or
 `SET_AGENT_MODEL_WAIT_KEEP_CURRENT` with a model or an effort, is refused. The
 field is display text only: it starts no change.
 
+`PanelSummary.message_queue` (field `41`, `SYNC-250`) has the messages that wait on
+the home. `sanitize_message_queue` removes control characters other than a line break
+and a tab, removes an entry without an ID or with the ID of an earlier entry, and keeps
+at most 16 entries and 16 KiB of text for each panel. An entry over the limit keeps its
+start and gets `text_cut`. A home publishes at most 128 KiB of such text, so its panels
+stay below the frame limit. The text is untrusted display text. A device can put it into
+its own message field, where the person reads it before it goes out.
+`MessageQueueAction` (`BoardAction` field `16`) must have a valid panel ID, a known
+operation and a message ID that is not zero.
+
 ## Agent brief
 
 `PanelSummary.brief_goal` (field `29`), `PanelSummary.brief_now` (field `30`),

@@ -3674,14 +3674,31 @@ Enter:
   terminal input line is empty, `text_submit.rs` places the message in the
   panel's `PanelMessageQueueHandle` (up to 16 FIFO entries), writes zero
   bytes to the PTY, and returns `Delivered`. Slash commands return `Refused`
-  (`CommandWhileWorking`), and a composer interrupt (`Escape` or `Ctrl+C`
-  without `direct_terminal_input`) clears the panel queue. `ConversationPublisher`
+  (`CommandWhileWorking`), and an interrupt that stops the agent (`Escape` or
+  `Ctrl+C`) keeps the entries until the person sends them (`CONV-355`). The
+  home then types nothing for 1 second, because the device can clear a prompt
+  that the agent put back into its field. `ConversationPublisher`
   merges the home queue previews into `doc.queued_previews` and publishes a
   new document revision on each queue change. Both windowed and headless
-  homes drain one entry at a time once the settled live screen reaches
-  `WaitingForInput`. When idle and the queue is empty, agents without a
+  homes send the waiting entries as one text once the settled live screen
+  reaches `WaitingForInput`. When idle and no entry waits, agents without a
   readable terminal field (`OpenCode`, `Kilo Code`, `Pi`, `Grok`) keep
   returning `SubmitUnsupported` as before.
+- **A device reads and changes the waiting messages (`SYNC-250`).** A preview
+  is one short line of the conversation document, so a device could not edit a
+  message, and it could not say which message to remove. `PanelSummary.message_queue`
+  has the full text and an ID for each message. It is in the board summary and
+  not in the conversation document, because the **Terminal** view and the board
+  also show that a message waits. The IDs start from the clock, so a late action
+  cannot name a message from before a restart of the home.
+  **Edit** is not an action of its own. The device deletes the message, and it
+  puts its own copy of the text into its field only after `Delivered`. The home
+  thus never sends a message that a person edits at the same time. **Send now**
+  names the newest message that the person saw. If that message already went
+  out, the request is late, and a Stop would stop the wrong work. No capability
+  is necessary: a device can name a message only after it read one, and an older
+  home publishes none. The hub stores the field with the panel summary, as it
+  stores each input and each screen of the panel.
 - **A reply to a plain-text agent question (`SYNC-239`).**
   `ClientInputPayload::QuestionReply` (field `16` of `ClientInput`) carries
   `question_id` and `text` as its own payload, not as a mark on `raw_bytes`. An

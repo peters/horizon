@@ -333,9 +333,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   show **Agent is working · Enter sends**. Pressing **Send** or `Enter` holds
   the message in the panel's FIFO queue on the home (up to 16 entries) without
   writing bytes into the running turn, lists it in **N queued** above the
-  composer, and delivers one message per completed turn once the agent waits
-  for input. **Stop** clears the home queue (restoring the first local draft on
-  a local panel), and slash commands wait until the agent is idle. Against an
+  composer, and delivers all waiting messages together as one text once the
+  agent waits for input. **Stop** keeps the waiting messages, and they do not go
+  out by themselves after it. Slash commands wait until the agent is idle.
+  Against an
   older home without `home-message-queue-v1`, `OpenCode`, `Kilo Code`, `Pi`,
   and `Grok` keep the grey send arrow and **Not queued · Support unknown**
   below the draft; send the draft yourself when **Send** is enabled. Switching
