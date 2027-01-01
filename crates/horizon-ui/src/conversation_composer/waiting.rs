@@ -161,15 +161,15 @@ impl WaitingMessages {
 mod tests {
     use super::*;
 
-    fn queue(messages: &[(u64, &str)]) -> Option<Arc<SyncPanelMessageQueue>> {
+    fn queue(messages: &[(u64, &str)]) -> Arc<SyncPanelMessageQueue> {
         let messages = messages.iter().map(|(message_id, text)| SyncQueuedPanelMessage {
             message_id: *message_id,
             text: (*text).to_owned(),
             ..SyncQueuedPanelMessage::default()
         });
-        Some(Arc::new(SyncPanelMessageQueue {
+        Arc::new(SyncPanelMessageQueue {
             messages: messages.collect(),
-        }))
+        })
     }
 
     fn ids(waiting: &WaitingMessages) -> Vec<u64> {
@@ -182,12 +182,12 @@ mod tests {
     #[test]
     fn a_message_that_left_the_queue_stays_hidden_until_the_home_says_the_same() {
         let mut waiting = WaitingMessages::new();
-        waiting.update(queue(&[(7, "Use blue"), (8, "Only the locks")]));
+        waiting.update(Some(queue(&[(7, "Use blue"), (8, "Only the locks")])));
         waiting.hide(7);
         assert_eq!(ids(&waiting), [8]);
-        waiting.update(queue(&[(7, "Use blue"), (8, "Only the locks")]));
+        waiting.update(Some(queue(&[(7, "Use blue"), (8, "Only the locks")])));
         assert_eq!(ids(&waiting), [8], "an older summary");
-        waiting.update(queue(&[(8, "Only the locks")]));
+        waiting.update(Some(queue(&[(8, "Only the locks")])));
         assert!(waiting.gone.is_empty());
         waiting.hide(8);
         assert_eq!(waiting.shown(), None);
@@ -198,7 +198,7 @@ mod tests {
         let now = Instant::now();
         let rows = |texts: &[&str]| texts.iter().map(|text| (*text).to_owned()).collect::<Vec<_>>();
         let mut waiting = WaitingMessages::new();
-        waiting.update(queue(&[(7, "Use blue\nhere")]));
+        waiting.update(Some(queue(&[(7, "Use blue\nhere")])));
         assert_eq!(waiting.previews_of_agent(&rows(&["Use blue here"]), now), (0, None));
 
         // The message left the summary first, and the conversation has it a moment longer.
@@ -209,7 +209,7 @@ mod tests {
         let both = rows(&["Typed in the terminal", "Only the locks"]);
         let (count, wait) = waiting.previews_of_agent(&both, now);
         assert_eq!((count, wait), (0, Some(PREVIEW_SETTLE_TIME)));
-        waiting.update(queue(&[(8, "Only the locks")]));
+        waiting.update(Some(queue(&[(8, "Only the locks")])));
         let later = now + PREVIEW_SETTLE_TIME;
         assert_eq!(
             waiting.previews_of_agent(&both, later),

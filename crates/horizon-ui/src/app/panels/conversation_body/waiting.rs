@@ -6,8 +6,8 @@ use std::time::Instant;
 use egui::emath::GuiRounding;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, Button, Color32, FontId, Galley, Id, Painter, Pos2, Rect, RichText, ScrollArea, Shape, Stroke, TextFormat,
-    Ui, UiBuilder, Vec2, pos2, vec2,
+    Align2, Button, Color32, FontId, Galley, Id, Painter, Pos2, Rect, Response, RichText, ScrollArea, Shape, Stroke,
+    TextFormat, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use horizon_core::sync::{SyncPanelMessageQueue, SyncQueuedPanelMessage};
 
@@ -115,31 +115,11 @@ pub(super) fn show(
             });
     }
 
-    let last = queue.messages.last();
-    let kept = last.is_some_and(|message| message.kept);
+    let newest = queue.messages.last();
+    let kept = newest.is_some_and(|message| message.kept);
     let count = queue.messages.iter().filter(|message| message.kept == kept).count();
-    let button = if queue.messages.len() == 1 {
-        "Send now"
-    } else {
-        "Send all now"
-    };
-    let text = RichText::new(button)
-        .size(FOOTER_SIZE * zoom)
-        .strong()
-        .color(theme::BG());
-    let button = Button::new(text)
-        .fill(theme::ACCENT())
-        .stroke(Stroke::NONE)
-        .corner_radius(8.0 * zoom)
-        .min_size(vec2(0.0, 28.0 * zoom));
-    let mut line = ui.new_child(
-        UiBuilder::new()
-            .id_salt((id, "send_now"))
-            .max_rect(footer_rect)
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-    );
-    let response = line.add_enabled(enabled, button);
-    if let Some(message) = last.filter(|_| response.clicked()) {
+    let response = send_button(ui, id, footer_rect, queue.messages.len(), enabled, zoom);
+    if let Some(message) = newest.filter(|_| response.clicked()) {
         clicked = Some(WaitingAction::SendNow(message.message_id));
     }
     let text_right = response.rect.left() - 12.0 * zoom;
@@ -154,6 +134,27 @@ pub(super) fn show(
         ui.ctx().request_repaint();
     }
     Rect::from_min_max(area.min, pos2(area.right(), list.top()))
+}
+
+/// The button at the right end of `rect` that sends all of the `count` messages.
+fn send_button(ui: &mut Ui, id: Id, rect: Rect, count: usize, enabled: bool, zoom: f32) -> Response {
+    let label = if count == 1 { "Send now" } else { "Send all now" };
+    let text = RichText::new(label)
+        .size(FOOTER_SIZE * zoom)
+        .strong()
+        .color(theme::BG());
+    let button = Button::new(text)
+        .fill(theme::ACCENT())
+        .stroke(Stroke::NONE)
+        .corner_radius(8.0 * zoom)
+        .min_size(vec2(0.0, BUTTON_HEIGHT * zoom));
+    let mut line = ui.new_child(
+        UiBuilder::new()
+            .id_salt((id, "send_now"))
+            .max_rect(rect)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    line.add_enabled(enabled, button)
 }
 
 fn layout_rows<'a>(
