@@ -90,19 +90,14 @@ impl TurnSignal {
 
     /// Take `bytes` that went to the process. `now_millis` runs only for an Enter.
     pub(super) fn hear(&mut self, bytes: &[u8], now_millis: impl FnOnce() -> i64) {
-        match self.report.map(|report| report.turn) {
-            None => {}
+        let Some(report) = self.report else { return };
+        if report.turn == ReportedTurn::Asks {
             // The keys choose an answer. The field below keeps its text, unless Ctrl+C clears it.
-            Some(ReportedTurn::Asks) => {
-                if bytes.contains(&CTRL_C) {
-                    self.field = TypedField::default();
-                }
+            if bytes.contains(&CTRL_C) {
+                self.field = TypedField::default();
             }
-            Some(ReportedTurn::Works | ReportedTurn::Rests) => {
-                if self.field.hear(bytes) {
-                    self.entered_at_millis = Some(now_millis());
-                }
-            }
+        } else if self.field.hear(bytes) {
+            self.entered_at_millis = Some(now_millis());
         }
     }
 
