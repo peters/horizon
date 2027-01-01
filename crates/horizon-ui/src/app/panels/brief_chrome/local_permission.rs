@@ -1,11 +1,21 @@
 //! The live screen before an answer in the row below a local panel (SYNC-28).
 
+use alacritty_terminal::term::TermMode;
 use horizon_core::sync::{SyncActivePrompt, SyncPromptAction, SyncPromptDecision};
 use horizon_core::{
-    PanelId, PermissionDecision, TitlePermission, agent_kind_for_panel, live_permission_key, live_reply_refusal,
+    Panel, PanelId, PanelKind, PermissionDecision, TitlePermission, agent_kind_for_panel, live_permission_key,
+    live_reply_refusal,
 };
 
 use crate::app::HorizonApp;
+
+/// Whether the agent of `panel` asks on its own full screen, where only a key in the terminal can answer.
+pub(super) fn asks_on_own_screen(panel: &Panel) -> bool {
+    panel.kind == PanelKind::Grok
+        && panel
+            .terminal()
+            .is_some_and(|terminal| terminal.mode().contains(TermMode::ALT_SCREEN))
+}
 
 impl HorizonApp {
     /// The key of **Allow** or **Deny** for a hook prompt, from the live screen. A prompt that the title of the

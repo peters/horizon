@@ -571,7 +571,8 @@ Prove these results:
    window with different values of `HORIZON_SYNC_NODE_ID`. Select
    **Yes, proceed**.
 
-   Result: The panel shows **Needs you** before the answer. Not more than 1
+   Result: The panel shows **Needs you** before the answer, and it has no
+   **Reply** row. Not more than 1
    second after the answer it shows **Working**, while `./wait.sh` runs.
 
 6. Answer the next request in the same way. While the command runs, request a

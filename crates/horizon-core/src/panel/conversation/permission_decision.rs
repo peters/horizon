@@ -26,6 +26,8 @@ pub const PERMISSION_PROMPT_OUT_OF_VIEW: &str =
     "the terminal does not show the permission prompt now; choose in the terminal";
 /// A view that covers the prompt takes no text, so the reply would be lost.
 pub const PROMPT_OUT_OF_VIEW: &str = "the terminal does not show the prompt now; answer in the terminal";
+/// The home reads no menu from the own screen of an agent. The Enter after a "no" can choose a marked "yes" there.
+pub const PROMPT_ON_OWN_SCREEN: &str = "this agent asks on its own full screen; answer in the terminal";
 /// The message field has the keyboard, so a digit goes into the text of the person.
 pub const PERMISSION_BELOW_DRAFT: &str =
     "the message field holds text. Send or clear the text in the message field first";
@@ -153,7 +155,10 @@ impl LiveAgentScreen {
 
     /// Why a text reply to an open prompt must not go to the agent now.
     pub(crate) fn reply_refusal(&self) -> Option<&'static str> {
-        self.dialog_waits_below_view.then_some(PROMPT_OUT_OF_VIEW)
+        if self.dialog_waits_below_view {
+            return Some(PROMPT_OUT_OF_VIEW);
+        }
+        (self.state == PanelAgentState::AlternateScreen).then_some(PROMPT_ON_OWN_SCREEN)
     }
 
     /// Why no key goes to a prompt that the screen does not show. A screen without it is no proof that it closed.
