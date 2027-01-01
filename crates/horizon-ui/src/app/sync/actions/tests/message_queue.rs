@@ -1,10 +1,11 @@
 //! An away device reads and changes the messages that wait on the home (`SYNC-250`).
 
 use egui::Context;
+use horizon_conversation::AssetRef;
 use horizon_core::sync::{
     SyncBoardAction, SyncBoardActionKind, SyncInputOutcome, SyncMessageQueueAction, SyncMessageQueueOperation,
 };
-use horizon_core::{AssetRef, Panel, PanelContent, PanelId, PanelKind, Terminal};
+use horizon_core::{Panel, PanelContent, PanelId, PanelKind, Terminal};
 
 use super::{setup_away_fit_mirror, test_app};
 use crate::app::HorizonApp;

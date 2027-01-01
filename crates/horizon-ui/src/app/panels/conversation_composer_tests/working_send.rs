@@ -245,6 +245,20 @@ fn queue_two(ctx: &egui::Context, app: &mut super::HorizonApp, writes: &super::C
     assert_eq!(take_writes(writes), [] as [Vec<u8>; 0]);
 }
 
+/// The key that stops this agent.
+fn stop_key(kind: PanelKind) -> Vec<u8> {
+    if kind == PanelKind::Grok { b"\x03" } else { b"\x1b" }.to_vec()
+}
+
+/// What went to the agent after the Stop key. Two agents get a second Escape a moment later, from its own thread.
+fn writes_after_stop(writes: &super::CapturedWrites, kind: PanelKind) -> Vec<Vec<u8>> {
+    let mut sent = take_writes(writes);
+    if matches!(kind, PanelKind::OpenCode | PanelKind::KiloCode) {
+        sent.retain(|bytes| *bytes != stop_key(kind));
+    }
+    sent
+}
+
 const BOTH: &[u8] = b"\x1b[200~Use blue\n\nOnly the locks\x1b[201~";
 
 #[test]
@@ -256,7 +270,7 @@ fn stop_keeps_the_messages_of_all_seven_agents_and_a_later_message_goes_out_alon
         queue_two(&ctx, &mut app, &writes);
 
         app.execute_composer_actions(&ctx, id, vec![ComposerAction::Interrupt], PanelAgentState::Working);
-        assert_eq!(take_writes(&writes), [b"\x1b".to_vec()], "{kind:?}");
+        assert_eq!(take_writes(&writes), [stop_key(kind)], "{kind:?}");
         let kept = [("Use blue".to_owned(), true), ("Only the locks".to_owned(), true)];
         assert_eq!(waiting(&app, id), kept, "{kind:?}");
         let composer = &app.panel_render_caches.conversation_composers[&id];
@@ -267,12 +281,16 @@ fn stop_keeps_the_messages_of_all_seven_agents_and_a_later_message_goes_out_alon
 
         show_idle(&ctx, &mut app, id, idle_screen);
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_secs(3)));
-        assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0], "{kind:?}: kept messages wait");
+        assert_eq!(
+            writes_after_stop(&writes, kind),
+            [] as [Vec<u8>; 0],
+            "{kind:?}: kept messages wait"
+        );
         assert!(!app.has_pending_home_message_queues(), "{kind:?}: the home can rest");
 
         let _ = frame(&ctx, &mut app, vec![Event::Text("Count the gates".into())]);
         press_enter(&ctx, &mut app);
-        let sent = take_writes(&writes);
+        let sent = writes_after_stop(&writes, kind);
         assert_eq!(sent, [b"\x1b[200~Count the gates\x1b[201~".to_vec()], "{kind:?}");
         assert_eq!(waiting(&app, id), kept, "{kind:?}");
     }
@@ -289,23 +307,27 @@ fn send_now_stops_each_of_the_seven_agents_and_then_sends_all_messages_together(
         assert_eq!(app.send_home_queue_now(&ctx, id, clock.now()), Ok(()), "{kind:?}");
         assert_eq!(
             take_writes(&writes),
-            [b"\x1b".to_vec()],
+            [stop_key(kind)],
             "{kind:?}: the agent stops first"
         );
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(50)));
-        assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0], "{kind:?}: it still works");
+        assert_eq!(
+            writes_after_stop(&writes, kind),
+            [] as [Vec<u8>; 0],
+            "{kind:?}: it still works"
+        );
 
         show_idle(&ctx, &mut app, id, idle_screen);
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(300)));
         assert_eq!(
-            take_writes(&writes),
+            writes_after_stop(&writes, kind),
             [] as [Vec<u8>; 0],
             "{kind:?}: too soon after the key"
         );
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(Duration::from_millis(300)));
-        assert_eq!(take_writes(&writes), [BOTH.to_vec()], "{kind:?}");
+        assert_eq!(writes_after_stop(&writes, kind), [BOTH.to_vec()], "{kind:?}");
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
-        assert_eq!(take_writes(&writes), [b"\r".to_vec()], "{kind:?}");
+        assert_eq!(writes_after_stop(&writes, kind), [b"\r".to_vec()], "{kind:?}");
         assert!(waiting(&app, id).is_empty(), "{kind:?}");
     }
 }
@@ -322,8 +344,17 @@ fn send_now_after_a_stop_sends_the_kept_messages_without_another_key() {
 
     let now = clock.advance(Duration::from_secs(5));
     assert_eq!(app.send_home_queue_now(&ctx, id, now), Ok(()));
-    app.poll_delayed_composer_writes_at(&ctx, now);
-    assert_eq!(take_writes(&writes), [BOTH.to_vec()]);
+    // The home reads the terminal again before it sends.
+    let mut sent = Vec::new();
+    for _ in 0..500 {
+        app.poll_delayed_composer_writes_at(&ctx, now);
+        sent = take_writes(&writes);
+        if !sent.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(sent, [BOTH.to_vec()]);
     assert!(app.send_home_queue_now(&ctx, id, now).is_err(), "no message is left");
 }
 
