@@ -78,3 +78,26 @@ fn load_agy_sessions_treats_missing_table_as_empty() {
 
     assert!(sessions.is_empty());
 }
+
+#[test]
+fn find_session_transcript_in_home_resolves_agy_brain_log_and_rejects_traversal() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let log = temp
+        .path()
+        .join(".gemini/antigravity-cli/brain/session-42/.system_generated/logs/transcript_full.jsonl");
+    std::fs::create_dir_all(log.parent().expect("logs dir")).expect("mkdir");
+    std::fs::write(&log, "{}\n").expect("write log");
+
+    assert_eq!(
+        AgentSessionCatalog::find_session_transcript_in_home(temp.path(), PanelKind::Agy, "session-42"),
+        Some(log)
+    );
+    assert_eq!(
+        AgentSessionCatalog::find_session_transcript_in_home(temp.path(), PanelKind::Agy, "missing"),
+        None
+    );
+    assert_eq!(
+        AgentSessionCatalog::find_session_transcript_in_home(temp.path(), PanelKind::Agy, "../session-42"),
+        None
+    );
+}

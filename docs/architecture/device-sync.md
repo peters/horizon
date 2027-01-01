@@ -1650,11 +1650,13 @@ shared logic is in `crates/horizon-core/src/restart_drain.rs`.
 ### 13. Agent brief (Goal, Now, Result)
 
 A home workstation extracts an in-memory `AgentBrief` (`goal`, `now`, `result`)
-for each Claude Code, Codex, and Pi panel whose `.jsonl` transcript is
+for each Claude Code, Codex, Pi, and Agy panel whose `.jsonl` transcript is
 resolvable on `AttentionWorker`, and keeps it in memory next to the Git facts
 without writing a new file to disk. `goal` is the first real user message from
 a bounded head read (at most 64 lines and 1 MiB total, skipping any single line
-above 512 KiB as well as metadata, sidechain, and `<…>` wrapper blocks). `now` is the newest assistant text line or tool call
+above 512 KiB as well as metadata, sidechain, system wakeup, and `<…>` wrapper
+blocks; for Agy, the reader takes the text inside `<USER_REQUEST>` of an
+explicit user input). `now` is the newest assistant text line or tool call
 (`<ToolName> <short target>`, using only a file basename or the first 40
 characters of a command) from the incremental tail scan, and becomes empty when
 the turn finishes. `result` is the first line of the last assistant text when
@@ -3161,15 +3163,16 @@ unchanged why causes no republish.
 The terminal is not a complete source for a plan. It loses the rows of the plan
 after a resize, a terminal reset, or a restart of the home in a long turn. Some
 agents, such as Pi, have no reader for their rows. The session log of the agent
-keeps each message. So the scan that already reads the log of Claude Code, Codex
-and Pi for `AgentBrief` also gives each message of the agent to `LaneLog`. A lane
-line counts only as the last line of a message, and a message of a subagent
-does not count. `agent_why_from_sources` uses the lane of the log when the
-summary has no lane, or has the same lane without its title or steps. A lane of
-the terminal with another slug stays, because it can be newer than the last
-scan. The lane of the log has no `question`, because the home checks an answer
-against the rows of the terminal. The scan keeps at most `4` lanes for each
-session and gives a lane only when it is at the end of the log.
+keeps each message. So the scan that already reads the log of Claude Code,
+Codex, Pi, and Agy for `AgentBrief` also gives each message of the agent to
+`LaneLog`. A lane line counts only as the last line of a message, and a message
+of a subagent or a canceled planner step does not count. `agent_why_from_sources`
+uses the lane of the log when the summary has no lane, or has the same lane
+without its title or steps. A lane of the terminal with another slug stays,
+because it can be newer than the last scan. The lane of the log has no
+`question`, because the home checks an answer against the rows of the terminal.
+The scan keeps at most `4` lanes for each session and gives a lane only when it
+is at the end of the log.
 
 The publisher and protocol validation sanitize the value with
 `sanitize_agent_why`. See
@@ -3186,7 +3189,7 @@ A lane line is agent text, so its state and plan can be wrong. A panel whose
 document needs more than `10` seconds to change again shows an older why until
 the next parse. A panel that writes more rows between two reads than one read can
 copy loses its asks until the next ask (`CONV-306` gives the rates). An agent
-without a session log that the home reads, such as Agy, also loses its plan
+without a session log that the home reads, such as Grok, also loses its plan
 until the next `plan:` line. The why strip of the home desktop does not read the
 log. After `/clear`, the plan of the earlier session can stay until the home
 knows the log of the new session.
@@ -5846,8 +5849,11 @@ and [WHY-01, WHY-02, and WHY-03](../testing/procedures/sync-agent-why.md).
   `the_catalog_of_a_home_carries_the_why_and_plan_of_an_agent_panel` starts a
   synthetic agent with one ask and one lane line. The catalog carries the ask,
   the lane state and the step marks, and a second plan with no change makes no
-  catalog. `hub_relays_panel_summary_agent_why` shows that the hub relays the
-  value unchanged. `horizon_conversation::lane::tests::title` and
+  catalog. `the_log_of_each_agent_gives_its_newest_lane` and
+  `agy_transcript_extracts_goal_tools_result_and_merges_lanes_without_system_wakeups`
+  prove that the session logs of Claude Code, Codex, Pi, and Agy keep the plan
+  title, steps, and marks after older rows scroll out. `hub_relays_panel_summary_agent_why`
+  shows that the hub relays the value unchanged. `horizon_conversation::lane::tests::title` and
   `horizon_conversation::lane::kept::tests` show that a new `plan:` line without
   a `title:` keeps the earlier title of the same slug in both the document and
   `KeptLanes`. Old marks, `next`, and `waits` stay clear.
@@ -5866,6 +5872,9 @@ and [WHY-01, WHY-02, and WHY-03](../testing/procedures/sync-agent-why.md).
   shows that an older peer decodes the summary without the field. The title
   tests cover `Conversation cleared`, `session_start`, `LANE_MAX_SCAN_BLOCKS`,
   and the single-pass stop when a title is already known.
+  `find_session_transcript_in_home_resolves_agy_brain_log_and_rejects_traversal`
+  and `agy_transcript_extracts_goal_tools_result_and_merges_lanes_without_system_wakeups`
+  reject path traversal, system wakeup inputs, and canceled planner steps.
 
 ### Background job count in published `brief_now` (`SYNC-78`)
 

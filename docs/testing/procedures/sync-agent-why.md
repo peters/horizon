@@ -63,6 +63,10 @@ person.
    - `the_catalog_of_a_home_carries_the_why_and_plan_of_an_agent_panel`;
    - `the_catalog_carries_the_plan_of_an_agent_without_a_reader_from_its_session_log`.
 
+   Run `cargo nextest run -p horizon-core -- agy_transcript_ agy_canceled_ the_log_of_each_agent_gives_its_newest_lane find_session_transcript_in_home_resolves_agy_brain_log_and_rejects_traversal`
+   to verify that Agy `transcript_full.jsonl` logs keep `brief_goal`, `now`,
+   `result`, and merged `LaneLog` titles and steps across follow-up turns.
+
 2. Read the output of
    `the_catalog_of_a_home_carries_the_why_and_plan_of_an_agent_panel`.
 
