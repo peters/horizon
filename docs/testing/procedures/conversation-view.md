@@ -5112,13 +5112,14 @@ board for the run before and the run after.
      tool call. Then say that you are done.`
   3. While the first command runs, send `Write BANANA as the last line`. Then send
      `Write in capital letters`.
-     Result: two bubbles wait above the field.
+     Result: two bubbles wait above the field. The line below them says **At
+     Claude's next step**.
   4. Let the first command end.
      Result: the bubbles go away. The conversation shows one message of the person
      with the two texts, before the second command. The agent does not stop, and
      its last answer follows the two messages.
   5. Do step 2 again. While a command runs, send a message.
-     Result: the line below the bubble says **At Claude's next step**.
+     Result: one bubble waits with the same line.
   6. Click **Edit** before the command ends. Let the command end.
      Result: the agent gets nothing. The text is in the field.
   7. Send the text and click **Stop** before the command ends. Send `Go on`.
@@ -5126,7 +5127,7 @@ board for the run before and the run after.
   8. Let a subagent run a command while a message waits.
      Result: the message goes to the main agent, not to the subagent.
   9. Do steps 2 to 7 with Codex, Agy, Pi and Grok. Use the Stop key of the agent.
-     Result: the results are the same, with the name of the agent in step 5.
+     Result: the results are the same, with the name of the agent in step 3.
   10. End the Horizon of the home while a command runs.
       Result: the agent goes on without an error of its hook.
 - **CV-358** Check the message field below the terminal of Grok and Pi (`CONV-357`).

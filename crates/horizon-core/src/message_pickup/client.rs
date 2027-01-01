@@ -20,14 +20,25 @@ pub fn takes_messages_between_steps(kind: PanelKind) -> bool {
         && (kind != PanelKind::Grok || std::env::var(GROK_FOLLOW_UP_ENV).is_ok_and(|value| value == "steer"))
 }
 
+/// Tell each Horizon of this home that the agent of `panel` takes messages between the steps of the turn that begins.
+/// A person who writes during the first step then reads the correct time.
+pub fn announce(home_root: &Path, panel: &str, owner: &str, kind: PanelKind) {
+    let _ = ask_each(home_root, panel, owner, kind, true);
+}
+
 /// Let the Horizon that shows `panel` give its waiting messages to the agent. Returns the text that the hook must give
 /// itself. A home without a socket, a late answer and an error give `None`.
 #[must_use]
 pub fn pick_up(home_root: &Path, panel: &str, owner: &str, kind: PanelKind) -> Option<String> {
+    ask_each(home_root, panel, owner, kind, false)
+}
+
+fn ask_each(home_root: &Path, panel: &str, owner: &str, kind: PanelKind, announces: bool) -> Option<String> {
     let call = PickupCall {
         panel: panel.to_owned(),
         owner: owner.to_owned(),
         carrier: PickupCarrier::of(kind)?,
+        announces,
     };
     let mut line = serde_json::to_vec(&call).ok()?;
     line.push(b'\n');

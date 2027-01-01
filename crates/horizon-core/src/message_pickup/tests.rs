@@ -119,6 +119,7 @@ fn messages_come_back_in_their_order_when_the_hook_ends_before_it_has_them() {
         panel: PANEL.into(),
         owner: OWNER.into(),
         carrier: PickupCarrier::Hook,
+        announces: false,
     };
     let line = serde_json::to_string(&call).expect("json") + "\n";
     stream.write_all(line.as_bytes()).expect("call");
@@ -185,6 +186,18 @@ fn a_hook_finds_the_horizon_that_has_the_messages() {
     home.woken();
     home.hand_over();
     assert!(hook.join().expect("hook").is_some());
+}
+
+#[test]
+fn an_announcement_takes_no_message_and_does_not_wait() {
+    let home = Home::new(PanelKind::Claude);
+    let since = Instant::now();
+    announce(home.folder.path(), PANEL, OWNER, PanelKind::Claude);
+    assert!(since.elapsed() < BEGIN_BOUND);
+    home.woken();
+    assert!(home.desk.asks_between_steps(PANEL));
+    assert_eq!(home.desk.open_request(PANEL, Instant::now()), None);
+    assert_eq!(home.queue.len(), 2);
 }
 
 #[test]

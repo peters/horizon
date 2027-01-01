@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::panel::PanelKind;
 use crate::panel::conversation::PanelMessageQueueHandle;
 
-pub use client::{pick_up, takes_messages_between_steps};
+pub use client::{announce, pick_up, takes_messages_between_steps};
 
 /// How long a request waits for the app thread to begin with it.
 const BEGIN_BOUND: Duration = Duration::from_millis(1200);
@@ -62,6 +62,9 @@ struct PickupCall {
     panel: String,
     owner: String,
     carrier: PickupCarrier,
+    /// The agent only says that it asks for messages later in this turn.
+    #[serde(default)]
+    announces: bool,
 }
 
 /// What the app did with a request.

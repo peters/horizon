@@ -3735,7 +3735,10 @@ Enter:
   therefore asks the running Horizon on a socket in `<home>/pickup/`
   (`message_pickup`). The queue in memory decides who has the message. The app
   thread never waits for a hook.
-  Limits: an agent that only thinks or writes has no step, so its messages wait
+  The hook of a new prompt also uses the socket: it says that the agent asks for
+  messages later. The line below the messages is then correct in the first step.
+  Limits: a Stop in the same second in which Pi gets its messages puts them in
+  the field of Pi, because Pi gives back what it did not read. An agent that only thinks or writes has no step, so its messages wait
   for the end of the turn. A Grok that started before this function keeps the
   rule of `SYNC-252`. An agent without the hooks of Horizon does the same. A home
   with a path that is too long for a socket has no pickup.

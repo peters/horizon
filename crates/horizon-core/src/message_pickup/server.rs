@@ -135,7 +135,7 @@ pub(super) fn wait_for_app(shared: &Shared, call: &PickupCall, wake: &Wake) -> O
     let mut state = shared.lock();
     let first = state.asked.insert(call.panel.clone());
     // Two tools of one step can end together. One request takes all messages.
-    if !state.waiting.contains(&call.panel) || state.requests.contains_key(&call.panel) {
+    if call.announces || !state.waiting.contains(&call.panel) || state.requests.contains_key(&call.panel) {
         drop(state);
         if first {
             wake();
