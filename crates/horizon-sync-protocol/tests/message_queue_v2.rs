@@ -92,11 +92,13 @@ fn the_panels_of_a_home_share_one_limit_of_text() {
     let mut budget = 10;
     let mut first = PanelMessageQueue {
         messages: vec![message(1, "12345678")],
+        between_steps: false,
     };
     limit_queued_text(&mut first, &mut budget);
     assert_eq!((first.messages[0].text_cut, budget), (false, 2));
     let mut second = PanelMessageQueue {
         messages: vec![message(2, "abcd")],
+        between_steps: false,
     };
     limit_queued_text(&mut second, &mut budget);
     assert_eq!(
