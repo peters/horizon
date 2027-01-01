@@ -53,6 +53,7 @@ mod two_key_answer;
 mod unsent;
 mod view_tab_focus;
 mod visible_field;
+mod waiting_messages;
 mod working_send;
 use working_send::{REFUSES_WHILE_WORKING, WORKING_GROK_TRANSCRIPT};
 

@@ -7,6 +7,7 @@ mod file_picker;
 mod home_queue;
 mod offline;
 mod one_input;
+mod waiting_messages;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -710,6 +711,7 @@ impl HorizonApp {
         self.poll_stop_recoveries_at(ctx, now);
         self.settle_one_input_messages(ctx, now);
         self.settle_clear_contexts(ctx, now);
+        self.run_waiting_message_actions(ctx, now);
         self.poll_home_message_queues_at(ctx, now);
         if self.delayed_composer_writes.is_empty() {
             return;

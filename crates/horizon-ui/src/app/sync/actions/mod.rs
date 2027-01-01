@@ -201,7 +201,11 @@ impl HorizonApp {
         self.send_sync_board_action_seq(node_id, action).is_some()
     }
 
-    pub(super) fn send_sync_board_action_seq(&mut self, node_id: &str, action: SyncBoardActionKind) -> Option<u64> {
+    pub(in crate::app) fn send_sync_board_action_seq(
+        &mut self,
+        node_id: &str,
+        action: SyncBoardActionKind,
+    ) -> Option<u64> {
         let sub = self.sync.pub_sub.1.as_ref()?;
         match sub.send_board_action(node_id, SyncBoardAction { action: Some(action) }) {
             Ok(seq) => Some(seq),

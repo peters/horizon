@@ -443,7 +443,7 @@ pub use live_line::{LiveInputLine, LiveLineVerdict};
 pub use live_menu::state_on_live_screen;
 pub use message_queue::{
     HomeQueueDrainer, MAX_QUEUED_PANEL_MESSAGES, PanelMessageQueueHandle, QueueEnqueueError, QueueGateVerdict,
-    QueuedBatch, QueuedPanelMessage, document_with_home_queue, merge_queued_previews,
+    QueuedBatch, QueuedPanelMessage, document_with_home_queue, merge_queued_previews, queued_message_preview,
 };
 pub use model_picker::{
     EffortChoice, MAX_CATALOG_LABEL_CHARS, MAX_MODEL_LABEL_MATCH_CHARS, MODEL_CATALOG_UNAVAILABLE_REASON,

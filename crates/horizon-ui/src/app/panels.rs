@@ -666,6 +666,7 @@ impl HorizonApp {
                         self.shortcuts.toggle_conversation_view,
                         panel_chrome_accent(snapshot.kind, snapshot.workspace_accent),
                         head_layout.row2_inline_max_x(),
+                        self.unsent_count(panel_id),
                         input_blocked,
                         interactive,
                     )
@@ -820,6 +821,7 @@ impl HorizonApp {
                                         .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
                                     let offline_notice =
                                         self.sync.offline_draft_notice(panel_id, remote_sync_key.as_ref());
+                                    let waiting_messages = self.sync.waiting_messages(panel);
                                     let (remote_sync_sub, remote_brief, sent_file_downloads) =
                                         self.sync.conversation_body_downloads_parts(panel_id);
                                     let started_with =
@@ -853,6 +855,7 @@ impl HorizonApp {
                                         frame_index: conversation_frame_index,
                                         why_goal,
                                         started_with,
+                                        waiting_messages,
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),

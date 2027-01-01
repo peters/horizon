@@ -62,6 +62,7 @@ mod tests;
 mod tray_line;
 mod tray_popup;
 mod unsent;
+pub(crate) mod waiting;
 
 use egui::{Id, Margin, Rect, Ui};
 use horizon_conversation::{AgentState, ComposerAction, ComposerDraft, PromptHistory};
@@ -137,6 +138,7 @@ pub struct ComposerWidgetState {
     /// Stopped prompt or swapped-out draft held aside for Stop recovery (`recovery.rs`).
     recovery_stash: RecoveryStash,
     unsent: unsent::UnsentDrafts,
+    pub(crate) waiting: waiting::WaitingMessages,
     pub(crate) deliveries: delivery::Deliveries,
     ime_composing: bool,
     focus_intent: FocusIntent,
@@ -222,6 +224,7 @@ impl ComposerWidgetState {
             deliveries: delivery::Deliveries::new(),
             recovery_stash: RecoveryStash::Empty,
             unsent: unsent::UnsentDrafts::new(),
+            waiting: waiting::WaitingMessages::new(),
             ime_composing: false,
             focus_intent: FocusIntent::RequestField,
             enter: enter_order::EnterOrder::new(),

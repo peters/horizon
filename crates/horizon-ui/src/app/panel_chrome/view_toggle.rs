@@ -6,8 +6,10 @@
 
 mod notice;
 mod opening;
+mod waiting;
 
 pub(in crate::app) use opening::FirstDocument;
+pub(in crate::app) use waiting::UnsentCount;
 
 use std::sync::Arc;
 
@@ -126,6 +128,7 @@ pub(in crate::app) struct ViewToggleChrome {
     pub conv_hovered: bool,
     pub term_hovered: bool,
     pub accent: Color32,
+    pub reason_min_x: f32,
     pub reason_max_x: f32,
 }
 
@@ -283,7 +286,7 @@ fn paint_view_toggle(
         Color32::TRANSPARENT,
     );
 
-    let reason_left = rects.terminal_word.max.x + FALLBACK_REASON_GAP * boost;
+    let reason_left = state.reason_min_x;
     let area = Rect::from_min_max(
         pos2(reason_left, rects.terminal_word.min.y),
         pos2(state.reason_max_x, rects.terminal_word.max.y),
@@ -360,6 +363,7 @@ pub(in crate::app) fn show_view_toggle(
     shortcut: Option<ShortcutBinding>,
     accent: Color32,
     reason_max_x: f32,
+    unsent: UnsentCount,
     input_blocked: bool,
     interactive: bool,
 ) -> Option<PanelView> {
@@ -412,7 +416,10 @@ pub(in crate::app) fn show_view_toggle(
     if term_hovered {
         term_response.on_hover_text(tooltip(PanelView::Terminal));
     }
-    let clicked = if conv_clicked {
+    let covered = displayed_view(active_view, fallback) == PanelView::Terminal;
+    let unsent = if covered { unsent } else { UnsentCount::default() };
+    let (tabs_right, waiting_clicked) = waiting::show(ui, panel_id, rects, reason_max_x, unsent, interactive);
+    let clicked = if conv_clicked || waiting_clicked {
         Some(PanelView::Conversation)
     } else if term_clicked {
         Some(PanelView::Terminal)
@@ -429,6 +436,7 @@ pub(in crate::app) fn show_view_toggle(
             conv_hovered,
             term_hovered,
             accent,
+            reason_min_x: tabs_right + FALLBACK_REASON_GAP * rects.boost,
             reason_max_x,
         },
         opening,

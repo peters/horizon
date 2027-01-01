@@ -56,10 +56,8 @@ impl ConversationSource {
             return false;
         }
         self.last_home_queue_revision = rev;
-        let (next_ids, next_previews): (Vec<u64>, Vec<String>) = queue.id_preview_pairs().into_iter().unzip();
-        let previews_changed = next_previews != self.home_queued_previews;
-        self.home_queued_ids = next_ids;
-        if !previews_changed {
+        let next_previews = queue.previews();
+        if next_previews == self.home_queued_previews {
             return false;
         }
         self.home_queued_previews = next_previews;
@@ -77,19 +75,8 @@ impl ConversationSource {
         changed
     }
 
-    /// Unique [`PanelMessageQueueHandle`] item ID backing `row_index` in
-    /// [`ConversationDocument::queued_previews`], or `None` when `row_index` is
-    /// a terminal-parsed preview row rather than a home-held queue entry.
-    #[must_use]
-    pub fn removable_home_queue_id_for_row(&self, row_index: usize) -> Option<u64> {
-        let terminal_rows = self.raw_tail_doc.as_ref().map_or(0, |doc| doc.queued_previews.len());
-        let home_offset = row_index.checked_sub(terminal_rows)?;
-        self.home_queued_ids.get(home_offset).copied()
-    }
-
     pub(super) fn reset_home_queue_state(&mut self) {
         self.raw_tail_doc = None;
-        self.home_queued_ids.clear();
         self.home_queued_previews.clear();
         self.last_home_queue_revision = 0;
         self.published_tail_revision = 0;
@@ -140,7 +127,7 @@ mod tests {
     use horizon_conversation::DocumentLimits;
 
     #[test]
-    fn clamped_terminal_and_home_previews_map_remove_ids_by_terminal_row_count() {
+    fn rows_of_the_terminal_stand_before_the_messages_of_the_home_below_the_limit() {
         let cap = DocumentLimits::MAX_QUEUED_PREVIEWS;
         for (term_count, home_count) in [
             (20usize, MAX_QUEUED_PANEL_MESSAGES),
@@ -163,20 +150,17 @@ mod tests {
                 &mut source.current_doc,
             );
             let queue = PanelMessageQueueHandle::new();
-            let mut ids = Vec::new();
             for n in 1..=home_count {
-                ids.push(queue.enqueue(format!("H{n}"), Vec::new(), None).expect("enqueue"));
+                queue.enqueue(format!("H{n}"), Vec::new(), None).expect("enqueue");
             }
             assert!(source.sync_home_queue(&queue));
             let visible = source.current().expect("current doc");
             assert_eq!(visible.queued_previews.len(), (term_count + home_count).min(cap));
-            for row in 0..visible.queued_previews.len() {
-                let expected = row.checked_sub(term_count).map(|idx| ids[idx]);
-                assert_eq!(
-                    source.removable_home_queue_id_for_row(row),
-                    expected,
-                    "term={term_count} home={home_count} row={row}"
-                );
+            for (row, preview) in visible.queued_previews.iter().enumerate() {
+                let expected = row
+                    .checked_sub(term_count)
+                    .map_or_else(|| format!("T{}", row + 1), |index| format!("H{}", index + 1));
+                assert_eq!(*preview, expected, "term={term_count} home={home_count}");
             }
         }
     }

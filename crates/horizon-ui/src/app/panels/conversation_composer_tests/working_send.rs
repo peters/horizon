@@ -186,14 +186,14 @@ fn enter_and_send_queue_on_home_for_all_seven_agents_and_drain_fifo_when_idle() 
                 press_enter(&ctx, &mut app);
             }
 
-            // While Working, 0 bytes touch the PTY and the pending strip shows the queued item.
+            // While Working, 0 bytes touch the PTY and the message waits above the field.
             assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0], "{kind:?} by_click {by_click}");
             let _ = frame(&ctx, &mut app, vec![Event::Text("Then check the locks".into())]);
             press_enter(&ctx, &mut app);
             assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0], "{kind:?} second queued");
             let queued_out = frame(&ctx, &mut app, Vec::new());
             assert!(
-                collect_texts(&queued_out).iter().any(|(t, _)| t.contains("2 queued")),
+                collect_texts(&queued_out).iter().any(|(t, _)| t == "2 not sent yet"),
                 "{kind:?}: {:?}",
                 collect_texts(&queued_out)
             );

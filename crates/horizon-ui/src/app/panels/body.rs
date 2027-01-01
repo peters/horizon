@@ -5,7 +5,7 @@ use egui::{Align, Layout, UiBuilder};
 use horizon_conversation::ComposerAction;
 use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
-use horizon_core::sync::SyncAgentModelCatalog;
+use horizon_core::sync::{SyncAgentModelCatalog, SyncPanelMessageQueue};
 use horizon_core::{
     AppShortcuts, Config, ConversationFindWorker, ConversationWorker, ModelChangeState, Panel, PanelAgentState,
     PanelId, PanelKind, PanelView, RepaintHook, ShortcutBinding, Terminal,
@@ -114,6 +114,7 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) frame_index: u64,
     pub(super) why_goal: WhyGoalFrame,
     pub(super) started_with: Option<&'a str>,
+    pub(super) waiting_messages: Option<Arc<SyncPanelMessageQueue>>,
     pub(super) remote_sync: Option<(&'a horizon_core::sync::SyncSubscriber, &'a str, &'a str)>,
     pub(super) sent_file_downloads: &'a mut ConversationFileDownloads,
     pub(super) auto_save_files_enabled: bool,
@@ -201,6 +202,7 @@ impl ConversationBodyContext<'_> {
         };
         self.composer.update_submit_hold(self.offline_notice, pasting);
         self.composer.submit_pending = self.delayed_writes.has_pending_for_panel(panel_id);
+        self.composer.waiting.update(self.waiting_messages.take());
     }
 
     fn accepts_local_question_click(&self, active: bool) -> bool {
@@ -678,6 +680,7 @@ impl HorizonApp {
                                         self.sync.remote_model_in_use(panel_id)
                                     };
                                     let model_change = self.sync.local_model_changes.get(&panel_id).cloned();
+                                    let waiting_messages = self.sync.waiting_messages(panel);
                                     let model_read_only = remote_sync_key
                                         .as_ref()
                                         .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
@@ -726,6 +729,7 @@ impl HorizonApp {
                                         frame_index: conversation_frame_index,
                                         why_goal,
                                         started_with,
+                                        waiting_messages,
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),

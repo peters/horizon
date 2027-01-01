@@ -143,6 +143,7 @@ mod tests {
             conv_hovered: false,
             term_hovered: false,
             accent: egui::Color32::WHITE,
+            reason_min_x: 0.0,
             reason_max_x: 0.0,
         };
         let _ = ctx
