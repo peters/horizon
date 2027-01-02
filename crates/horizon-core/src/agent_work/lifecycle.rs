@@ -26,6 +26,8 @@ use super::{
     WORK_EXECUTABLE_ENV, WORK_KIND_CLAUDE, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore,
 };
 
+mod grok;
+
 const MISSING_TRANSCRIPT_COOLDOWN: Duration = Duration::from_secs(2);
 
 /// Snapshot of one visible local agent panel whose Git branch and pull request
@@ -57,7 +59,7 @@ impl PathStamp {
 
 #[derive(Clone, Debug)]
 enum CachedTranscriptPath {
-    Found(PathBuf),
+    Found(PathBuf, Option<grok::CachedSignals>),
     Missing(Instant),
 }
 
@@ -128,7 +130,7 @@ impl SessionFactsCache {
             PanelKind::Claude | PanelKind::Pi | PanelKind::Agy | PanelKind::Grok => {
                 let key = (kind, session_id.to_owned());
                 match self.session_paths.get(&key).cloned() {
-                    Some(CachedTranscriptPath::Found(cached_path)) => {
+                    Some(CachedTranscriptPath::Found(cached_path, _)) => {
                         if let Some(result) = self.read_cached_jsonl(kind, &cached_path, preferred_prompt_id) {
                             return result;
                         }
@@ -152,7 +154,7 @@ impl SessionFactsCache {
                 let result = self
                     .read_cached_jsonl(kind, &found, preferred_prompt_id)
                     .unwrap_or_default();
-                self.session_paths.insert(key, CachedTranscriptPath::Found(found));
+                self.session_paths.insert(key, CachedTranscriptPath::Found(found, None));
                 result
             }
             PanelKind::Codex => {
@@ -168,6 +170,8 @@ impl SessionFactsCache {
                 {
                     let facts = &mut result.facts;
                     facts.model_in_use = rollout.facts.model_in_use;
+                    facts.context_use = rollout.facts.context_use;
+                    facts.compaction_pace = rollout.facts.compaction_pace;
                     facts.branch = facts.branch.take().or(rollout.facts.branch);
                     if facts.pull_request.is_none() {
                         facts.pull_request = rollout
@@ -360,14 +364,7 @@ impl SessionFactsCache {
         {
             let from_store = self.read_store_facts(home, kind, sid, preferred_prompt_id);
             if kind == PanelKind::Grok {
-                return ScannedSessionFacts {
-                    linked_pull_requests: from_store.linked_pull_requests,
-                    facts: RawSessionGitFacts {
-                        pull_request: from_store.facts.pull_request,
-                        ..RawSessionGitFacts::default()
-                    },
-                    ..ScannedSessionFacts::default()
-                };
+                return self.indexed_grok_facts(sid, from_store);
             }
             if scanned.facts.branch.is_none() {
                 scanned.facts.branch = from_store.facts.branch;
@@ -994,6 +991,8 @@ pub(super) fn quote_argument(argument: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod session_usage;
 
     #[test]
     fn explicit_interrupt_remains_a_veto_despite_later_typed_input() {

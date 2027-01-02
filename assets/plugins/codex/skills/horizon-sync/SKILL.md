@@ -2012,7 +2012,9 @@ access immediately or approve an open plan. Choose **Conversation** to
 return to the draft. The view change sends no input. If the model picker
 is unavailable, use the **Terminal** tab directly.
 
-A home publishes the model ID and effort level in `PanelSummary.agent_model` and `agent_effort`. For Claude Code, Codex and Pi, a screen label that matches the catalog takes precedence over the last record in the transcript (`api-request` for Claude Code, `turn_context` for Codex, and `model_change` / `thinking_level_change` for Pi). A missing level can come from the transcript for the same model. A Codex status line can show `persistent` with or without a speed indicator. The menu still offers only the models and levels in the catalog.
+A home publishes the model ID and effort level in `PanelSummary.agent_model` and `agent_effort`. A screen label that matches the catalog takes priority. The transcript can supply a missing level for the same model. Claude Code uses `api-request`. Codex uses `turn_context` and can show `persistent` with or without a speed indicator. Agy gives the ID and an optional level suffix in a completed planner response. Pi uses `model_change` and `thinking_level_change`. Grok gives the model and effort of the last assistant message. The menu offers only the choices in the catalog.
+
+The panel head and **Details** show the last known context size. For a request above the 64 KiB line limit, the previous size can stay on the panel. Agy and Pi include the cached input. Their readouts and the Codex readout clear at compaction until the next request. Grok needs a current `signals.json` beside the indexed session history. Only Claude Code gives a prompt cache lifetime. An absent count gives no readout. A missing cache time never gives `cold`.
 
 ## Agent briefs
 

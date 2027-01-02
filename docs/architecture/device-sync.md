@@ -1564,34 +1564,45 @@ already stands in the input field of the agent. When the program of a panel
 ended and the panel stays open, the input that waited gets `TargetMissing`
 (section 43).
 
-Each `PanelSummary` of a Claude Code or Codex panel also carries the model ID
-and the effort level of the agent's last request: `agent_model` (field `27`)
-and `agent_effort` (field `28`). The attention worker reads them from the
-agent's own transcript, in the same incremental scan that finds the Git branch
-of the thread. Claude Code writes an `api-request` record for each request of
-the main conversation (`params.model`, `params.output_config.effort`), Codex
-writes a `turn_context` record for each turn (`model`, `effort`), and Pi writes
-`model_change` (`provider`, `modelId`) and `thinking_level_change`
-(`thinkingLevel`) records when a session starts or changes its choice. Only
-these records count, so a side query or a subagent does not change the value.
-An away device shows the model and level of each agent from these fields,
-without waiting for the agent to print them on its screen. The fields are
-empty before the first recorded model and for the other agent kinds (`SYNC-77`).
+#### The model and the context of a request
 
-Each `PanelSummary` of a Claude Code or Codex panel also carries the context use of
-the agent's last request: `agent_context_tokens` (field `37`) and
-`agent_cache_expires_at_ms` (field `38`). The first is the context size of the
-request in tokens. The second is the end of the prompt cache lifetime of that
-request in Unix epoch milliseconds. The same scan reads them from the
-`assistant` records of the main conversation, and a `compact_boundary` record
-gives the size of a compacted context with no cache time. For Codex, it reads
-the `token_count` events, which give no cache time. After the end time,
-the next message to the agent writes the whole context to the prompt cache
-again, so an away device shows the size and marks it `cold` after that time.
-The away device compares the end time with its own clock. While the agent
-works, the home sends a changed value at most each 2 seconds; after the turn
-it sends the value at once. The fields are `0` when the home does not know the
-value and for the other agent kinds (`SYNC-151`).
+A person can see a panel before the agent writes its model on the screen.
+An agent can also change the model during a session. Use the existing
+`PanelSummary` fields for the last known model and effort (`agent_model`,
+field `27` and `agent_effort`, field `28`). A screen label that matches
+the catalog takes priority. A record for the same model can supply a
+missing level. A change that waits can use these values to identify the
+current model (`SYNC-194`). The records do not add a choice to the
+catalog (`SYNC-77`).
+
+The attention worker reads the request in its bounded scan of the session
+log. A record from a side conversation cannot change the values. A request
+above the 64 KiB line limit leaves the last known size in place. Each
+program gives different fields.
+
+| Program | Model and effort | Input size in tokens |
+| --- | --- | --- |
+| Claude Code | Main `api-request` with `params.model` and `params.output_config.effort` | The sum of new input, cache writes and cache reads in `assistant` usage |
+| Codex | `turn_context` with `model` and `effort` | `last_token_usage.input_tokens` of a `token_count` event, also in an indexed rollout |
+| Agy | A completed `PLANNER_RESPONSE` from `MODEL` with a model ID and an optional catalog level suffix | `input_tokens` plus `cache_read_tokens` |
+| Pi | `model_change` with `provider` and `modelId`, then `thinking_level_change` with `thinkingLevel` | `input` plus `cacheRead` and `cacheWrite` from an assistant message with no error or abort |
+| Grok | The last `assistant` record with `model_id` and optional `reasoning_effort` | `contextTokensUsed` in the indexed session, at most `contextWindowTokens` |
+
+For Grok, read `signals.json` only beside the history that the session
+index selects. Use a regular file of at most 16 KiB. Ignore a snapshot
+older than the history. Check it again when the file changes, even when
+the history did not grow.
+
+Use `agent_context_tokens` (field `37`) for this size. A Claude Code
+`compact_boundary` can give the new size. After a Codex `compacted`
+record, an Agy system `CHECKPOINT` or a Pi `compaction`, wait for the next
+request. The numbers in a summary request do not give the new size.
+Only Claude Code gives the end of the prompt cache lifetime. Put this
+time in `agent_cache_expires_at_ms` (field `38`) in Unix epoch milliseconds.
+An away device compares the time with its clock and shows `cold` after
+that time. Each unknown number is `0`. While the agent works, the home
+sends a change at most once each 2 seconds. It sends a change at once
+after the turn (`SYNC-151`).
 
 ### 12. Planned restart of a home with a drain
 
@@ -5685,6 +5696,16 @@ command that ends with success and leaves the child behind.
 checks the waits 10, 20, 40, 80, 160, 320 and 360 minutes and the reset after
 a full read. `the_group_of_this_process_and_init_are_never_a_target` checks
 that the group of Horizon and process 1 are never a target.
+
+### The model and the context of the last request (`SYNC-77`, `SYNC-151`)
+
+Run `cargo nextest run -p horizon-core -p horizon-ui -- session_usage agy_session_context model_in_use context_use`.
+Check the model and size for each program in the table above. A helper,
+a failed request and a value above the size limit must give no new size.
+A change to the Grok snapshot alone must update the size. An older
+snapshot, a link and a file above the size limit must give no size.
+Use [MODEL-03](../testing/procedures/sync-agent-models.md) and
+[PTB-09 and PTB-10](../testing/procedures/panel-title-bar.md) for the display.
 
 ### Pi model catalog, session switch and transcript model (SYNC-69, SYNC-70, SYNC-77)
 

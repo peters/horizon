@@ -404,14 +404,17 @@ fn parse_agy_models(stdout: &[u8]) -> Vec<AgentModelOption> {
     models
 }
 
+pub(crate) fn split_agy_effort(id: &str) -> Option<(&str, &str)> {
+    let (base, effort) = id.rsplit_once('-')?;
+    EFFORT_ORDER.contains(&effort).then_some((base, effort))
+}
+
 fn split_agy_level<'a>(id: &'a str, name: &'a str) -> (&'a str, &'a str, Option<&'a str>) {
-    for effort in EFFORT_ORDER {
-        if let Some(base) = id.strip_suffix(effort).and_then(|rest| rest.strip_suffix('-'))
-            && let Some((label, level)) = name.rsplit_once(" (")
-            && level.trim_end_matches(')').eq_ignore_ascii_case(effort)
-        {
-            return (base, label, Some(effort));
-        }
+    if let Some((base, effort)) = split_agy_effort(id)
+        && let Some((label, level)) = name.rsplit_once(" (")
+        && level.trim_end_matches(')').eq_ignore_ascii_case(effort)
+    {
+        return (base, label, Some(effort));
     }
     (id, name, None)
 }

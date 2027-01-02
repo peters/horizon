@@ -20,9 +20,15 @@ compare a Codex panel with it.
 
 ## Decision
 
-1. **Measure, do not guess.** Horizon reads the numbers from the transcript
-   that the agent writes. An agent that gives no numbers, such as Agy, gets no
-   readout and no warning.
+1. **Use a recorded size.** Read the input counts from the main session.
+   Agy gives new and cached input on a completed planner response. Pi
+   gives input, cache reads and cache writes on an assistant message.
+   Add these counts with an overflow check. The output and the summary
+   request do not give the size of the next input. Clear the count after
+   an Agy system checkpoint or a Pi compaction. Grok gives the size
+   in a small file in the indexed session folder. Ignore an old file.
+   None of these three programs gives a cache lifetime. Their sizes give
+   no cache warning or estimate of the compaction rate.
 2. **Codex shows the same readout as Claude Code.** The size is
    `last_token_usage.input_tokens` of the newest `token_count` event. This
    count holds the cached part. Codex does not give the lifetime of its prompt
@@ -67,7 +73,7 @@ compare a Codex panel with it.
 10. **The warnings change no behavior.** Horizon does not change a limit, stop
     an agent or type a command.
 
-A mirrored panel shows the context size of a Codex panel through the existing
+A mirrored agent panel shows the last known context size through the existing
 fields of [`SYNC-151`](sync-contract.md). It does not show the pace,
 the instructions or a warning: that needs a change of the sync protocol.
 
@@ -75,6 +81,8 @@ the instructions or a warning: that needs a change of the sync protocol.
 
 | Check | Expected result | Test |
 | --- | --- | --- |
+| Agy and Pi input with cache reads, then a summary | Only the request gives a size. No cache time appears. | `agy_request_reports_model_effort_and_input_until_a_checkpoint`, `pi_request_uses_only_assistant_input_and_resets_on_large_compactions` |
+| A new Grok size, an old file and a symbolic link | Only the new size in the indexed session appears. | `indexed_grok_session_refreshes_only_valid_context_and_reads_the_last_assistant_model` |
 | A Codex request, then a compaction | The size is the input count with no cache time. The compaction removes it. | `a_codex_request_gives_its_input_size_without_a_cache_state_until_a_compaction` |
 | Claude Code and Codex records with repeated identities | Both give the same pace. | `both_agents_give_a_compaction_pace_from_their_records` |
 | A `compacted` record longer than the line limit | The scan counts the compaction from the start of the line. A nested type does not count. | `a_codex_compaction_longer_than_the_line_limit_counts`, `only_the_type_of_a_long_line_makes_it_a_codex_compaction` |
