@@ -148,8 +148,9 @@ fn sync_home_settings_browser_routes_round_trip_through_the_home() {
     let routes = BrowserRoutes(vec![BrowserRoute {
         name: "fixture".into(),
         proxy: "socks5://127.0.0.1:18080".into(),
+        is_default: true,
     }]);
-    let write = HomeSettingsEdit::BrowserRoutes(routes.clone());
+    let write = HomeSettingsEdit::BrowserRoutes((&routes).into());
     let saved = away
         .request_home_settings(session, Some(&initial), write)
         .expect("save routes");
@@ -165,6 +166,13 @@ fn sync_home_settings_browser_routes_round_trip_through_the_home() {
         }])
     );
     assert_ne!(snapshot.revision, initial.revision);
+    assert_eq!(
+        snapshot
+            .browser_routes
+            .as_ref()
+            .and_then(|r| r.default_route.as_deref()),
+        Some("fixture")
+    );
     let disk = Config::load(Some(&app.config_path)).expect("saved settings");
     assert_eq!(disk.browser_routes, routes);
     assert_eq!(app.template_config.browser_routes, routes);
@@ -172,7 +180,7 @@ fn sync_home_settings_browser_routes_round_trip_through_the_home() {
         .request_home_settings(
             session,
             Some(&initial),
-            HomeSettingsEdit::BrowserRoutes(BrowserRoutes::default()),
+            HomeSettingsEdit::BrowserRoutes((&BrowserRoutes::default()).into()),
         )
         .expect("stale save");
     app.handle_home_settings(wait(|| home.take_settings_call()));

@@ -32,6 +32,53 @@ use crate::{
     named_secrets::{NamedSecretVault, SecretName, check_value},
 };
 
+impl From<&BrowserRoutes> for HomeBrowserRoutes {
+    fn from(settings: &BrowserRoutes) -> Self {
+        Self {
+            routes: settings
+                .0
+                .iter()
+                .map(|route| HomeBrowserRoute {
+                    name: route.name.clone(),
+                    proxy: route.proxy.clone(),
+                })
+                .collect(),
+            default_route: Some(settings.default_name().to_owned()),
+        }
+    }
+}
+
+impl BrowserRoutes {
+    /// Convert a validated snapshot for the editor. The home checks the
+    /// selection again against the new list before it saves an edit.
+    #[must_use]
+    pub fn from_home(routes: &HomeBrowserRoutes) -> Self {
+        Self(
+            routes
+                .routes
+                .iter()
+                .map(|route| BrowserRoute {
+                    name: route.name.clone(),
+                    proxy: route.proxy.clone(),
+                    is_default: routes.default_route.as_deref() == Some(route.name.as_str()),
+                })
+                .collect(),
+        )
+    }
+
+    /// Compare a draft without copying the proxies on every frame.
+    #[must_use]
+    pub fn matches_home(&self, saved: &HomeBrowserRoutes) -> bool {
+        saved.default_route.as_deref().unwrap_or(crate::browser::route::DIRECT) == self.default_name()
+            && self.0.len() == saved.routes.len()
+            && self
+                .0
+                .iter()
+                .zip(&saved.routes)
+                .all(|(a, b)| a.name == b.name && a.proxy == b.proxy)
+    }
+}
+
 /// Unsent edits stay in RAM. The subscriber seals a value before it enters the wire codec.
 pub enum HomeSettingsEdit {
     AppDecision {
@@ -45,7 +92,7 @@ pub enum HomeSettingsEdit {
     },
     Inspect,
     Agents(HomeAgentOptions),
-    BrowserRoutes(BrowserRoutes),
+    BrowserRoutes(HomeBrowserRoutes),
     Streaming(HomeStreamingOptions),
     Store {
         name: SecretName,
@@ -63,16 +110,7 @@ impl HomeSettingsEdit {
             Self::AppDecision { ticket, decision } => app::action(ticket, decision),
             Self::Tests { scope, source } => return source.seal(scope, revision, key),
             Self::Agents(a) => Action::Agents(a),
-            Self::BrowserRoutes(routes) => Action::BrowserRoutes(HomeBrowserRoutes {
-                routes: routes
-                    .0
-                    .iter()
-                    .map(|route| HomeBrowserRoute {
-                        name: route.name.clone(),
-                        proxy: route.proxy.clone(),
-                    })
-                    .collect(),
-            }),
+            Self::BrowserRoutes(routes) => Action::BrowserRoutes(routes),
             Self::Streaming(s) => Action::Streaming(s),
             Self::Remove(name) => Action::Remove(name.to_string()),
             Self::Store { name, replace, value } => {
@@ -276,16 +314,14 @@ fn prepare(
             config.features.watch_machine_sessions = a.watch_machines;
         }
         Action::BrowserRoutes(routes) => {
-            let parsed = BrowserRoutes(
-                routes
-                    .routes
-                    .iter()
-                    .map(|route| BrowserRoute {
-                        name: route.name.clone(),
-                        proxy: route.proxy.clone(),
-                    })
-                    .collect(),
-            );
+            let mut parsed = BrowserRoutes::from_home(routes);
+            // Old clients cannot see the selection. Refuse an edit that would
+            // remove it instead of silently switching new panels to Direct.
+            let name = routes
+                .default_route
+                .as_deref()
+                .unwrap_or_else(|| config.browser_routes.default_name());
+            parsed.select_default(name).map_err(|_| Outcome::Invalid)?;
             parsed.validate().map_err(|_| Outcome::Invalid)?;
             config.browser_routes = parsed;
         }
@@ -341,21 +377,18 @@ fn snapshot(
         jpeg_only: !config.sync.device_mirror.video_codec.allows_h264(),
         max_fps: config.sync.device_mirror.max_fps,
     };
-    let browser_routes = HomeBrowserRoutes {
-        routes: config
-            .browser_routes
-            .0
-            .iter()
-            .map(|route| HomeBrowserRoute {
-                name: route.name.clone(),
-                proxy: route.proxy.clone(),
-            })
-            .collect(),
-    };
+    let browser_routes = HomeBrowserRoutes::from(&config.browser_routes);
     // Only public metadata enters the edit revision. Replacing a value also changes the row version.
     let mut stamp = DefaultHasher::new();
     let public_key = key.public_key().to_bytes().to_vec();
-    (&public_key, agents, streaming, &browser_routes.routes).hash(&mut stamp);
+    (
+        &public_key,
+        agents,
+        streaming,
+        &browser_routes.routes,
+        &browser_routes.default_route,
+    )
+        .hash(&mut stamp);
     // Reload must expose a stored grant even if the vault was locked at startup.
     let tests = if let Some(host) = host {
         let node = config.sync.effective_node_id();
@@ -474,10 +507,11 @@ mod tests {
         let vault = NamedSecretVault::from_memory(SecretStore::in_memory().expect("private store"));
         let mut config = Config::default();
         let before = snapshot(&config, &vault, &key, None).expect("snapshot");
-        let edit = HomeSettingsEdit::BrowserRoutes(BrowserRoutes(vec![BrowserRoute {
+        let edit = HomeSettingsEdit::BrowserRoutes(HomeBrowserRoutes::from(&BrowserRoutes(vec![BrowserRoute {
             name: "fintermac".into(),
             proxy: "socks5://127.0.0.1:1080".into(),
-        }]));
+            is_default: false,
+        }])));
         let action = edit.seal(before.revision, &key.public_key().to_bytes()).expect("seal");
         prepare(&mut config, &action, before.revision, &key).expect("prepare");
         assert_eq!(config.browser_routes.0.len(), 1);
@@ -489,6 +523,7 @@ mod tests {
             "socks5://127.0.0.1:1080"
         );
         let invalid = Action::BrowserRoutes(HomeBrowserRoutes {
+            default_route: None,
             routes: vec![HomeBrowserRoute {
                 name: "direct".into(),
                 proxy: "socks5://127.0.0.1:1080".into(),
@@ -498,5 +533,44 @@ mod tests {
             prepare(&mut Config::default(), &invalid, 1, &key),
             Err(Outcome::Invalid)
         ));
+    }
+
+    #[test]
+    fn sync_home_settings_default_route_is_revision_checked_and_survives_legacy_edits() {
+        let key = SecretKey::generate(&mut OsRng);
+        let vault = NamedSecretVault::from_memory(SecretStore::in_memory().expect("private store"));
+        let mut config = Config::default();
+        let mut edit = HomeBrowserRoutes {
+            routes: vec![HomeBrowserRoute {
+                name: "office".into(),
+                proxy: "socks5://127.0.0.1:1080".into(),
+            }],
+            default_route: None,
+        };
+        let apply = |config: &mut Config, edit: &HomeBrowserRoutes| {
+            prepare(config, &Action::BrowserRoutes(edit.clone()), 1, &key)
+        };
+        apply(&mut config, &edit).expect("legacy list");
+        let before = snapshot(&config, &vault, &key, None).expect("direct");
+        assert_eq!(
+            before.browser_routes.as_ref().and_then(|r| r.default_route.as_deref()),
+            Some("direct")
+        );
+        edit.default_route = Some("office".into());
+        apply(&mut config, &edit).expect("select office");
+        let after = snapshot(&config, &vault, &key, None).expect("office");
+        assert_ne!(before.revision, after.revision);
+        assert_eq!(after.browser_routes.as_ref(), Some(&edit));
+        edit.default_route = None;
+        apply(&mut config, &edit).expect("legacy edit");
+        assert_eq!(config.browser_routes.default_name(), "office");
+        edit.routes.clear();
+        assert!(matches!(apply(&mut config, &edit), Err(Outcome::Invalid)));
+        edit.default_route = Some("unknown".into());
+        assert!(matches!(apply(&mut config, &edit), Err(Outcome::Invalid)));
+        assert_eq!(config.browser_routes.default_name(), "office");
+        edit.default_route = Some("direct".into());
+        apply(&mut config, &edit).expect("explicit direct");
+        assert!(config.browser_routes.is_empty());
     }
 }

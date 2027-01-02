@@ -6,7 +6,7 @@ use horizon_core::browser::manifest::recovery::{REMOTE_ALLOCATION_PENDING_CODE, 
 use horizon_core::browser::manifest::{
     self, BrowserCreateAuditStatus, BrowserCreateRequest, BrowserCreateResult, ManifestWorkspace,
 };
-use horizon_core::browser::{BackendAvailability, BackendKind, route};
+use horizon_core::browser::{BackendAvailability, BackendKind};
 use horizon_core::{PanelKind, PanelOptions};
 
 use super::HorizonApp;
@@ -133,40 +133,35 @@ impl HorizonApp {
             return;
         }
 
-        let mut browser_config = self.template_config.browser.clone();
-        browser_config.backend = backend;
-        if let Err(error) = self.apply_requested_route(&mut browser_config, request.route.as_deref()) {
-            fail_create(
-                &mut self.browser_create_host.io,
-                &request,
-                error.code(),
-                &error.to_string(),
-            );
-            return;
-        }
-        let options = duplicate.unwrap_or_else(|| PanelOptions {
-            command: request.url.clone(),
-            kind: PanelKind::Browser,
-            visible: request.visible,
-            browser_config: Some(browser_config),
-            browser_isolated: request.isolated,
-            remote_session: None,
-            ..PanelOptions::default()
-        });
+        let options = if let Some(options) = duplicate {
+            options
+        } else {
+            let mut browser_config = self.template_config.browser.clone();
+            browser_config.backend = backend;
+            if let Err(error) = self
+                .template_config
+                .browser_routes
+                .apply_to_new_panel(&mut browser_config, request.route.as_deref())
+            {
+                fail_create(
+                    &mut self.browser_create_host.io,
+                    &request,
+                    error.code(),
+                    &error.to_string(),
+                );
+                return;
+            }
+            PanelOptions {
+                command: request.url.clone(),
+                kind: PanelKind::Browser,
+                visible: request.visible,
+                browser_config: Some(browser_config),
+                browser_isolated: request.isolated,
+                remote_session: None,
+                ..PanelOptions::default()
+            }
+        };
         self.open_requested_browser_panel(request, actor_panel, options, started_at);
-    }
-
-    /// Sets the egress of a local create to its named route, or to the direct
-    /// network when it names none.
-    fn apply_requested_route(
-        &self,
-        browser_config: &mut horizon_core::browser::BrowserConfig,
-        name: Option<&str>,
-    ) -> Result<(), route::RouteError> {
-        let resolved = name
-            .map(|name| self.template_config.browser_routes.resolve(name))
-            .transpose()?;
-        route::apply(browser_config, resolved.as_ref())
     }
 
     /// Opens the panel of a create whose request is resolved, and audits its
@@ -552,6 +547,78 @@ mod tests {
             "a second round of applies answers nothing more"
         );
         assert_eq!(app.board.panels.len(), panels, "neither claim opens a panel");
+    }
+
+    #[test]
+    fn browser_routes_select_the_profile_before_local_and_agent_panels_start() {
+        let (temp, mut app) = test_app();
+        app.template_config.browser.command = Some(temp.path().join("missing-chrome").to_string_lossy().into_owned());
+        app.template_config.browser.profile_root = Some(temp.path().join("profiles"));
+        app.template_config.browser.backend = BackendKind::ChromiumCdp;
+        app.template_config
+            .browser_routes
+            .0
+            .push(horizon_core::browser::route::BrowserRoute {
+                name: "office".into(),
+                proxy: "http://proxy.test:8080".into(),
+                is_default: true,
+            });
+        let workspace_id = app.board.create_workspace("alpha");
+        let agent = app.board.create_panel(agent_options(), workspace_id).expect("agent");
+        let actor = browser_actor(&app.board.panel(agent).expect("agent").local_id);
+        let local = app
+            .create_panel_with_options(
+                PanelOptions {
+                    kind: PanelKind::Browser,
+                    browser_config: Some(app.template_config.browser.clone()),
+                    ..PanelOptions::default()
+                },
+                workspace_id,
+            )
+            .expect("local browser");
+        let mut panels = vec![local];
+        for route in [None, Some("direct")] {
+            let mut request = BrowserCreateRequest::for_tests("agent");
+            request.actor.clone_from(&actor);
+            request.host_instance = Some(manifest::host_instance().to_string());
+            request.route = route.map(str::to_owned);
+            app.start_requested_browser(
+                request,
+                ActorPanel {
+                    panel_id: agent,
+                    workspace_id,
+                },
+                None,
+            );
+            app.settle_browser_host_io();
+            let created = app
+                .board
+                .panels
+                .iter()
+                .find(|p| p.kind == PanelKind::Browser && !panels.contains(&p.id))
+                .expect("new browser");
+            panels.push(created.id);
+        }
+        app.template_config
+            .browser_routes
+            .select_default("direct")
+            .expect("clear default");
+        for (index, id) in panels.into_iter().enumerate() {
+            let panel = app.board.panel(id).expect("open");
+            let browser = panel.browser().expect("browser");
+            if index < 2 {
+                assert_eq!(browser.route_name(), Some("office"));
+                assert_eq!(browser.shared_profile_id(), Some(panel.local_id.as_str()));
+            } else {
+                assert_eq!(browser.route_name(), None);
+                assert_eq!(
+                    browser.shared_profile_id(),
+                    Some(horizon_core::browser::DEFAULT_BROWSER_PROFILE_ID)
+                );
+            }
+            app.close_panel(id);
+        }
+        app.board.shutdown_terminal_panels();
     }
 
     #[test]

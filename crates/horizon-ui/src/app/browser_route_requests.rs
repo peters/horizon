@@ -11,7 +11,7 @@ use horizon_core::browser::manifest::{
     self,
     route::{self, RouteOperation, RouteOutcome},
 };
-use horizon_core::browser::route::{DIRECT, PanelRoute, RouteError};
+use horizon_core::browser::route::{PanelRoute, RouteError};
 
 use super::HorizonApp;
 use super::answer_retries::{RefusedAnswer, RefusedAnswers};
@@ -164,7 +164,7 @@ impl HorizonApp {
             }
         };
         match &request.operation {
-            RouteOperation::List => RouteOutcome::listed(self.template_config.browser_routes.summaries()),
+            RouteOperation::List => RouteOutcome::listed(&self.template_config.browser_routes),
             RouteOperation::Set { panel_id, route } => self
                 .set_requested_route(&request.actor, workspace_id, panel_id, route)
                 .unwrap_or_else(|(code, message)| RouteOutcome::failed(op, code, message)),
@@ -225,10 +225,7 @@ impl HorizonApp {
 
     /// The route of a name: a configured route, or `None` for `direct`.
     pub(in crate::app) fn resolve_route_name(&self, name: &str) -> Result<Option<PanelRoute>, RouteError> {
-        if name == DIRECT {
-            return Ok(None);
-        }
-        self.template_config.browser_routes.resolve(name).map(Some)
+        self.template_config.browser_routes.resolve_choice(name)
     }
 
     fn write_browser_route_answer(&mut self, answer: RouteAnswer) {

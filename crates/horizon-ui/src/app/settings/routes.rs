@@ -3,75 +3,123 @@
 
 use egui::{Align, Layout, RichText, Ui};
 use horizon_core::Config;
-use horizon_core::browser::route::{BrowserRoute, MAX_ROUTES};
+use horizon_core::browser::route::{BrowserRoute, BrowserRoutes, DIRECT, MAX_ROUTES};
 
 use super::widgets::{self, TextWellOptions};
 use crate::theme;
 
-const ROUTES_INTRO_NOTE: &str = "A route sends one browser panel through a proxy, for example an SSH tunnel \
-    (ssh -D 1080 host) to another machine. Choose the route in the panel's toolbar or its menu. Agents see the \
-    names, never the address.";
-
-const ROUTES_SCHEME_NOTE: &str = "socks5:// also looks up site names at the proxy. http:// and https:// (Chromium \
-    only) are HTTP proxies. A proxy address holds no user name or password.";
+pub(super) const ROUTES_SCHEME_NOTE: &str = "SOCKS5 also looks up site names at the proxy. Only Chromium supports \
+    HTTPS proxies. Do not include a user name or password.";
 
 /// Render the network routes card. Returns `true` when a route changed.
 pub(super) fn render_card(ui: &mut Ui, config: &mut Config) -> bool {
+    let routes = &mut config.browser_routes;
     let mut changed = false;
+    let can_add = routes.0.len() < MAX_ROUTES;
     let mut add_clicked = false;
-    let can_add = config.browser_routes.0.len() < MAX_ROUTES;
-
     let mut header_action = |ui: &mut Ui| {
-        if widgets::secondary_button_enabled(ui, "Add route", can_add).clicked() {
-            add_clicked = true;
-        }
+        add_clicked = widgets::secondary_button_enabled(ui, "Add route", can_add).clicked();
     };
-
-    let heading = if config.browser_routes.0.is_empty() {
+    let heading = if routes.is_empty() {
         "BROWSER NETWORK ROUTES".to_string()
     } else {
-        format!("BROWSER NETWORK ROUTES  ·  {}", config.browser_routes.0.len())
+        format!("BROWSER NETWORK ROUTES  ·  {}", routes.0.len())
     };
     widgets::card(ui, &heading, Some(&mut header_action), |ui, scope| {
-        scope.note_row(ui, ROUTES_INTRO_NOTE);
-
-        let mut remove = None;
-        for (index, route) in config.browser_routes.0.iter_mut().enumerate() {
-            changed |= render_route_row(ui, scope, index, route, &mut remove);
-        }
-
-        if config.browser_routes.0.is_empty() {
-            scope.note_row(
-                ui,
-                "No browser routes yet. Add one to send a browser panel through a proxy.",
-            );
-        }
-
-        if let Some(index) = remove {
-            config.browser_routes.0.remove(index);
-            changed = true;
-        }
-
-        if let Err(error) = config.browser_routes.validate() {
+        changed = render_rows(ui, scope, routes, true);
+        if let Err(error) = routes.validate() {
             scope.body_row(ui, |ui| {
                 ui.add(
                     egui::Label::new(RichText::new(error.to_string()).color(theme::PALETTE_RED()).size(12.5)).wrap(),
                 );
             });
         }
-
         scope.note_row(ui, ROUTES_SCHEME_NOTE);
     });
-
     if add_clicked {
-        config.browser_routes.0.push(BrowserRoute {
-            name: format!("route-{}", config.browser_routes.0.len() + 1),
-            proxy: "socks5://127.0.0.1:1080".to_string(),
-        });
+        add_route(routes);
+    }
+    changed || add_clicked
+}
+
+pub(super) fn add_route(routes: &mut BrowserRoutes) {
+    let Some(name) = (1..=MAX_ROUTES)
+        .map(|index| format!("route-{index}"))
+        .find(|name| !routes.0.iter().any(|route| route.name == *name))
+    else {
+        return;
+    };
+    routes.0.push(BrowserRoute {
+        name,
+        proxy: "socks5://127.0.0.1:1080".to_string(),
+        is_default: false,
+    });
+}
+
+pub(super) fn render_rows(
+    ui: &mut Ui,
+    scope: &mut widgets::CardScope,
+    routes: &mut BrowserRoutes,
+    supports_default: bool,
+) -> bool {
+    scope.note_row(
+        ui,
+        "A route sends browser traffic through a proxy. Agents see route names, never the address.",
+    );
+    if routes.is_empty() {
+        scope.note_row(
+            ui,
+            "No browser routes yet. Add one to send a browser panel through a proxy.",
+        );
+        return false;
+    }
+    let mut changed = if supports_default {
+        default_picker(ui, scope, routes)
+    } else {
+        scope.note_row(ui, "Update this home to choose a default route.");
+        false
+    };
+    let mut remove = None;
+    for (index, route) in routes.0.iter_mut().enumerate() {
+        changed |= render_route_row(ui, scope, index, route, &mut remove);
+    }
+    if let Some(index) = remove {
+        routes.0.remove(index);
         changed = true;
     }
-
     changed
+}
+
+fn default_picker(ui: &mut Ui, scope: &mut widgets::CardScope, routes: &mut BrowserRoutes) -> bool {
+    let mut selected = None;
+    let current = routes.default_name();
+    scope.setting_row(
+        ui,
+        "Default route",
+        "New local panels, including those agents open, use this route. A proxy gives each panel a separate profile. Open panels keep their route.",
+        None,
+        174.0,
+        |ui| {
+            egui::ComboBox::from_id_salt("browser-default-route")
+                .selected_text(if current == DIRECT { "Direct" } else { current })
+                .width(ui.available_width().min(174.0))
+                .truncate()
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(current == DIRECT, "Direct").clicked() {
+                        selected = Some(DIRECT.to_owned());
+                    }
+                    for route in &routes.0 {
+                        if ui.selectable_label(route.is_default, &route.name).clicked() {
+                            selected = Some(route.name.clone());
+                        }
+                    }
+                });
+        },
+    );
+    let Some(name) = selected.filter(|name| name != current) else {
+        return false;
+    };
+    routes.select_default(&name).is_ok()
 }
 
 fn render_route_row(
@@ -119,7 +167,8 @@ fn render_route_row(
                 )
                 .changed();
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::danger_button(ui, "Delete")
+                    if widgets::danger_button_enabled(ui, "Delete", !route.is_default)
+                        .on_disabled_hover_text("Choose another default route or Direct before you delete this route.")
                         .on_hover_text("Remove this route")
                         .clicked()
                     {
@@ -145,7 +194,8 @@ fn render_route_row(
                 )
                 .changed();
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::danger_button(ui, "Delete")
+                    if widgets::danger_button_enabled(ui, "Delete", !route.is_default)
+                        .on_disabled_hover_text("Choose another default route or Direct before you delete this route.")
                         .on_hover_text("Remove this route")
                         .clicked()
                     {

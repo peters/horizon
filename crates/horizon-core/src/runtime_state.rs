@@ -101,7 +101,7 @@ impl RuntimeState {
     #[must_use]
     pub fn from_config(config: &Config) -> Self {
         let mut next_workspace_x = 0.0;
-        let workspaces = config
+        let mut workspaces: Vec<_> = config
             .workspaces
             .iter()
             .enumerate()
@@ -111,6 +111,7 @@ impl RuntimeState {
                 WorkspaceState::from_config(workspace_index, workspace, resolved_position)
             })
             .collect();
+        apply_template_browser_route(config, &mut workspaces);
 
         Self {
             version: RUNTIME_STATE_VERSION,
@@ -388,6 +389,46 @@ impl RuntimeState {
             // The app sets the saved views; a board does not own a view.
             ..Self::default()
         }
+    }
+}
+
+/// New templates enter the restore path after this step. Do not save an
+/// unusable route or let a refused browser start on the direct network.
+fn apply_template_browser_route(config: &Config, workspaces: &mut [WorkspaceState]) {
+    if config.browser_routes.default_route().is_none() {
+        return;
+    }
+    let mut browser = config.browser.clone();
+    let profile = config
+        .browser_routes
+        .apply_to_new_panel(&mut browser, None)
+        .map(|()| BrowserProfileState {
+            backend: Some(browser.backend),
+            route: crate::browser::route::of_config(&browser),
+            root: browser.profile_root,
+            ..BrowserProfileState::default()
+        });
+    for workspace in workspaces {
+        workspace.panels.retain_mut(|panel| {
+            if panel.kind != PanelKind::Browser {
+                return true;
+            }
+            match &profile {
+                Ok(profile) => {
+                    panel.browser_profile = Some(profile.clone());
+                    true
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        workspace = %workspace.name,
+                        panel = %panel.name,
+                        %error,
+                        "refused browser panel in workspace template"
+                    );
+                    false
+                }
+            }
+        });
     }
 }
 

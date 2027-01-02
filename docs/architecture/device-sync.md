@@ -3086,7 +3086,12 @@ The embedded hub accepts one request at a time from each subscriber with
 internal publisher. A bounded channel takes the request to the home process.
 The settings worker reads the local store and the metadata of named secrets.
 The allowed changes are three agent options, the video codec, the frame rate
-limit and individual named secrets. When the home supports test connections,
+limit, browser network routes and individual named secrets.
+The optional `default_route` of `HomeBrowserRoutes` selects the route for new local browser panels on that home.
+Use one revision for the selection and the list.
+Keep the selection on a write from an older client or refuse the write if the selected name is missing.
+See [HS-03](../testing/procedures/home-settings.md#63-hs-03--check-home-options).
+When the home supports test connections,
 the same channel can grant or withdraw test access and check a plan.
 Access lasts until restart by default. A home advertising `can_remember`
 can keep approval for a selected pair already in that home's vault.

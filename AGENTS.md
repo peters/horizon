@@ -63,6 +63,13 @@ While you develop, run `python3 scripts/test-focus.py`: it selects the tests fro
 - Follow [the ADR for this rule](docs/architecture/living-adrs.md). The local readiness script and **Repo checks** examine the committed change. Review the relevance of the record and run the applicable checks. Prose outside executable inputs does not need an ADR.
 - A [version update of existing dependencies alone](docs/architecture/living-adrs.md#existing-dependency-versions) does not need an ADR. Keep all dependency safety and review checks. An update that also changes code, features or workflow behavior needs a record.
 
+### Feature platforms
+
+Before you add or change a feature, determine which platforms the user wants.
+For example, the feature can apply to desktop, mobile or both.
+If the request and the agreed scope leave this unclear, ask the user before you write code.
+Use the answer for implementation and tests on each selected platform.
+
 ### Feature skills
 
 - When you add or change a feature, add a focused skill or update the existing skill that covers it. Keep the guidance correct for the current behavior, MCP tools, supported platforms, setup requirements, and limitations.

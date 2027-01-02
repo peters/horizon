@@ -10,6 +10,29 @@ use horizon_core::browser::manifest::route::{self, RouteOperation, RouteOutcome}
 
 use super::{CallerResolutionError, HOST_POLL_INTERVAL, McpCallerIdentity};
 
+/// The shared browser server has no settings. Describe the policy of this
+/// host on both discovery paths without changing the input contract.
+pub(super) fn describe_create_default(tool: &mut super::Tool) {
+    const POLICY: &str = "Omit route to use default_route from browser_route list for a new local panel. Set route=direct to use the direct network for this panel only. Routed panels use an isolated profile.";
+    if tool.name != "browser_create" {
+        return;
+    }
+    if let Some(description) = &mut tool.description {
+        *description = description
+            .replace("Omit route for the direct network", POLICY.trim_end_matches('.'))
+            .into();
+    }
+    let schema = std::sync::Arc::make_mut(&mut tool.input_schema);
+    if let Some(description) = schema
+        .get_mut("properties")
+        .and_then(|props| props.pointer_mut("/route/description"))
+    {
+        *description = serde_json::Value::String(format!(
+            "A configured route name for a local Chromium or Firefox panel. {POLICY} A target or Safari refuses an explicit route."
+        ));
+    }
+}
+
 pub(super) async fn dispatch_browser_route_for_at(
     root: Option<&Path>,
     caller: &McpCallerIdentity,

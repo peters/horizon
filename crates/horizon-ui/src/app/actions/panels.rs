@@ -41,6 +41,9 @@ impl HorizonApp {
         let started = Instant::now();
         let kind = options.kind;
         normalize_new_panel_resume(&mut options);
+        self.template_config
+            .browser_routes
+            .apply_to_panel_options(&mut options)?;
         options.transcript_root.clone_from(&self.transcript_root);
         let options = self.placed_options(options, workspace_id).inspect_err(|_| {
             crate::desktop_profile::panel(kind, started.elapsed(), std::time::Duration::ZERO, false);

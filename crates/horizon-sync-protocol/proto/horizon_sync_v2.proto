@@ -2261,6 +2261,9 @@ message HomeBrowserRoute {
 // The browser routes of the home. A route holds no user name or password.
 message HomeBrowserRoutes {
   repeated HomeBrowserRoute routes = 1;
+  // A route name or "direct". Older peers omit this field. On a write,
+  // absence keeps the current choice and cannot remove a selected route.
+  optional string default_route = 2;
 }
 
 message HomeSettingsRequest {

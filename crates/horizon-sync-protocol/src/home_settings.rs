@@ -51,14 +51,18 @@ fn valid_home_browser_proxy(text: &str) -> bool {
         && (lower.starts_with("socks5://") || lower.starts_with("http://") || lower.starts_with("https://"))
 }
 
-fn valid_home_browser_routes(routes: &[crate::HomeBrowserRoute]) -> bool {
+fn valid_home_browser_routes(routes: &crate::HomeBrowserRoutes) -> bool {
     let mut names = HashSet::new();
-    routes.len() <= MAX_HOME_BROWSER_ROUTES
-        && routes.iter().all(|route| {
+    routes.routes.len() <= MAX_HOME_BROWSER_ROUTES
+        && routes.routes.iter().all(|route| {
             valid_home_browser_route_name(&route.name)
                 && valid_home_browser_proxy(&route.proxy)
                 && names.insert(route.name.as_str())
         })
+        && routes
+            .default_route
+            .as_deref()
+            .is_none_or(|name| name == "direct" || names.contains(name))
 }
 
 impl crate::HomeTestNames {
@@ -114,7 +118,7 @@ impl HomeSettingsRequest {
             }
             Some(Action::Remove(n)) => self.revision != 0 && valid_home_secret_identifier(n),
             Some(Action::Tests(edit)) => self.revision != 0 && edit.valid(),
-            Some(Action::BrowserRoutes(routes)) => self.revision != 0 && valid_home_browser_routes(&routes.routes),
+            Some(Action::BrowserRoutes(routes)) => self.revision != 0 && valid_home_browser_routes(routes),
             _ => false,
         };
         (self.request_id > 0 && valid)
@@ -175,7 +179,7 @@ impl HomeSettingsReply {
             || !valid_test_rows(s)
             || s.browser_routes
                 .as_ref()
-                .is_some_and(|routes| !valid_home_browser_routes(&routes.routes))
+                .is_some_and(|routes| !valid_home_browser_routes(routes))
             || s.app_review.len() > MAX_HOME_APP_REVIEW_BYTES
             || (!s.app_review.is_empty()
                 && s.tests
@@ -382,6 +386,7 @@ mod tests {
             revision: 1,
             action: Some(Action::BrowserRoutes(HomeBrowserRoutes {
                 routes: vec![route("fintermac", "socks5://127.0.0.1:1080")],
+                default_route: Some("fintermac".into()),
             })),
         };
         assert!(request.validate().is_ok());
@@ -398,11 +403,26 @@ mod tests {
                 .map(|index| route(&format!("r{index}"), "socks5://127.0.0.1:1080"))
                 .collect(),
         ] {
-            request.action = Some(Action::BrowserRoutes(HomeBrowserRoutes { routes }));
+            request.action = Some(Action::BrowserRoutes(HomeBrowserRoutes {
+                routes,
+                default_route: None,
+            }));
             assert!(request.validate().is_err());
         }
-        request.action = Some(Action::BrowserRoutes(HomeBrowserRoutes { routes: Vec::new() }));
-        assert!(request.validate().is_ok());
+        for name in ["", "removed", "http://proxy.test:8080", &"x".repeat(65)] {
+            request.action = Some(Action::BrowserRoutes(HomeBrowserRoutes {
+                default_route: Some(name.into()),
+                ..Default::default()
+            }));
+            assert!(request.validate().is_err(), "{name}");
+        }
+        for default_route in [Some("direct".into()), None] {
+            request.action = Some(Action::BrowserRoutes(HomeBrowserRoutes {
+                routes: vec![],
+                default_route,
+            }));
+            assert!(request.validate().is_ok());
+        }
         request.revision = 0;
         assert!(request.validate().is_err());
     }

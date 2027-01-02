@@ -51,8 +51,8 @@ sessions, so cookies, site storage, and sign-ins carry across panels and
 survive panel close. Pass `isolated: true` to `browser_create` when you need a
 clean, logged-out local Chromium or Firefox session (in the UI, **New isolated
 browser** opens one); its ephemeral profile is removed when its last panel
-closes. Passing a network `route` to `browser_create` automatically uses an
-isolated panel profile behind that proxy instead of `default`. Read `automation_disclosure` on `browser_list` and
+closes. A named route, including the default route of the home, gives the panel
+an isolated profile behind that proxy. Read `automation_disclosure` on `browser_list` and
 `browser_panel`. In the UI, hover the local backend picker or the remote identity
 header to read the same status. `common_signals_minimized` means the native
 `navigator.webdriver` getter is still native. On Firefox that result needs
@@ -658,8 +658,7 @@ refused with typed codes (`symlink_refused`, `invalid_input`,
 
 Use a network route when a site is region-locked or blocks the network of this
 machine (for example a cloud provider's addresses): the panel then sends its
-traffic through a proxy that the person configured, while other panels stay
-direct. The person names the routes in the Horizon settings (`browser_routes`,
+traffic through a proxy that the person configured. Existing panels keep their routes. The person names the routes in the Horizon settings (`browser_routes`,
 for example `fintermac` = `socks5://127.0.0.1:1080`); agents see and pass the
 names only, never a proxy address. The person edits the routes in Settings,
 Browsers, `Browser network routes`, and picks the route of a panel in its
@@ -668,7 +667,8 @@ menu; `browser_list` shows a route that the person picked too.
 
 `browser_route` operations are `list` and `set`.
 - `list` returns each configured route's `name` and proxy `kind` (`socks5`,
-  `http` or `https`).
+  `http` or `https`). Check `default_route` for the name or `direct`. An older
+  host omits the field and starts new panels on the direct network.
 - `set` with `panel_id` and `route` (a configured name, or `direct`) restarts a
   local Chromium or Firefox panel behind that route. The old browser stops
   before the replacement starts, and the page reloads at the same URL, so
@@ -679,6 +679,14 @@ menu; `browser_list` shows a route that the person picked too.
   panel already had that route. A restart that does not finish answers
   `restart_failed` or `restart_timeout` with the route that the panel now has;
   call `browser_panel` before you continue.
+
+For a new local panel, omit `route` in `browser_create` to use **Default route**
+from the settings of that host. Use `route: "direct"` for a direct connection
+only when the task calls for it. A named default must work with the selected
+engine. A duplicate keeps the source route. A remote target uses its provider.
+The person can change the default in **Browsers** or **Browser routes** on a
+connected home. The tools change individual panels only.
+A CLI plan on an existing panel keeps its route.
 
 Prefer `browser_create` with `route: "<name>"` when you open a panel for a
 routed site: it automatically opens in an isolated panel profile behind that
