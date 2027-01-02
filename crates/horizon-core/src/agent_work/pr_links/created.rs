@@ -156,17 +156,16 @@ impl PrCreations {
     fn codex<'a>(&mut self, record: &'a Value) -> Option<&'a str> {
         let payload = &record["payload"];
         match (record["type"].as_str()?, payload["type"].as_str()?) {
-            ("event_msg", "exec_command_end") if payload["exit_code"].as_i64() == Some(0) => {
-                let [shell, flags, command] = payload["command"].as_array()?.as_slice() else {
-                    return None;
-                };
-                if !matches!(shell.as_str()?.rsplit('/').next()?, "bash" | "sh" | "zsh")
-                    || !matches!(flags.as_str()?, "-lc" | "-c")
-                    || !runs_create(command.as_str()?)
+            ("event_msg", "exec_command_end") => codex_create_output(payload, "stdout"),
+            ("event_msg", "item_completed") => {
+                let item = &payload["item"];
+                if item["type"] != "CommandExecution"
+                    || item["source"] != "unified_exec_startup"
+                    || item["status"] != "completed"
                 {
                     return None;
                 }
-                payload["stdout"].as_str()
+                codex_create_output(item, "aggregated_output")
             }
             ("response_item", "function_call") => {
                 let args = command_args(payload, "exec_command");
@@ -233,6 +232,20 @@ impl PrCreations {
             _ => None,
         }
     }
+}
+
+fn codex_create_output<'a>(item: &'a Value, output_field: &str) -> Option<&'a str> {
+    let [shell, flags, command] = item["command"].as_array()?.as_slice() else {
+        return None;
+    };
+    if item["exit_code"].as_i64() != Some(0)
+        || !matches!(shell.as_str()?.rsplit('/').next()?, "bash" | "sh" | "zsh")
+        || !matches!(flags.as_str()?, "-lc" | "-c")
+        || !runs_create(command.as_str()?)
+    {
+        return None;
+    }
+    item[output_field].as_str()
 }
 
 fn background_task_id(content: &str) -> Option<&str> {

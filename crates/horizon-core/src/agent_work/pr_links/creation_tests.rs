@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::LinkedPullRequest;
 use crate::PanelKind;
 use crate::agent_work::lifecycle::{PolledWorkContext, SessionFactsCache, WatchedAgentPoll, WatchedPanelGitTarget};
-use crate::agent_work::{TurnLedger, WorkStore};
+use crate::agent_work::{ResolvedSessionFacts, TurnLedger, WorkStore};
 
 const URL: &str = "https://github.com/example/board/pull/42";
 const CREATE: &str = "cd project && git push -u origin topic && gh pr create --title 'Fix' --body-file note.md";
@@ -22,7 +22,7 @@ fn target(kind: PanelKind) -> WatchedPanelGitTarget {
     }
 }
 
-fn read(cache: &mut SessionFactsCache, kind: PanelKind, path: &Path) -> Vec<LinkedPullRequest> {
+fn resolve(cache: &mut SessionFactsCache, kind: PanelKind, path: &Path) -> ResolvedSessionFacts {
     let store = WorkStore::new(&path.with_extension("home"));
     let mut poll = WatchedAgentPoll::default();
     let ledger = TurnLedger {
@@ -39,8 +39,11 @@ fn read(cache: &mut SessionFactsCache, kind: PanelKind, path: &Path) -> Vec<Link
             ledger,
         }),
     );
-    let result = cache.resolve_with_briefs(&store, None, &[target(kind)], &poll);
-    result
+    cache.resolve_with_briefs(&store, None, &[target(kind)], &poll)
+}
+
+fn read(cache: &mut SessionFactsCache, kind: PanelKind, path: &Path) -> Vec<LinkedPullRequest> {
+    resolve(cache, kind, path)
         .linked_pull_requests
         .get("panel")
         .map_or_else(Vec::new, |set| set.entries().to_vec())
@@ -286,6 +289,114 @@ fn codex_requires_a_matching_call_and_a_successful_exit() {
     let mut calls: Vec<_> = (0..17).map(|id| codex_call(&id.to_string())).collect();
     calls.push(codex_output("0", 0));
     assert_eq!(scan(kind, &calls), []);
+}
+
+fn codex_completed_command(command: &str, output: &str) -> Value {
+    json!({
+        "timestamp":"2026-04-01T10:00:00.250Z","type":"event_msg",
+        "payload":{"type":"item_completed","item":{
+            "type":"CommandExecution","source":"unified_exec_startup","status":"completed",
+            "command":["/bin/bash","-lc",command],"exit_code":0,"aggregated_output":output
+        }}
+    })
+}
+
+#[test]
+fn sync_codex_completed_commands_link_open_and_merged_rows_to_one_panel() {
+    use horizon_sync_protocol::{PullRequestRow, PullRequestState};
+
+    use crate::sync::{SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration, pull_requests_node};
+
+    let mut file = tempfile::NamedTempFile::new().expect("file");
+    let mut cache = SessionFactsCache::default();
+    let mut catalog = SyncNodeCatalog::default();
+    catalog.panels.push(SyncPanelRegistration::new(
+        "panel",
+        "ws",
+        "Agent",
+        SyncPanelKind::Codex,
+        None,
+    ));
+    for number in 42..=44 {
+        let attachment = if number == 43 { "" } else { " --attach 'proof.gif'" };
+        let command = format!(
+            "set -e\ntest \"$(git rev-parse HEAD)\" = abc\ntest \"$(git rev-parse origin/fix/topic)\" = abc\n\
+             gh pr create --repo example/board --base main --head fix/topic --assignee @me \
+             --title 'fix(panel): restore a label' --body-file 'body.md'{attachment}"
+        );
+        let url = format!("https://github.com/example/board/pull/{number}");
+        let output = format!("{url}\nhint: wait for a review with\n    gh event listen --resource {url}\n");
+        let text = codex_completed_command(&command, &output).to_string();
+        let (start, end) = text.split_at(text.len() / 2);
+        write!(file, "{start}").expect("partial record");
+        let before = read(&mut cache, PanelKind::Codex, file.path());
+        assert!(!before.iter().any(|entry| entry.number == number));
+        writeln!(file, "{end}").expect("complete record");
+    }
+
+    let facts = resolve(&mut cache, PanelKind::Codex, file.path());
+    let mut rows = [42, 43, 44, 45].map(|number| PullRequestRow {
+        repository: "Example/Board".into(),
+        number,
+        state: if number < 44 {
+            PullRequestState::Merged
+        } else {
+            PullRequestState::Open
+        } as i32,
+        ..PullRequestRow::default()
+    });
+    pull_requests_node::attach_panel_ids_for_catalog(&mut rows, &facts.linked_pull_requests, &catalog, false);
+    assert_eq!(
+        rows.each_ref().map(|row| row.panel_id.as_str()),
+        ["panel", "panel", "panel", ""]
+    );
+    let links = facts.linked_pull_requests["panel"].entries();
+    assert_eq!(links.len(), 3);
+    assert_eq!(links[0].linked_at_ms, Some(1_775_037_600_250));
+    assert_eq!(
+        read(&mut SessionFactsCache::default(), PanelKind::Codex, file.path()),
+        links
+    );
+}
+
+#[test]
+fn codex_completed_command_rejects_unconfirmed_or_unrelated_results() {
+    let kind = PanelKind::Codex;
+    let valid = codex_completed_command(CREATE, URL);
+    for (field, value) in [
+        ("type", json!("AgentMessage")),
+        ("status", json!("in_progress")),
+        ("status", json!("failed")),
+        ("source", json!("user_shell")),
+        ("exit_code", json!(1)),
+        ("exit_code", Value::Null),
+        ("command", json!(["echo", "-c", CREATE])),
+        ("command", json!(["sh", "-c", "gh pr view 42"])),
+        ("command", json!(["sh", "-c", "gh pr create --dry-run"])),
+        ("aggregated_output", json!(format!("{URL}\n{URL}0"))),
+        ("aggregated_output", json!(format!("See {URL}"))),
+    ] {
+        let mut record = valid.clone();
+        record["payload"]["item"][field] = value;
+        assert!(scan(kind, &[record]).is_empty(), "{field}");
+    }
+    let mut pending = valid.clone();
+    pending["payload"]["type"] = json!("item_started");
+    let mut quoted = valid.clone();
+    quoted["type"] = json!("response_item");
+    let mut child = valid.clone();
+    child["isSidechain"] = json!(true);
+    assert_eq!(scan(kind, &[pending, quoted, child]), []);
+    assert_eq!(scan(PanelKind::Agy, std::slice::from_ref(&valid)), []);
+    assert_eq!(scan(kind, &[valid.clone(), valid]).len(), 1);
+}
+
+#[test]
+fn codex_completed_command_keeps_a_pending_shell_call_separate() {
+    let second = codex_completed_command(CREATE, "https://github.com/example/board/pull/43");
+    let records = [codex_call("first"), second, codex_output("first", 0)];
+    let links = scan(PanelKind::Codex, &records);
+    assert_eq!(links.iter().map(|link| link.number).collect::<Vec<_>>(), [43, 42]);
 }
 
 #[test]
