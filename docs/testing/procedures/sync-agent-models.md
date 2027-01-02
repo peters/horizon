@@ -212,6 +212,19 @@ the home of MODEL-02.
    Result: the away device shows the new model and level. The Claude Code
    transcript has an `api-request` record with the new `params.model`.
 
+5. Run the tests of the other record formats.
+
+   ```sh
+   cargo nextest run -p horizon-core -p horizon-ui -- session_usage agy_session_context pi_model_and_thinking agy_catalog
+   ```
+
+   Check that the Agy model ID and its level match the catalog. A record
+   with a side conversation or a running request must leave them unchanged.
+   Pi must keep the provider with the model ID when the level changes.
+   Grok must show the model of the last assistant message. A user message
+   and the most frequent model in the session must not change this value.
+   The list of model choices must stay the same.
+
 ### 6.4 MODEL-04 — Input to the agent waits while its model changes
 
 This task needs the home and the away client of MODEL-02.

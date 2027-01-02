@@ -11,11 +11,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::compaction::{CompactionPace, CompactionTracker};
-use super::context_use::{
-    AgentContextUse, apply_codex_compaction, apply_context_record, line_may_hold_context,
-    oversized_line_is_codex_compaction,
-};
-use super::model_in_use::{AgentModelInUse, apply_model_record, line_may_name_model};
+use super::context_use::AgentContextUse;
+use super::model_in_use::AgentModelInUse;
 use crate::PanelKind;
 use crate::util::truncate_chars;
 
@@ -26,6 +23,8 @@ use super::instructions::{InstructionUse, instruction_record, line_may_hold_inst
 use super::pr_links::{PrCreations, SessionLinkedPullRequests};
 use super::prompt_detail::{OVERSIZED_LINE_PREFIX_BYTES, PromptDetail};
 use super::sent_pictures::{SentPictureLog, line_may_hold_sent_message};
+
+mod requests;
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_BRANCH_CHARS: usize = 96;
@@ -198,18 +197,18 @@ pub const MAX_JSONL_LINE_BYTES: usize = 64 * 1024;
 pub const MAX_JSONL_SCAN_BYTES: u64 = 16 * 1024 * 1024;
 
 #[cfg(unix)]
-type FileIdentity = (u64, u64);
+pub(super) type FileIdentity = (u64, u64);
 #[cfg(not(unix))]
-type FileIdentity = ();
+pub(super) type FileIdentity = ();
 
 #[cfg(unix)]
-fn file_identity(meta: &fs::Metadata) -> FileIdentity {
+pub(super) fn file_identity(meta: &fs::Metadata) -> FileIdentity {
     use std::os::unix::fs::MetadataExt;
     (meta.dev(), meta.ino())
 }
 
 #[cfg(not(unix))]
-fn file_identity(_meta: &fs::Metadata) -> FileIdentity {}
+pub(super) fn file_identity(_meta: &fs::Metadata) -> FileIdentity {}
 
 /// Per-file incremental scan state for a `.jsonl` session transcript, preserving
 /// accumulated branch and pull-request metadata across file growths while reading
@@ -485,10 +484,7 @@ fn inspect_oversized_jsonl_line(state: &mut JsonlGitScanState, head: &[u8], tail
     let rest_len = (OVERSIZED_LINE_PREFIX_BYTES - first_len).min(tail.len());
     prefix[first_len..first_len + rest_len].copy_from_slice(&tail[..rest_len]);
     let prefix = &prefix[..first_len + rest_len];
-    if oversized_line_is_codex_compaction(prefix) {
-        apply_codex_compaction(&mut state.facts.context_use, &mut state.compactions);
-        state.facts.compaction_pace = state.compactions.pace();
-    }
+    state.oversized_request(prefix);
     if line_may_hold_instructions(prefix) {
         // The scan cannot read this newer record, so the result of an older one is not valid.
         state.facts.instructions = None;
@@ -500,15 +496,14 @@ fn inspect_oversized_jsonl_line(state: &mut JsonlGitScanState, head: &[u8], tail
 fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
     let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
     let want_git = line_may_contain_git_facts(trimmed);
-    let want_model = line_may_name_model(trimmed);
-    let want_context = line_may_hold_context(trimmed);
+    let want_request = state.may_hold_request(trimmed);
     let want_brief = line_may_contain_brief(trimmed);
     let want_instructions = line_may_hold_instructions(trimmed);
     let want_sent = line_may_hold_sent_message(trimmed);
     let want_files = line_may_send_files(trimmed);
     let want_notice = state.agent_notices.wants(trimmed);
     let want_links = want_git || state.creations.pending();
-    let want_facts = want_links || want_model || want_context || want_instructions;
+    let want_facts = want_links || want_request || want_instructions;
     if !want_facts && !want_brief && !want_sent && !want_files && !want_notice {
         return;
     }
@@ -529,12 +524,8 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
             state.facts.pull_request = Some((link.number, state.facts.branch.clone()));
             state.linked_pull_requests.record(link);
         }
-        if want_model {
-            apply_model_record(&mut state.facts.model_in_use, &val);
-        }
-        if want_context {
-            apply_context_record(&mut state.facts.context_use, &mut state.compactions, &val);
-            state.facts.compaction_pace = state.compactions.pace();
+        if want_request {
+            state.apply_request(&val);
         }
         if want_instructions && let Some(record) = instruction_record(&val) {
             state.facts.instructions = record.measure();

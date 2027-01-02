@@ -9,7 +9,8 @@
 //! Code compacts the conversation, its `compact_boundary` record gives the size of the new, smaller context.
 //!
 //! Codex writes a `token_count` event after each request and a `compacted` record for each compaction. Its input
-//! count holds the cached part. It does not name a cache lifetime, so its context has no end of the cache.
+//! count holds the cached part. Agy and Pi give separate counts for the input and the cache. Grok gives a size in
+//! its session signals. Only Claude Code gives a cache lifetime.
 
 use std::time::Duration;
 
@@ -37,6 +38,20 @@ pub struct AgentContextUse {
 }
 
 impl AgentContextUse {
+    pub(super) fn from_input_parts(usage: &Value, fields: &[&str]) -> Option<Self> {
+        let tokens = fields
+            .iter()
+            .try_fold(0_u64, |sum, &key| sum.checked_add(usage.get(key)?.as_u64()?))?;
+        Self::without_cache_time(tokens)
+    }
+
+    pub(super) fn without_cache_time(context_tokens: u64) -> Option<Self> {
+        (1..=MAX_CONTEXT_TOKENS).contains(&context_tokens).then_some(Self {
+            context_tokens,
+            cache_expires_at_ms: None,
+        })
+    }
+
     /// Whether the prompt cache entry ended at `now_ms`, so the next request writes the whole context again.
     /// `false` when the end of the cache lifetime is not known.
     #[must_use]
@@ -82,11 +97,7 @@ pub(super) fn apply_context_record(
         *current = val
             .pointer("/compactMetadata/postTokens")
             .and_then(Value::as_u64)
-            .filter(|tokens| (1..=MAX_CONTEXT_TOKENS).contains(tokens))
-            .map(|context_tokens| AgentContextUse {
-                context_tokens,
-                cache_expires_at_ms: None,
-            });
+            .and_then(AgentContextUse::without_cache_time);
     }
 }
 
@@ -114,13 +125,8 @@ fn codex_request_context(val: &Value) -> Option<(AgentContextUse, Option<String>
     let info = val.pointer("/payload/info")?;
     let context_tokens = info.pointer("/last_token_usage/input_tokens").and_then(Value::as_u64)?;
     let total = info.pointer("/total_token_usage/total_tokens").and_then(Value::as_u64);
-    (1..=MAX_CONTEXT_TOKENS).contains(&context_tokens).then(|| {
-        let context = AgentContextUse {
-            context_tokens,
-            cache_expires_at_ms: None,
-        };
-        (context, total.map(|total| total.to_string()))
-    })
+    let context = AgentContextUse::without_cache_time(context_tokens)?;
+    Some((context, total.map(|total| total.to_string())))
 }
 
 /// The identity of a Claude Code request: one request can give an `assistant` record for each part of its answer.

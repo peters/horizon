@@ -116,7 +116,7 @@ This procedure proves that the panel head renders and behaves as specified in bo
 
 ### 5.9 `PTB-09` - Context readout of an agent panel
 
-The readout shows the context size of the last request of the agent and the state of its prompt cache. Horizon reads the two values from the transcript of the Claude Code session. A stand-in for Claude Code is sufficient: the stand-in must send the work hooks of Horizon with an absolute `transcript_path`, and append `assistant` records to that transcript file.
+The readout shows the context size of the last request of the agent and the state of its prompt cache. Only Claude Code gives the cache lifetime. Use a stand-in for the Claude Code steps. For these steps, the stand-in must send the work hooks of Horizon with an absolute `transcript_path`, and append `assistant` records to that transcript file.
 
 1. Open a Claude Code panel at about 600 wide. Let the session write an `assistant` record with `message.usage` (`input_tokens` 3, `cache_creation_input_tokens` 1000, `cache_read_input_tokens` 230000), `promptCacheRequested` `5m` and a `timestamp` of the current time.
 
@@ -153,6 +153,39 @@ The readout shows the context size of the last request of the agent and the stat
 9. Open a Codex panel. Let its session file get an `event_msg` record with a `payload` of `type` `token_count` and `info.last_token_usage.input_tokens` 214000.
 
    Result: Row 1 shows `214k` in the dim color. It never shows `cold`, because Codex does not give the cache lifetime. The `Context` pair says `214k tokens`.
+
+10. Use a new Agy test panel. Give its work hook a private
+    `transcriptPath`. Start the session. Append this line to the log.
+
+    ```json
+    {"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-high","input_tokens":1003,"cache_read_tokens":230000,"output_tokens":9000}
+    ```
+
+    Within 2 seconds, check for `231k` after the session ID. Open
+    **Details**. Check for `231k tokens` with no cache time.
+
+11. Append a copy with status `RUNNING` and a different count. Check that
+    the size stays at `231k`. Append this line.
+
+    ```json
+    {"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","input_tokens":40000,"cache_read_tokens":190000}
+    ```
+
+    Check that the size goes away. Repeat step 10 with `64000` in
+    `cache_read_tokens`. Check for `65k`. Resize the window and fit the
+    panels. Check for overlap as in step 7. Open the same session again.
+    The readout must come from the log without a settings change.
+
+12. Run the tests of Pi and Grok.
+
+    ```sh
+    cargo nextest run -p horizon-core -- pi_request_uses_only indexed_grok_session
+    ```
+
+    Check for the sum of input and cache counts on Pi, also after
+    a failed message. A long compaction must remove the size. Check that
+    Grok shows a new size from its own session. An old file, an invalid
+    count and a symbolic link must give no size.
 
 ### 5.10 `PTB-10` - Context readout of a mirrored panel
 

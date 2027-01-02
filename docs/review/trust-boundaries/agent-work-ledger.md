@@ -442,7 +442,14 @@ untrusted input.
   `last_token_usage.input_tokens` of the newest `token_count` event with the
   same maximum and no cache time, and a `compacted` record removes it. A
   `compacted` record is often longer than 64 KiB; its type is then read from
-  the first 4 KiB. `CompactionTracker`
+  the first 4 KiB. Read the Agy planner and Pi assistant input parts
+  with checked addition and the same maximum. A system checkpoint in Agy
+  or a compaction in Pi clears the size. For an oversized Pi summary,
+  check only the first type field. Ignore failed and aborted Pi messages.
+  Grok gives a size in a separate `signals.json` beside its indexed
+  history. Use the [snapshot checks](sync-publisher.md#model-in-use-of-an-agent-panel).
+  A hook cannot select this file. These three programs give no cache time.
+  `CompactionTracker`
   (`crates/horizon-core/src/agent_work/compaction.rs`) counts the requests
   between two compactions. It keeps at most five cycles of three numbers and
   the identity of the last request, which it only compares. Horizon keeps

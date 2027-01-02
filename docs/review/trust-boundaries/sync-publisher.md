@@ -596,29 +596,41 @@ scan now also reads the model and the effort level of the agent's last request
 them in `PanelSummary.agent_model` and `agent_effort`. The transcript is
 untrusted text: the agent writes it, and its format can change with an update.
 
-- **No new file read.** The scan reads only the transcript paths that it
-  already reads for the branch, from the same offset, with the same limits
-  (64 KiB for each line, 16 MiB for each poll), off the UI thread.
-- **Only fixed records count.** A Claude Code `api-request` record with
-  `querySource` `repl_main_thread`, a Codex `turn_context` record, and Pi
-  `model_change` and `thinking_level_change` records give the value. A record
-  with `isSidechain` or another record type gives nothing.
+- **Bounded reads.** Use the same transcript, offset and limits as the
+  branch scan (64 KiB for each line and 16 MiB for each poll). The
+  attention worker reads the files off the UI thread.
+- **Only known record types count.** Use a main Claude Code
+  `api-request`, a Codex `turn_context` or the Pi `model_change` and
+  `thinking_level_change` records. For Agy, the planner response must come
+  from `MODEL` with status `DONE`. Split a known effort suffix with the
+  same rule as the catalog. For Grok, read `model_id` and
+  `reasoning_effort` from the assistant message. Ignore side conversations.
 - **The values are checked twice.** The model ID must pass
   `is_valid_agent_model_id` and the level `is_valid_agent_effort`, in the
   scan and again in protocol validation. A value that fails is dropped.
-- **Display only.** The home never types these values. A model change still
-  goes through `SetAgentModel` and the catalog.
+- **No new command or choice.** The home can compare this model with a
+  change that waits. A matching model can cancel the wait or clear the
+  indication of a completed change. A record cannot add a choice to the
+  catalog. The home checks `SetAgentModel` and the catalog before it
+  sends a command.
 - **Not guaranteed:** that the value is the model of the next request. A
   `/model` command typed in the terminal shows only after the agent sends its
   next request.
 
-The same scan reads the context use of the last request of a Claude Code or Codex panel
+The attention worker reads the last known context size of the agent panel
 (`crates/horizon-core/src/agent_work/context_use.rs`), and the publisher puts
 it in `PanelSummary.agent_context_tokens` and `agent_cache_expires_at_ms`
 (`SYNC-151`).
 
-- **Two numbers, no text.** The home sends a token count and a time, or no time for Codex. It sends
-  no text of the transcript.
+- **Two numbers.** The home sends a token count and a time. Only Claude
+  Code can give a nonzero cache time. The fields contain no session text.
+- **Grok has a separate numeric snapshot.** Read `signals.json` only
+  beside the indexed history of a session with an assistant model. A hook
+  path cannot select this file. Ignore a symbolic link, a special file, a
+  file above 16 KiB or a file older than the history. Check the identity
+  and size of the open file. Read only the token counts and the assistant
+  message count. A change to this file can update the size between
+  messages. A local writer can give false counts.
 - **The values are bounded twice.** `sanitize_agent_context`
   (`crates/horizon-sync-protocol/src/agent_context.rs`) clears a size of `0`
   or above `MAX_AGENT_CONTEXT_TOKENS` together with its time, and clears a

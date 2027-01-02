@@ -51,6 +51,7 @@ pub use self::agent_model_switch::{
     AgentQuestion, AgentSettingsFile, Confirmation, ModelSwitchPlan, Rejection, SavedSettings, ScreenTally,
     SwitchRefusal, SwitchStep, plan_claude_effort_switch, plan_model_switch, plan_pi_effort_switch,
 };
+pub(crate) use self::agent_models::split_agy_effort;
 pub use self::agent_models::{AgentModelCache, AgentModelReader, MODEL_SWITCH_KINDS};
 pub use self::away_pair::{
     AwayPairEndpoint, AwayPairError, AwayPairProgress, AwayPairRequest, AwayPairTarget, AwaySubscriberTiming,

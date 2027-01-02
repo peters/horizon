@@ -3,8 +3,8 @@
 //! Claude Code writes an `api-request` record with the model and `output_config.effort` of each request of the
 //! main conversation, Codex writes a `turn_context` record with the model and effort of each turn, and Pi writes
 //! `model_change` (`provider` and `modelId`) and `thinking_level_change` (`thinkingLevel`) records at session
-//! start and on each change. Only those records count, so a side query or a subagent with another model does not
-//! change the value.
+//! start and on each change. Agy gives the ID of each completed planner response. Grok gives the model and
+//! effort of each assistant message. The session scan ignores side queries and subagent records.
 
 use horizon_sync_protocol::{is_valid_agent_effort, is_valid_agent_model_id};
 use serde_json::Value;
@@ -89,16 +89,31 @@ pub(super) fn model_record(val: &Value) -> Option<AgentModelInUse> {
         "turn_context" => (val.pointer("/payload/model")?, val.pointer("/payload/effort")),
         _ => return None,
     };
-    let model = model.as_str().filter(|m| is_valid_agent_model_id(m))?;
-    let effort = effort
-        .and_then(Value::as_str)
-        .map(str::to_ascii_lowercase)
-        .filter(|e| is_valid_agent_effort(e))
-        .unwrap_or_default();
-    Some(AgentModelInUse {
-        model: model.to_owned(),
-        effort,
-    })
+    AgentModelInUse::from_fields(Some(model), effort)
+}
+
+impl AgentModelInUse {
+    pub(super) fn from_fields(model: Option<&Value>, effort: Option<&Value>) -> Option<Self> {
+        let model = model?.as_str().filter(|m| is_valid_agent_model_id(m))?;
+        let effort = effort
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase)
+            .filter(|e| is_valid_agent_effort(e))
+            .unwrap_or_default();
+        Some(Self {
+            model: model.to_owned(),
+            effort,
+        })
+    }
+
+    pub(super) fn agy(value: &Value) -> Option<Self> {
+        let id = value.get("model")?.as_str().filter(|id| is_valid_agent_model_id(id))?;
+        let (model, effort) = crate::sync::split_agy_effort(id).unwrap_or((id, ""));
+        Some(Self {
+            model: model.to_owned(),
+            effort: effort.to_owned(),
+        })
+    }
 }
 
 #[cfg(test)]
