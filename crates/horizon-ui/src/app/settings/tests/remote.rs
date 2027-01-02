@@ -91,7 +91,23 @@ fn browser_routes_card_supports_add_edit_and_delete() {
     let parsed = Config::from_yaml(&app.settings.as_ref().expect("open").buffer).expect("valid yaml");
     assert_eq!(parsed.browser_routes.0[0].name, "route.example.test");
 
-    // Delete the route via its Delete button.
+    let picker = find_text(&after_edit, "Direct").expect("default route");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(picker.center()));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let menu = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let choice = painted_texts(&menu)
+        .into_iter()
+        .rev()
+        .find(|(text, _)| text == "route.example.test")
+        .expect("route in menu")
+        .1;
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(choice.center()));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert_eq!(app.template_config.browser_routes.default_name(), "route.example.test");
+    let parsed = Config::from_yaml(&app.settings.as_ref().expect("open").buffer).expect("valid yaml");
+    assert_eq!(parsed.browser_routes, app.template_config.browser_routes);
+
+    // Delete stays disabled until the person selects a different default.
     let edited_rect = find_text(&after_edit, "route.example.test").expect("edited route field");
     let delete_btn = painted_texts(&after_edit)
         .into_iter()
@@ -99,6 +115,16 @@ fn browser_routes_card_supports_add_edit_and_delete() {
         .map(|(_, rect)| rect)
         .next()
         .expect("Delete button on route row");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(delete_btn.center()));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert_eq!(app.template_config.browser_routes.0.len(), 1);
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(picker.center()));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let menu = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let direct = find_text(&menu, "Direct").expect("direct in menu");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(direct.center()));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert_eq!(app.template_config.browser_routes.default_name(), "direct");
     let _ = window_frame(&ctx, &mut app, viewport, click_at(delete_btn.center()));
     let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
 
@@ -435,6 +461,7 @@ fn browsers_and_devices_fit_wide_and_narrow_without_horizontal_overflow() {
             cfg.browser_routes.0.push(BrowserRoute {
                 name: "route.example.test".to_string(),
                 proxy: "socks5://127.0.0.1:1080".to_string(),
+                is_default: true,
             });
             editor.buffer = cfg.to_yaml().expect("yaml");
         }

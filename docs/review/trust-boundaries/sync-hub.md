@@ -1040,3 +1040,9 @@ seconds before execution. A disconnect cancels a request that still waits.
 An action that already started can finish after a disconnect. The reply
 returns only to the same session. The hub puts no settings call in the input
 log, the catalog or another subscriber's queue.
+
+A full subscriber can select the network for future local browser panels on the home.
+Treat the list and `default_route` as untrusted. Accept only `direct` or a name in that list.
+The home checks the proxy addresses and the revision before it saves either change.
+A write without the field cannot remove the current selection.
+The public browser tools expose the selection by name only.

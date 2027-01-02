@@ -112,7 +112,8 @@ apply instead of opening the panel direct.
 1. Call `browser_route` with `operation: list`.
 
    Result: `ok: true`. `routes` holds `fixture` with `kind: socks5` and
-   `tls-only` with `kind: https`. The answer holds no address and no port.
+   `tls-only` with `kind: https`. The answer shows `default_route: direct`.
+   The answer holds no address and no port.
 
 ### 6.2 R02 — Open a routed Chromium panel
 
@@ -348,9 +349,44 @@ apply instead of opening the panel direct.
 
    Result: The process stops and removes `<home folder>/home-ctl/ctl.sock`.
 
+### 6.12 R12 — Select the default route
+
+1. Start the window and MCP client again as in section 5. Keep a direct Chromium panel open.
+2. In **Settings** > **Browsers**, select `fixture` in **Default route**. Save the settings.
+
+   Result: **Delete** is disabled on that row. The open panel stays direct.
+
+3. Call `browser_route` with `operation: list`.
+
+   Result: `default_route` is `fixture`. The reply contains no proxy address.
+
+4. Repeat R02 without `route`.
+
+   Result: The first navigation gives the same `CONNECT` line. The panel has its own profile.
+
+5. Repeat R03 with `route: direct`.
+
+   Result: The new panel stays direct. The saved selection stays `fixture`.
+
+6. Open a local browser panel from the workspace. Restart Horizon with the same settings and session.
+
+   Result: The new panel uses `fixture`. Each restored panel keeps its previous route.
+
+7. Rename `fixture` to `lab`. Narrow the window and then fit the workspace.
+
+   Result: The selector shows `lab`. The controls do not overlap.
+
+8. Select `tls-only`, save and repeat R03 without `route`.
+
+   Result: Firefox refuses the proxy. The page makes no direct request.
+
+9. Change `lab` back to `fixture`. Select **Direct** and save. Repeat R01.
+
+   Result: The list and the default match R01. The panels that were already open keep their routes.
+
 ## 7. Pass criteria
 
-- R01 to R11 give the specified results.
+- R01 to R12 give the specified results.
 - No answer, log line or panel title shows the proxy address to an agent.
 - No step loads `routed.horizon.test` without a `CONNECT` line in the fixture.
 

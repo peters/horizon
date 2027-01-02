@@ -76,11 +76,16 @@ Never send the request to the second home or to the local store.
    checks the session, credential, role, capability and target independently.
 3. The base actions inspect metadata, change agent options, change video
    options, change browser network routes, store a secret or remove a secret.
-   A route list carries names and proxy addresses only; the home checks every
-   name and proxy with its browser route parser before a write. An older home
-   omits the route field, and the away editor shows that the home needs an
-   update. A new route list enters the revision hash, so a stale draft cannot
-   overwrite another route change. A home can also advertise
+   A route list carries names and proxy addresses without credentials.
+   The home checks each name and proxy before it saves the list.
+   The optional `HomeBrowserRoutes.default_route` is `direct` or one name in the list.
+   The revision covers both the list and the selection to prevent a stale write.
+   The editor keeps a conflicting draft until the user loads the new list.
+   If a client omits the field, keep the current selection by name.
+   Refuse the edit if it removes that name.
+   If a home omits the field, offer only the list editor.
+   If it omits the list, show the update notice.
+   A home can also advertise
    version 1 of the test connection extension in a successful snapshot.
    There is no operation to read a value or transfer the complete settings.
 4. For a store, the subscriber seals the new input to the home process
@@ -227,8 +232,11 @@ A failed route save keeps the draft in the card and shows the home error
 until the next successful save, an edit of the draft, or a change of
 connection. A failed reload or an error on another home page keeps the
 route draft as well.
-Run `sync_home_settings_edit_replaces_browser_routes_and_changes_the_revision`
-when the browser route action or snapshot changes.
+Run `sync_home_settings_default_route_is_revision_checked_and_survives_legacy_edits`
+and `sync_home_settings_browser_routes_round_trip_through_the_home`.
+A change to the selection alone must change the revision.
+An older client can edit another route but cannot remove the selected route.
+After a save, the running home and the settings store must agree.
 
 Follow [HS-12](../testing/procedures/home-settings.md#612-hs-12--read-the-app-test-beside-a-conversation)
 and run the `sync_test_app_sidebar` cases. Opening the sidebar shows

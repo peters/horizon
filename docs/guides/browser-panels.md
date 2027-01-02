@@ -171,8 +171,14 @@ be the proxy.
    Result: The browser starts again at the same address with its own profile.
    The picker shows `via build-box`.
 
+To use the proxy for new local browser panels, select `build-box` in **Default route** and save.
+This includes panels that agents open. Each panel with a proxy gets a separate profile.
+Existing panels keep their routes. To stop using the proxy by default, select **Direct**.
+Select a different default before you delete the selected route.
+
 - When this computer is connected to a home with Device Sync, open **Settings** >
-  **Browser routes** for that home, edit the list and click **Save on home**.
+  **Browser routes** for that home. Select the default there and click **Save on home**.
+  An older home can offer the list without the default selector.
 - A proxy address starts with `socks5://`, `http://` or `https://`. Only Chromium
   uses `https://`. Safari has no routes.
 - A proxy address does not contain a user name or a password.
@@ -180,6 +186,7 @@ be the proxy.
 - If the proxy does not answer, the page does not load. Horizon does not use the
   direct network in its place.
 - In YAML, the routes are in the list `browser_routes`, each with `name` and `proxy`.
+  Set `default: true` on at most one row. Without this field, new panels use **Direct**.
 - You can have 32 routes. A name has a maximum of 64 lowercase letters, digits,
   `.`, `_` and `-`. The name `direct` is not permitted.
 

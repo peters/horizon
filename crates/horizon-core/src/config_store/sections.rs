@@ -188,6 +188,7 @@ mod tests {
         config.browser_routes.0.push(crate::browser::route::BrowserRoute {
             name: "fintermac".to_string(),
             proxy: "socks5://127.0.0.1:1080".to_string(),
+            is_default: true,
         });
 
         let stored = rows(&config);
@@ -195,6 +196,15 @@ mod tests {
 
         assert_eq!(decoded.browser_routes, config.browser_routes);
         assert!(stored["browser_routes"].contains("fintermac"));
+        assert_eq!(decoded.browser_routes.default_name(), "fintermac");
+        let mut legacy = stored;
+        legacy.insert(
+            "browser_routes".into(),
+            r#"[{"name":"lab","proxy":"http://proxy.test:8080"}]"#.into(),
+        );
+        let old = decode(&legacy).expect("legacy route list");
+        assert_eq!(old.browser_routes.default_name(), crate::browser::route::DIRECT);
+        assert!(!rows(&old)["browser_routes"].contains("default"));
         assert!(
             decode(&rows(&Config::default()))
                 .expect("decode")

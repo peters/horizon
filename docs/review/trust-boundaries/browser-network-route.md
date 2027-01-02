@@ -6,7 +6,7 @@ applyTo: "crates/horizon-core/src/browser/route.rs,crates/horizon-core/src/brows
 
 A network route sends the traffic of one local browser panel through a proxy
 that the person configured, for example an SSH SOCKS tunnel to another
-machine. Other panels stay on the direct network. A person sets the route in
+machine. Other open panels keep their network. A person sets the route in
 the UI, and an agent sets it with `browser_create` (`route`) or with the public
 `browser_route` MCP tool. This boundary covers the settings section
 `browser_routes`, the route policy in `crates/horizon-core/src/browser/route.rs`,
@@ -30,7 +30,9 @@ handler in `crates/horizon-ui/src/app/browser_route_requests.rs`.
    `RouteOperation` refuses unknown fields, and `set` accepts `direct` or a
    name of lowercase letters, digits, `.`, `_` and `-` (at most 64 characters).
    `list` and the panel manifest give the name and the proxy kind, never the
-   address. An `egress_unreachable` refusal of a routed panel names the route,
+   address. The `default_route` in `list` gives only a name or `direct`.
+   Neither tool can change the default of the home.
+   An `egress_unreachable` refusal of a routed panel names the route,
    not the proxy.
 2. **Checked proxies with no credential.** `BrowserRoutes::validate` refuses a
    duplicate name, the name `direct`, and a proxy that `Egress::parse` refuses:
@@ -43,6 +45,9 @@ handler in `crates/horizon-ui/src/app/browser_route_requests.rs`.
    A routed create waits in its own queue, so a Horizon host that does not read
    routes never opens it as a direct panel. A saved panel restores behind the
    proxy that it saved. A backend switch keeps the route or is refused.
+   Resolve the default before a new local panel selects a profile or sends its first request.
+   An explicit name or `direct` overrides the default.
+   This preference cannot enforce use of a proxy. A user or an agent can select a different network.
 4. **One route for each browser process.** One browser process serves every
    page of a profile group. Local direct panels use the shared persistent
    `default` profile, while a routed create uses an isolated panel profile

@@ -197,11 +197,13 @@ that have no access to a service.
 
    Result: The proxy error clears. **Save on home** is disabled because the draft matches the saved route. The footer shows **Saved on home**.
 
-13. Open a local browser panel on the home and choose **Network route** > **fixture**.
+13. Select `fixture` in **Default route** and select **Save on home**. Reload the page.
+    Open a new local browser panel on the home.
 
-   Result: The panel route picker shows `via fixture`.
+    Result: The selector keeps `fixture`. **Delete** is disabled. The new panel shows `via fixture`.
+    **This device** keeps its own selection. On an older home, the list has no selector.
 
-14. Select **Delete** on the route and **Save on home**.
+14. Select **Direct**. Select **Delete** on the route and **Save on home**.
 
    Result: The list is empty after the save and the panel menu no longer lists the route.
 
@@ -211,7 +213,14 @@ that have no access to a service.
 
 16. Select **Reload**.
 
-    Result: The stale revision error and the `route-1` draft stay in the card because the draft differs from the saved list. The footer shows **Unsaved changes**.
+    Result: The stale revision error and the `route-1` draft stay in the card.
+    The footer shows **Unsaved changes**. The editor blocks a save over the changed list.
+
+    **CAUTION:** THE NEXT STEP DISCARDS THE UNSAVED TEST DRAFT.
+
+17. Select **Discard draft and load home routes**.
+
+    Result: The editor shows `other` and the saved default. **Save on home** is disabled.
 
 ### 6.4 HS-04 — Lose the connection
 

@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn browser_routes_only_affect_new_workspace_templates() {
+    let mut config = Config::from_yaml(
+        "workspaces: [{name: lab, terminals: [{name: Web, kind: browser}]}]
+browser_routes: [{name: office, proxy: 'http://proxy.test:8080'}]",
+    )
+    .expect("legacy settings");
+    config.browser.profile_root = Some("profiles".into());
+    let original = RuntimeState::from_config(&config);
+    config.browser_routes.select_default("office").expect("default");
+    let routed = RuntimeState::from_config(&config);
+    config.browser_routes.0[0].proxy = "http://replacement.test:8080".into();
+    config.browser_routes.select_default("direct").expect("direct");
+    let restore = |state: &RuntimeState| {
+        let options = state.workspaces[0].panels[0].to_panel_options(&config.browser);
+        options.browser_config.expect("browser")
+    };
+    assert_eq!(restore(&original).egress_route, None);
+    let restored = restore(&routed);
+    assert_eq!(restored.profile_root, config.browser.profile_root);
+    assert_eq!(restored.egress_route.as_deref(), Some("office"));
+    assert_eq!(restored.egress.expect("proxy").proxy, "http://proxy.test:8080");
+    assert_eq!(restore(&RuntimeState::from_config(&config)).egress, None);
+}
+
+#[test]
 fn from_board_records_each_browser_launch_profile_root() {
     let temp = tempfile::tempdir().expect("temporary profile root");
     let launched_root = temp.path().join("launched-profiles");

@@ -20,6 +20,13 @@ When a Horizon session copies, `regenerate_browser_local_ids` keeps `default` un
 If a panel sets `isolated: true` (through `browser_create` or the UI action **New isolated browser**), it uses an ephemeral panel-owned profile (`panel_local_id`).
 If a panel starts with a configured network `route`, it also uses an ephemeral panel-owned profile (`panel_local_id`).
 A routed panel never claims `default`, so routed traffic never shares a browser process with direct traffic.
+The person can mark one row of `browser_routes` with `default: true`.
+The mark stays on the row through a rename. Without a mark the default is **Direct**.
+Select the route before the first request and before the browser chooses a profile.
+Apply it to new local panels from the UI, home actions, workspace templates and `browser_create`.
+An explicit route, including `direct`, takes precedence for that panel.
+This keeps a routed panel away from the shared sign-in state even when the person omits the route.
+Refuse an incompatible proxy. Keep the network of an open, duplicated, restored or remote panel.
 See [the browser network route trust boundary](../review/trust-boundaries/browser-network-route.md).
 
 ### Legacy session restore
@@ -97,3 +104,4 @@ cargo test -p horizon-core runtime_state::tests::panels::copying_a_session_prese
 | BSP-11 | Live Chromium and Firefox `default` panels flush cookies and `localStorage` cleanly on shutdown and restore them on the next launch. | [6.5 SHARED and 6.6 PERSIST](../testing/procedures/browser-profile-state.md) on Linux or macOS with real Chromium and Firefox binaries |
 | BSP-12 | When another Horizon process holds the advisory lock `<profile_root>/.<encoded-id>-<engine>.lock`, a new direct panel (or backend switch onto that engine) falls back cleanly to an isolated `panel_local_id` profile and cleans it up on close; same-process siblings share one lock held through closing teardown until completion; and `browser_profile` (`list`, `clear`, `delete`) with `live_host_notified: false` reports `active: true` and refuses `clear`/`delete` with `profile_in_use` until the external lock drops. | `external_process_lock_makes_new_default_panel_fall_back_to_isolated_profile`, `same_process_siblings_share_single_lock_and_closing_holds_lock_until_teardown` (`crates/horizon-core/src/browser/shared_session.rs`), and `cross_process_lock_marks_profile_active_and_refuses_offline_clear_and_delete` (`crates/horizon-core/src/browser/manifest/profile.rs`) |
 | BSP-13 | Normal UI panel close (`HorizonApp::close_panel` via tracked `Board::close_panel`), untracked close/retire (`close_panel_returning_teardown` + `retire_browser_shutdown_signal`), MCP `browser_close` completion, and `ShutdownProgress` teardown all prune idle `closing_registry` entries and release the cross-process advisory lock as soon as teardown completes, without waiting for another registry call in the same process. | `untracked_close_retire_and_board_sweep_release_cross_process_lock_without_registry_call` and `same_process_siblings_share_single_lock_and_closing_holds_lock_until_teardown` (`crates/horizon-core/src/browser/shared_session.rs`) |
+| BSP-14 | A new local panel uses the selected route and its own profile. An explicit `direct` overrides it. A restored panel keeps its saved route. | `browser_routes_select_the_profile_before_local_and_agent_panels_start`, `browser_routes_only_affect_new_workspace_templates` and [R12](../testing/procedures/browser-network-route.md#612-r12--select-the-default-route) |

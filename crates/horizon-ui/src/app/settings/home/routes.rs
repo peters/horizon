@@ -1,44 +1,37 @@
 //! Browser network routes on the selected home. The home owns the list and
 //! saves it on request, so the editor keeps one draft until the save succeeds.
 
-use egui::{Align, Layout, RichText, Ui};
-use horizon_core::browser::route::{BrowserRoute, BrowserRoutes, MAX_ROUTES};
-use horizon_core::sync::home_settings::{HomeBrowserRoute, HomeBrowserRoutes, HomeSettingsEdit as Edit};
+use egui::{RichText, Ui};
+use horizon_core::browser::route::{BrowserRoutes, MAX_ROUTES};
+use horizon_core::sync::home_settings::{HomeBrowserRoutes, HomeSettingsEdit as Edit};
 
-use super::super::widgets::{self, TextWellOptions};
+use super::super::{routes, widgets};
 use crate::theme;
-
-const INTRO_NOTE: &str = "A route sends one browser panel on this home through a proxy, for example an SSH tunnel \
-    (ssh -D 1080 host) to another machine. Choose the route in the panel's toolbar or its menu. Agents see the \
-    names, never the address.";
-
-const SCHEME_NOTE: &str = "socks5:// also looks up site names at the proxy. http:// and https:// (Chromium only) \
-    are HTTP proxies. A proxy address holds no user name or password.";
 
 #[derive(Default)]
 pub(super) struct Draft {
-    routes: Vec<HomeBrowserRoute>,
+    routes: BrowserRoutes,
     dirty: bool,
     error: Option<String>,
+    baseline: Option<HomeBrowserRoutes>,
 }
 
 impl Draft {
     pub(super) fn adopt(&mut self, snapshot: &super::Snapshot) {
-        let saved = snapshot
-            .browser_routes
-            .as_ref()
-            .map_or(&[][..], |routes| routes.routes.as_slice());
-        if !self.dirty || same_routes(&self.routes, saved) {
-            self.routes = saved.to_vec();
+        let Some(saved) = &snapshot.browser_routes else {
+            self.reset();
+            return;
+        };
+        if !self.dirty || self.routes.matches_home(saved) {
+            self.routes = BrowserRoutes::from_home(saved);
             self.dirty = false;
             self.error = None;
+            self.baseline = None;
         }
     }
 
     pub(super) fn reset(&mut self) {
-        self.routes.clear();
-        self.dirty = false;
-        self.error = None;
+        *self = Self::default();
     }
 
     pub(super) fn fail(&mut self, error: String) {
@@ -50,31 +43,23 @@ impl Draft {
     }
 
     pub(super) fn has_unsaved_changes(&self, saved: Option<&HomeBrowserRoutes>) -> bool {
-        saved.is_some_and(|saved| self.dirty && !same_routes(&self.routes, &saved.routes))
+        saved.is_some_and(|saved| self.dirty && !self.routes.matches_home(saved))
     }
 
-    fn to_browser_routes(&self) -> BrowserRoutes {
-        BrowserRoutes(
-            self.routes
-                .iter()
-                .map(|route| BrowserRoute {
-                    name: route.name.clone(),
-                    proxy: route.proxy.clone(),
-                })
-                .collect(),
-        )
+    fn conflicts_with(&self, snapshot: &HomeBrowserRoutes) -> bool {
+        self.baseline.as_ref().is_some_and(|baseline| baseline != snapshot)
+    }
+
+    fn edit(&self, snapshot: &HomeBrowserRoutes) -> Edit {
+        let mut edit = HomeBrowserRoutes::from(&self.routes);
+        if snapshot.default_route.is_none() {
+            edit.default_route = None;
+        }
+        Edit::BrowserRoutes(edit)
     }
 }
 
-fn same_routes(a: &[HomeBrowserRoute], b: &[HomeBrowserRoute]) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b)
-            .all(|(left, right)| left.name == right.name && left.proxy == right.proxy)
-}
-
-/// Render the home browser routes card. Returns an edit to send when the
-/// person saves a valid, changed list.
+/// Render the home browser routes card. Send one validated list and its selection.
 pub(super) fn render(ui: &mut Ui, snapshot: Option<&HomeBrowserRoutes>, draft: &mut Draft) -> Option<Edit> {
     let Some(snapshot) = snapshot else {
         widgets::card(ui, "BROWSER NETWORK ROUTES", None, |ui, scope| {
@@ -86,37 +71,35 @@ pub(super) fn render(ui: &mut Ui, snapshot: Option<&HomeBrowserRoutes>, draft: &
         return None;
     };
     let mut save = false;
-    let can_add = draft.routes.len() < MAX_ROUTES;
+    let can_add = draft.routes.0.len() < MAX_ROUTES;
     let mut add_clicked = false;
     let mut header_action = |ui: &mut Ui| {
-        if widgets::secondary_button_enabled(ui, "Add route", can_add).clicked() {
-            add_clicked = true;
-        }
+        add_clicked = widgets::secondary_button_enabled(ui, "Add route", can_add).clicked();
     };
-    let valid = draft.to_browser_routes().validate();
-    let saved = same_routes(&draft.routes, &snapshot.routes);
-    let heading = format!("BROWSER NETWORK ROUTES  ·  {}", draft.routes.len());
-
+    let heading = format!("BROWSER NETWORK ROUTES  ·  {}", draft.routes.0.len());
     widgets::card(ui, &heading, Some(&mut header_action), |ui, scope| {
-        scope.note_row(ui, INTRO_NOTE);
-        let mut remove = None;
-        let mut changed = false;
-        for index in 0..draft.routes.len() {
-            changed |= render_route_row(ui, scope, index, &mut draft.routes[index], &mut remove);
-        }
-        if let Some(index) = remove {
-            draft.routes.remove(index);
-            draft.dirty = true;
-        }
-        if changed || remove.is_some() {
+        if routes::render_rows(ui, scope, &mut draft.routes, snapshot.default_route.is_some()) {
+            draft.baseline.get_or_insert_with(|| snapshot.clone());
+            draft.dirty = !draft.routes.matches_home(snapshot);
+            if !draft.dirty {
+                draft.baseline = None;
+            }
             draft.error = None;
         }
-        draft.dirty |= changed;
-        if draft.routes.is_empty() {
+        let valid = draft.routes.validate();
+        let unsaved = draft.has_unsaved_changes(Some(snapshot));
+        let conflict = draft.conflicts_with(snapshot);
+        if conflict {
             scope.note_row(
                 ui,
-                "No browser routes yet. Add one to send a browser panel through a proxy.",
+                "The routes changed on the home. Load the new list before you edit it.",
             );
+            scope.body_row(ui, |ui| {
+                if widgets::secondary_button(ui, "Discard draft and load home routes").clicked() {
+                    draft.reset();
+                    draft.routes = BrowserRoutes::from_home(snapshot);
+                }
+            });
         }
         if let Some(error) = &draft.error {
             scope.body_row(ui, |ui| {
@@ -131,12 +114,9 @@ pub(super) fn render(ui: &mut Ui, snapshot: Option<&HomeBrowserRoutes>, draft: &
             });
         }
         scope.body_row(ui, |ui| {
-            let label = if saved { "Saved on home" } else { "Save on home" };
-            let enabled = draft.dirty && !saved && valid.is_ok();
-            if widgets::primary_button(ui, label, enabled).clicked() {
-                save = true;
-            }
-            if draft.dirty && !saved {
+            let label = if unsaved { "Save on home" } else { "Saved on home" };
+            save = widgets::primary_button(ui, label, unsaved && valid.is_ok() && !conflict).clicked();
+            if unsaved {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new("Unsaved changes on this draft.")
@@ -145,110 +125,27 @@ pub(super) fn render(ui: &mut Ui, snapshot: Option<&HomeBrowserRoutes>, draft: &
                 );
             }
         });
-        scope.note_row(ui, SCHEME_NOTE);
+        scope.note_row(ui, routes::ROUTES_SCHEME_NOTE);
     });
-
     if add_clicked {
-        let used = draft.routes.len() + 1;
-        draft.routes.push(HomeBrowserRoute {
-            name: format!("route-{used}"),
-            proxy: "socks5://127.0.0.1:1080".to_string(),
-        });
+        draft.baseline.get_or_insert_with(|| snapshot.clone());
+        routes::add_route(&mut draft.routes);
         draft.dirty = true;
         draft.error = None;
     }
-    (save && valid.is_ok() && draft.dirty).then(|| Edit::BrowserRoutes(draft.to_browser_routes()))
-}
-
-fn render_route_row(
-    ui: &mut Ui,
-    scope: &mut widgets::CardScope,
-    index: usize,
-    route: &mut HomeBrowserRoute,
-    remove: &mut Option<usize>,
-) -> bool {
-    let mut changed = false;
-    scope.body_row(ui, |ui| {
-        let inner_width = ui.available_width().max(1.0);
-        let name_id = ui.scope_id().with(("home-browser-route-name", index));
-        let proxy_id = ui.scope_id().with(("home-browser-route-proxy", index));
-        if inner_width >= 420.0 {
-            let name_width = (inner_width * 0.38).clamp(120.0, 260.0);
-            let proxy_width = (inner_width - name_width - 88.0 - 16.0).max(120.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                changed |= route_name_well(ui, name_id, &mut route.name, name_width);
-                changed |= route_proxy_well(ui, proxy_id, &mut route.proxy, proxy_width);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::danger_button(ui, "Delete")
-                        .on_hover_text("Remove this route")
-                        .clicked()
-                    {
-                        *remove = Some(index);
-                    }
-                });
-            });
-        } else {
-            let name_width = (inner_width - 88.0).max(100.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                changed |= route_name_well(ui, name_id, &mut route.name, name_width);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::danger_button(ui, "Delete")
-                        .on_hover_text("Remove this route")
-                        .clicked()
-                    {
-                        *remove = Some(index);
-                    }
-                });
-            });
-            ui.add_space(8.0);
-            changed |= route_proxy_well(ui, proxy_id, &mut route.proxy, inner_width);
-        }
-    });
-    changed
-}
-
-fn route_name_well(ui: &mut Ui, id: egui::Id, value: &mut String, width: f32) -> bool {
-    widgets::text_well(
-        ui,
-        id,
-        value,
-        TextWellOptions {
-            hint: "name",
-            width,
-            monospace: false,
-            invalid: false,
-            char_limit: None,
-        },
-    )
-    .changed()
-}
-
-fn route_proxy_well(ui: &mut Ui, id: egui::Id, value: &mut String, width: f32) -> bool {
-    widgets::text_well(
-        ui,
-        id,
-        value,
-        TextWellOptions {
-            hint: "socks5://127.0.0.1:1080",
-            width,
-            monospace: true,
-            invalid: false,
-            char_limit: None,
-        },
-    )
-    .changed()
+    save.then(|| draft.edit(snapshot))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_core::sync::home_settings::HomeBrowserRoute;
 
     #[test]
     fn draft_adopts_saved_routes_without_dropping_unsaved_edits() {
         let snapshot = super::super::Snapshot {
             browser_routes: Some(HomeBrowserRoutes {
+                default_route: Some("direct".into()),
                 routes: vec![HomeBrowserRoute {
                     name: "fintermac".into(),
                     proxy: "socks5://127.0.0.1:1080".into(),
@@ -258,37 +155,39 @@ mod tests {
         };
         let mut draft = Draft::default();
         draft.adopt(&snapshot);
-        assert_eq!(draft.routes.len(), 1);
+        assert_eq!(draft.routes.0.len(), 1);
         assert!(!draft.dirty);
-        draft.routes[0].name = "draft".into();
+        draft.routes.0[0].name = "draft".into();
         draft.dirty = true;
         draft.adopt(&snapshot);
-        assert_eq!(draft.routes[0].name, "draft");
+        assert_eq!(draft.routes.0[0].name, "draft");
         draft.dirty = false;
         draft.adopt(&snapshot);
-        assert_eq!(draft.routes[0].name, "fintermac");
+        assert_eq!(draft.routes.0[0].name, "fintermac");
     }
     #[test]
     fn draft_reports_unsaved_changes_against_the_saved_routes() {
         let snapshot = HomeBrowserRoutes {
+            default_route: Some("direct".into()),
             routes: vec![HomeBrowserRoute {
                 name: "fintermac".into(),
                 proxy: "socks5://127.0.0.1:1080".into(),
             }],
         };
         let mut draft = Draft {
-            routes: snapshot.routes.clone(),
+            routes: BrowserRoutes::from_home(&snapshot),
             ..Default::default()
         };
         assert!(!draft.has_unsaved_changes(Some(&snapshot)));
         draft.dirty = true;
         assert!(!draft.has_unsaved_changes(Some(&snapshot)));
-        draft.routes[0].name = "changed".into();
+        draft.routes.0[0].name = "changed".into();
         assert!(draft.has_unsaved_changes(Some(&snapshot)));
         assert!(!draft.has_unsaved_changes(None));
         draft.fail("The routes changed on the home. Reload before saving.".into());
         draft.adopt(&super::super::Snapshot {
             browser_routes: Some(HomeBrowserRoutes {
+                default_route: Some("direct".into()),
                 routes: vec![HomeBrowserRoute {
                     name: "saved".into(),
                     proxy: "socks5://127.0.0.1:1080".into(),
@@ -296,7 +195,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        assert_eq!(draft.routes[0].name, "changed");
+        assert_eq!(draft.routes.0[0].name, "changed");
         assert!(
             draft.error.is_some(),
             "a refresh must keep the failed save error while the draft is dirty"
@@ -304,10 +203,58 @@ mod tests {
     }
 
     #[test]
+    fn sync_home_settings_default_route_is_a_draft_until_the_home_accepts_it() {
+        let saved = HomeBrowserRoutes {
+            routes: vec![HomeBrowserRoute {
+                name: "office".into(),
+                proxy: "http://proxy.test:8080".into(),
+            }],
+            default_route: Some("direct".into()),
+        };
+        let mut snapshot = super::super::Snapshot {
+            browser_routes: Some(saved.clone()),
+            ..Default::default()
+        };
+        let mut draft = Draft::default();
+        draft.adopt(&snapshot);
+        draft.routes.select_default("office").expect("select office");
+        draft.baseline = Some(saved.clone());
+        draft.dirty = true;
+        draft.adopt(&snapshot);
+        assert!(draft.has_unsaved_changes(Some(&saved)));
+        let edit = draft.edit(&saved);
+        let Edit::BrowserRoutes(write) = edit else {
+            panic!("routes edit")
+        };
+        assert_eq!(write.default_route.as_deref(), Some("office"));
+        assert!(!draft.conflicts_with(&saved));
+        let mut concurrent = saved.clone();
+        concurrent.routes[0].proxy = "http://other.test:8080".into();
+        snapshot.browser_routes = Some(concurrent.clone());
+        draft.adopt(&snapshot);
+        assert!(draft.conflicts_with(&concurrent));
+        assert_eq!(draft.routes.default_name(), "office");
+        assert_eq!(draft.routes.0[0].proxy, saved.routes[0].proxy);
+        snapshot.browser_routes = Some(write);
+        draft.adopt(&snapshot);
+        assert!(!draft.dirty);
+        assert_eq!(draft.routes.default_name(), "office");
+        let legacy = HomeBrowserRoutes {
+            default_route: None,
+            ..saved
+        };
+        let Edit::BrowserRoutes(write) = draft.edit(&legacy) else {
+            panic!("legacy edit")
+        };
+        assert_eq!(write.default_route, None);
+    }
+
+    #[test]
     fn routes_card_renders_rows_and_shows_the_proxy_error() {
         use crate::test_egui::DiscardTextures as _;
         let ctx = egui::Context::default();
         let snapshot = HomeBrowserRoutes {
+            default_route: Some("direct".into()),
             routes: vec![HomeBrowserRoute {
                 name: "fintermac".into(),
                 proxy: "socks5://127.0.0.1:1080".into(),
@@ -322,42 +269,47 @@ mod tests {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(720., 600.))),
             ..Default::default()
         };
-        let out = ctx
-            .run_ui(raw.clone(), |ui| {
-                assert!(render(ui, Some(&snapshot), &mut draft).is_none());
-            })
-            .discard_textures();
-        let texts: Vec<_> = out
-            .shapes
-            .iter()
-            .filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
-                _ => None,
-            })
-            .collect();
+        let render_texts = |saved: &HomeBrowserRoutes, draft: &mut Draft| {
+            let out = ctx
+                .run_ui(raw.clone(), |ui| {
+                    assert!(render(ui, Some(saved), draft).is_none());
+                })
+                .discard_textures();
+            out.shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let texts = render_texts(&snapshot, &mut draft);
         assert!(
             texts.iter().any(|text| text.contains("BROWSER NETWORK ROUTES")),
             "{texts:?}"
         );
+        assert!(texts.iter().any(|text| text == "Default route"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "Direct"), "{texts:?}");
         assert!(texts.iter().any(|text| text == "fintermac"), "{texts:?}");
         assert!(texts.iter().any(|text| text == "socks5://127.0.0.1:1080"), "{texts:?}");
         assert!(texts.iter().any(|text| text == "Saved on home"), "{texts:?}");
 
-        draft.routes[0].proxy = "not-a-proxy".into();
+        let legacy = HomeBrowserRoutes {
+            default_route: None,
+            ..snapshot.clone()
+        };
+        let texts = render_texts(&legacy, &mut draft);
+        assert!(
+            texts
+                .iter()
+                .any(|text| text == "Update this home to choose a default route."),
+            "{texts:?}"
+        );
+        assert!(!texts.iter().any(|text| text == "Default route"), "{texts:?}");
+
+        draft.routes.0[0].proxy = "not-a-proxy".into();
         draft.dirty = true;
-        let out = ctx
-            .run_ui(raw.clone(), |ui| {
-                assert!(render(ui, Some(&snapshot), &mut draft).is_none());
-            })
-            .discard_textures();
-        let texts: Vec<_> = out
-            .shapes
-            .iter()
-            .filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
-                _ => None,
-            })
-            .collect();
+        let texts = render_texts(&snapshot, &mut draft);
         assert!(
             texts.iter().any(|text| text.contains("an egress proxy starts with")),
             "{texts:?}"
@@ -365,19 +317,7 @@ mod tests {
         assert!(texts.iter().any(|text| text == "Save on home"), "{texts:?}");
 
         draft.fail("The routes changed on the home. Reload before saving.".into());
-        let out = ctx
-            .run_ui(raw, |ui| {
-                assert!(render(ui, Some(&snapshot), &mut draft).is_none());
-            })
-            .discard_textures();
-        let texts: Vec<_> = out
-            .shapes
-            .iter()
-            .filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
-                _ => None,
-            })
-            .collect();
+        let texts = render_texts(&snapshot, &mut draft);
         assert!(
             texts
                 .iter()

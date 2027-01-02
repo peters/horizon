@@ -108,7 +108,17 @@ impl RuntimeState {
             .map(|(workspace_index, workspace)| {
                 let resolved_position = workspace.position.unwrap_or([next_workspace_x, 40.0]);
                 next_workspace_x = next_workspace_x.max(resolved_position[0] + workspace_slot_width());
-                WorkspaceState::from_config(workspace_index, workspace, resolved_position)
+                let mut state = WorkspaceState::from_config(workspace_index, workspace, resolved_position);
+                if let Some(route) = config.browser_routes.default_route() {
+                    for panel in state.panels.iter_mut().filter(|panel| panel.kind == PanelKind::Browser) {
+                        panel.browser_profile = Some(BrowserProfileState {
+                            root: config.browser.profile_root.clone(),
+                            route: Some(route.for_panel()),
+                            ..BrowserProfileState::default()
+                        });
+                    }
+                }
+                state
             })
             .collect();
 

@@ -41,6 +41,7 @@ fn restart_host() -> RestartHost {
     app.template_config.browser_routes = BrowserRoutes(vec![BrowserRoute {
         name: "proxy".into(),
         proxy: "socks5://127.0.0.1:1080".into(),
+        is_default: false,
     }]);
     let workspace = app.board.create_workspace("alpha");
     let agent = app.board.create_panel(agent_options(), workspace).expect("agent panel");

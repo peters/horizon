@@ -30,6 +30,22 @@ pub struct BrowserRoute {
     /// `socks5://host:port` (names resolve at the proxy), `http://host:port`
     /// or, for Chromium only, `https://host:port`.
     pub proxy: String,
+    /// New local panels use this route when they do not specify a route.
+    #[serde(default, rename = "default", skip_serializing_if = "std::ops::Not::not")]
+    pub is_default: bool,
+}
+
+impl BrowserRoute {
+    /// Capture the proxy of a validated settings row. A new workspace
+    /// template saves this choice before it follows the restore path.
+    pub(crate) fn for_panel(&self) -> PanelRoute {
+        PanelRoute {
+            name: self.name.clone(),
+            egress: Egress {
+                proxy: self.proxy.clone(),
+            },
+        }
+    }
 }
 
 /// The routes of the settings, in the order that a person wrote them.
@@ -88,6 +104,82 @@ impl BrowserRoutes {
         self.0.is_empty()
     }
 
+    /// The route to use for a new local panel without an explicit choice.
+    #[must_use]
+    pub fn default_route(&self) -> Option<&BrowserRoute> {
+        self.0.iter().find(|route| route.is_default)
+    }
+
+    #[must_use]
+    pub fn default_name(&self) -> &str {
+        self.default_route().map_or(DIRECT, |route| route.name.as_str())
+    }
+
+    /// Keep the selection on the row, so a rename cannot change the route.
+    ///
+    /// # Errors
+    /// The selected route no longer exists.
+    pub fn select_default(&mut self, name: &str) -> Result<(), RouteError> {
+        if name != DIRECT && !self.0.iter().any(|route| route.name == name) {
+            return Err(self.unknown(name));
+        }
+        for route in &mut self.0 {
+            route.is_default = name != DIRECT && route.name == name;
+        }
+        Ok(())
+    }
+
+    fn unknown(&self, name: &str) -> RouteError {
+        RouteError::Unknown {
+            name: name.to_string(),
+            configured: self.names(),
+        }
+    }
+
+    /// Apply the choice before a new local panel selects its profile or starts a browser.
+    ///
+    /// # Errors
+    /// The route is missing, invalid or incompatible with the selected engine.
+    pub fn apply_to_new_panel(&self, config: &mut BrowserConfig, choice: Option<&str>) -> Result<(), RouteError> {
+        let name = choice.unwrap_or_else(|| self.default_name());
+        let route = self.resolve_choice(name)?;
+        apply(config, route.as_ref())
+    }
+
+    /// Apply the default to a panel from the local UI or a home board action.
+    /// A duplicate, a restore and a remote browser keep their own network.
+    ///
+    /// # Errors
+    /// The selected proxy cannot serve the new local panel.
+    pub fn apply_to_panel_options(&self, options: &mut crate::PanelOptions) -> Result<(), RouteError> {
+        if options.kind != crate::PanelKind::Browser
+            || options.is_restore
+            || options.browser_session_id.is_some()
+            || options.browser_host.is_some()
+            || options.remote_session.is_some()
+            || options.remote_target.is_some()
+            || (options.follows_browser_host
+                && !options.browser_isolated
+                && crate::browser_host().is_some_and(crate::BrowserHostConfig::names_host))
+        {
+            return Ok(());
+        }
+        let config = options.browser_config.get_or_insert_with(BrowserConfig::default);
+        if !config.egress_managed && config.egress_route.is_none() {
+            self.apply_to_new_panel(config, None)?;
+        }
+        Ok(())
+    }
+
+    /// # Errors
+    /// The name is neither the direct network nor a configured, valid route.
+    pub fn resolve_choice(&self, name: &str) -> Result<Option<PanelRoute>, RouteError> {
+        if name == DIRECT {
+            return Ok(None);
+        }
+        self.resolve(name).map(Some)
+    }
+
     /// Check every route: a valid unique name and a proxy that the engines read.
     ///
     /// # Errors
@@ -95,6 +187,9 @@ impl BrowserRoutes {
     pub fn validate(&self) -> Result<(), RouteError> {
         if self.0.len() > MAX_ROUTES {
             return Err(RouteError::Invalid(format!("at most {MAX_ROUTES} browser routes")));
+        }
+        if self.0.iter().filter(|route| route.is_default).nth(1).is_some() {
+            return Err(RouteError::Invalid("Select only one default browser route".into()));
         }
         for (index, route) in self.0.iter().enumerate() {
             if !valid_name(&route.name) || route.name == DIRECT {
@@ -124,10 +219,7 @@ impl BrowserRoutes {
             .0
             .iter()
             .find(|route| route.name == name)
-            .ok_or_else(|| RouteError::Unknown {
-                name: name.to_string(),
-                configured: self.names(),
-            })?;
+            .ok_or_else(|| self.unknown(name))?;
         let egress = Egress::parse(&route.proxy)
             .map_err(|error| RouteError::Invalid(format!("browser route `{name}`: {error}")))?;
         Ok(PanelRoute {
@@ -200,7 +292,10 @@ pub fn apply(config: &mut BrowserConfig, route: Option<&PanelRoute>) -> Result<(
             return Err(RouteError::UnsupportedBackend("Safari uses the proxy of the system"));
         }
     }
-    config.egress = Some(route.egress.clone());
+    config.egress = Some(
+        Egress::parse(&route.egress.proxy)
+            .map_err(|error| RouteError::Invalid(format!("browser route `{}`: {error}", route.name)))?,
+    );
     config.egress_route = Some(route.name.clone());
     Ok(())
 }
@@ -234,10 +329,12 @@ mod tests {
             BrowserRoute {
                 name: "fintermac".into(),
                 proxy: "socks5://127.0.0.1:1080".into(),
+                is_default: false,
             },
             BrowserRoute {
                 name: "office-tls".into(),
                 proxy: "https://proxy.example:8443".into(),
+                is_default: false,
             },
         ])
     }
@@ -271,6 +368,7 @@ mod tests {
             let routes = BrowserRoutes(vec![BrowserRoute {
                 name: name.into(),
                 proxy: proxy.into(),
+                is_default: false,
             }]);
             assert_eq!(routes.validate().unwrap_err().code(), "invalid_route", "{name} {proxy}");
         }
@@ -328,6 +426,90 @@ mod tests {
             "unsupported_backend"
         );
         assert_eq!(firefox.egress, None);
+    }
+
+    #[test]
+    fn browser_routes_default_yields_to_an_explicit_choice_and_follows_a_rename() {
+        let mut routes = routes();
+        let mut config = BrowserConfig::default();
+        assert_eq!(routes.default_name(), DIRECT);
+        routes.select_default("fintermac").expect("select");
+        routes.0[0].name = "renamed".into();
+        assert_eq!(routes.default_name(), "renamed");
+        assert!(routes.select_default("deleted").is_err());
+        routes.apply_to_new_panel(&mut config, None).expect("implicit");
+        assert_eq!(of_config(&config), Some(routes.resolve("renamed").expect("route")));
+        routes
+            .apply_to_new_panel(&mut config, Some("office-tls"))
+            .expect("explicit");
+        assert_eq!(config.egress_route.as_deref(), Some("office-tls"));
+        routes.apply_to_new_panel(&mut config, Some(DIRECT)).expect("direct");
+        assert_eq!(config.egress, None);
+        assert!(routes.apply_to_new_panel(&mut config, Some("deleted")).is_err());
+        routes.select_default(DIRECT).expect("clear");
+        assert_eq!(routes.default_name(), DIRECT);
+        routes.apply_to_new_panel(&mut config, None).expect("direct");
+        assert_eq!(config.egress, None);
+    }
+
+    #[test]
+    fn browser_routes_refuse_two_defaults_and_incompatible_default_proxies() {
+        let mut routes = routes();
+        routes.select_default("office-tls").expect("select");
+        let mut firefox = BrowserConfig {
+            backend: BackendKind::FirefoxBidi,
+            ..BrowserConfig::default()
+        };
+        let error = routes.apply_to_new_panel(&mut firefox, None).expect_err("no fallback");
+        assert_eq!(error.code(), "unsupported_backend");
+        routes
+            .apply_to_new_panel(&mut firefox, Some("fintermac"))
+            .expect("compatible override");
+        routes.0[0].is_default = true;
+        assert!(routes.validate().is_err());
+    }
+
+    #[test]
+    fn browser_routes_only_apply_to_fresh_local_panel_options() {
+        let mut routes = routes();
+        routes.select_default("fintermac").expect("select");
+        let browser = || crate::PanelOptions {
+            kind: crate::PanelKind::Browser,
+            ..Default::default()
+        };
+        for mut skipped in [
+            crate::PanelOptions::default(),
+            crate::PanelOptions {
+                is_restore: true,
+                ..browser()
+            },
+            crate::PanelOptions {
+                browser_session_id: Some("duplicate".into()),
+                ..browser()
+            },
+        ] {
+            routes.apply_to_panel_options(&mut skipped).expect("unchanged");
+            assert!(skipped.browser_config.is_none());
+        }
+        let mut direct = BrowserConfig::default();
+        apply(&mut direct, None).expect("direct");
+        let mut options = crate::PanelOptions {
+            browser_config: Some(direct),
+            ..browser()
+        };
+        routes.apply_to_panel_options(&mut options).expect("explicit");
+        assert!(options.browser_config.expect("config").egress.is_none());
+        for browser_isolated in [false, true] {
+            let mut options = crate::PanelOptions {
+                browser_isolated,
+                ..browser()
+            };
+            routes.apply_to_panel_options(&mut options).expect("default");
+            assert_eq!(
+                options.browser_config.expect("config").egress_route.as_deref(),
+                Some("fintermac")
+            );
+        }
     }
 
     #[test]

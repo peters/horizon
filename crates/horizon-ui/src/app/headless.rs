@@ -908,6 +908,8 @@ mod tests {
         assert_eq!(outcome.routes.len(), 1);
         assert_eq!(outcome.routes[0].name, "proxy");
         assert_eq!(outcome.routes[0].kind, "socks5");
+        assert_eq!(outcome.default_route.as_deref(), Some("proxy"));
+        assert!(!serde_json::to_string(&outcome).expect("list").contains("127.0.0.1"));
     }
 
     #[test]
@@ -920,6 +922,7 @@ mod tests {
             browser_routes: BrowserRoutes(vec![BrowserRoute {
                 name: "proxy".to_owned(),
                 proxy: "socks5://127.0.0.1:1080".to_owned(),
+                is_default: true,
             }]),
             ..Config::default()
         };

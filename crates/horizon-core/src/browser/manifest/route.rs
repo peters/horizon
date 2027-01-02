@@ -77,6 +77,9 @@ pub struct RouteOutcome {
     /// The configured routes (`list`); never a proxy address.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<RouteSummary>,
+    /// Effective route for a new local panel without an explicit route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_route: Option<String>,
     /// The panel that `set` changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel_id: Option<String>,
@@ -95,11 +98,12 @@ pub struct RouteOutcome {
 
 impl RouteOutcome {
     #[must_use]
-    pub fn listed(routes: Vec<RouteSummary>) -> Self {
+    pub fn listed(routes: &crate::browser::route::BrowserRoutes) -> Self {
         Self {
             operation: "list".into(),
             ok: true,
-            routes,
+            routes: routes.summaries(),
+            default_route: Some(routes.default_name().into()),
             ..Self::default()
         }
     }
