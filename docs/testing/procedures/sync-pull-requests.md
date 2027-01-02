@@ -125,7 +125,13 @@ picture host.
    A background call must wait for its own system result. Check that the
    link appears after an intervening planner response. A different sender,
    a failed result and a repeated result must give no new link.
-   Check the Codex rollout, the Pi tool ID and the Grok session index.
+   Check three completed commands in the same Codex rollout. Each result
+   has one address on its own line. A hint repeats it in a command.
+   The open and merged rows must give the same panel ID. A fourth row
+   must have no ID. Read the log again with an empty cache. The links
+   must stay the same. A command that still runs, a failed command and a
+   message that copies a result must give no link.
+   Check the Pi tool ID and the Grok session index.
    A command in a here-document must give no link. A successful command
    after the end marker must give a link.
    A failed call, an address in prose, a preview and two possible addresses

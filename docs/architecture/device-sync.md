@@ -3321,7 +3321,12 @@ search:
     exact sender, exit code 0 and one address in the command output.
   - For Codex, read `exec_command_end` with its command, exit code and output.
     Also accept an `exec_command` call and its successful result with the same
-    call ID.
+    call ID. A tool can run a command without either of these records.
+    In this case, read the `CommandExecution` item of an `item_completed`
+    event. Require the source `unified_exec_startup`, status `completed` and
+    exit code 0. Read the shell command and `aggregated_output` from that
+    same item. A hint that repeats the address in a command is not another
+    address on its own line. Do not read the text of the outer tool call.
   - For Pi, match the `bash` call ID to the `toolResult` with `isError` false.
   - For Grok, match `run_terminal_command` to the `tool_result` with the same
     ID and `exit: 0`. Use the same session index and unique folder as resume.
@@ -6031,6 +6036,14 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   commands, a different sender and a message that copies a tool result.
   `agy_store_keeps_the_goal_and_pr_from_one_session_without_a_hook_path`
   checks the goal and the link after the home finds the log.
+  `sync_codex_completed_commands_link_open_and_merged_rows_to_one_panel`
+  checks three calls in one log. The open and merged rows have the same
+  panel ID. A fourth row has no ID. A new scan gives the same links.
+  `codex_completed_command_rejects_unconfirmed_or_unrelated_results` checks
+  a command that still runs, a failed command, a different source, a
+  duplicate and a message that copies a result.
+  `codex_completed_command_keeps_a_pending_shell_call_separate` checks
+  two results that arrive in the opposite order to the calls.
   `sync_pull_requests_node_panel_join_accepts_all_published_agents` checks
   the same field for all five agents.
   `agy_skips_prose_previews_and_commands_with_ambiguous_success` and

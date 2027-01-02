@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/pull_requests.rs,crates/horizon-sync-protocol/src/github_references.rs,crates/horizon-hub/src/repo_clone/pull_requests.rs,crates/horizon-core/src/sync/pull_requests_node.rs,crates/horizon-core/src/sync/pull_requests_node/**,crates/horizon-core/src/agent_work/pr_links.rs"
+applyTo: "crates/horizon-sync-protocol/src/pull_requests.rs,crates/horizon-sync-protocol/src/github_references.rs,crates/horizon-hub/src/repo_clone/pull_requests.rs,crates/horizon-core/src/sync/pull_requests_node.rs,crates/horizon-core/src/sync/pull_requests_node/**,crates/horizon-core/src/agent_work/pr_links.rs,crates/horizon-core/src/agent_work/pr_links/**"
 ---
 
 # Trust boundary of the pull request list
@@ -134,6 +134,9 @@ The contract rows are `SYNC-173` to `SYNC-178`, `SYNC-211` to `SYNC-213`,
   A terminal call must show `gh pr create`, a matching successful result
   and one pull request address on its own line. Check the GitHub host, the
   repository name and the number. A message or a lookup alone gives no link.
+  For a Codex `item_completed` event, accept only a `CommandExecution`
+  item from `unified_exec_startup`. Require status `completed` and exit
+  code 0 on the item that gives the shell command and its output.
   A background task ID must come from the matching Agy command step.
   Accept the result only from the same sender in a complete system record.
   Read the exit status before the output. A failed result consumes the ID.
