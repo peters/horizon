@@ -384,9 +384,25 @@ apply instead of opening the panel direct.
 
    Result: The list and the default match R01. The panels that were already open keep their routes.
 
+### 6.13 R13 — Read the routes with an older build
+
+1. Use the private home of R12. Select `fixture` and save. Close the candidate.
+2. Use a build from before the default selector with the same configuration path.
+   Run `horizon --config <path> --export-config <work>/legacy.yaml`.
+
+   Result: The export lists the same route names and proxy addresses. Each row has only `name` and `proxy`.
+
+3. Start the candidate from the same private home. Open **Settings** > **Browsers**.
+
+   Result: The selector still shows `fixture`.
+
+4. Select **Direct**, save and restart. Check the selector again.
+
+   Result: The selector shows **Direct**. The route list still contains `fixture`.
+
 ## 7. Pass criteria
 
-- R01 to R12 give the specified results.
+- R01 to R13 give the specified results.
 - No answer, log line or panel title shows the proxy address to an agent.
 - No step loads `routed.horizon.test` without a `CONNECT` line in the fixture.
 

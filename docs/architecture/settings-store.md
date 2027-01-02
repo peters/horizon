@@ -27,7 +27,7 @@ The store has schema version 1.
 
 | Table | Rows |
 |---|---|
-| `settings` | One row for each configuration section: `version`, `window`, `appearance`, `shortcuts`, `overlays`, `features`, `browser`, `remote_hosts`, `browser_host`, `browser_routes`, `presets`, `workspaces`. |
+| `settings` | One row for each configuration section: `version`, `window`, `appearance`, `shortcuts`, `overlays`, `features`, `browser`, `remote_hosts`, `browser_host`, `browser_routes`, `browser_default_route`, `presets`, `workspaces`. |
 | `meta` | `schema_version`, `saved_at`, and `mirror_sha256` (the hash of the canonical YAML of the last save). |
 
 Each `settings` row has a `format` column. This build writes `json`. A build that
@@ -35,6 +35,31 @@ reads another format refuses the store.
 
 A row of a section that this build does not know stays in the store. An older
 Horizon does not delete the settings of a newer one.
+
+## Decision
+
+Keep only `name` and `proxy` in each `browser_routes` entry.
+Older versions refuse other fields in that entry.
+Store `browser_default_route` as a separate JSON string in the same transaction.
+The string is `direct` or one of the route names.
+Older versions ignore this section and keep it when they save.
+The YAML export marks the selected route with `default: true`.
+
+A store from an older version has no selection and starts with **Direct**.
+An older version can remove or rename the selected route without changing the new section.
+If the name has no matching row, log a warning and clear the selection.
+Keep the other settings. The next save writes `direct`.
+This rule applies only to a removed row in the store.
+A request for an unknown route or a failed proxy connection still fails.
+
+## Verification
+
+Run `cargo test -p horizon-core config_store`.
+`named_browser_routes_survive_a_store_round_trip` checks the saved name,
+the strict reader of the older format, the export and a change to **Direct**.
+`legacy_route_lists_and_removal_of_the_selected_row_keep_other_settings`
+checks a store without the new section and a list that no longer has the selected route.
+`a_section_that_this_build_does_not_know_survives_a_save` checks that an older writer keeps a new section.
 
 ## What Horizon does at a start
 

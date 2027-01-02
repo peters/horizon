@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::super::config::Config;
+use crate::browser::route::{BrowserRoutes, DIRECT};
 use crate::error::{Error, Result};
 
 /// The format of the `data` column. A build refuses a row of another format
@@ -21,7 +22,10 @@ pub(super) struct Row {
     pub(super) data: String,
 }
 
+const BROWSER_DEFAULT_ROUTE: &str = "browser_default_route";
+
 pub(super) fn encode(config: &Config) -> Result<Vec<Row>> {
+    config.browser_routes.validate()?;
     Ok(vec![
         Row {
             section: "version",
@@ -61,7 +65,11 @@ pub(super) fn encode(config: &Config) -> Result<Vec<Row>> {
         },
         Row {
             section: "browser_routes",
-            data: json(&config.browser_routes)?,
+            data: browser_route_rows(&config.browser_routes)?,
+        },
+        Row {
+            section: BROWSER_DEFAULT_ROUTE,
+            data: json(&config.browser_routes.default_name())?,
         },
         Row {
             section: "sync",
@@ -80,6 +88,38 @@ pub(super) fn encode(config: &Config) -> Result<Vec<Row>> {
             data: json(&config.workspaces)?,
         },
     ])
+}
+
+// Older readers reject unknown fields on a route but preserve unknown sections.
+fn browser_route_rows(routes: &BrowserRoutes) -> Result<String> {
+    #[derive(Serialize)]
+    struct StoredRoute<'a> {
+        name: &'a str,
+        proxy: &'a str,
+    }
+
+    let rows: Vec<_> = routes
+        .0
+        .iter()
+        .map(|route| StoredRoute {
+            name: &route.name,
+            proxy: &route.proxy,
+        })
+        .collect();
+    json(&rows)
+}
+
+fn read_browser_routes(rows: &BTreeMap<String, String>, fallback: BrowserRoutes) -> Result<BrowserRoutes> {
+    let mut routes = section(rows, "browser_routes")?.unwrap_or(fallback);
+    if let Some(name) = section::<String>(rows, BROWSER_DEFAULT_ROUTE)?
+        && routes.select_default(&name).is_err()
+    {
+        // An older writer can remove the selected row while preserving the new section.
+        // This is a valid edit, not a damaged store to replace from a backup.
+        tracing::warn!("the selected browser route was removed from the stored list; new panels will use Direct");
+        routes.select_default(DIRECT)?;
+    }
+    Ok(routes)
 }
 
 pub(super) fn decode(rows: &BTreeMap<String, String>) -> Result<Config> {
@@ -109,7 +149,7 @@ pub(super) fn decode(rows: &BTreeMap<String, String>) -> Result<Config> {
         browser: section(rows, "browser")?.unwrap_or(browser),
         remote_hosts: section(rows, "remote_hosts")?.unwrap_or(remote_hosts),
         browser_host: section(rows, "browser_host")?.unwrap_or(browser_host),
-        browser_routes: section(rows, "browser_routes")?.unwrap_or(browser_routes),
+        browser_routes: read_browser_routes(rows, browser_routes)?,
         sync: section(rows, "sync")?.unwrap_or(sync),
         secrets: section(rows, "secrets")?.unwrap_or(secrets),
         presets: scrubbed_section(rows, "presets")?.unwrap_or(presets),
@@ -142,7 +182,8 @@ fn scrubbed_section<T: DeserializeOwned>(rows: &BTreeMap<String, String>, name: 
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, encode, section};
+    use super::{BROWSER_DEFAULT_ROUTE, decode, encode, section};
+    use crate::browser::route::{BrowserRoute, DIRECT};
     use crate::config::{Config, PresetConfig, WorkspaceConfig};
     use crate::panel::{PanelKind, PanelResume};
     use std::collections::BTreeMap;
@@ -184,34 +225,59 @@ mod tests {
 
     #[test]
     fn named_browser_routes_survive_a_store_round_trip() {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct LegacyRoute {
+            name: String,
+            proxy: String,
+        }
+
         let mut config = Config::default();
-        config.browser_routes.0.push(crate::browser::route::BrowserRoute {
-            name: "fintermac".to_string(),
-            proxy: "socks5://127.0.0.1:1080".to_string(),
+        config.browser_routes.0.push(BrowserRoute {
+            name: "office".into(),
+            proxy: "socks5://127.0.0.1:1080".into(),
             is_default: true,
         });
 
         let stored = rows(&config);
         let decoded = decode(&stored).expect("decode");
-
         assert_eq!(decoded.browser_routes, config.browser_routes);
-        assert!(stored["browser_routes"].contains("fintermac"));
-        assert_eq!(decoded.browser_routes.default_name(), "fintermac");
-        let mut legacy = stored;
-        legacy.insert(
+        assert_eq!(decoded.browser_routes.default_name(), "office");
+        assert_eq!(stored[BROWSER_DEFAULT_ROUTE], r#""office""#);
+        assert!(decoded.to_yaml().expect("export").contains("default: true"));
+
+        let legacy: Vec<LegacyRoute> = serde_json::from_str(&stored["browser_routes"]).expect("older reader");
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0].name, "office");
+        assert_eq!(legacy[0].proxy, "socks5://127.0.0.1:1080");
+
+        config.browser_routes.select_default(DIRECT).expect("clear");
+        let cleared = rows(&config);
+        assert_eq!(cleared["browser_routes"], stored["browser_routes"]);
+        assert_eq!(decode(&cleared).expect("decode").browser_routes.default_name(), DIRECT);
+        assert_eq!(cleared[BROWSER_DEFAULT_ROUTE], r#""direct""#);
+    }
+
+    #[test]
+    fn legacy_route_lists_and_removal_of_the_selected_row_keep_other_settings() {
+        let mut config = Config::default();
+        config.window.width = 1240.0;
+        let mut stored = rows(&config);
+        stored.remove(BROWSER_DEFAULT_ROUTE);
+        assert!(decode(&stored).expect("no routes").browser_routes.is_empty());
+        stored.insert(
             "browser_routes".into(),
             r#"[{"name":"lab","proxy":"http://proxy.test:8080"}]"#.into(),
         );
-        let old = decode(&legacy).expect("legacy route list");
-        assert_eq!(old.browser_routes.default_name(), crate::browser::route::DIRECT);
-        assert!(!rows(&old)["browser_routes"].contains("default"));
-        assert!(
-            decode(&rows(&Config::default()))
-                .expect("decode")
-                .browser_routes
-                .0
-                .is_empty()
-        );
+        let legacy = decode(&stored).expect("legacy route list");
+        assert_eq!(legacy.browser_routes.default_name(), DIRECT);
+
+        stored.insert(BROWSER_DEFAULT_ROUTE.into(), r#""office""#.into());
+        let edited = decode(&stored).expect("a legacy writer removed the selected route");
+        assert_eq!(edited.browser_routes.default_name(), DIRECT);
+        assert_eq!(edited.browser_routes, legacy.browser_routes);
+        assert_eq!(edited.window, config.window);
+        assert_eq!(rows(&edited)[BROWSER_DEFAULT_ROUTE], r#""direct""#);
     }
 
     #[test]

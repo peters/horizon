@@ -20,7 +20,8 @@ When a Horizon session copies, `regenerate_browser_local_ids` keeps `default` un
 If a panel sets `isolated: true` (through `browser_create` or the UI action **New isolated browser**), it uses an ephemeral panel-owned profile (`panel_local_id`).
 If a panel starts with a configured network `route`, it also uses an ephemeral panel-owned profile (`panel_local_id`).
 A routed panel never claims `default`, so routed traffic never shares a browser process with direct traffic.
-The person can mark one row of `browser_routes` with `default: true`.
+The YAML export marks the selected row of `browser_routes` with `default: true`.
+The [settings store](settings-store.md#decision) keeps the name in a separate section for older readers.
 The mark stays on the row through a rename. Without a mark the default is **Direct**.
 Select the route before the first request and before the browser chooses a profile.
 Apply it to new local panels from the UI, home actions, workspace templates and `browser_create`.

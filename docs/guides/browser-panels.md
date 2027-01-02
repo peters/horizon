@@ -187,6 +187,7 @@ Select a different default before you delete the selected route.
   direct network in its place.
 - In YAML, the routes are in the list `browser_routes`, each with `name` and `proxy`.
   Set `default: true` on at most one row. Without this field, new panels use **Direct**.
+  Older versions ignore the default. If you remove or rename its route in an older version, select the default again.
 - You can have 32 routes. A name has a maximum of 64 lowercase letters, digits,
   `.`, `_` and `-`. The name `direct` is not permitted.
 
