@@ -35,19 +35,6 @@ pub struct BrowserRoute {
     pub is_default: bool,
 }
 
-impl BrowserRoute {
-    /// Capture the proxy of a validated settings row. A new workspace
-    /// template saves this choice before it follows the restore path.
-    pub(crate) fn for_panel(&self) -> PanelRoute {
-        PanelRoute {
-            name: self.name.clone(),
-            egress: Egress {
-                proxy: self.proxy.clone(),
-            },
-        }
-    }
-}
-
 /// The routes of the settings, in the order that a person wrote them.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(transparent)]

@@ -28,6 +28,10 @@ Apply it to new local panels from the UI, home actions, workspace templates and 
 An explicit route, including `direct`, takes precedence for that panel.
 This keeps a routed panel away from the shared sign-in state even when the person omits the route.
 Refuse an incompatible proxy. Keep the network of an open, duplicated, restored or remote panel.
+A new workspace template uses the restore path after Horizon creates its initial state.
+Check the engine before you save a route in that state.
+If the engine cannot use the route, log the reason and omit the browser panel.
+Keep the workspace and the other panels. Do not start a direct browser in its place.
 See [the browser network route trust boundary](../review/trust-boundaries/browser-network-route.md).
 
 ### Legacy session restore
@@ -80,6 +84,11 @@ This decision applies to local Chromium and Firefox panels only.
 Safari, remote provider targets, and remote browser hosts keep their own profile lifecycles and do not use local `default`.
 
 ## Verification
+
+Run `cargo test -p horizon-core --lib browser_routes_refuse_incompatible_template_panels`.
+With a SOCKS5 proxy, Firefox keeps the selected route in each workspace.
+With an HTTPS proxy, Firefox and Safari have no browser panel in the new state.
+The terminal and both workspaces stay in the state.
 
 Run the unit and board regression tests on Linux or macOS without a live browser or external service:
 

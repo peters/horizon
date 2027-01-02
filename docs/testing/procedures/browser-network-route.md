@@ -384,6 +384,11 @@ apply instead of opening the panel direct.
 
    Result: The list and the default match R01. The panels that were already open keep their routes.
 
+10. Run `cargo test -p horizon-core --lib browser_routes_refuse_incompatible_template_panels`.
+
+    Result: The test passes. The template keeps the terminal when the engine refuses the proxy.
+    A compatible Firefox panel has the selected SOCKS5 route in both workspaces.
+
 ### 6.13 R13 — Read the routes with an older build
 
 1. Use the private home of R12. Select `fixture` and save. Close the candidate.

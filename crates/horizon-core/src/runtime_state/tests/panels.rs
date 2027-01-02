@@ -26,6 +26,41 @@ browser_routes: [{name: office, proxy: 'http://proxy.test:8080'}]",
 }
 
 #[test]
+fn browser_routes_refuse_incompatible_template_panels() {
+    use crate::browser::BackendKind;
+
+    let mut config = Config::from_yaml(
+        "workspaces:
+  - name: lab
+    terminals: [{name: Web, kind: browser}, {name: Shell}]
+  - name: web
+    terminals: [{name: Other, kind: browser}]
+browser_routes: [{name: office, proxy: 'https://proxy.test:443', default: true}]",
+    )
+    .expect("workspace templates");
+    for backend in [BackendKind::SafariWebDriver, BackendKind::FirefoxBidi] {
+        config.browser.backend = backend;
+        let state = RuntimeState::from_config(&config);
+        assert_eq!(state.workspaces.len(), 2);
+        assert_eq!(state.panel_count(), 1);
+        assert_eq!(state.workspaces[0].panels[0].name, "Shell");
+        assert!(state.workspaces[1].panels.is_empty());
+    }
+    config.browser_routes.0[0].proxy = "socks5://proxy.test:1080".into();
+    config.browser.backend = BackendKind::SafariWebDriver;
+    assert_eq!(RuntimeState::from_config(&config).panel_count(), 1);
+    config.browser.backend = BackendKind::FirefoxBidi;
+    let state = RuntimeState::from_config(&config);
+    assert_eq!(state.panel_count(), 3);
+    for workspace in &state.workspaces {
+        let profile = workspace.panels[0].browser_profile.as_ref().expect("routed browser");
+        assert_eq!(profile.backend, Some(BackendKind::FirefoxBidi));
+        assert_eq!(profile.route.as_ref().expect("route").name, "office");
+    }
+    assert!(state.workspaces[0].panels[1].browser_profile.is_none());
+}
+
+#[test]
 fn from_board_records_each_browser_launch_profile_root() {
     let temp = tempfile::tempdir().expect("temporary profile root");
     let launched_root = temp.path().join("launched-profiles");
